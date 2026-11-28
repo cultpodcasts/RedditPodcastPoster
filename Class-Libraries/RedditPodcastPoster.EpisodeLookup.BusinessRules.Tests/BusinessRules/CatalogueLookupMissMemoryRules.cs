@@ -139,7 +139,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = newestId,
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -170,7 +170,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = _fixture.CreateSpotifyId(),
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -197,7 +197,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = show[0].Id,
             ShowTotal = 600,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -225,7 +225,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = show[0].Id,
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-25)
@@ -254,7 +254,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = _fixture.CreateSpotifyId(),
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -269,7 +269,7 @@ public class CatalogueLookupMissMemoryRules
         misses.TryGetChanges(podcastId, out var changes).Should().BeTrue();
         changes.Should().ContainSingle(c =>
             c.EpisodeId == episodeId &&
-            c.Platform == CataloguePlatforms.Spotify &&
+            c.Platform == Service.Spotify &&
             c.Clear);
     }
 
@@ -286,7 +286,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = show[0].Id,
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -318,7 +318,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = show[0].Id,
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -346,7 +346,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = show[0].Id,
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -375,7 +375,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = show[0].Id,
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -391,7 +391,7 @@ public class CatalogueLookupMissMemoryRules
         changes.Should().ContainSingle(c =>
             !c.Clear &&
             c.EpisodeId == episodeId &&
-            c.Platform == CataloguePlatforms.Spotify &&
+            c.Platform == Service.Spotify &&
             c.NewestCatalogueId == null &&
             c.ShowTotal == total);
     }
@@ -411,7 +411,7 @@ public class CatalogueLookupMissMemoryRules
         var known = new EpisodeLookupMiss
         {
             EpisodeId = episodeId,
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = show[0].Id,
             ShowTotal = total,
             LastFullAttemptUtc = Now.AddHours(-1)
@@ -426,7 +426,7 @@ public class CatalogueLookupMissMemoryRules
         misses.TryGetChanges(podcastId, out var changes).Should().BeTrue();
         changes.Should().ContainSingle(c =>
             c.EpisodeId == episodeId &&
-            c.Platform == CataloguePlatforms.Spotify &&
+            c.Platform == Service.Spotify &&
             c.Clear);
     }
 
@@ -452,7 +452,7 @@ public class CatalogueLookupMissMemoryRules
         changes.Should().ContainSingle(c =>
             !c.Clear &&
             c.EpisodeId == episodeId &&
-            c.Platform == CataloguePlatforms.Spotify &&
+            c.Platform == Service.Spotify &&
             c.NewestCatalogueId == show[0].Id &&
             c.ShowTotal == total);
     }

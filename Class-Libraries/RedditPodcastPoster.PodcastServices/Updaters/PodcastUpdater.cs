@@ -824,7 +824,7 @@ public class PodcastUpdater(
             {
                 list.RemoveAll(m =>
                     m.EpisodeId == mutation.EpisodeId &&
-                    string.Equals(m.Platform, mutation.Platform, StringComparison.Ordinal));
+                    m.Platform == mutation.Platform);
                 if (!mutation.Clear)
                 {
                     list.Add(new EpisodeLookupMiss

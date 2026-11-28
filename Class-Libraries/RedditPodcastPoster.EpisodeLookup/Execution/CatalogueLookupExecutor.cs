@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.Podcasts;
 
 using RedditPodcastPoster.Episodes.Matching;
 using RedditPodcastPoster.Episodes.Matching.Candidates;
@@ -90,9 +91,10 @@ public sealed class CatalogueLookupExecutor(
             {
                 newestId = page0Items.Count > 0 ? source.GetId(page0Items[0]) : null;
                 showTotal = run.ReportedTotal ?? count;
+                var service = CataloguePlatforms.ToService(source.Platform);
                 var known = lookup.KnownMisses?.FirstOrDefault(m =>
                     m.EpisodeId == episodeId &&
-                    string.Equals(m.Platform, source.Platform, StringComparison.Ordinal));
+                    m.Platform == service);
                 var now = timeProvider.GetUtcNow().UtcDateTime;
                 if (known != null &&
                     newestId != null &&
@@ -107,7 +109,7 @@ public sealed class CatalogueLookupExecutor(
 
             var fullResult = await RunPlan(lookup, source, run, steps, tally, count, reducer, cancellationToken);
             ApplyMissMemoryOutcome(
-                podcastId, episodeId, source.Platform, newestId, showTotal, fullResult);
+                podcastId, episodeId, CataloguePlatforms.ToService(source.Platform), newestId, showTotal, fullResult);
             return fullResult;
         }
 
@@ -121,7 +123,7 @@ public sealed class CatalogueLookupExecutor(
     private void ApplyMissMemoryOutcome<TItem>(
         Guid podcastId,
         Guid episodeId,
-        string platform,
+        Service platform,
         string? newestCatalogueId,
         int? showTotal,
         CatalogueLookupResult<TItem> result)

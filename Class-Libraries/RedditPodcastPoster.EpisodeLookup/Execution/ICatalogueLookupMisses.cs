@@ -22,12 +22,12 @@ public interface ICatalogueLookupMisses
     void RecordMiss(
         Guid podcastId,
         Guid episodeId,
-        string platform,
+        Service platform,
         string? newestCatalogueId,
         int? showTotal,
         DateTime lastFullAttemptUtc);
 
-    void Clear(Guid podcastId, Guid episodeId, string platform);
+    void Clear(Guid podcastId, Guid episodeId, Service platform);
 
     /// <summary>
     /// Pending record/clear mutations for <paramref name="podcastId"/> this scope. False when none.
@@ -38,7 +38,7 @@ public interface ICatalogueLookupMisses
 /// <summary>One pending mutation for a podcast's <see cref="EpisodeLookupMisses"/> miss list.</summary>
 public sealed record CatalogueLookupMissChange(
     Guid EpisodeId,
-    string Platform,
+    Service Platform,
     bool Clear,
     string? NewestCatalogueId = null,
     int? ShowTotal = null,
@@ -48,7 +48,7 @@ public sealed record CatalogueLookupMissChange(
 public sealed class CatalogueLookupMisses : ICatalogueLookupMisses
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<
-        (Guid PodcastId, Guid EpisodeId, string Platform), CatalogueLookupMissChange> _changes = new();
+        (Guid PodcastId, Guid EpisodeId, Service Platform), CatalogueLookupMissChange> _changes = new();
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IReadOnlyList<EpisodeLookupMiss>>
         _known = new();
@@ -71,12 +71,12 @@ public sealed class CatalogueLookupMisses : ICatalogueLookupMisses
     public void RecordMiss(
         Guid podcastId,
         Guid episodeId,
-        string platform,
+        Service platform,
         string? newestCatalogueId,
         int? showTotal,
         DateTime lastFullAttemptUtc)
     {
-        if (podcastId == Guid.Empty || episodeId == Guid.Empty || string.IsNullOrWhiteSpace(platform))
+        if (podcastId == Guid.Empty || episodeId == Guid.Empty || !IsCatalogueService(platform))
         {
             return;
         }
@@ -85,9 +85,9 @@ public sealed class CatalogueLookupMisses : ICatalogueLookupMisses
             episodeId, platform, Clear: false, newestCatalogueId, showTotal, lastFullAttemptUtc);
     }
 
-    public void Clear(Guid podcastId, Guid episodeId, string platform)
+    public void Clear(Guid podcastId, Guid episodeId, Service platform)
     {
-        if (podcastId == Guid.Empty || episodeId == Guid.Empty || string.IsNullOrWhiteSpace(platform))
+        if (podcastId == Guid.Empty || episodeId == Guid.Empty || !IsCatalogueService(platform))
         {
             return;
         }
@@ -105,4 +105,7 @@ public sealed class CatalogueLookupMisses : ICatalogueLookupMisses
         changes = list;
         return list.Count > 0;
     }
+
+    private static bool IsCatalogueService(Service platform) =>
+        platform is Service.Spotify or Service.Apple or Service.YouTube;
 }

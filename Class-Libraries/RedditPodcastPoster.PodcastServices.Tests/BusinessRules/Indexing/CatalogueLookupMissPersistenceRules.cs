@@ -41,7 +41,7 @@ public class CatalogueLookupMissPersistenceRules
                 new EpisodeLookupMiss
                 {
                     EpisodeId = inScope.Id,
-                    Platform = CataloguePlatforms.Spotify,
+                    Platform = Service.Spotify,
                     NewestCatalogueId = _fixture.CreateSpotifyId(),
                     ShowTotal = 10,
                     LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
@@ -49,7 +49,7 @@ public class CatalogueLookupMissPersistenceRules
                 new EpisodeLookupMiss
                 {
                     EpisodeId = outOfScopeId,
-                    Platform = CataloguePlatforms.Spotify,
+                    Platform = Service.Spotify,
                     NewestCatalogueId = _fixture.CreateSpotifyId(),
                     ShowTotal = 10,
                     LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(1)
@@ -92,10 +92,7 @@ public class CatalogueLookupMissPersistenceRules
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()))
             .ReturnsAsync([]);
-        harness.LookupMisses.RecordMiss(
-            podcast.Id,
-            episode.Id,
-            CataloguePlatforms.Spotify,
+        harness.LookupMisses.RecordMiss(podcast.Id, episode.Id, Service.Spotify,
             _fixture.CreateSpotifyId(),
             12,
             DomainTestFixture.UtcDaysAgo(0));
@@ -108,7 +105,7 @@ public class CatalogueLookupMissPersistenceRules
         var upserted = harness.MissesStore.Upserted.Should().ContainSingle().Subject;
         upserted.Id.Should().Be(podcast.Id);
         upserted.Misses.Should().ContainSingle(m =>
-            m.EpisodeId == episode.Id && m.Platform == CataloguePlatforms.Spotify && m.ShowTotal == 12);
+            m.EpisodeId == episode.Id && m.Platform == Service.Spotify && m.ShowTotal == 12);
         var savedPodcast = harness.PodcastRepository.SavedPodcasts.Should().ContainSingle().Subject;
         savedPodcast.Id.Should().Be(podcast.Id);
         JsonSerializer.Serialize(savedPodcast, CosmosJson).Should().NotContain("lookupMisses",
@@ -133,7 +130,7 @@ public class CatalogueLookupMissPersistenceRules
                 new EpisodeLookupMiss
                 {
                     EpisodeId = episode.Id,
-                    Platform = CataloguePlatforms.Spotify,
+                    Platform = Service.Spotify,
                     NewestCatalogueId = _fixture.CreateSpotifyId(),
                     ShowTotal = 8,
                     LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
@@ -185,7 +182,7 @@ public class CatalogueLookupMissPersistenceRules
             misses.Add(new EpisodeLookupMiss
             {
                 EpisodeId = episode.Id,
-                Platform = CataloguePlatforms.Spotify,
+                Platform = Service.Spotify,
                 NewestCatalogueId = _fixture.CreateSpotifyId(),
                 ShowTotal = 10,
                 LastFullAttemptUtc = attemptUtc
@@ -228,7 +225,7 @@ public class CatalogueLookupMissPersistenceRules
                 new EpisodeLookupMiss
                 {
                     EpisodeId = episode.Id,
-                    Platform = CataloguePlatforms.Spotify,
+                    Platform = Service.Spotify,
                     NewestCatalogueId = _fixture.CreateSpotifyId(),
                     ShowTotal = 3,
                     LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
@@ -243,7 +240,7 @@ public class CatalogueLookupMissPersistenceRules
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()))
             .ReturnsAsync([]);
-        harness.LookupMisses.Clear(podcast.Id, episode.Id, CataloguePlatforms.Spotify);
+        harness.LookupMisses.Clear(podcast.Id, episode.Id, Service.Spotify);
 
         // Act
         await harness.Updater.Update(

@@ -45,7 +45,7 @@ public class LookupMissesPersistenceRules
         var miss = new EpisodeLookupMiss
         {
             EpisodeId = _fixture.CreateGuid(),
-            Platform = "Spotify",
+            Platform = Service.Spotify,
             NewestCatalogueId = _fixture.CreateSpotifyId(),
             ShowTotal = 42,
             LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)

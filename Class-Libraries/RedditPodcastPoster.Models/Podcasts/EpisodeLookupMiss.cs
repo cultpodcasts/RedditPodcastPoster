@@ -15,10 +15,11 @@ public sealed class EpisodeLookupMiss
     [JsonPropertyOrder(10)]
     public Guid EpisodeId { get; set; }
 
-    /// <summary><c>Spotify</c> or <c>Apple</c> (<c>CataloguePlatforms</c>).</summary>
+    /// <summary><see cref="Service.Spotify"/>, <see cref="Service.Apple"/>, or <see cref="Service.YouTube"/>.</summary>
     [JsonPropertyName("platform")]
     [JsonPropertyOrder(20)]
-    public string Platform { get; set; } = string.Empty;
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public Service Platform { get; set; }
 
     [JsonPropertyName("newestCatalogueId")]
     [JsonPropertyOrder(30)]

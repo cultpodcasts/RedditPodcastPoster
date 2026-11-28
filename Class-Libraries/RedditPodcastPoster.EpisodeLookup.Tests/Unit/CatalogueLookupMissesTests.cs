@@ -1,4 +1,5 @@
 using FluentAssertions;
+using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 
@@ -18,8 +19,8 @@ public class CatalogueLookupMissesTests
         var episodeId = _fixture.CreateGuid();
 
         // Act
-        sut.RecordMiss(podcastA, episodeId, CataloguePlatforms.Spotify, "a", 1, DomainTestFixture.UtcDaysAgo(0));
-        sut.Clear(podcastB, episodeId, CataloguePlatforms.Spotify);
+        sut.RecordMiss(podcastA, episodeId, Service.Spotify, "a", 1, DomainTestFixture.UtcDaysAgo(0));
+        sut.Clear(podcastB, episodeId, Service.Spotify);
 
         // Assert
         sut.TryGetChanges(podcastA, out var a).Should().BeTrue();
@@ -38,7 +39,7 @@ public class CatalogueLookupMissesTests
         var miss = new Models.Podcasts.EpisodeLookupMiss
         {
             EpisodeId = _fixture.CreateGuid(),
-            Platform = CataloguePlatforms.Spotify,
+            Platform = Service.Spotify,
             NewestCatalogueId = _fixture.CreateSpotifyId(),
             ShowTotal = 4,
             LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
