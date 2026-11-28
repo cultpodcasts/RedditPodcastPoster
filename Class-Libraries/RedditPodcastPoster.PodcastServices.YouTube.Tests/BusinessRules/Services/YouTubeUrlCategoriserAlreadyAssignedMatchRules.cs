@@ -21,17 +21,17 @@ using RedditPodcastPoster.PodcastServices.YouTube.Video;
 namespace RedditPodcastPoster.PodcastServices.YouTube.Tests.BusinessRules.Services;
 
 /// <summary>
-/// #1608: MatchOtherServices must still resolve a YouTube upload that is already linked on a podcast
+/// #1608: YouTubeUrlCategoriser.Resolve (MatchOtherServices) must still resolve a YouTube upload that is already linked on a podcast
 /// which has no Apple show id and no Spotify show id. Filtering to unassigned-only made that upload
 /// invisible, so submitting Apple or Spotify created a duplicate instead of enriching.
 /// </summary>
-public class YouTubeSubmitAlreadyAssignedMatchRules
+public class YouTubeUrlCategoriserAlreadyAssignedMatchRules
 {
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
     private readonly Dictionary<string, TimeSpan> _durations = new(StringComparer.Ordinal);
 
-    public YouTubeSubmitAlreadyAssignedMatchRules()
+    public YouTubeUrlCategoriserAlreadyAssignedMatchRules()
     {
         _mocker.Use(EpisodeDomainTestServices.CreatePlatformMatcher());
         _mocker.Use<IPlaylistItemFinder>(_mocker.CreateInstance<PlaylistItemFinder>());
