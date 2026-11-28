@@ -43,6 +43,7 @@ public class PodcastUpdater(
     IHeroEpisodePromoter heroEpisodePromoter,
     ICatalogueShowEpisodeCounts showEpisodeCounts,
     ICatalogueLookupMisses lookupMisses,
+    IEpisodeLookupMissesStore episodeLookupMissesStore,
     IUrlMembershipLookup urlMembershipLookup,
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
@@ -95,6 +96,11 @@ public class PodcastUpdater(
         logger.LogInformation("'{method}': Podcast '{podcastName}' {nameOfEnrichOnly}= '{enrichOnly}'.", 
             nameof(Update), podcast.Name, nameof(enrichOnly), enrichOnly);
         var cancellationToken = PodcastRunScope.Current.CancellationToken;
+        // Index miss memory (#1558): seed known rows from the EpisodeLookupMisses document for skip checks.
+        var existingMissDoc = await episodeLookupMissesStore.GetAsync(podcast.Id, cancellationToken);
+        lookupMisses.Seed(podcast.Id, existingMissDoc?.Misses);
+        var hadMissDocument = existingMissDoc != null;
+
         if (!enrichOnly)
         {
             var discovered = await DiscoverAndMerge(
@@ -303,8 +309,9 @@ public class PodcastUpdater(
         // A changed show size marks the podcast changed, so spotifyEpisodeCount / appleEpisodeCount stay fresh for the
         // episode lookup planner. A successful index pass saves the podcast anyway (LastIndexed), so this rarely adds a write.
         var showEpisodeCountsChanged = ApplyObservedShowEpisodeCounts(podcast);
-        // Index miss memory (#1558): apply recorded/cleared misses, drop out-of-scope entries, cap at 50 — same save.
-        var lookupMissesChanged = ApplyLookupMisses(podcast, episodes.Select(x => x.Id));
+        // Index miss memory (#1558): apply recorded/cleared misses onto EpisodeLookupMisses (separate Cosmos write).
+        await PersistLookupMisses(
+            podcast.Id, episodes.Select(x => x.Id), hadMissDocument, cancellationToken);
 
         // The YouTube handler refreshes the hints after a full walk or uploads check; a bypassed pass still saves them.
         // A pass where an episode failed to merge keeps the previous hints, so the next pass offers that episode again
@@ -338,7 +345,7 @@ public class PodcastUpdater(
                              discoveredYouTubeExpensiveQuery || clearedYouTubeExpensiveQuery ||
                              discoveredYouTubeChannelSearchForbidden ||
                              discoveredSpotifyExpensiveQuery || clearedSpotifyExpensiveQuery ||
-                             showEpisodeCountsChanged || lookupMissesChanged || youTubeIndexingHintsChanged;
+                             showEpisodeCountsChanged || youTubeIndexingHintsChanged;
 
         if (indexSucceeded)
         {
@@ -796,18 +803,22 @@ public class PodcastUpdater(
     }
 
     /// <summary>
-    /// Applies Index miss-memory mutations onto <see cref="Podcast.LookupMisses"/>, drops entries whose episode left
-    /// this pass's enrichment scope, and caps the list at 50 newest by <see cref="EpisodeLookupMiss.LastFullAttemptUtc"/>.
-    /// Runs before the existing podcast save — no second write (#1558).
+    /// Applies Index miss-memory mutations onto the podcast's <see cref="EpisodeLookupMisses"/> document, drops
+    /// entries whose episode left this pass's enrichment scope, and caps at 50 newest by
+    /// <see cref="EpisodeLookupMiss.LastFullAttemptUtc"/>. Upserts when non-empty; deletes when empty (#1558).
+    /// Separate from the podcast save.
     /// </summary>
-    private bool ApplyLookupMisses(Podcast podcast, IEnumerable<Guid> enrichmentScopeEpisodeIds)
+    private async Task PersistLookupMisses(
+        Guid podcastId,
+        IEnumerable<Guid> enrichmentScopeEpisodeIds,
+        bool hadMissDocument,
+        CancellationToken cancellationToken)
     {
         const int maxMisses = 50;
+        var list = lookupMisses.GetKnown(podcastId).Select(CloneMiss).ToList();
         var changed = false;
-        var list = podcast.LookupMisses ?? [];
-        var beforeCount = list.Count;
 
-        if (lookupMisses.TryGetChanges(podcast.Id, out var mutations))
+        if (lookupMisses.TryGetChanges(podcastId, out var mutations))
         {
             foreach (var mutation in mutations)
             {
@@ -846,12 +857,37 @@ public class PodcastUpdater(
             changed = true;
         }
 
-        podcast.LookupMisses = pruned.Count == 0 ? null : pruned;
-        if (!changed && beforeCount != (podcast.LookupMisses?.Count ?? 0))
+        if (!changed)
         {
-            changed = true;
+            return;
         }
 
-        return changed;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (pruned.Count == 0)
+        {
+            if (hadMissDocument)
+            {
+                await episodeLookupMissesStore.DeleteAsync(podcastId, cancellationToken);
+            }
+
+            return;
+        }
+
+        await episodeLookupMissesStore.UpsertAsync(
+            new EpisodeLookupMisses
+            {
+                Id = podcastId,
+                Misses = pruned
+            },
+            cancellationToken);
     }
+
+    private static EpisodeLookupMiss CloneMiss(EpisodeLookupMiss miss) => new()
+    {
+        EpisodeId = miss.EpisodeId,
+        Platform = miss.Platform,
+        NewestCatalogueId = miss.NewestCatalogueId,
+        ShowTotal = miss.ShowTotal,
+        LastFullAttemptUtc = miss.LastFullAttemptUtc
+    };
 }

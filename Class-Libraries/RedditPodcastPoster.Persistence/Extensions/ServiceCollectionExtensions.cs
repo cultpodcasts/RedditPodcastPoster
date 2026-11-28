@@ -152,6 +152,9 @@ public static class ServiceCollectionExtensions
                 .AddSingleton<IFilmSearchPushWatermarkStore>(s =>
                     new FilmSearchPushWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
+                .AddSingleton<IEpisodeLookupMissesStore>(s =>
+                    new EpisodeLookupMissesStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateEpisodeLookupMissesContainer()))
                 .AddSingleton<ID1SearchReconcileWatermarkStore>(s =>
                     new D1SearchReconcileWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))

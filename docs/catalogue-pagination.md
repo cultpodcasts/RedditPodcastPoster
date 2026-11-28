@@ -142,12 +142,12 @@ counts as missing (a clean miss, never an exception). Caller cancellation is sti
 writes them onto `spotifyEpisodeCount` / `appleEpisodeCount` when they change (no backfill job; historic
 records fill in as the indexer runs).
 
-**Miss memory (#1558).** Index only: after a miss, `Podcast.lookupMisses` remembers the page-0 fingerprint
-`(newest catalogue id, show total)`. While that fingerprint is unchanged and `LastFullAttemptUtc` is within
-`missMemory.missRetryAfter` (default 24 h), the next Index lookup logs `stage='skipped-unchanged'` (one page
-read, no search/classifier). Submit, discovery and enrich always run the full plan. Mutations are scoped in
-`ICatalogueLookupMisses` and applied next to show-count refresh on the existing podcast save (prune out-of-scope,
-cap 50).
+**Miss memory (#1558).** Index only: after a miss, the `EpisodeLookupMisses` Cosmos document (id = podcast Guid,
+partition `/id`) remembers the page-0 fingerprint `(newest catalogue id, show total)`. While that fingerprint is
+unchanged and `LastFullAttemptUtc` is within `missMemory.missRetryAfter` (default 24 h), the next Index lookup
+logs `stage='skipped-unchanged'` (one page read, no search/classifier). Submit, discovery and enrich always run
+the full plan. Mutations are scoped in `ICatalogueLookupMisses`; `PodcastUpdater` upserts/deletes the miss
+document separately from the podcast save (prune out-of-scope, cap 50; delete when empty).
 
 **Logging.** One line per lookup: `Catalogue episode lookup: platform=… flow=… plan=… stage=… show-episodes=… pages-read=… candidates=… classified=… classify-ms=…`.
 The last three fields (#1557 step 1) measure classification: `candidates` handed to `ICatalogueSubjectClassifier` (sum over

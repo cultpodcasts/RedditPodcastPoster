@@ -105,4 +105,9 @@ public class CosmosDbContainerFactory(
     {
         return GetContainer(cosmosDbSettings.PushSubscriptionsContainer, "cosmosdb:PushSubscriptionsContainer");
     }
+
+    public Container CreateEpisodeLookupMissesContainer()
+    {
+        return GetContainer(cosmosDbSettings.EpisodeLookupMissesContainer, "cosmosdb:EpisodeLookupMissesContainer");
+    }
 }

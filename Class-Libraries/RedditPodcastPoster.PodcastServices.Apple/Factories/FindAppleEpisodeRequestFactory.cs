@@ -10,7 +10,13 @@ namespace RedditPodcastPoster.PodcastServices.Apple.Factories;
 
 public static class FindAppleEpisodeRequestFactory
 {
-    public static FindAppleEpisodeRequest Create(Podcast podcast, Episode episode)
+    public static FindAppleEpisodeRequest Create(Podcast podcast, Episode episode) =>
+        Create(podcast, episode, knownMisses: null);
+
+    public static FindAppleEpisodeRequest Create(
+        Podcast podcast,
+        Episode episode,
+        IReadOnlyList<EpisodeLookupMiss>? knownMisses)
     {
         var release = EpisodeReleaseTolerance.GetAudioReleaseForPlatformLookup(podcast, episode);
         var enrichingYouTubeDiscoveredEpisode =
@@ -35,7 +41,7 @@ public static class FindAppleEpisodeRequestFactory
             podcast.DescriptionRegex,
             podcast.Id,
             episode.Id,
-            podcast.LookupMisses);
+            knownMisses);
     }
 
     public static FindAppleEpisodeRequest Create(

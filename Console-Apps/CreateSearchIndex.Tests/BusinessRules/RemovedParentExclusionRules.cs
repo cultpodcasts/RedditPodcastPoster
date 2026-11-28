@@ -100,7 +100,8 @@ public class RemovedParentExclusionRules
             DiscoveryContainer = "discovery", DiscoverySubmissionsContainer = "submissions",
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
             TitleCasingRulesContainer = "titlecasing",
-            PushSubscriptionsContainer = "push"
+            PushSubscriptionsContainer = "push",
+            EpisodeLookupMissesContainer = "episodelookupmisses"
         };
 
         // Act
@@ -134,7 +135,8 @@ public class RemovedParentExclusionRules
             DiscoveryContainer = "discovery", DiscoverySubmissionsContainer = "submissions",
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
             TitleCasingRulesContainer = "titlecasing",
-            PushSubscriptionsContainer = "push"
+            PushSubscriptionsContainer = "push",
+            EpisodeLookupMissesContainer = "episodelookupmisses"
         };
 
         // Act

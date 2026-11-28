@@ -6,7 +6,8 @@ namespace RedditPodcastPoster.Models.Podcasts;
 /// A remembered Index-flow catalogue miss for one episode on one platform. Fingerprint is the newest catalogue
 /// episode id on page 0 plus the show total; while both are unchanged and
 /// <see cref="LastFullAttemptUtc"/> is within the miss retry window, Index skips the full lookup.
-/// Stored on <see cref="Podcast.LookupMisses"/> only — never on Episode, never on API DTOs.
+/// Stored as a row on the <see cref="EpisodeLookupMisses"/> Cosmos document (keyed by podcast id) — never on
+/// Podcast, Episode, or API DTOs.
 /// </summary>
 public sealed class EpisodeLookupMiss
 {

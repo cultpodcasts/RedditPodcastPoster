@@ -1,5 +1,7 @@
+using System.Text.Json;
 using FluentAssertions;
 using Moq;
+using RedditPodcastPoster.Persistence.Providers;
 using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
@@ -11,17 +13,19 @@ using RedditPodcastPoster.PodcastServices.Tests.Support;
 namespace RedditPodcastPoster.PodcastServices.Tests.BusinessRules.Indexing;
 
 /// <summary>
-/// Index miss memory is stored on the podcast with the existing save: out-of-scope entries are pruned, and there is
-/// no second Cosmos write (#1558).
+/// Index miss memory is stored on the <see cref="EpisodeLookupMisses"/> Cosmos document (not on the podcast):
+/// out-of-scope entries are pruned, cap 50, and upsert/delete is a separate write from the podcast save (#1558).
 /// </summary>
 public class CatalogueLookupMissPersistenceRules
 {
     private readonly DomainTestFixture _fixture = new();
+    private static readonly JsonSerializerOptions CosmosJson =
+        new JsonSerializerOptionsProvider().GetJsonSerializerOptions();
     private static readonly DateTime ReleasedSince = DomainTestFixture.UtcDateDaysAgo(14);
     private static readonly DateTime InWindowRelease = DomainTestFixture.UtcDateDaysAgo(3);
 
     [Fact(DisplayName =
-        "Remembered misses for episodes that left the indexing window are removed when the podcast is saved.")]
+        "Remembered misses for episodes that left the indexing window are removed when the miss document is saved.")]
     public async Task Out_of_scope_misses_are_pruned()
     {
         // Arrange
@@ -29,25 +33,29 @@ public class CatalogueLookupMissPersistenceRules
         var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
         var inScope = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast, release: InWindowRelease);
         var outOfScopeId = _fixture.CreateGuid();
-        podcast.LookupMisses =
-        [
-            new EpisodeLookupMiss
-            {
-                EpisodeId = inScope.Id,
-                Platform = CataloguePlatforms.Spotify,
-                NewestCatalogueId = _fixture.CreateSpotifyId(),
-                ShowTotal = 10,
-                LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
-            },
-            new EpisodeLookupMiss
-            {
-                EpisodeId = outOfScopeId,
-                Platform = CataloguePlatforms.Spotify,
-                NewestCatalogueId = _fixture.CreateSpotifyId(),
-                ShowTotal = 10,
-                LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(1)
-            }
-        ];
+        harness.MissesStore.Seed(new EpisodeLookupMisses
+        {
+            Id = podcast.Id,
+            Misses =
+            [
+                new EpisodeLookupMiss
+                {
+                    EpisodeId = inScope.Id,
+                    Platform = CataloguePlatforms.Spotify,
+                    NewestCatalogueId = _fixture.CreateSpotifyId(),
+                    ShowTotal = 10,
+                    LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
+                },
+                new EpisodeLookupMiss
+                {
+                    EpisodeId = outOfScopeId,
+                    Platform = CataloguePlatforms.Spotify,
+                    NewestCatalogueId = _fixture.CreateSpotifyId(),
+                    ShowTotal = 10,
+                    LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(1)
+                }
+            ]
+        });
         harness.PodcastRepository.Seed(podcast);
         harness.EpisodeRepository.Seed(inScope);
         harness.EpisodeProvider
@@ -62,15 +70,15 @@ public class CatalogueLookupMissPersistenceRules
             podcast, enrichOnly: false, PodcastUpdaterTestHarness.DefaultIndexingContext(ReleasedSince));
 
         // Assert
-        var saved = harness.PodcastRepository.SavedPodcasts.Should().ContainSingle().Subject;
-        saved.LookupMisses.Should().NotBeNull();
-        saved.LookupMisses!.Should().ContainSingle(m => m.EpisodeId == inScope.Id);
-        saved.LookupMisses.Should().NotContain(m => m.EpisodeId == outOfScopeId);
+        var upserted = harness.MissesStore.Upserted.Should().ContainSingle().Subject;
+        upserted.Id.Should().Be(podcast.Id);
+        upserted.Misses.Should().ContainSingle(m => m.EpisodeId == inScope.Id);
+        upserted.Misses.Should().NotContain(m => m.EpisodeId == outOfScopeId);
     }
 
     [Fact(DisplayName =
-        "Remembered misses are saved with the podcast's existing save, not a second write.")]
-    public async Task Misses_use_existing_podcast_save()
+        "Remembered misses are upserted on the EpisodeLookupMisses document, not written onto the podcast.")]
+    public async Task Misses_use_separate_document_upsert()
     {
         // Arrange
         var harness = new PodcastUpdaterTestHarness();
@@ -97,14 +105,63 @@ public class CatalogueLookupMissPersistenceRules
             podcast, enrichOnly: false, PodcastUpdaterTestHarness.DefaultIndexingContext(ReleasedSince));
 
         // Assert
-        harness.PodcastRepository.SavedPodcasts.Should().ContainSingle();
-        var saved = harness.PodcastRepository.SavedPodcasts[0];
-        saved.LookupMisses.Should().ContainSingle(m =>
+        var upserted = harness.MissesStore.Upserted.Should().ContainSingle().Subject;
+        upserted.Id.Should().Be(podcast.Id);
+        upserted.Misses.Should().ContainSingle(m =>
             m.EpisodeId == episode.Id && m.Platform == CataloguePlatforms.Spotify && m.ShowTotal == 12);
+        var savedPodcast = harness.PodcastRepository.SavedPodcasts.Should().ContainSingle().Subject;
+        savedPodcast.Id.Should().Be(podcast.Id);
+        JsonSerializer.Serialize(savedPodcast, CosmosJson).Should().NotContain("lookupMisses",
+            "the podcast save must not carry miss memory");
+        typeof(Podcast).GetProperty("LookupMisses").Should().BeNull(
+            "miss memory must not live on Podcast after the EpisodeLookupMisses container rework");
     }
 
     [Fact(DisplayName =
-        "A podcast keeps at most 50 remembered misses, preferring the newest LastFullAttemptUtc.")]
+        "When remembered misses are unchanged, the miss document is not written and the podcast save has no lookupMisses.")]
+    public async Task Unchanged_misses_do_not_write_the_miss_document()
+    {
+        // Arrange
+        var harness = new PodcastUpdaterTestHarness();
+        var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
+        var episode = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast, release: InWindowRelease);
+        harness.MissesStore.Seed(new EpisodeLookupMisses
+        {
+            Id = podcast.Id,
+            Misses =
+            [
+                new EpisodeLookupMiss
+                {
+                    EpisodeId = episode.Id,
+                    Platform = CataloguePlatforms.Spotify,
+                    NewestCatalogueId = _fixture.CreateSpotifyId(),
+                    ShowTotal = 8,
+                    LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
+                }
+            ]
+        });
+        harness.PodcastRepository.Seed(podcast);
+        harness.EpisodeRepository.Seed(episode);
+        harness.EpisodeProvider
+            .Setup(x => x.GetEpisodes(
+                podcast,
+                It.IsAny<IEnumerable<Episode>>(),
+                It.IsAny<IndexingContext>()))
+            .ReturnsAsync([]);
+
+        // Act
+        await harness.Updater.Update(
+            podcast, enrichOnly: false, PodcastUpdaterTestHarness.DefaultIndexingContext(ReleasedSince));
+
+        // Assert
+        harness.MissesStore.Upserted.Should().BeEmpty();
+        harness.MissesStore.Deleted.Should().BeEmpty();
+        var savedPodcast = harness.PodcastRepository.SavedPodcasts.Should().ContainSingle().Subject;
+        JsonSerializer.Serialize(savedPodcast, CosmosJson).Should().NotContain("lookupMisses");
+    }
+
+    [Fact(DisplayName =
+        "A miss document keeps at most 50 remembered misses, preferring the newest LastFullAttemptUtc.")]
     public async Task Caps_at_fifty_newest_by_last_full_attempt()
     {
         // Arrange
@@ -135,7 +192,7 @@ public class CatalogueLookupMissPersistenceRules
             });
         }
 
-        podcast.LookupMisses = misses;
+        harness.MissesStore.Seed(new EpisodeLookupMisses { Id = podcast.Id, Misses = misses });
         harness.PodcastRepository.Seed(podcast);
         harness.EpisodeProvider
             .Setup(x => x.GetEpisodes(
@@ -149,10 +206,51 @@ public class CatalogueLookupMissPersistenceRules
             podcast, enrichOnly: false, PodcastUpdaterTestHarness.DefaultIndexingContext(ReleasedSince));
 
         // Assert
-        var saved = harness.PodcastRepository.SavedPodcasts.Should().ContainSingle().Subject;
-        saved.LookupMisses.Should().NotBeNull();
-        saved.LookupMisses!.Should().HaveCount(50);
-        saved.LookupMisses.Should().NotContain(m => m.EpisodeId == oldestEpisodeId);
-        saved.LookupMisses.Should().NotContain(m => m.LastFullAttemptUtc == oldestAttempt);
+        var upserted = harness.MissesStore.Upserted.Should().ContainSingle().Subject;
+        upserted.Misses.Should().HaveCount(50);
+        upserted.Misses.Should().NotContain(m => m.EpisodeId == oldestEpisodeId);
+        upserted.Misses.Should().NotContain(m => m.LastFullAttemptUtc == oldestAttempt);
+    }
+
+    [Fact(DisplayName =
+        "When every remembered miss is cleared or pruned, the EpisodeLookupMisses document is deleted.")]
+    public async Task Empty_miss_document_is_deleted()
+    {
+        // Arrange
+        var harness = new PodcastUpdaterTestHarness();
+        var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
+        var episode = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast, release: InWindowRelease);
+        harness.MissesStore.Seed(new EpisodeLookupMisses
+        {
+            Id = podcast.Id,
+            Misses =
+            [
+                new EpisodeLookupMiss
+                {
+                    EpisodeId = episode.Id,
+                    Platform = CataloguePlatforms.Spotify,
+                    NewestCatalogueId = _fixture.CreateSpotifyId(),
+                    ShowTotal = 3,
+                    LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
+                }
+            ]
+        });
+        harness.PodcastRepository.Seed(podcast);
+        harness.EpisodeRepository.Seed(episode);
+        harness.EpisodeProvider
+            .Setup(x => x.GetEpisodes(
+                podcast,
+                It.IsAny<IEnumerable<Episode>>(),
+                It.IsAny<IndexingContext>()))
+            .ReturnsAsync([]);
+        harness.LookupMisses.Clear(podcast.Id, episode.Id, CataloguePlatforms.Spotify);
+
+        // Act
+        await harness.Updater.Update(
+            podcast, enrichOnly: false, PodcastUpdaterTestHarness.DefaultIndexingContext(ReleasedSince));
+
+        // Assert
+        harness.MissesStore.Deleted.Should().ContainSingle().Which.Should().Be(podcast.Id);
+        harness.MissesStore.Upserted.Should().BeEmpty();
     }
 }

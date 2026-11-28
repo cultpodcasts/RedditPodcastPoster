@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.TestSupport;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -349,6 +350,7 @@ public class AppleEpisodeEnricherCatalogueRules
             EpisodeDomainTestServices.CreatePlatformMatcher(),
             new AppleEpisodeAdapter(),
             EpisodeDomainTestServices.CreateEnrichmentApplicator(),
+            new CatalogueLookupMisses(),
             NullLogger<AppleEpisodeEnricher>.Instance);
         var enrichmentContext = new EnrichmentContext();
 
@@ -383,6 +385,7 @@ public class AppleEpisodeEnricherCatalogueRules
             EpisodeDomainTestServices.CreatePlatformMatcher(),
             new AppleEpisodeAdapter(),
             EpisodeDomainTestServices.CreateEnrichmentApplicator(),
+            new CatalogueLookupMisses(),
             NullLogger<AppleEpisodeEnricher>.Instance);
         var enrichmentContext = new EnrichmentContext();
 

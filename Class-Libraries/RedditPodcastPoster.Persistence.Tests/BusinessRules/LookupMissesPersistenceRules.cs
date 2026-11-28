@@ -8,7 +8,8 @@ using RedditPodcastPoster.Persistence.Providers;
 namespace RedditPodcastPoster.Persistence.Tests.BusinessRules;
 
 /// <summary>
-/// <c>lookupMisses</c> is omitted when empty/null so historic podcast documents read and write unchanged (#1558).
+/// Index miss memory lives on <see cref="EpisodeLookupMisses"/> (keyed by podcast id), not on Podcast (#1558).
+/// Orphan <c>lookupMisses</c> JSON on historic podcast documents is ignored by System.Text.Json.
 /// </summary>
 public class LookupMissesPersistenceRules
 {
@@ -16,31 +17,31 @@ public class LookupMissesPersistenceRules
     private readonly JsonSerializerOptions _options = new JsonSerializerOptionsProvider().GetJsonSerializerOptions();
 
     [Fact(DisplayName =
-        "A podcast with no misses writes no lookupMisses property; a document without the property deserialises.")]
-    public void empty_misses_are_omitted_and_absent_deserialises()
+        "A podcast document never writes lookupMisses; orphan lookupMisses JSON on a podcast is ignored.")]
+    public void podcast_does_not_persist_lookup_misses()
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        podcast.LookupMisses = null;
+        var orphanEpisodeId = _fixture.CreateGuid();
+        var withOrphan =
+            $"{{\"id\":\"{podcast.Id}\",\"name\":\"specimen\",\"fileKey\":\"specimen\",\"type\":\"podcast\",\"lookupMisses\":[{{\"episodeId\":\"{orphanEpisodeId}\",\"platform\":\"Spotify\",\"lastFullAttemptUtc\":\"{DomainTestFixture.UtcDaysAgo(0):O}\"}}]}}";
 
         // Act
         var json = JsonSerializer.SerializeToNode(podcast, _options)!.AsObject();
-        var id = _fixture.CreateGuid();
-        var withoutProperty =
-            $"{{\"id\":\"{id}\",\"name\":\"specimen\",\"fileKey\":\"specimen\",\"type\":\"podcast\"}}";
-        var restored = JsonSerializer.Deserialize<Podcast>(withoutProperty, _options);
+        var restored = JsonSerializer.Deserialize<Podcast>(withOrphan, _options);
 
         // Assert
         json.ContainsKey("lookupMisses").Should().BeFalse();
+        typeof(Podcast).GetProperty("LookupMisses").Should().BeNull();
         restored.Should().NotBeNull();
-        restored!.LookupMisses.Should().BeNull();
+        restored!.Id.Should().Be(podcast.Id);
     }
 
-    [Fact(DisplayName = "Lookup misses round-trip on a podcast document.")]
-    public void misses_round_trip()
+    [Fact(DisplayName = "EpisodeLookupMisses rows round-trip on the dedicated miss document.")]
+    public void miss_document_round_trips()
     {
         // Arrange
-        var podcast = _fixture.CreatePodcast();
+        var document = new EpisodeLookupMisses { Id = _fixture.CreateGuid() };
         var miss = new EpisodeLookupMiss
         {
             EpisodeId = _fixture.CreateGuid(),
@@ -49,15 +50,16 @@ public class LookupMissesPersistenceRules
             ShowTotal = 42,
             LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
         };
-        podcast.LookupMisses = [miss];
+        document.Misses = [miss];
 
         // Act
-        var json = JsonSerializer.Serialize(podcast, _options);
-        var back = JsonSerializer.Deserialize<Podcast>(json, _options)!;
+        var json = JsonSerializer.Serialize(document, _options);
+        var back = JsonSerializer.Deserialize<EpisodeLookupMisses>(json, _options)!;
 
         // Assert
-        JsonNode.Parse(json)!.AsObject().ContainsKey("lookupMisses").Should().BeTrue();
-        back.LookupMisses.Should().ContainSingle(m =>
+        JsonNode.Parse(json)!.AsObject().ContainsKey("misses").Should().BeTrue();
+        back.Id.Should().Be(document.Id);
+        back.Misses.Should().ContainSingle(m =>
             m.EpisodeId == miss.EpisodeId &&
             m.Platform == miss.Platform &&
             m.NewestCatalogueId == miss.NewestCatalogueId &&

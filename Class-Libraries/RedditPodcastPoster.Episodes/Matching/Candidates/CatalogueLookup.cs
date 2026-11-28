@@ -50,7 +50,8 @@ public sealed record CatalogueLookup(
     public Guid? EpisodeId { get; init; }
 
     /// <summary>
-    /// Remembered Index misses from <see cref="Podcast.LookupMisses"/> for the fingerprint skip check (#1558).
+    /// Remembered Index misses from the podcast's <see cref="EpisodeLookupMisses"/> document for the fingerprint
+    /// skip check (#1558).
     /// </summary>
     public IReadOnlyList<EpisodeLookupMiss>? KnownMisses { get; init; }
 

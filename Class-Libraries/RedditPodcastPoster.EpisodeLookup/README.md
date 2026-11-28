@@ -39,8 +39,10 @@ They contain no strategy logic.
    `classify-ms` is the time spent inside `ClassifyAsync`, measured with the injected `TimeProvider`, and includes the
    ignore-list lookup for `classified=0` lookups; the line is not logged if the classifier throws).
    The three trailing fields are the measure for #1557: they show how much of a slow `enrich` is classification.
-   Index miss memory (#1558) records/clears `Podcast.lookupMisses` via `ICatalogueLookupMisses` (fingerprint = newest
-   page-0 id + show total; retry window `missMemory.missRetryAfter`, default 24 h).
+   Index miss memory (#1558) records/clears rows on the `EpisodeLookupMisses` Cosmos document (id = podcast Guid)
+   via scoped `ICatalogueLookupMisses` (fingerprint = newest page-0 id + show total; retry window
+   `missMemory.missRetryAfter`, default 24 h). `PodcastUpdater` upserts or deletes that document separately from
+   the podcast save.
 5. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
    `Catalogue request timeout guard fired:` and the lookup moves on (clean miss, never an exception).
 

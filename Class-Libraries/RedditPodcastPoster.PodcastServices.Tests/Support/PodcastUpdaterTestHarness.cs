@@ -62,6 +62,8 @@ internal sealed class PodcastUpdaterTestHarness
         TvShows.Setup(x => x.GetTvShow(It.IsAny<Guid>())).ReturnsAsync((TvShow?)null);
         NewsOrganisations.Setup(x => x.GetNewsOrganisation(It.IsAny<Guid>())).ReturnsAsync((NewsOrganisation?)null);
 
+        MissesStore = new InMemoryEpisodeLookupMissesStore();
+
         Updater = new PodcastUpdater(
             PodcastRepository,
             EpisodeRepository,
@@ -75,6 +77,7 @@ internal sealed class PodcastUpdaterTestHarness
             HeroEpisodePromoter.Object,
             ShowEpisodeCounts,
             LookupMisses,
+            MissesStore,
             UrlMembershipLookup.Object,
             TvShows.Object,
             NewsOrganisations.Object,
@@ -109,6 +112,8 @@ internal sealed class PodcastUpdaterTestHarness
     public CatalogueShowEpisodeCounts ShowEpisodeCounts { get; } = new();
 
     public CatalogueLookupMisses LookupMisses { get; } = new();
+
+    public InMemoryEpisodeLookupMissesStore MissesStore { get; }
 
     public SaveCallRecorder SaveCallRecorder { get; }
 

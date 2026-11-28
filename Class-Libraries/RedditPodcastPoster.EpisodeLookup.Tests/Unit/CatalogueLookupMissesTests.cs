@@ -27,4 +27,28 @@ public class CatalogueLookupMissesTests
         sut.TryGetChanges(podcastB, out var b).Should().BeTrue();
         b.Should().ContainSingle(c => c.Clear);
     }
+
+    [Fact(DisplayName = "Seeded known misses are returned for the same podcast id and empty for others.")]
+    public void Seed_exposes_known_misses_per_podcast()
+    {
+        // Arrange
+        var sut = new CatalogueLookupMisses();
+        var podcastId = _fixture.CreateGuid();
+        var otherPodcastId = _fixture.CreateGuid();
+        var miss = new Models.Podcasts.EpisodeLookupMiss
+        {
+            EpisodeId = _fixture.CreateGuid(),
+            Platform = CataloguePlatforms.Spotify,
+            NewestCatalogueId = _fixture.CreateSpotifyId(),
+            ShowTotal = 4,
+            LastFullAttemptUtc = DomainTestFixture.UtcDaysAgo(0)
+        };
+
+        // Act
+        sut.Seed(podcastId, [miss]);
+
+        // Assert
+        sut.GetKnown(podcastId).Should().ContainSingle(m => m.EpisodeId == miss.EpisodeId);
+        sut.GetKnown(otherPodcastId).Should().BeEmpty();
+    }
 }

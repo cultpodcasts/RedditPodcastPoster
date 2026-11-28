@@ -4,11 +4,21 @@ namespace RedditPodcastPoster.EpisodeLookup;
 
 /// <summary>
 /// Index-flow miss memory recorded during a DI scope (typically one Indexer activity). Platforms are never
-/// cross-used. <see cref="PodcastUpdater"/> applies <see cref="TryGetChanges"/> onto
-/// <see cref="Podcast.LookupMisses"/> before the existing podcast save.
+/// cross-used. <see cref="Seed"/> loads the podcast's <see cref="EpisodeLookupMisses"/> rows for skip checks;
+/// <see cref="PodcastUpdater"/> applies <see cref="TryGetChanges"/> onto that document (upsert/delete) — not
+/// onto the podcast save (#1558).
 /// </summary>
 public interface ICatalogueLookupMisses
 {
+    /// <summary>
+    /// Loads remembered misses for <paramref name="podcastId"/> so Index lookups can skip unchanged fingerprints.
+    /// Call once at the start of an Index pass after reading the miss document (or with an empty list when absent).
+    /// </summary>
+    void Seed(Guid podcastId, IReadOnlyList<EpisodeLookupMiss>? knownMisses);
+
+    /// <summary>Seeded known misses for <paramref name="podcastId"/> (empty when never seeded).</summary>
+    IReadOnlyList<EpisodeLookupMiss> GetKnown(Guid podcastId);
+
     void RecordMiss(
         Guid podcastId,
         Guid episodeId,
@@ -25,7 +35,7 @@ public interface ICatalogueLookupMisses
     bool TryGetChanges(Guid podcastId, out IReadOnlyList<CatalogueLookupMissChange> changes);
 }
 
-/// <summary>One pending mutation for a podcast's <see cref="Podcast.LookupMisses"/> list.</summary>
+/// <summary>One pending mutation for a podcast's <see cref="EpisodeLookupMisses"/> miss list.</summary>
 public sealed record CatalogueLookupMissChange(
     Guid EpisodeId,
     string Platform,
@@ -39,6 +49,24 @@ public sealed class CatalogueLookupMisses : ICatalogueLookupMisses
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<
         (Guid PodcastId, Guid EpisodeId, string Platform), CatalogueLookupMissChange> _changes = new();
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, IReadOnlyList<EpisodeLookupMiss>>
+        _known = new();
+
+    public void Seed(Guid podcastId, IReadOnlyList<EpisodeLookupMiss>? knownMisses)
+    {
+        if (podcastId == Guid.Empty)
+        {
+            return;
+        }
+
+        _known[podcastId] = knownMisses is { Count: > 0 }
+            ? knownMisses.ToList()
+            : Array.Empty<EpisodeLookupMiss>();
+    }
+
+    public IReadOnlyList<EpisodeLookupMiss> GetKnown(Guid podcastId) =>
+        _known.TryGetValue(podcastId, out var known) ? known : Array.Empty<EpisodeLookupMiss>();
 
     public void RecordMiss(
         Guid podcastId,
