@@ -276,6 +276,43 @@ public class PodcastServiceYouTubeChannelRoutingRules
     }
 
     [Fact(DisplayName =
+        "PreferParentOverPlaylistScopedPodcast (#1609): when FindByOwner misses and FindUnclaimedByYouTubeChannelTitle hits, a playlist miss routes to that parent (not the show podcast).")]
+    public async Task prefer_parent_routes_playlist_miss_to_unclaimed_channel_title_parent()
+    {
+        // Arrange
+        var playlist = _fixture.CreateYouTubePlaylistId();
+        var show = _fixture.CreatePodcast(p =>
+        {
+            p.YouTubeChannelId = _channelId;
+            p.YouTubePlaylistId = playlist;
+        });
+        var outlet = UnclaimedByChannelTitle();
+        _mocker.GetMock<ICatalogueParentLookup>()
+            .Setup(x => x.FindByOwner(
+                It.IsAny<EpisodeUrlOwnerIds>(),
+                It.IsAny<Uri>(),
+                It.IsAny<IndexingContext>()))
+            .ReturnsAsync((CatalogueParentMatch?)null);
+        _mocker.GetMock<IPodcastService>()
+            .Setup(x => x.IsVideoInPodcastPlaylist(show, _url, It.IsAny<IndexingContext>()))
+            .ReturnsAsync(false);
+        var sut = _mocker.CreateInstance<EpisodeUrlRouter>();
+        var ids = new EpisodeUrlOwnerIds(YouTubeChannelId: _channelId, YouTubeChannelTitle: _channelTitle);
+
+        // Act
+        var (podcast, parent) =
+            await sut.PreferParentOverPlaylistScopedPodcast(show, ids, _url, new IndexingContext());
+
+        // Assert
+        podcast.Should().BeNull();
+        parent!.Kind.Should().Be(CatalogueParentKind.NewsOrganisation);
+        parent.Parent.Id.Should().Be(outlet.Id);
+        parent.Parent.Id.Should().NotBe(show.Id);
+        _mocker.GetMock<ICatalogueParentLookup>()
+            .Verify(x => x.FindUnclaimedByYouTubeChannelTitle(_channelTitle), Times.Once());
+    }
+
+    [Fact(DisplayName =
         "Shared channel (show playlist plus a channel-wide news organisation that already claims the channel id): a video that is not in the only playlist-scoped podcast's playlist goes to the news organisation.")]
     public async Task single_playlist_podcast_miss_goes_to_channel_wide_parent()
     {
