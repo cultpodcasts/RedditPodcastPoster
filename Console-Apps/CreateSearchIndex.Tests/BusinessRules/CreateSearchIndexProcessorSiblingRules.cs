@@ -52,7 +52,8 @@ public class CreateSearchIndexProcessorSiblingRules
             DiscoveryContainer = "discovery", DiscoverySubmissionsContainer = "submissions",
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
             TitleCasingRulesContainer = "titlecasing",
-            PushSubscriptionsContainer = "push"
+            PushSubscriptionsContainer = "push",
+            EpisodeLookupMissesContainer = "episodelookupmisses"
         }));
 
         // AutoMocker builds Azure SDK clients through their *Settings constructors, which throw without an endpoint.
