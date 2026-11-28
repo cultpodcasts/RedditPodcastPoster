@@ -98,6 +98,7 @@ Use colon notation in user-secrets; Azure uses `__` instead of `:`.
   "cosmosdb:FileKeyClaimsContainer": "FileKeyClaims",
   "cosmosdb:TitleCasingRulesContainer": "TitleCasingRules",
   "cosmosdb:PushSubscriptionsContainer": "PushSubscriptions",
+  "cosmosdb:EpisodeLookupMissesContainer": "EpisodeLookupMisses",
   "cosmosdb:UseGateway": false,
 
   // TitleCasingRules container (PK /language) is defined in Infrastructure/cosmos-db.bicep

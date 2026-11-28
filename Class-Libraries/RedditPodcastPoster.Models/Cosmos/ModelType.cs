@@ -107,5 +107,8 @@ public enum ModelType
     D1SearchReconcileWatermark = 34,
 
     [JsonPropertyName(nameof(TvShowTrailerClaim))]
-    TvShowTrailerClaim = 35
+    TvShowTrailerClaim = 35,
+
+    [JsonPropertyName(nameof(EpisodeLookupMisses))]
+    EpisodeLookupMisses = 36
 }

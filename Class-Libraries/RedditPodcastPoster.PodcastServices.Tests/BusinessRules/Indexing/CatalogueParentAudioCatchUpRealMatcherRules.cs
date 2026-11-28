@@ -8,6 +8,7 @@ using Moq.AutoMock;
 using RedditPodcastPoster.Catalogue.Episodes;
 using RedditPodcastPoster.Catalogue.Podcasts;
 using RedditPodcastPoster.DependencyInjection;
+using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.TestSupport;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -156,6 +157,7 @@ public class CatalogueParentAudioCatchUpRealMatcherRules
             EpisodeDomainTestServices.CreateEnrichmentApplicator(),
             new SpotifyExpensiveQuerySideEffect(NullLogger<SpotifyExpensiveQuerySideEffect>.Instance),
             sanitiser,
+            new CatalogueLookupMisses(),
             NullLogger<SpotifyEpisodeEnricher>.Instance);
     }
 
@@ -188,6 +190,7 @@ public class CatalogueParentAudioCatchUpRealMatcherRules
             EpisodeDomainTestServices.CreatePlatformMatcher(),
             new AppleEpisodeAdapter(),
             EpisodeDomainTestServices.CreateEnrichmentApplicator(),
+            new CatalogueLookupMisses(),
             NullLogger<AppleEpisodeEnricher>.Instance);
     }
 

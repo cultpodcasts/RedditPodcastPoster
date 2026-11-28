@@ -42,7 +42,13 @@ public static class FindSpotifyEpisodeRequestFactory
             DescriptionRegex: podcast?.DescriptionRegex);
     }
 
-    public static FindSpotifyEpisodeRequest Create(Podcast podcast, Episode episode)
+    public static FindSpotifyEpisodeRequest Create(Podcast podcast, Episode episode) =>
+        Create(podcast, episode, knownMisses: null);
+
+    public static FindSpotifyEpisodeRequest Create(
+        Podcast podcast,
+        Episode episode,
+        IReadOnlyList<EpisodeLookupMiss>? knownMisses)
     {
         var enrichingYouTubeDiscoveredEpisode =
             !string.IsNullOrWhiteSpace(EpisodeServicePresence.YouTubeEpisodeId(episode)) ||
@@ -67,7 +73,10 @@ public static class FindSpotifyEpisodeRequestFactory
             EpisodeLanguageResolution.ForEpisode(episode),
             podcast.SpotifyEpisodeCount,
             enrichingYouTubeDiscoveredEpisode ? episode.ReleaseUtc : null,
-            podcast.DescriptionRegex);
+            podcast.DescriptionRegex,
+            podcast.Id,
+            episode.Id,
+            knownMisses);
     }
 
     public static FindSpotifyEpisodeRequest Create(string episodeSpotifyId)

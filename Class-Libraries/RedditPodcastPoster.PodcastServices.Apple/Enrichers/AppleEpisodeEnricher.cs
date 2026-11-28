@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.Adapters.Inputs;
 using RedditPodcastPoster.Episodes.Applying;
@@ -21,6 +22,7 @@ public class AppleEpisodeEnricher(
     IEpisodePlatformMatcher platformMatcher,
     IEpisodeCatalogueAdapter<AppleCatalogueInput> appleAdapter,
     IPlatformEnrichmentApplicator enrichmentApplicator,
+    ICatalogueLookupMisses lookupMisses,
     ILogger<AppleEpisodeEnricher> logger)
     : PlatformEpisodeEnricherTemplate(enrichmentApplicator), IAppleEpisodeEnricher
 {
@@ -39,7 +41,10 @@ public class AppleEpisodeEnricher(
             return;
         }
 
-        var findAppleEpisodeRequest = FindAppleEpisodeRequestFactory.Create(request.Podcast, request.Episode);
+        var findAppleEpisodeRequest = FindAppleEpisodeRequestFactory.Create(
+            request.Podcast,
+            request.Episode,
+            lookupMisses.GetKnown(request.Podcast.Id));
         var probeEpisode = new Episode
         {
             Title = request.Episode.Title,

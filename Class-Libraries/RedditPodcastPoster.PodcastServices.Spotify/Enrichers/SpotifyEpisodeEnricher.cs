@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.Adapters.Inputs;
 using RedditPodcastPoster.Episodes.Applying;
@@ -26,6 +27,7 @@ public class SpotifyEpisodeEnricher(
     IPlatformEnrichmentApplicator enrichmentApplicator,
     ISpotifyEnrichmentSideEffect enrichmentSideEffect,
     IHtmlSanitiser htmlSanitiser,
+    ICatalogueLookupMisses lookupMisses,
     ILogger<SpotifyEpisodeEnricher> logger)
     : PlatformEpisodeEnricherTemplate(enrichmentApplicator), ISpotifyEpisodeEnricher
 {
@@ -34,7 +36,10 @@ public class SpotifyEpisodeEnricher(
         IndexingContext indexingContext,
         EnrichmentContext enrichmentContext)
     {
-        var findSpotifyEpisodeRequest = FindSpotifyEpisodeRequestFactory.Create(request.Podcast, request.Episode);
+        var findSpotifyEpisodeRequest = FindSpotifyEpisodeRequestFactory.Create(
+            request.Podcast,
+            request.Episode,
+            lookupMisses.GetKnown(request.Podcast.Id));
         var expectedRelease = findSpotifyEpisodeRequest.Released ?? request.Episode.ReleaseUtc;
         var probeEpisode = new Episode
         {
