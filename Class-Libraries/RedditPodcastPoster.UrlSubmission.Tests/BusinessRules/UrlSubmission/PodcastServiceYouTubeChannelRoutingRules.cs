@@ -27,6 +27,7 @@ public class PodcastServiceYouTubeChannelRoutingRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
     private string _channelId;
+    private string _channelTitle;
     private readonly string _videoId;
     private readonly Uri _url;
 
@@ -51,6 +52,7 @@ public class PodcastServiceYouTubeChannelRoutingRules
                 It.IsAny<bool>()))
             .ReturnsAsync(false);
         _channelId = _fixture.CreateYouTubeChannelId();
+        _channelTitle = _fixture.CreateTitle();
         _videoId = _fixture.CreateYouTubeId();
         _url = new Uri($"https://www.youtube.com/watch?v={_videoId}");
         UseChannel(_channelId);
@@ -65,7 +67,7 @@ public class PodcastServiceYouTubeChannelRoutingRules
                 false))
             .ReturnsAsync(new List<Video>
             {
-                new() { Id = _videoId, Snippet = new VideoSnippet { ChannelId = channelId, ChannelTitle = "Synthetic Channel" } }
+                new() { Id = _videoId, Snippet = new VideoSnippet { ChannelId = channelId, ChannelTitle = _channelTitle } }
             });
     }
 
@@ -108,6 +110,22 @@ public class PodcastServiceYouTubeChannelRoutingRules
                 It.Is<EpisodeUrlOwnerIds>(ids => ids.YouTubeChannelId == _channelId),
                 It.IsAny<Uri>(),
                 It.IsAny<IndexingContext>()))
+            .ReturnsAsync(CatalogueParentMatch.For(organisation));
+        return organisation;
+    }
+
+    /// <summary>
+    /// News organisation matches the YouTube channel title but has no indexing.youTubeChannelId (A Current Affair
+    /// before the channel id was persisted — #1609). FindByOwner misses; FindUnclaimedByYouTubeChannelTitle hits.
+    /// </summary>
+    private NewsOrganisation UnclaimedByChannelTitle()
+    {
+        var organisation = new NewsOrganisation(_channelTitle)
+        {
+            Indexing = new CatalogueIndexingSource()
+        };
+        _mocker.GetMock<ICatalogueParentLookup>()
+            .Setup(x => x.FindUnclaimedByYouTubeChannelTitle(_channelTitle))
             .ReturnsAsync(CatalogueParentMatch.For(organisation));
         return organisation;
     }
@@ -193,7 +211,72 @@ public class PodcastServiceYouTubeChannelRoutingRules
     }
 
     [Fact(DisplayName =
-        "Shared channel (show playlist plus a channel-wide news organisation): a video that is not in the only playlist-scoped podcast's playlist goes to the news organisation, because programme clips must not stay on the show.")]
+        "Shared channel (#1609): when the only playlist-scoped podcast misses and a news organisation matches the channel title but has no youtube-channel-id, the video goes to that organisation, because programme clips must not stay on the show.")]
+    public async Task single_playlist_podcast_miss_goes_to_unclaimed_channel_title_parent()
+    {
+        // Arrange
+        var playlist = _fixture.CreateYouTubePlaylistId();
+        var show = await AddPodcast(playlist);
+        InPlaylist(playlist, false);
+        var outlet = UnclaimedByChannelTitle();
+        var sut = _mocker.CreateInstance<PodcastService>();
+
+        // Act
+        var result = await sut.GetEpisodeUrlOwner(_url, new IndexingContext());
+
+        // Assert
+        result.Podcast.Should().BeNull();
+        result.Parent!.Kind.Should().Be(CatalogueParentKind.NewsOrganisation);
+        result.Parent.Parent.Id.Should().Be(outlet.Id);
+        result.Parent.Parent.Id.Should().NotBe(show.Id);
+        result.ChannelRouteDecided.Should().BeTrue();
+        VerifyContains(playlist, Times.Once());
+    }
+
+    [Fact(DisplayName =
+        "Shared channel (#1609): when the only playlist-scoped podcast contains the video, it stays with that podcast even if an unclaimed news organisation matches the channel title, because show episodes are not programme clips.")]
+    public async Task single_playlist_podcast_hit_stays_despite_unclaimed_channel_title_parent()
+    {
+        // Arrange
+        var playlist = _fixture.CreateYouTubePlaylistId();
+        var show = await AddPodcast(playlist);
+        InPlaylist(playlist, true);
+        var outlet = UnclaimedByChannelTitle();
+        var sut = _mocker.CreateInstance<PodcastService>();
+
+        // Act
+        var result = await sut.GetEpisodeUrlOwner(_url, new IndexingContext());
+
+        // Assert
+        result.Podcast!.Id.Should().Be(show.Id);
+        result.Parent.Should().BeNull();
+        result.Podcast.Id.Should().NotBe(outlet.Id);
+        VerifyContains(playlist, Times.Once());
+    }
+
+    [Fact(DisplayName =
+        "Shared channel through the router (#1609): when the only playlist-scoped podcast misses and the news organisation is unclaimed by channel id, the router files under the organisation matched by channel title.")]
+    public async Task router_sends_playlist_miss_to_unclaimed_channel_title_parent()
+    {
+        // Arrange
+        var playlist = _fixture.CreateYouTubePlaylistId();
+        await AddPodcast(playlist);
+        InPlaylist(playlist, false);
+        var outlet = UnclaimedByChannelTitle();
+        _mocker.Use<IPodcastService>(_mocker.CreateInstance<PodcastService>());
+        var router = _mocker.CreateInstance<EpisodeUrlRouter>();
+
+        // Act
+        var route = await router.RouteByOwner(_url, new IndexingContext());
+
+        // Assert
+        route.Podcast.Should().BeNull();
+        route.Parent!.Kind.Should().Be(CatalogueParentKind.NewsOrganisation);
+        route.Parent.Parent.Id.Should().Be(outlet.Id);
+    }
+
+    [Fact(DisplayName =
+        "Shared channel (show playlist plus a channel-wide news organisation that already claims the channel id): a video that is not in the only playlist-scoped podcast's playlist goes to the news organisation.")]
     public async Task single_playlist_podcast_miss_goes_to_channel_wide_parent()
     {
         // Arrange
@@ -212,48 +295,6 @@ public class PodcastServiceYouTubeChannelRoutingRules
         result.Parent.Parent.Id.Should().Be(outlet.Id);
         result.Parent.Parent.Id.Should().NotBe(show.Id);
         VerifyContains(playlist, Times.Once());
-    }
-
-    [Fact(DisplayName =
-        "Shared channel (show playlist plus a channel-wide news organisation): a video in the only playlist-scoped podcast's playlist stays with that podcast, because show episodes are not programme clips.")]
-    public async Task single_playlist_podcast_hit_stays_with_podcast_despite_channel_wide_parent()
-    {
-        // Arrange
-        var playlist = _fixture.CreateYouTubePlaylistId();
-        var show = await AddPodcast(playlist);
-        InPlaylist(playlist, true);
-        var outlet = ChannelClaimedBy(null);
-        var sut = _mocker.CreateInstance<PodcastService>();
-
-        // Act
-        var result = await sut.GetEpisodeUrlOwner(_url, new IndexingContext());
-
-        // Assert
-        result.Podcast!.Id.Should().Be(show.Id);
-        result.Parent.Should().BeNull();
-        result.Podcast.Id.Should().NotBe(outlet.Id);
-        VerifyContains(playlist, Times.Once());
-    }
-
-    [Fact(DisplayName =
-        "Shared channel through the router: when the only playlist-scoped podcast does not contain the video, the channel-wide news organisation owns it and the router does not file a podcast episode.")]
-    public async Task router_sends_playlist_miss_on_shared_channel_to_parent()
-    {
-        // Arrange
-        var playlist = _fixture.CreateYouTubePlaylistId();
-        await AddPodcast(playlist);
-        InPlaylist(playlist, false);
-        var outlet = ChannelClaimedBy(null);
-        _mocker.Use<IPodcastService>(_mocker.CreateInstance<PodcastService>());
-        var router = _mocker.CreateInstance<EpisodeUrlRouter>();
-
-        // Act
-        var route = await router.RouteByOwner(_url, new IndexingContext());
-
-        // Assert
-        route.Podcast.Should().BeNull();
-        route.Parent!.Kind.Should().Be(CatalogueParentKind.NewsOrganisation);
-        route.Parent.Parent.Id.Should().Be(outlet.Id);
     }
 
     [Fact(DisplayName =
