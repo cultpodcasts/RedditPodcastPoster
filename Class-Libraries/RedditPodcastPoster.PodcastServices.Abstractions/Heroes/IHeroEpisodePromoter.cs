@@ -23,6 +23,7 @@ public enum HeroAutoPromoteSkipReason
     FlagOff,
     Ignored,
     Removed,
+    Unlisted,
     OutsideWeekWindow,
     NotCreated
 }
@@ -57,6 +58,11 @@ public static class HeroAutoPromoteSelector
         if (podcast.AlwaysPromoteAsHero != true)
         {
             return HeroAutoPromoteSkipReason.FlagOff;
+        }
+
+        if (podcast.IsUnlisted())
+        {
+            return HeroAutoPromoteSkipReason.Unlisted;
         }
 
         if (episode.Ignored)

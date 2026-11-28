@@ -37,6 +37,11 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
             podcast.AlwaysPromoteAsHero = podcastChangeRequest.AlwaysPromoteAsHero.Value;
         }
 
+        if (podcastChangeRequest.Unlisted != null)
+        {
+            podcast.Unlisted = podcastChangeRequest.Unlisted.Value ? true : null;
+        }
+
         if (podcastChangeRequest.MinimumDuration != null)
         {
             if (string.IsNullOrWhiteSpace(podcastChangeRequest.MinimumDuration))

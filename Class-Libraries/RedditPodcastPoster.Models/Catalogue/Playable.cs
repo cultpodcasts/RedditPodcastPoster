@@ -198,6 +198,16 @@ public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IP
     [JsonPropertyOrder(94)]
     public bool? ParentRemoved { get; set; }
 
+    /// <summary>
+    /// Denormalised parent <see cref="Podcasts.Podcast.Unlisted"/> (JSON <c>parentUnlisted</c>) for podcast
+    /// episodes (#1606). Null/false means listed. Not used on films; TV/news follow-up when those parents gain
+    /// the flag. Server-side search pull filters use <see cref="CosmosParentNotUnlistedSql"/>.
+    /// </summary>
+    [JsonPropertyName("parentUnlisted")]
+    [JsonPropertyOrder(95)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ParentUnlisted { get; set; }
+
     [JsonPropertyName("services")]
     [JsonPropertyOrder(151)]
     public Dictionary<string, ServiceLink>? Services { get; set; }
@@ -266,6 +276,13 @@ public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IP
     /// </summary>
     public const string CosmosParentNotRemovedSql =
         "(NOT IS_DEFINED(e.parentRemoved) OR IS_NULL(e.parentRemoved) OR e.parentRemoved=false)";
+
+    /// <summary>
+    /// Cosmos SQL: parent podcast is not unlisted (<c>parentUnlisted</c> absent, null or false). Alias <c>e</c>.
+    /// Explicit null counts as listed (#1606).
+    /// </summary>
+    public const string CosmosParentNotUnlistedSql =
+        "(NOT IS_DEFINED(e.parentUnlisted) OR IS_NULL(e.parentUnlisted) OR e.parentUnlisted=false)";
 
     /// <summary>
     /// Cosmos SQL: playable itself is not removed (<c>removed</c> absent, null or false). Alias <c>e</c>.

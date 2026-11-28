@@ -114,7 +114,7 @@ public class SearchSuggestionsIndexBuilder(
             }
         }
 
-        foreach (var podcast in podcasts.Where(p => p.Removed != true))
+        foreach (var podcast in podcasts.Where(p => p.Removed != true && !p.IsUnlisted()))
         {
             AddName(PodcastType, podcast.Name);
         }

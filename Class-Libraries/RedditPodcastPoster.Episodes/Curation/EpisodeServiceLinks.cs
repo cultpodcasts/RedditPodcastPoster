@@ -106,6 +106,7 @@ public static class EpisodeServiceLinks
             PublisherLanguage = source.PublisherLanguage,
             ParentMetadataVersion = source.ParentMetadataVersion,
             ParentRemoved = source.ParentRemoved,
+            ParentUnlisted = source.ParentUnlisted,
             Removed = true,
             ApprovalStatus = ApprovalStatus.AwaitingApproval
         };

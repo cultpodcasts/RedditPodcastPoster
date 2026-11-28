@@ -289,6 +289,7 @@ public static class CatalogueParentKindMapper
         target.PublisherLanguage = source.PublisherLanguage;
         target.ParentMetadataVersion = source.ParentMetadataVersion;
         target.ParentRemoved = source.ParentRemoved;
+        target.ParentUnlisted = source.ParentUnlisted;
         target.Services = CloneServices(source.Services);
         target.Guests = CloneArray(source.Guests);
         CopyCatalogueYouTubeId(source, target);

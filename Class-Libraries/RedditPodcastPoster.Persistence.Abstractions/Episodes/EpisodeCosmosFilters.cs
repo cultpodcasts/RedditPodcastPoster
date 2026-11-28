@@ -23,6 +23,12 @@ public static class EpisodeCosmosFilters
         e => !e.ParentRemoved.IsDefined() || e.ParentRemoved == false || e.ParentRemoved == null;
 
     /// <summary>
+    /// Parent podcast is not unlisted: <c>parentUnlisted</c> absent, null or false (#1606).
+    /// </summary>
+    public static Expression<Func<Episode, bool>> ParentNotUnlisted { get; } =
+        e => !e.ParentUnlisted.IsDefined() || e.ParentUnlisted == false || e.ParentUnlisted == null;
+
+    /// <summary>
     /// #1491: approval status is awaiting approval. Cosmos stores the enum name, so this is
     /// <c>approvalStatus = 'AwaitingApproval'</c> (<see cref="Episode.CosmosAwaitingApprovalSql"/>),
     /// not removed plus a tweet-skip reason. A rejected split-off and an approved episode are excluded.

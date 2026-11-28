@@ -63,8 +63,25 @@ public class RemovedParentExclusionRules
         // Assert
         where.Should().Be(
             " WHERE ((NOT IS_DEFINED(e.parentRemoved) OR IS_NULL(e.parentRemoved) OR e.parentRemoved=false)" +
-            " AND (NOT IS_DEFINED(e.podcastRemoved) OR IS_NULL(e.podcastRemoved) OR e.podcastRemoved=false))" +
+            " AND (NOT IS_DEFINED(e.podcastRemoved) OR IS_NULL(e.podcastRemoved) OR e.podcastRemoved=false)" +
+            $" AND {Playable.CosmosParentNotUnlistedSql})" +
             $" and {Playable.CosmosNotRemovedSql} and e._ts >= @HighWaterMark ORDER BY e._ts");
+    }
+
+    [Fact(DisplayName =
+        "The episode data source SQL excludes episodes whose podcast is unlisted (parentUnlisted absent, null or false = kept), " +
+        "because unlisted series must never appear in public search (#1606).")]
+    public void episode_datasource_sql_excludes_parentUnlisted_episodes()
+    {
+        // Arrange
+        var query = CreateSearchIndexProcessor.EpisodeDataSourceQuery();
+
+        // Act
+        var where = WhereClause(query);
+
+        // Assert
+        where.Should().Contain(Playable.CosmosParentNotUnlistedSql);
+        where.Should().Contain("(NOT IS_DEFINED(e.parentUnlisted) OR IS_NULL(e.parentUnlisted) OR e.parentUnlisted=false)");
     }
 
     [Fact(DisplayName =

@@ -18,6 +18,9 @@ public class PodcastChangeRequest
 
     public bool? AlwaysPromoteAsHero { get; set; }
 
+    /// <summary>Internal-only / unlisted series (#1606). False or empty clears to null.</summary>
+    public bool? Unlisted { get; set; }
+
     public Service? ReleaseAuthority { get; set; }
 
     public bool? UnsetReleaseAuthority { get; set; }

@@ -13,6 +13,7 @@ public class PodcastEpisodeProjectionHelper(IEpisodeRepository episodeRepository
             episode.PodcastName = podcast.Name;
             episode.PublisherSearchTerms = podcast.SearchTerms;
             episode.ParentRemoved = podcast.Removed;
+            episode.ParentUnlisted = podcast.IsUnlisted() ? true : null;
             await episodeRepository.Save(episode);
         }
     }

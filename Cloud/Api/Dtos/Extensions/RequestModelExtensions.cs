@@ -56,6 +56,7 @@ public static class RequestModelExtensions
         IndexAllEpisodes = request.IndexAllEpisodes,
         BypassShortEpisodeChecking = request.BypassShortEpisodeChecking,
         AlwaysPromoteAsHero = request.AlwaysPromoteAsHero,
+        Unlisted = request.Unlisted,
         ReleaseAuthority = request.ReleaseAuthority,
         UnsetReleaseAuthority = request.UnsetReleaseAuthority,
         PrimaryPostService = request.PrimaryPostService,

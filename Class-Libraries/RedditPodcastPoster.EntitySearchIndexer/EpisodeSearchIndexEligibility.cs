@@ -8,7 +8,10 @@ namespace RedditPodcastPoster.EntitySearchIndexer;
 /// </summary>
 public static class EpisodeSearchIndexEligibility
 {
-    /// <remarks>An episode held for curator approval (#1484) is excluded whatever its removed flag says.</remarks>
+    /// <remarks>
+    /// An episode held for curator approval (#1484) is excluded whatever its removed flag says.
+    /// An unlisted podcast's episodes are excluded from public search while remaining in Cosmos (#1606).
+    /// </remarks>
     public static bool ShouldExcludeFromSearch(Podcast podcast, Episode episode) =>
-        episode.IsRemoved() || episode.IsHeldForApproval() || podcast.IsRemoved();
+        episode.IsRemoved() || episode.IsHeldForApproval() || podcast.IsRemoved() || podcast.IsUnlisted();
 }

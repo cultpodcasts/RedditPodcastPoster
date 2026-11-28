@@ -26,6 +26,10 @@ public class PodcastChangeRequest
     [JsonPropertyName("alwaysPromoteAsHero")]
     public bool? AlwaysPromoteAsHero { get; set; }
 
+    /// <summary>Internal-only / unlisted series (#1606). False clears.</summary>
+    [JsonPropertyName("unlisted")]
+    public bool? Unlisted { get; set; }
+
     [JsonPropertyName("releaseAuthority")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public Service? ReleaseAuthority { get; set; }

@@ -154,11 +154,12 @@ public class PodcastEpisodeProvider(
             var podcast = podcastGroup.First().Podcast;
 
             var groupEpisodes = podcastGroup.Select(x => x.Episode).ToArray();
-            if (podcast.Removed == true)
+            if (podcast.Removed == true || podcast.IsUnlisted())
             {
                 removedPodcastCandidateCount += groupEpisodes.Length;
                 logger.LogWarning(
-                    "Skipping candidate episodes because podcast is removed. Podcast '{podcastName}' ({podcastId}), episode-ids: {episodeIds}.",
+                    "Skipping candidate episodes because podcast is {Reason}. Podcast '{podcastName}' ({podcastId}), episode-ids: {episodeIds}.",
+                    podcast.IsUnlisted() ? "unlisted" : "removed",
                     podcast.Name,
                     podcast.Id,
                     string.Join(",", groupEpisodes.Select(x => x.Id)));

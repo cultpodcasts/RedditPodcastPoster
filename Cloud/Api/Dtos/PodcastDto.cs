@@ -26,6 +26,11 @@ public class PodcastDto
     [JsonPropertyName("alwaysPromoteAsHero")]
     public bool? AlwaysPromoteAsHero { get; set; }
 
+    /// <summary>Internal-only / unlisted series (#1606). Omitted when null/false on write; GET may echo true.</summary>
+    [JsonPropertyName("unlisted")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Unlisted { get; set; }
+
     [JsonPropertyName("releaseAuthority")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public Service? ReleaseAuthority { get; set; }

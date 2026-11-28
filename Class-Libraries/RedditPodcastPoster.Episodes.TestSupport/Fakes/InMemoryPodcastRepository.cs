@@ -111,6 +111,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             IndexAllEpisodes = podcast.IndexAllEpisodes,
             BypassShortEpisodeChecking = podcast.BypassShortEpisodeChecking,
             AlwaysPromoteAsHero = podcast.AlwaysPromoteAsHero,
+            Unlisted = podcast.Unlisted,
             EpisodeIncludeTitleRegex = podcast.EpisodeIncludeTitleRegex,
             EpisodeMatchRegex = podcast.EpisodeMatchRegex,
             TitleRegex = podcast.TitleRegex,

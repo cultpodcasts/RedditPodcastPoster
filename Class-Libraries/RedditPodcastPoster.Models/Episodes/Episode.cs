@@ -189,6 +189,13 @@ public class Episode : Playable
             updated = true;
         }
 
+        var parentUnlisted = podcast.IsUnlisted() ? true : (bool?)null;
+        if (ParentUnlisted != parentUnlisted)
+        {
+            ParentUnlisted = parentUnlisted;
+            updated = true;
+        }
+
         var podcastSearchTerms = podcast.SearchTerms?.Trim();
         if (PublisherSearchTerms != podcastSearchTerms)
         {

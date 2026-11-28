@@ -302,6 +302,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             Language = episode.Language,
             ParentMetadataVersion = episode.ParentMetadataVersion,
             ParentRemoved = episode.ParentRemoved,
+            ParentUnlisted = episode.ParentUnlisted,
             Guests = episode.Guests?.ToArray(),
             Timestamp = episode.Timestamp,
             Services = episode.Services is { Count: > 0 }

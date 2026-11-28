@@ -43,11 +43,11 @@ public partial class CreateSearchIndexProcessor(
 
     /// <summary>
     /// Episodes the search pull indexer may index: the podcast is not removed (<c>parentRemoved</c>, plus the
-    /// <see cref="LegacyPodcastNotRemovedSql"/> guard) and the episode itself is not removed
-    /// (<see cref="Playable.CosmosNotRemovedSql"/> — absent, null or false).
+    /// <see cref="LegacyPodcastNotRemovedSql"/> guard), not unlisted (<c>parentUnlisted</c>, #1606), and the
+    /// episode itself is not removed (<see cref="Playable.CosmosNotRemovedSql"/> — absent, null or false).
     /// </summary>
     internal const string ActiveEpisodesFilter =
-        $"({Playable.CosmosParentNotRemovedSql} AND {LegacyPodcastNotRemovedSql}) and {Playable.CosmosNotRemovedSql}";
+        $"({Playable.CosmosParentNotRemovedSql} AND {LegacyPodcastNotRemovedSql} AND {Playable.CosmosParentNotUnlistedSql}) and {Playable.CosmosNotRemovedSql}";
 
     private static readonly Regex Whitespace = CreateWhitespaceRegex();
     private static readonly TimeSpan IndexAtMinutes = TimeSpan.FromMinutes(15);
