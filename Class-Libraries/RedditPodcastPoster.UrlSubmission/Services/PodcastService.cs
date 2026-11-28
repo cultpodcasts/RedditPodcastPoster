@@ -52,9 +52,10 @@ public class PodcastService(
     /// <item>No podcast on the channel: undecided, the router looks for an owning parent (existing behaviour).</item>
     /// <item>Removed podcasts never compete with live ones; a channel with only removed podcasts returns one, so the
     /// submit is refused as removed rather than re-creating the podcast.</item>
-    /// <item>One live podcast and no resolvable parent on the channel: it owns the video, with no membership call
-    /// (whatever YouTube said, the outcome would be the same). Ambiguous parents still keep that lone podcast
-    /// (main-compatible; #1184).</item>
+    /// <item>One live podcast and no resolvable parent on the channel: if it is playlist-scoped, a news organisation
+    /// or TV show that matches the channel title but has no youtube-channel-id yet (unclaimed) is treated as the
+    /// channel-wide parent so playlist misses go there (#1609); otherwise the lone podcast owns the video with no
+    /// membership call. Ambiguous parents still keep that lone podcast (main-compatible; #1184).</item>
     /// <item>A podcast whose playlist contains the video wins (null and empty playlist ids are both channel-wide;
     /// malformed, deleted, or private/inaccessible playlists count as not containing it).</item>
     /// <item>Otherwise a news organisation or TV show that claims the channel (channel-wide, or its playlist contains
@@ -106,9 +107,41 @@ public class PodcastService(
                 logger.LogWarning(ambiguousParents,
                     "Multiple parents claim youtube-channel-id '{ChannelId}' with no tie-break, but the only live podcast on it keeps '{Url}' (main-compatible).",
                     channelId, url);
+                return Podcast(live[0]);
             }
 
-            return Podcast(live[0]);
+            // That's ACA shape (#1609): one playlist-scoped podcast on the channel, and the news organisation that
+            // should own programme clips has no indexing.youTubeChannelId yet. FindByOwner misses it; match by
+            // channel title and fall through so a playlist miss goes to the organisation, not the show podcast.
+            if (!string.IsNullOrWhiteSpace(live[0].YouTubePlaylistId) &&
+                !string.IsNullOrWhiteSpace(ids.YouTubeChannelTitle))
+            {
+                try
+                {
+                    parent = await catalogueParentLookup.FindUnclaimedByYouTubeChannelTitle(
+                        ids.YouTubeChannelTitle);
+                }
+                catch (AmbiguousParentNameException ex)
+                {
+                    logger.LogWarning(ex,
+                        "Multiple unclaimed parents match youtube channel title '{Title}' with no tie-break; the only live podcast on '{ChannelId}' keeps '{Url}' (main-compatible).",
+                        ids.YouTubeChannelTitle, channelId, url);
+                    return Podcast(live[0]);
+                }
+
+                if (parent == null)
+                {
+                    return Podcast(live[0]);
+                }
+
+                logger.LogWarning(
+                    "'{Url}' matched unclaimed {Kind} '{ParentName}' ({ParentId}) by channel title '{Title}' on youtube-channel-id '{ChannelId}'; indexing.youTubeChannelId is unset. Persist via admin API — the website field is read-only.",
+                    url, parent.Kind, parent.Parent.Name, parent.Parent.Id, ids.YouTubeChannelTitle, channelId);
+            }
+            else
+            {
+                return Podcast(live[0]);
+            }
         }
 
         var playlistPodcasts = live.Where(x => !string.IsNullOrWhiteSpace(x.YouTubePlaylistId)).ToArray();

@@ -111,6 +111,12 @@ public class EpisodeUrlRouter(
         }
 
         var channelOwner = await catalogueParentLookup.FindByOwner(ids, url, indexingContext);
+        if (channelOwner == null && !string.IsNullOrWhiteSpace(ids.YouTubeChannelTitle))
+        {
+            // Same #1609 path as PodcastService.MatchYouTubeChannelOwner: parent has no youtube-channel-id yet.
+            channelOwner = await catalogueParentLookup.FindUnclaimedByYouTubeChannelTitle(ids.YouTubeChannelTitle);
+        }
+
         if (channelOwner == null)
         {
             return (podcast, null);
