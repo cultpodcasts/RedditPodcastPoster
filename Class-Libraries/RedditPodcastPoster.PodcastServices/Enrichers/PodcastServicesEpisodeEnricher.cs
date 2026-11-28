@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.BBC.Enrichers;
 using RedditPodcastPoster.Episodes.Matching.Candidates;
 using RedditPodcastPoster.SocialPosting.Episodes;
 using RedditPodcastPoster.Models.Episodes;
@@ -15,6 +16,7 @@ public class PodcastServicesEpisodeEnricher(
     IAppleEpisodeEnricher appleEpisodeEnricher,
     ISpotifyEpisodeEnricher spotifyEpisodeEnricher,
     IYouTubeEpisodeEnricher youTubeEpisodeEnricher,
+    IBbcSoundsEpisodeEnricher bbcSoundsEpisodeEnricher,
     IPodcastEpisodeFilter podcastEpisodeFilter,
 #pragma warning disable CS9113 // Parameter is unread.
     ILogger<PodcastServicesEpisodeEnricher> logger
@@ -62,6 +64,13 @@ public class PodcastServicesEpisodeEnricher(
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await youTubeEpisodeEnricher.Enrich(enrichmentRequest, indexingContext, enrichmentContext);
+            }
+
+            if (podcast.HasBbcSoundsBrand() &&
+                !EpisodeServicePresence.HasUrl(episode, StreamingService.BbcSounds))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await bbcSoundsEpisodeEnricher.Enrich(enrichmentRequest, indexingContext, enrichmentContext);
             }
 
             if (enrichmentContext.Updated)

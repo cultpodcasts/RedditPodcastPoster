@@ -49,6 +49,10 @@ public class PodcastDto
     [JsonPropertyName("nullAppleId")]
     public bool? NullAppleId { get; set; }
 
+    [JsonPropertyName("bbcSoundsBrandPid")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BbcSoundsBrandPid { get; set; }
+
     [JsonPropertyName("youTubePublicationDelay")]
     public string? YouTubePublishingDelayTimeSpan { get; set; }
 

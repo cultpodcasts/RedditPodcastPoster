@@ -100,6 +100,13 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
             }
         }
 
+        if (podcastChangeRequest.BbcSoundsBrandPid != null)
+        {
+            podcast.BbcSoundsBrandPid = string.IsNullOrWhiteSpace(podcastChangeRequest.BbcSoundsBrandPid)
+                ? null
+                : podcastChangeRequest.BbcSoundsBrandPid.Trim();
+        }
+
         if (podcastChangeRequest.YouTubePublishingDelayTimeSpan != null)
         {
             if (podcastChangeRequest.YouTubePublishingDelayTimeSpan == string.Empty)

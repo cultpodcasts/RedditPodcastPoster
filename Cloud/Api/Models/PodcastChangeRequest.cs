@@ -32,6 +32,8 @@ public class PodcastChangeRequest
 
     public bool? NullAppleId { get; set; }
 
+    public string? BbcSoundsBrandPid { get; set; }
+
     public string? YouTubePublishingDelayTimeSpan { get; set; }
 
     public bool? SkipEnrichingFromYouTube { get; set; }

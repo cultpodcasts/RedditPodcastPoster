@@ -49,6 +49,12 @@ public class PodcastChangeRequest
     [JsonPropertyName("nullAppleId")]
     public bool? NullAppleId { get; set; }
 
+    /// <summary>
+    /// BBC Sounds brand / programme PID. Empty string clears. Omitting leaves unchanged.
+    /// </summary>
+    [JsonPropertyName("bbcSoundsBrandPid")]
+    public string? BbcSoundsBrandPid { get; set; }
+
     [JsonPropertyName("youTubePublicationDelay")]
     public string? YouTubePublishingDelayTimeSpan { get; set; }
 

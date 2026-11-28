@@ -63,6 +63,7 @@ public static class RequestModelExtensions
         SpotifyId = request.SpotifyId,
         AppleId = request.AppleId,
         NullAppleId = request.NullAppleId,
+        BbcSoundsBrandPid = request.BbcSoundsBrandPid,
         YouTubePublishingDelayTimeSpan = request.YouTubePublishingDelayTimeSpan,
         SkipEnrichingFromYouTube = request.SkipEnrichingFromYouTube,
         TwitterHandle = request.TwitterHandle,
