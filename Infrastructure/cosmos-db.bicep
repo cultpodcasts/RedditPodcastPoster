@@ -240,6 +240,23 @@ resource pushSubscriptionsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDa
   }
 }
 
+// Index miss memory (#1558): one doc per podcast (id = podcast Guid). Opt-in TTL enabled; v1 items omit ttl.
+resource episodeLookupMissesContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'EpisodeLookupMisses'
+  properties: {
+    resource: {
+      id: 'EpisodeLookupMisses'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
 resource subjectsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'Subjects'

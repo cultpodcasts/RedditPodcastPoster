@@ -21,5 +21,6 @@ public class CosmosDbSettings
     public required string FileKeyClaimsContainer { get; set; }
     public required string TitleCasingRulesContainer { get; set; }
     public required string PushSubscriptionsContainer { get; set; }
+    public required string EpisodeLookupMissesContainer { get; set; }
     public bool? UseGateway { get; set; }
 }

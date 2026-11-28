@@ -306,6 +306,21 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("PushSubscriptionsContainer");
     }
 
+    [Fact(DisplayName = "Fails when EpisodeLookupMissesContainer is blank")]
+    public void Fails_when_EpisodeLookupMissesContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.EpisodeLookupMissesContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("EpisodeLookupMissesContainer");
+    }
+
     private static CosmosDbSettings ValidOptions() => new()
     {
         Endpoint = "https://example.documents.azure.com:443/",
@@ -326,6 +341,7 @@ public class CosmosDbSettingsValidatorTests
         LookUpsContainer = "lookups",
         FileKeyClaimsContainer = "filekeyclaims",
         TitleCasingRulesContainer = "titlecasingrules",
-        PushSubscriptionsContainer = "push"
+        PushSubscriptionsContainer = "push",
+        EpisodeLookupMissesContainer = "episodelookupmisses"
     };
 }

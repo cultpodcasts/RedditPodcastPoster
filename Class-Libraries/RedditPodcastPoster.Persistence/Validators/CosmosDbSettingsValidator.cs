@@ -121,6 +121,12 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.PushSubscriptionsContainer)} must not be null or empty (config key: cosmosdb__PushSubscriptionsContainer).");
         }
 
+        if (string.IsNullOrWhiteSpace(options.EpisodeLookupMissesContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.EpisodeLookupMissesContainer)} must not be null or empty (config key: cosmosdb__EpisodeLookupMissesContainer).");
+        }
+
         return ValidateOptionsResult.Success;
     }
 }
