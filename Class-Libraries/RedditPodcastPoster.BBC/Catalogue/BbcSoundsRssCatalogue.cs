@@ -28,7 +28,7 @@ public class BbcSoundsRssCatalogue(
         HttpResponseMessage response;
         try
         {
-            response = await bbcHttpClient.GetAsync(feedUrl);
+            response = await bbcHttpClient.GetAllowingNotFoundAsync(feedUrl);
         }
         catch (Exception ex)
         {

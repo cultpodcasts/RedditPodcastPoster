@@ -1,6 +1,12 @@
+using System.Net;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Moq;
+using Moq.AutoMock;
 using RedditPodcastPoster.BBC.Catalogue;
+using RedditPodcastPoster.BBC.Clients;
 using RedditPodcastPoster.BBC.Matching;
+using RedditPodcastPoster.Episodes.TestSupport;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 
 namespace RedditPodcastPoster.BBC.Tests.BusinessRules;
@@ -8,6 +14,17 @@ namespace RedditPodcastPoster.BBC.Tests.BusinessRules;
 public class BbcSoundsRssCatalogueRules
 {
     private readonly DomainTestFixture _fixture = new();
+    private readonly AutoMocker _mocker = new();
+    private readonly RecordingLogger<BbcSoundsRssCatalogue> _catalogueLogger = new();
+    private HttpResponseMessage _httpResponse = new(HttpStatusCode.OK);
+
+    public BbcSoundsRssCatalogueRules()
+    {
+        _mocker.Use<ILogger<BbcSoundsRssCatalogue>>(_catalogueLogger);
+        _mocker.GetMock<IBBCHttpClient>()
+            .Setup(x => x.GetAllowingNotFoundAsync(It.IsAny<Uri>()))
+            .ReturnsAsync(() => _httpResponse);
+    }
 
     [Fact(DisplayName =
         "RSS items expose title, release, programme PID from urn:bbc:podcast guid, and a Sounds play URL.")]
@@ -72,6 +89,32 @@ public class BbcSoundsRssCatalogueRules
         items.Should().ContainSingle();
         items.Single().ProgrammePid.Should().Be(programmePid);
         items.Single().PlayUrl.Should().Be(BBCUrlMatcher.TryExpandSoundsPayload(programmePid));
+    }
+
+    [Fact(DisplayName =
+        "When the Sounds brand RSS returns 404, the catalogue skips with a Warning via GetAllowingNotFoundAsync " +
+        "and does not call GetAsync, so the BBC client Error path is not used for an accepted miss.")]
+    public async Task missing_rss_404_skips_via_allowing_not_found_get()
+    {
+        // Arrange
+        var brandPid = CreateBbcProgrammePid();
+        _httpResponse = new HttpResponseMessage(HttpStatusCode.NotFound);
+        var sut = _mocker.CreateInstance<BbcSoundsRssCatalogue>();
+
+        // Act
+        var items = await sut.GetItemsAsync(brandPid);
+
+        // Assert
+        items.Should().BeNull();
+        _mocker.GetMock<IBBCHttpClient>().Verify(
+            x => x.GetAllowingNotFoundAsync(It.IsAny<Uri>()),
+            Times.Once);
+        _mocker.GetMock<IBBCHttpClient>().Verify(
+            x => x.GetAsync(It.IsAny<Uri>()),
+            Times.Never);
+        _catalogueLogger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning &&
+            entry.Message.Contains("BBC Sounds RSS missing (404)", StringComparison.Ordinal));
     }
 
     private string CreateBbcProgrammePid()
