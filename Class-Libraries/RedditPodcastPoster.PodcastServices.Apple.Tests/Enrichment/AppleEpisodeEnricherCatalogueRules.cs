@@ -407,6 +407,7 @@ public class AppleEpisodeEnricherCatalogueRules
             EpisodeDomainTestServices.CreatePlatformMatcher(),
             new AppleEpisodeAdapter(),
             EpisodeDomainTestServices.CreateEnrichmentApplicator(),
+            new CatalogueLookupMisses(),
             NullLogger<AppleEpisodeEnricher>.Instance);
 
     private sealed class StubApplePodcastEnricher : IApplePodcastEnricher
