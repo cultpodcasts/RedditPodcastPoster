@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Amazon.S3;
 using Amazon.S3.Model;
-using Microsoft.Azure.Cosmos.Linq;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.ContentPublisher.Configuration;
@@ -66,11 +65,7 @@ public class HomepagePublisher(
 
         var recentPodcastsTask = podcastRepository
             .GetAllBy(
-                x => (!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) &&
-                     (!x.Unlisted.IsDefined() || x.Unlisted == null || x.Unlisted == false) &&
-                     x.LatestReleased.IsDefined() &&
-                     x.LatestReleased != null &&
-                     x.LatestReleased >= recentCutoff,
+                PublisherCosmosFilters.ReleasedOnOrAfterListed(recentCutoff),
                 x => new PodcastEntry
                 {
                     Id = x.Id,

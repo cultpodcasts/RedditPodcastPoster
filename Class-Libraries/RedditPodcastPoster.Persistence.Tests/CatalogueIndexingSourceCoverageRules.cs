@@ -21,7 +21,8 @@ public class CatalogueIndexingSourceCoverageRules
     /// </summary>
     private static readonly string[] PodcastOnlyFields =
     [
-        "youTubeNotificationSubscriptionLeaseExpiry"
+        "youTubeNotificationSubscriptionLeaseExpiry",
+        "unlisted" // #1606 — TV/news unlisted is a follow-up
     ];
 
     private readonly DomainTestFixture _fixture = new();

@@ -19,10 +19,11 @@ Curator PATCH/GET: `PodcastChangeRequest.unlisted` / `PodcastDto.unlisted`. **Fa
 |---------|-----------|
 | Azure Search push (`EpisodeSearchIndexEligibility`) | Exclude when parent is unlisted |
 | Azure Search pull (`CreateSearchIndex` `ActiveEpisodesFilter`) | Require `parentUnlisted` absent/null/false |
-| Flip to unlisted (podcast PATCH) | Hydrate `ParentUnlisted` on episodes; **delete** existing search docs for that podcast |
+| Flip to unlisted (podcast PATCH) | Hydrate `ParentUnlisted` on episodes; **delete** existing search docs for that podcast. Shortener delete stays **Removed-only** (unlisted series remain in the shortener). |
+| Clear unlisted (podcast PATCH `unlisted: false`) | Hydrate `ParentUnlisted` to null on episodes; does **not** call `IndexEpisodes` — same as un-remove: Azure Search pull re-ingests from Cosmos `_ts` / change detection. |
 | D1 search mirror | Same eligibility as Azure (Removed-style) |
-| Homepage / hero auto-promote | Skip unlisted parents / `HeroAutoPromoteSkipReason.Unlisted` |
-| Social (X / Bluesky / Reddit candidates) | Skip like Removed |
+| Homepage / hero auto-promote | Skip unlisted parents / `HeroAutoPromoteSkipReason.Unlisted` (`PublisherCosmosFilters.ReleasedOnOrAfterListed`) |
+| Social (X / Bluesky / Reddit candidates) | Skip like Removed (same listed filter for candidate load) |
 | Search suggestions builder | Omit unlisted podcasts |
 
 ## Not this flag
