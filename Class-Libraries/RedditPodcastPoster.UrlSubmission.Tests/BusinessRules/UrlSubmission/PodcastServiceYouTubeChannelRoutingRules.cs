@@ -97,7 +97,7 @@ public class PodcastServiceYouTubeChannelRoutingRules
             .Verify(x => x.IsVideoInPlaylist(
                 It.IsAny<IYouTubeServiceWrapper>(), playlistId, It.IsAny<Uri>(), It.IsAny<bool>()), times);
 
-    private void ChannelClaimedBy(string? parentPlaylistId)
+    private NewsOrganisation ChannelClaimedBy(string? parentPlaylistId)
     {
         var organisation = new NewsOrganisation(_fixture.CreateTitle())
         {
@@ -109,6 +109,7 @@ public class PodcastServiceYouTubeChannelRoutingRules
                 It.IsAny<Uri>(),
                 It.IsAny<IndexingContext>()))
             .ReturnsAsync(CatalogueParentMatch.For(organisation));
+        return organisation;
     }
 
     [Fact(DisplayName =
@@ -189,6 +190,70 @@ public class PodcastServiceYouTubeChannelRoutingRules
 
         // Assert
         result.Podcast.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Shared channel (show playlist plus a channel-wide news organisation): a video that is not in the only playlist-scoped podcast's playlist goes to the news organisation, because programme clips must not stay on the show.")]
+    public async Task single_playlist_podcast_miss_goes_to_channel_wide_parent()
+    {
+        // Arrange
+        var playlist = _fixture.CreateYouTubePlaylistId();
+        var show = await AddPodcast(playlist);
+        InPlaylist(playlist, false);
+        var outlet = ChannelClaimedBy(null);
+        var sut = _mocker.CreateInstance<PodcastService>();
+
+        // Act
+        var result = await sut.GetEpisodeUrlOwner(_url, new IndexingContext());
+
+        // Assert
+        result.Podcast.Should().BeNull();
+        result.Parent!.Kind.Should().Be(CatalogueParentKind.NewsOrganisation);
+        result.Parent.Parent.Id.Should().Be(outlet.Id);
+        result.Parent.Parent.Id.Should().NotBe(show.Id);
+        VerifyContains(playlist, Times.Once());
+    }
+
+    [Fact(DisplayName =
+        "Shared channel (show playlist plus a channel-wide news organisation): a video in the only playlist-scoped podcast's playlist stays with that podcast, because show episodes are not programme clips.")]
+    public async Task single_playlist_podcast_hit_stays_with_podcast_despite_channel_wide_parent()
+    {
+        // Arrange
+        var playlist = _fixture.CreateYouTubePlaylistId();
+        var show = await AddPodcast(playlist);
+        InPlaylist(playlist, true);
+        var outlet = ChannelClaimedBy(null);
+        var sut = _mocker.CreateInstance<PodcastService>();
+
+        // Act
+        var result = await sut.GetEpisodeUrlOwner(_url, new IndexingContext());
+
+        // Assert
+        result.Podcast!.Id.Should().Be(show.Id);
+        result.Parent.Should().BeNull();
+        result.Podcast.Id.Should().NotBe(outlet.Id);
+        VerifyContains(playlist, Times.Once());
+    }
+
+    [Fact(DisplayName =
+        "Shared channel through the router: when the only playlist-scoped podcast does not contain the video, the channel-wide news organisation owns it and the router does not file a podcast episode.")]
+    public async Task router_sends_playlist_miss_on_shared_channel_to_parent()
+    {
+        // Arrange
+        var playlist = _fixture.CreateYouTubePlaylistId();
+        await AddPodcast(playlist);
+        InPlaylist(playlist, false);
+        var outlet = ChannelClaimedBy(null);
+        _mocker.Use<IPodcastService>(_mocker.CreateInstance<PodcastService>());
+        var router = _mocker.CreateInstance<EpisodeUrlRouter>();
+
+        // Act
+        var route = await router.RouteByOwner(_url, new IndexingContext());
+
+        // Assert
+        route.Podcast.Should().BeNull();
+        route.Parent!.Kind.Should().Be(CatalogueParentKind.NewsOrganisation);
+        route.Parent.Parent.Id.Should().Be(outlet.Id);
     }
 
     [Fact(DisplayName =
