@@ -110,13 +110,10 @@ public class EpisodeUrlRouter(
             return (podcast, null);
         }
 
+        // Channel ownership only (main or additionalYouTubeChannels). No FindUnclaimedByYouTubeChannelTitle:
+        // that filed AU A Current Affair clips under US Twentieth Television (#1609 rejected). Desk must hold
+        // the channel id (e.g. 9 News Australia) until NewsShow exists (#1616).
         var channelOwner = await catalogueParentLookup.FindByOwner(ids, url, indexingContext);
-        if (channelOwner == null && !string.IsNullOrWhiteSpace(ids.YouTubeChannelTitle))
-        {
-            // Same #1609 path as PodcastService.MatchYouTubeChannelOwner: parent has no youtube-channel-id yet.
-            channelOwner = await catalogueParentLookup.FindUnclaimedByYouTubeChannelTitle(ids.YouTubeChannelTitle);
-        }
-
         if (channelOwner == null)
         {
             return (podcast, null);

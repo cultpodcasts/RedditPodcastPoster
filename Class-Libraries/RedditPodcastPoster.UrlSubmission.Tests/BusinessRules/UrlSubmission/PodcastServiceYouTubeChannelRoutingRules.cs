@@ -115,20 +115,10 @@ public class PodcastServiceYouTubeChannelRoutingRules
     }
 
     /// <summary>
-    /// News organisation matches the YouTube channel title but has no indexing.youTubeChannelId (A Current Affair
-    /// before the channel id was persisted — #1609). FindByOwner misses; FindUnclaimedByYouTubeChannelTitle hits.
+    /// Desk news organisation that already claims the channel id (main or additional) — FindByOwner hits.
+    /// Programme clips on a show playlist channel go here (#1609: 9 News Australia + @ACurrentAffair9).
     /// </summary>
-    private NewsOrganisation UnclaimedByChannelTitle()
-    {
-        var organisation = new NewsOrganisation(_channelTitle)
-        {
-            Indexing = new CatalogueIndexingSource()
-        };
-        _mocker.GetMock<ICatalogueParentLookup>()
-            .Setup(x => x.FindUnclaimedByYouTubeChannelTitle(_channelTitle))
-            .ReturnsAsync(CatalogueParentMatch.For(organisation));
-        return organisation;
-    }
+    private NewsOrganisation DeskClaimsChannel() => ChannelClaimedBy(null);
 
     [Fact(DisplayName =
         "When podcasts share a channel, the podcast whose playlist contains the video owns it, not a channel-wide podcast on the same channel.")]
@@ -211,14 +201,14 @@ public class PodcastServiceYouTubeChannelRoutingRules
     }
 
     [Fact(DisplayName =
-        "Shared channel (#1609): when the only playlist-scoped podcast misses and a news organisation matches the channel title but has no youtube-channel-id, the video goes to that organisation, because programme clips must not stay on the show.")]
-    public async Task single_playlist_podcast_miss_goes_to_unclaimed_channel_title_parent()
+        "Shared channel (#1609): when the only playlist-scoped podcast misses and the desk news organisation already claims the channel id, the video goes to that desk, because programme clips must not stay on the show podcast.")]
+    public async Task single_playlist_podcast_miss_goes_to_desk_that_claims_channel()
     {
         // Arrange
         var playlist = _fixture.CreateYouTubePlaylistId();
         var show = await AddPodcast(playlist);
         InPlaylist(playlist, false);
-        var outlet = UnclaimedByChannelTitle();
+        var desk = DeskClaimsChannel();
         var sut = _mocker.CreateInstance<PodcastService>();
 
         // Act
@@ -227,21 +217,21 @@ public class PodcastServiceYouTubeChannelRoutingRules
         // Assert
         result.Podcast.Should().BeNull();
         result.Parent!.Kind.Should().Be(CatalogueParentKind.NewsOrganisation);
-        result.Parent.Parent.Id.Should().Be(outlet.Id);
+        result.Parent.Parent.Id.Should().Be(desk.Id);
         result.Parent.Parent.Id.Should().NotBe(show.Id);
         result.ChannelRouteDecided.Should().BeTrue();
         VerifyContains(playlist, Times.Once());
     }
 
     [Fact(DisplayName =
-        "Shared channel (#1609): when the only playlist-scoped podcast contains the video, it stays with that podcast even if an unclaimed news organisation matches the channel title, because show episodes are not programme clips.")]
-    public async Task single_playlist_podcast_hit_stays_despite_unclaimed_channel_title_parent()
+        "Shared channel (#1609): when the only playlist-scoped podcast contains the video, it stays with that podcast even if a desk claims the channel id, because show episodes are not programme clips.")]
+    public async Task single_playlist_podcast_hit_stays_despite_desk_channel_claim()
     {
         // Arrange
         var playlist = _fixture.CreateYouTubePlaylistId();
         var show = await AddPodcast(playlist);
         InPlaylist(playlist, true);
-        var outlet = UnclaimedByChannelTitle();
+        var desk = DeskClaimsChannel();
         var sut = _mocker.CreateInstance<PodcastService>();
 
         // Act
@@ -250,19 +240,19 @@ public class PodcastServiceYouTubeChannelRoutingRules
         // Assert
         result.Podcast!.Id.Should().Be(show.Id);
         result.Parent.Should().BeNull();
-        result.Podcast.Id.Should().NotBe(outlet.Id);
+        result.Podcast.Id.Should().NotBe(desk.Id);
         VerifyContains(playlist, Times.Once());
     }
 
     [Fact(DisplayName =
-        "Shared channel through the router (#1609): when the only playlist-scoped podcast misses and the news organisation is unclaimed by channel id, the router files under the organisation matched by channel title.")]
-    public async Task router_sends_playlist_miss_to_unclaimed_channel_title_parent()
+        "Shared channel through the router (#1609): when the only playlist-scoped podcast misses and the desk claims the channel id, the router files under that desk — not a same-named foreign org via channel title.")]
+    public async Task router_sends_playlist_miss_to_desk_that_claims_channel()
     {
         // Arrange
         var playlist = _fixture.CreateYouTubePlaylistId();
         await AddPodcast(playlist);
         InPlaylist(playlist, false);
-        var outlet = UnclaimedByChannelTitle();
+        var desk = DeskClaimsChannel();
         _mocker.Use<IPodcastService>(_mocker.CreateInstance<PodcastService>());
         var router = _mocker.CreateInstance<EpisodeUrlRouter>();
 
@@ -272,7 +262,33 @@ public class PodcastServiceYouTubeChannelRoutingRules
         // Assert
         route.Podcast.Should().BeNull();
         route.Parent!.Kind.Should().Be(CatalogueParentKind.NewsOrganisation);
-        route.Parent.Parent.Id.Should().Be(outlet.Id);
+        route.Parent.Parent.Id.Should().Be(desk.Id);
+    }
+
+    [Fact(DisplayName =
+        "Shared channel (#1609 rejected title fallback): when the only playlist-scoped podcast misses and no parent claims the channel id, the podcast keeps the URL — do not file under an unclaimed org that merely shares the channel title (US A Current Affair vs Nine).")]
+    public async Task single_playlist_podcast_miss_without_channel_claim_stays_on_podcast()
+    {
+        // Arrange
+        var playlist = _fixture.CreateYouTubePlaylistId();
+        var show = await AddPodcast(playlist);
+        InPlaylist(playlist, false);
+        _mocker.GetMock<ICatalogueParentLookup>()
+            .Setup(x => x.FindByOwner(
+                It.Is<EpisodeUrlOwnerIds>(ids => ids.YouTubeChannelId == _channelId),
+                It.IsAny<Uri>(),
+                It.IsAny<IndexingContext>()))
+            .ReturnsAsync((CatalogueParentMatch?)null);
+        var sut = _mocker.CreateInstance<PodcastService>();
+
+        // Act
+        var result = await sut.GetEpisodeUrlOwner(_url, new IndexingContext());
+
+        // Assert
+        result.Podcast!.Id.Should().Be(show.Id);
+        result.Parent.Should().BeNull();
+        _mocker.GetMock<ICatalogueParentLookup>()
+            .Verify(x => x.FindUnclaimedByYouTubeChannelTitle(It.IsAny<string>()), Times.Never);
     }
 
     [Fact(DisplayName =

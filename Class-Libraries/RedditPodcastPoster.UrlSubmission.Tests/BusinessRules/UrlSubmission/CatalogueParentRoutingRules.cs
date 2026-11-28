@@ -634,6 +634,33 @@ public class CatalogueParentRoutingRules
     }
 
     [Fact(DisplayName =
+        "Desk + brand channel (#1609): when a news organisation holds the YouTube channel as additionalYouTubeChannels " +
+        "and a foreign live parent is named exactly like the channel title, the desk keeps the URL — #1568 must not " +
+        "steal AU A Current Affair clips from 9 News Australia onto US Twentieth Television.")]
+    public async Task additional_channel_desk_is_not_overridden_by_foreign_channel_title_namesake()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var channelTitle = "Synthetic Current Affair " + _fixture.CreateTitle();
+        var desk = AddOrganisation(
+            i => i.YouTubeChannelId = _fixture.CreateYouTubeChannelId(),
+            name: "Synthetic Nine Desk " + _fixture.CreateTitle());
+        desk.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(channelId)];
+        var foreignNamesake = AddOrganisation(
+            i => i.YouTubeChannelId = _fixture.CreateYouTubeChannelId(),
+            name: channelTitle);
+        var sut = _mocker.Get<ICatalogueParentLookup>();
+
+        // Act
+        var match = await sut.FindByOwner(
+            new EpisodeUrlOwnerIds(YouTubeChannelId: channelId, YouTubeChannelTitle: channelTitle));
+
+        // Assert
+        match!.Parent.Id.Should().Be(desk.Id);
+        match.Parent.Id.Should().NotBe(foreignNamesake.Id);
+    }
+
+    [Fact(DisplayName =
         "A playlist-scoped parent whose playlist contains the video keeps it even when another parent is named " +
         "exactly like the YouTube channel title (#1568 must not steal Times Investigates / show-on-shared-channel).")]
     public async Task playlist_membership_winner_is_not_overridden_by_channel_title_name()
