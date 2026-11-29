@@ -13,6 +13,7 @@ public sealed class EpisodeMergeResponse
     [JsonPropertyName("targetEpisodeId")]
     public Guid? TargetEpisodeId { get; init; }
 
+    /// <summary>Source episode ids retired by an Accepted merge. Omitted on failureIndexing 500s (sources kept).</summary>
     [JsonPropertyName("mergedSourceEpisodeIds")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid[]? MergedSourceEpisodeIds { get; init; }

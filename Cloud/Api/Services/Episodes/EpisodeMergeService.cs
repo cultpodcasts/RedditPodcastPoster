@@ -14,10 +14,13 @@ namespace Api.Services.Episodes;
 /// <summary>
 /// Merges one or more duplicate podcast episodes into a kept target in the same podcast (RPP #1471).
 /// Reuses <see cref="EpisodeServiceLinks.Move"/> for service links (ids + urls + images): a hard conflict
-/// (different Spotify / Apple / YouTube / other link already on the target) is a 409 and writes nothing.
-/// Blank subjects on the target are filled from sources (never ones the curator removed). Order mirrors
-/// film-merge: persist the target, push its search document, delete source search documents (failure stops
-/// before Cosmos delete of sources), hard-delete source rows, then delete source short links (no redirect).
+/// (different Spotify / Apple / YouTube / other link already on the target, or between sources in one
+/// request) is a 409 and writes nothing. Multi-source conflicts are preflighted on clones against the
+/// accumulated planned target before any real episode is mutated. Blank subjects on the target are filled
+/// from sources (never ones the curator removed). Order mirrors film-merge: persist the target, push its
+/// search document, delete source search documents (failure stops before Cosmos delete of sources — the
+/// 500 outcome carries <c>failureIndexing</c> and does <b>not</b> list <c>mergedSourceEpisodeIds</c>),
+/// hard-delete source rows, then delete source short links (no redirect).
 /// </summary>
 public class EpisodeMergeService(
     IPodcastRepository podcastRepository,
@@ -106,24 +109,25 @@ public class EpisodeMergeService(
                 await episodeServiceMaterialiser.MaterialiseAsync(podcast, source, cancellationToken);
             }
 
+            // Preflight on clones so multi-source conflicts are found against the accumulated planned
+            // target before any real episode is mutated. Move only runs after the whole set is clear.
+            var conflict = FindServiceLinkConflict(sources, target);
+            if (conflict is not null)
+            {
+                logger.LogWarning(
+                    "{method}: Target '{targetId}' already has a different {service} link; sources not merged.",
+                    nameof(MergeAsync), target.Id, conflict.Service);
+                return new EpisodeMergeResult(
+                    EpisodeMergeStatus.Conflict,
+                    target.Id,
+                    Error: $"Target episode already has a different {conflict.Service} link" +
+                           (conflict.TargetUrl is null ? "." : $" ({conflict.TargetUrl}).") +
+                           " Merge does not overwrite service links.");
+            }
+
             foreach (var source in sources)
             {
-                var keys = KeysToMove(source);
-                var move = EpisodeServiceLinks.Move(source, target, keys);
-                if (move.Conflicting.Count > 0)
-                {
-                    var service = move.Conflicting[0];
-                    var targetUrl = EpisodeServicePresence.TryGetUrl(target, service);
-                    logger.LogWarning(
-                        "{method}: Target '{targetId}' already has a different {service} link; sources not merged.",
-                        nameof(MergeAsync), target.Id, service);
-                    return new EpisodeMergeResult(
-                        EpisodeMergeStatus.Conflict,
-                        target.Id,
-                        Error: $"Target episode already has a different {service} link" +
-                               (targetUrl is null ? "." : $" ({targetUrl}).") +
-                               " Merge does not overwrite service links.");
-                }
+                EpisodeServiceLinks.Move(source, target, KeysToMove(source));
             }
 
             foreach (var source in sources)
@@ -149,7 +153,7 @@ public class EpisodeMergeService(
                     "{method}: Search upsert failed for target '{targetId}'. Source rows kept; re-send to resume.",
                     nameof(MergeAsync), target.Id);
                 return new EpisodeMergeResult(
-                    EpisodeMergeStatus.Failed, target.Id, sourceIds, FailureIndexing: true);
+                    EpisodeMergeStatus.Failed, target.Id, FailureIndexing: true);
             }
 
             if (!await searchSwap.DeleteAsync(sourceIds, cancellationToken))
@@ -158,7 +162,7 @@ public class EpisodeMergeService(
                     "{method}: Search delete failed for source episode(s). Source rows kept; re-send to resume.",
                     nameof(MergeAsync));
                 return new EpisodeMergeResult(
-                    EpisodeMergeStatus.Failed, target.Id, sourceIds, FailureIndexing: true);
+                    EpisodeMergeStatus.Failed, target.Id, FailureIndexing: true);
             }
 
             foreach (var source in sources)
@@ -185,6 +189,33 @@ public class EpisodeMergeService(
             return new EpisodeMergeResult(EpisodeMergeStatus.Failed);
         }
     }
+
+    /// <summary>
+    /// Walks sources in request order on clones of each source and of the target. The first hard conflict
+    /// against the accumulated planned target wins; real episodes are left untouched.
+    /// </summary>
+    private static ServiceLinkConflict? FindServiceLinkConflict(IReadOnlyList<Episode> sources, Episode target)
+    {
+        var workingTarget = CloneEpisode(target);
+        foreach (var source in sources)
+        {
+            var keys = KeysToMove(source);
+            var move = EpisodeServiceLinks.Move(CloneEpisode(source), workingTarget, keys);
+            if (move.Conflicting.Count > 0)
+            {
+                var service = move.Conflicting[0];
+                return new ServiceLinkConflict(service, EpisodeServicePresence.TryGetUrl(workingTarget, service));
+            }
+        }
+
+        return null;
+    }
+
+    private static Episode CloneEpisode(Episode episode) =>
+        System.Text.Json.JsonSerializer.Deserialize<Episode>(
+            System.Text.Json.JsonSerializer.Serialize(episode))!;
+
+    private sealed record ServiceLinkConflict(string Service, Uri? TargetUrl);
 
     /// <summary>
     /// Platform keys plus any other <c>services</c> keys the source carries (streaming destinations, etc.).

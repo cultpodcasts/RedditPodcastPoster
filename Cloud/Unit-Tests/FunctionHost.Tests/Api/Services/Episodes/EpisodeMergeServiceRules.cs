@@ -202,7 +202,7 @@ public class EpisodeMergeServiceRules
     }
 
     [Fact(DisplayName =
-        "When source search documents cannot be deleted the merge stops with failureIndexing and keeps the source rows, and a re-send then finishes without leaving the source.")]
+        "When source search documents cannot be deleted the merge stops with failureIndexing and keeps the source rows without claiming them merged, and a re-send then finishes without leaving the source.")]
     public async Task merge_search_delete_failure_keeps_sources_and_resend_resumes()
     {
         // Arrange
@@ -219,7 +219,9 @@ public class EpisodeMergeServiceRules
         // Assert (after failed search delete, before resume)
         first.Status.Should().Be(EpisodeMergeStatus.Failed);
         first.FailureIndexing.Should().BeTrue();
+        first.MergedSourceEpisodeIds.Should().BeNullOrEmpty();
         (await _episodes.GetEpisode(podcast.Id, source.Id)).Should().NotBeNull();
+        _deletedShortLinks.Should().BeEmpty();
 
         // Act (resume)
         _searchDeleteSucceeds = true;
@@ -227,11 +229,45 @@ public class EpisodeMergeServiceRules
 
         // Assert
         second.Status.Should().Be(EpisodeMergeStatus.Accepted);
+        second.MergedSourceEpisodeIds.Should().Equal(source.Id);
         (await _episodes.GetEpisode(podcast.Id, source.Id)).Should().BeNull();
     }
 
     [Fact(DisplayName =
-        "Merge refuses an empty source list (400), a missing source (404), a removed target or source (400), and a held source (400), writing nothing.")]
+        "When the target search document cannot be upserted the merge stops with failureIndexing and keeps the source rows without claiming them merged, and a re-send then finishes without leaving the source.")]
+    public async Task merge_search_upsert_failure_keeps_sources_and_resend_resumes()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(target, source);
+        _searchUploadSucceeds = false;
+
+        // Act
+        var first = await Merge(podcast.Id, target.Id, source.Id);
+
+        // Assert (after failed search upsert, before resume)
+        first.Status.Should().Be(EpisodeMergeStatus.Failed);
+        first.FailureIndexing.Should().BeTrue();
+        first.MergedSourceEpisodeIds.Should().BeNullOrEmpty();
+        (await _episodes.GetEpisode(podcast.Id, source.Id)).Should().NotBeNull();
+        _searchDeletes.Should().BeEmpty();
+        _deletedShortLinks.Should().BeEmpty();
+
+        // Act (resume)
+        _searchUploadSucceeds = true;
+        var second = await Merge(podcast.Id, target.Id, source.Id);
+
+        // Assert
+        second.Status.Should().Be(EpisodeMergeStatus.Accepted);
+        second.MergedSourceEpisodeIds.Should().Equal(source.Id);
+        (await _episodes.GetEpisode(podcast.Id, source.Id)).Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Merge refuses an empty source list (400), a missing source (404), a removed target or source (400), and a held target or source (400), writing nothing.")]
     public async Task merge_refuses_bad_inputs()
     {
         // Arrange
@@ -244,8 +280,10 @@ public class EpisodeMergeServiceRules
         removedSource.Removed = true;
         var heldSource = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
         heldSource.ApprovalStatus = ApprovalStatus.AwaitingApproval;
+        var heldTarget = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        heldTarget.ApprovalStatus = ApprovalStatus.AwaitingApproval;
         _podcasts.Seed(podcast);
-        _episodes.Seed(target, source, removedTarget, removedSource, heldSource);
+        _episodes.Seed(target, source, removedTarget, removedSource, heldSource, heldTarget);
 
         // Act
         var empty = await Merge(podcast.Id, target.Id);
@@ -253,6 +291,7 @@ public class EpisodeMergeServiceRules
         var removedT = await Merge(podcast.Id, removedTarget.Id, source.Id);
         var removedS = await Merge(podcast.Id, target.Id, removedSource.Id);
         var held = await Merge(podcast.Id, target.Id, heldSource.Id);
+        var heldT = await Merge(podcast.Id, heldTarget.Id, source.Id);
 
         // Assert
         empty.Status.Should().Be(EpisodeMergeStatus.BadRequest);
@@ -260,8 +299,39 @@ public class EpisodeMergeServiceRules
         removedT.Status.Should().Be(EpisodeMergeStatus.BadRequest);
         removedS.Status.Should().Be(EpisodeMergeStatus.BadRequest);
         held.Status.Should().Be(EpisodeMergeStatus.BadRequest);
+        heldT.Status.Should().Be(EpisodeMergeStatus.BadRequest);
         _uploads.Should().BeEmpty();
         (await _episodes.GetEpisode(podcast.Id, source.Id)).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "Merging two sources where the second conflicts with a link the first would move onto the target is a 409 and writes nothing, leaving both sources and the target's original links.")]
+    public async Task merge_multi_source_accumulated_link_conflict_writes_nothing()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        var firstYouTube = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        var secondYouTube = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(target, firstYouTube, secondYouTube);
+        var targetSpotifyId = EpisodeServicePresence.SpotifyEpisodeId(target);
+        var firstYouTubeId = EpisodeServicePresence.YouTubeEpisodeId(firstYouTube);
+
+        // Act
+        var result = await Merge(podcast.Id, target.Id, firstYouTube.Id, secondYouTube.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeMergeStatus.Conflict);
+        result.Error.Should().Contain(ServiceKeys.YouTube);
+        _episodes.SavedEpisodes.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+        (await _episodes.GetEpisode(podcast.Id, firstYouTube.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(podcast.Id, secondYouTube.Id)).Should().NotBeNull();
+        var storedTarget = _episodes.GetStored(target.Id);
+        EpisodeServicePresence.SpotifyEpisodeId(storedTarget).Should().Be(targetSpotifyId);
+        EpisodeServicePresence.YouTubeEpisodeId(storedTarget).Should().BeNull();
+        EpisodeServicePresence.YouTubeEpisodeId(_episodes.GetStored(firstYouTube.Id)).Should().Be(firstYouTubeId);
     }
 
     [Fact(DisplayName =
