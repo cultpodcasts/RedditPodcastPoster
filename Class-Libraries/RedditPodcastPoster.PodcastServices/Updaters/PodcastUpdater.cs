@@ -141,6 +141,15 @@ public class PodcastUpdater(
             }
         }
 
+        // IndexRemoved keeps a Removed parent in hourly Index; new playables stay Removed by default (#1606).
+        if (podcast.IsIndexRemoved())
+        {
+            foreach (var episode in mergeResult.AddedEpisodes)
+            {
+                episode.Removed = true;
+            }
+        }
+
         if (episodesWithAssignedPlatformIds == null)
         {
             PodcastRunScope.Current.ReportStage("cosmos-read-platform-identified");
@@ -427,6 +436,15 @@ public class PodcastUpdater(
             foreach (var episode in added)
             {
                 episode.Ignored = true;
+            }
+        }
+
+        // IndexRemoved keeps a Removed parent in hourly Index; new playables stay Removed by default (#1606).
+        if (podcast.IsIndexRemoved())
+        {
+            foreach (var episode in added)
+            {
+                episode.Removed = true;
             }
         }
 

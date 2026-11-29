@@ -102,12 +102,16 @@ public sealed class D1SearchCatalogue(
     public async IAsyncEnumerable<string> ReadEligibleIds(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var podcasts = new Dictionary<Guid, bool?>();
+        var podcasts = new Dictionary<Guid, D1SearchPodcastRemovedRow>();
         await foreach (var podcast in podcastRepository
-                           .GetAllBy(_ => true, p => new D1SearchPodcastRemovedRow { Id = p.Id, Removed = p.Removed })
+                           .GetAllBy(_ => true, p => new D1SearchPodcastRemovedRow
+                           {
+                               Id = p.Id,
+                               Removed = p.Removed
+                           })
                            .WithCancellation(cancellationToken))
         {
-            podcasts[podcast.Id] = podcast.Removed;
+            podcasts[podcast.Id] = podcast;
         }
 
         await foreach (var episode in episodeRepository
@@ -123,11 +127,11 @@ public sealed class D1SearchCatalogue(
         {
             // #1484: an episode held for approval is excluded here as the D1 mirror excludes it
             // (D1SearchEligibility), so the eligible count never counts it whatever its removed flag says.
-            if (podcasts.TryGetValue(episode.PodcastId, out var podcastRemoved)
+            if (podcasts.TryGetValue(episode.PodcastId, out var podcastRow)
                 && !episode.Removed
                 && !episode.HeldForApproval
                 && episode.ParentRemoved != true
-                && podcastRemoved != true)
+                && podcastRow.Removed != true)
             {
                 yield return episode.Id.ToString();
             }

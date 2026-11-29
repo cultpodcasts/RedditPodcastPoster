@@ -252,6 +252,7 @@ public static class CatalogueParentKindMapper
         target.Language = source.Language;
         target.LastIndexed = source.LastIndexed;
         target.Removed = source.Removed;
+        target.IndexRemoved = source.IndexRemoved;
         target.PublisherName = source.PublisherName;
         target.TwitterHandle = source.TwitterHandle;
         target.BlueskyHandle = source.BlueskyHandle;

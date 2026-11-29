@@ -128,6 +128,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             YouTubeChannelSearchForbidden = podcast.YouTubeChannelSearchForbidden,
             LastIndexed = podcast.LastIndexed,
             LatestReleased = podcast.LatestReleased,
-            Removed = podcast.Removed
+            Removed = podcast.Removed,
+            IndexRemoved = podcast.IndexRemoved
         };
 }
