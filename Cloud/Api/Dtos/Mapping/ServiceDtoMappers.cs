@@ -35,6 +35,20 @@ public static class ServiceDtoMappers
             _ => throw new ArgumentOutOfRangeException(nameof(service), service, "Unmapped Service value.")
         };
 
+    public static Service? ToDomain(this ServiceDto? service) =>
+        service?.ToDomain();
+
+    /// <summary>Maps by name; throws on an unmapped member so enum drift fails loudly.</summary>
+    public static Service ToDomain(this ServiceDto service) =>
+        service switch
+        {
+            ServiceDto.Spotify => Service.Spotify,
+            ServiceDto.Apple => Service.Apple,
+            ServiceDto.YouTube => Service.YouTube,
+            ServiceDto.Other => Service.Other,
+            _ => throw new ArgumentOutOfRangeException(nameof(service), service, "Unmapped ServiceDto value.")
+        };
+
     public static EpisodeImagesDto? ToDto(this EpisodeImages? images) =>
         images is null
             ? null

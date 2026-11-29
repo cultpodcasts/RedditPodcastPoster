@@ -104,6 +104,16 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     [JsonPropertyOrder(121)]
     public int? AppleEpisodeCount { get; set; }
 
+    /// <summary>
+    /// BBC Sounds brand / programme PID used to fetch
+    /// <c>https://podcasts.files.bbci.co.uk/{pid}.rss</c> during Index enrichment.
+    /// Omitted when null or blank.
+    /// </summary>
+    [JsonPropertyName("bbcSoundsBrandPid")]
+    [JsonPropertyOrder(122)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BbcSoundsBrandPid { get; set; }
+
     [JsonPropertyName("youTubeChannelId")]
     [JsonPropertyOrder(130)]
     public string YouTubeChannelId { get; set; } = string.Empty;
@@ -228,4 +238,6 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     {
         return IgnoreAllEpisodes.HasValue && IgnoreAllEpisodes.Value;
     }
+
+    public bool HasBbcSoundsBrand() => !string.IsNullOrWhiteSpace(BbcSoundsBrandPid);
 }
