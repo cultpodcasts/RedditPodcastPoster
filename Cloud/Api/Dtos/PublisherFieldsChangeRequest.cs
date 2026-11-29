@@ -24,6 +24,12 @@ public abstract class PublisherFieldsChangeRequest
     [JsonPropertyName("removed")]
     public bool? Removed { get; set; }
 
+    /// <summary>
+    /// When true with <c>removed</c>, hourly Index still includes this publisher (#1606). False clears to null.
+    /// </summary>
+    [JsonPropertyName("indexRemoved")]
+    public bool? IndexRemoved { get; set; }
+
     [JsonPropertyName("language")]
     public string? Language { get; set; }
 

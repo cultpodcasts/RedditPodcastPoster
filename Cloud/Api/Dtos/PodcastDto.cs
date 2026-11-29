@@ -26,6 +26,14 @@ public class PodcastDto
     [JsonPropertyName("alwaysPromoteAsHero")]
     public bool? AlwaysPromoteAsHero { get; set; }
 
+    /// <summary>
+    /// When true with <c>removed</c>, hourly Index still includes this podcast (#1606).
+    /// Omitted when null/false; GET may echo true.
+    /// </summary>
+    [JsonPropertyName("indexRemoved")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IndexRemoved { get; set; }
+
     [JsonPropertyName("releaseAuthority")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public Service? ReleaseAuthority { get; set; }

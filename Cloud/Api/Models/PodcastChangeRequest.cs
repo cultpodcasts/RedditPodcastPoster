@@ -18,6 +18,9 @@ public class PodcastChangeRequest
 
     public bool? AlwaysPromoteAsHero { get; set; }
 
+    /// <summary>When true with Removed, hourly Index still includes this podcast (#1606). False clears to null.</summary>
+    public bool? IndexRemoved { get; set; }
+
     public Service? ReleaseAuthority { get; set; }
 
     public bool? UnsetReleaseAuthority { get; set; }

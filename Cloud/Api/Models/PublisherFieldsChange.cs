@@ -6,6 +6,8 @@ public abstract class PublisherFieldsChange
     public string? PublisherName { get; set; }
     public string? Description { get; set; }
     public bool? Removed { get; set; }
+    /// <summary>When true with Removed, hourly Index still includes this publisher (#1606). False clears to null.</summary>
+    public bool? IndexRemoved { get; set; }
     public string? Language { get; set; }
     public string? TwitterHandle { get; set; }
     public string? BlueskyHandle { get; set; }

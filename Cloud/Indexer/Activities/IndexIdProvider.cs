@@ -37,9 +37,11 @@ public class IndexIdProvider(
             throw new ArgumentException("IndexPasses must be greater than 0.");
         }
 
+        // Not removed (incl. null #1102), or removed-but-IndexRemoved so Cosmos stays fresh (#1606).
         var indexablePodcasts = await podcastRepository
             .GetAllBy(
-                podcast => (!podcast.Removed.IsDefined() || podcast.Removed == null || podcast.Removed == false) &&
+                podcast => ((!podcast.Removed.IsDefined() || podcast.Removed == null || podcast.Removed == false) ||
+                            (podcast.IndexRemoved.IsDefined() && podcast.IndexRemoved == true)) &&
                            (podcast.IndexAllEpisodes ||
                             podcast.EpisodeIncludeTitleRegex != ""))
             .ToArrayAsync();
