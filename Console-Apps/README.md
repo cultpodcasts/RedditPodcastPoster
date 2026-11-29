@@ -321,6 +321,25 @@ RemoveEpisodes restore-podcast --podcast-id <id1>,<id2> --non-dry-run   # apply
 |--------|-------------|
 | `-a, --apply` | Apply changes; without this flag, report only |
 
+### HydrateEpisodePodcastProjections
+
+**Purpose:** One-off (#1477) for episodes whose denormalised podcast projection (`podcastName`, `publisherSearchTerms`, `parentRemoved`) lags the live podcast — the same lag that makes D1 incremental reconcile re-send them on every podcast `_ts` bump. Default is dry-run (counts + sample ids). `--apply` runs `Episode.SetPodcastProperties` and saves; do **not** use against production without explicit approval.
+
+**Run:** `dotnet run --project Console-Apps/HydrateEpisodePodcastProjections --` · PATH: `HydrateEpisodePodcastProjections`
+
+| Option | Description |
+|--------|-------------|
+| `-a, --apply` | Write Cosmos; without this flag, report only |
+| `-p, --podcast-id` | Optional podcast GUID to scan only that show |
+| `--sample-limit` | Max sample episode ids to log (default `20`; `0` = unlimited) |
+
+```powershell
+dotnet run --project Console-Apps/HydrateEpisodePodcastProjections --
+dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --podcast-id <guid>
+# After review + explicit production OK:
+dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
+```
+
 ### UnusableFileKeyAudit
 
 **Purpose:** Read-only count of podcast / TV show / news organisation / film rows whose `fileKey` fails `FileKeyFactory.IsUsableFileKey` (empty, placeholder slug, wrong prefix). Use the totals to decide whether a consent-gated `RepairIfUnusable` backfill is needed (#1167). Never writes Cosmos.

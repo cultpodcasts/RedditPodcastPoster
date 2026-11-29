@@ -19,20 +19,15 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 /// This compares Cosmos with Cosmos, not with D1. An episode whose projection lags its podcast (for example a rename
 /// whose hydration missed it) is re-sent on every incremental run in which the podcast's <c>_ts</c> moves, even after
 /// D1 already has the right document. That is bounded (28 episodes on 20 Nov 2026) and clears once the projection is
-/// hydrated (#1477).
+/// hydrated (#1477). Parent-removed lag is covered by <see cref="EpisodePodcastProjectionHydration"/> (Cosmos hydrate),
+/// not by this D1 stale check.
 /// </para>
 /// </summary>
 public static class D1SearchEpisodeParentProjection
 {
     public static bool IsBehind(Podcast podcast, Episode episode)
     {
-        ArgumentNullException.ThrowIfNull(podcast);
-        ArgumentNullException.ThrowIfNull(episode);
-        return !string.Equals(episode.PodcastName?.Trim(), podcast.Name.Trim(), StringComparison.Ordinal)
-               || !string.Equals(NullIfEmpty(episode.PublisherSearchTerms), NullIfEmpty(podcast.SearchTerms),
-                   StringComparison.Ordinal);
+        var mismatch = EpisodePodcastProjectionHydration.Describe(podcast, episode);
+        return mismatch.PodcastName || mismatch.PublisherSearchTerms;
     }
-
-    private static string? NullIfEmpty(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
