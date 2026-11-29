@@ -459,9 +459,10 @@ public class YouTubeSubmitMatchBandRules
     }
 
     [Fact(DisplayName =
-        "A playlist video already stored on the podcast is not matched again, because the playlist item id is not the " +
-        "video id and the stored ids are compared with the video id.")]
-    public async Task Stored_playlist_video_is_not_matched_again()
+        "When the only playlist candidate is a video already stored on the podcast, Resolve still returns that " +
+        "video id for Apple/Spotify enrich (#1608), and assignment is recognised from the snippet video id even " +
+        "when the playlist item id differs from the video id.")]
+    public async Task Stored_playlist_video_is_resolved_for_enrich_via_video_id()
     {
         // Arrange
         var release = DomainTestFixture.UtcDateDaysAgo(5);
@@ -472,9 +473,10 @@ public class YouTubeSubmitMatchBandRules
             p.YouTubePlaylistId = _fixture.CreateYouTubePlaylistId();
             p.YouTubePublicationOffset = 0;
         });
-        var stored = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        var stored = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast, release, title: title);
         var videoId = EpisodeServicePresence.YouTubeEpisodeId(stored)!;
         var item = CreatePlaylistItem(videoId, _fixture.CreateYouTubeChannelId(), title, new DateTimeOffset(release));
+        // PlaylistItem.Id is the playlist-item id, not the video id — stored ids must compare against VideoId.
         item.Id = "playlist-item-" + videoId;
         _mocker.GetMock<ITolerantYouTubePlaylistService>()
             .Setup(x => x.GetPlaylistVideoSnippets(
@@ -490,7 +492,8 @@ public class YouTubeSubmitMatchBandRules
         var result = await sut.Resolve(CreateCriteria(release, title), podcast, [stored], new IndexingContext());
 
         // Assert
-        result.Should().BeNull();
+        result.Should().NotBeNull();
+        result!.EpisodeId.Should().Be(videoId);
     }
 
     private PodcastServiceSearchCriteria CreateCriteria(DateTime release, string? episodeTitle = null) =>
