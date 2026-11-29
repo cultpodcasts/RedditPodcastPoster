@@ -36,6 +36,14 @@ internal static class D1SearchReconcileProgressBar
         return string.IsNullOrEmpty(progress.Detail) ? label : $"{label} {progress.Detail}";
     }
 
+    /// <summary>
+    /// Upsert reports <c>Completed == 0</c> while a full-scan re-reads Cosmos for the pending ids
+    /// (#1478). Starting the Spectre task then makes Elapsed/ETA look like the whole run.
+    /// Start Upsert elapsed only once a document has been written (<c>Completed &gt; 0</c>).
+    /// </summary>
+    internal static bool ShouldStartElapsed(D1SearchReconcilePhase phase, int completed) =>
+        phase != D1SearchReconcilePhase.Upsert || completed > 0;
+
     private sealed class Renderer(ProgressContext ctx) : IProgress<D1SearchReconcileProgress>
     {
         private readonly Dictionary<D1SearchReconcilePhase, ProgressTask> _tasks = [];
@@ -45,7 +53,10 @@ internal static class D1SearchReconcileProgressBar
             if (!_tasks.TryGetValue(value.Phase, out var task))
             {
                 var max = value.Total is > 0 ? value.Total.Value : 1;
-                task = ctx.AddTask(Describe(value), maxValue: max);
+                task = ctx.AddTask(
+                    Describe(value),
+                    autoStart: ShouldStartElapsed(value.Phase, value.Completed),
+                    maxValue: max);
                 _tasks[value.Phase] = task;
             }
 
@@ -55,6 +66,11 @@ internal static class D1SearchReconcileProgressBar
                 task.IsIndeterminate = false;
                 task.MaxValue = Math.Max(total, 1);
                 task.Value = total == 0 ? task.MaxValue : Math.Clamp(value.Completed, 0, (int)task.MaxValue);
+                if (!task.IsStarted && ShouldStartElapsed(value.Phase, value.Completed))
+                {
+                    task.StartTask();
+                }
+
                 if (total == 0 || value.Completed >= total)
                 {
                     task.StopTask();
@@ -63,6 +79,10 @@ internal static class D1SearchReconcileProgressBar
             else
             {
                 task.IsIndeterminate = true;
+                if (!task.IsStarted && ShouldStartElapsed(value.Phase, value.Completed))
+                {
+                    task.StartTask();
+                }
             }
         }
     }
