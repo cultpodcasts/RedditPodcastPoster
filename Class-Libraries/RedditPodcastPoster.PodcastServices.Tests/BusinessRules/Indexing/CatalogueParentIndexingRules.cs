@@ -408,6 +408,97 @@ public class CatalogueParentIndexingRules
     }
 
     [Fact(DisplayName =
+        "Catalogue parent indexing: when a removed parent has IndexRemoved, then GetIndexableParentIds still includes " +
+        "it, because IndexRemoved opts removed parents back into hourly Index so Cosmos stays fresh (#1606).")]
+    public async Task indexable_parent_ids_include_removed_with_index_removed()
+    {
+        // Arrange
+        var listed = SeedTvShow(AutoIndexedYouTubePodcast());
+        var removedWithIndex = SeedOrganisation(AutoIndexedYouTubePodcast());
+        removedWithIndex.Removed = true;
+        removedWithIndex.IndexRemoved = true;
+        var removedOnly = SeedTvShow(AutoIndexedYouTubePodcast());
+        removedOnly.Removed = true;
+
+        // Act
+        var ids = await Sut.GetIndexableParentIds();
+
+        // Assert
+        ids.Should().Equal(new[] { listed.Id, removedWithIndex.Id }.Order());
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent indexing: when a removed TV show has IndexRemoved, then UpdateParents still discovers and " +
+        "saves, because IndexRemoved keeps hourly Index running while public surfaces stay on Removed (#1606).")]
+    public async Task removed_parent_with_index_removed_is_indexed_hourly()
+    {
+        // Arrange
+        var show = SeedTvShow(AutoIndexedYouTubePodcast());
+        show.Removed = true;
+        show.IndexRemoved = true;
+        var discovered = _fixture.CreateYouTubeCatalogueEpisode(b =>
+            b.WithRelease(DomainTestFixture.UtcDateDaysAgo(1)).WithDuration(PostableDuration));
+        _discovered = [discovered];
+
+        // Act
+        var success = await Sut.UpdateParents([show.Id], Context());
+
+        // Assert
+        success.Should().BeTrue();
+        _savedTvEpisodes.Should().ContainSingle().Which.Id.Should().Be(discovered.Id);
+        _showPatches.Should().ContainSingle().Which.Id.Should().Be(show.Id);
+    }
+
+    [Fact(DisplayName =
+        "On-demand parent index: when a removed news organisation has IndexRemoved, then IndexParent indexes and " +
+        "returns changed items, because IndexRemoved opts the parent back into on-demand Index (#1606).")]
+    public async Task index_parent_removed_with_index_removed_indexes()
+    {
+        // Arrange
+        var organisation = SeedOrganisation(AutoIndexedYouTubePodcast());
+        organisation.Removed = true;
+        organisation.IndexRemoved = true;
+        var discovered = _fixture.CreateYouTubeCatalogueEpisode(b =>
+            b.WithRelease(DomainTestFixture.UtcDateDaysAgo(1)).WithDuration(PostableDuration));
+        _discovered = [discovered];
+
+        // Act
+        var result = await Sut.IndexParent(organisation, Context());
+
+        // Assert
+        result.Status.Should().Be(CatalogueParentIndexStatus.Indexed);
+        result.Changed.Should().ContainSingle().Which.Id.Should().Be(discovered.Id);
+        _savedReports.Should().ContainSingle().Which.NewsOrganisationId.Should().Be(organisation.Id);
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent indexing: when a same-id podcast is Removed with IndexRemoved and would be indexed by the " +
+        "podcast pass, then the organisation is deferred, because IndexRemoved makes the podcast pass still index it " +
+        "and indexing both would save each video twice (#1606).")]
+    public async Task same_id_podcast_removed_with_index_removed_defers_the_parent()
+    {
+        // Arrange
+        var source = AutoIndexedYouTubePodcast();
+        source.Removed = true;
+        source.IndexRemoved = true;
+        var organisation = SeedOrganisation(source);
+        _podcasts.Add(source);
+        _discovered = [_fixture.CreateYouTubeCatalogueEpisode(b =>
+            b.WithRelease(DomainTestFixture.UtcDateDaysAgo(1)).WithDuration(PostableDuration))];
+
+        // Act
+        var success = await Sut.UpdateParents([organisation.Id], Context());
+
+        // Assert
+        success.Should().BeTrue();
+        _savedReports.Should().BeEmpty();
+        _organisationPatches.Should().BeEmpty();
+        _mocker.GetMock<IEpisodeProvider>().Verify(
+            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
         "Catalogue parent indexing: when the merger enriches a stored news report that has a YouTube url but no " +
         "compact YouTubeId, then the saved report gets YouTubeId from that url, because search reads the compact id " +
         "and a url-only report shows no YouTube icon.")]

@@ -153,8 +153,9 @@ public class Indexer(
             return (IndexStatus.NotFound, null);
         }
 
+        // Align with Index(Guid) / Preview: Removed+IndexRemoved still auto-indexes (#1606).
         var canIndex = podcasts.Where(x =>
-            !(x.Removed.HasValue && x.Removed.Value) &&
+            (!(x.Removed.HasValue && x.Removed.Value) || x.IsIndexRemoved()) &&
             (x.IndexAllEpisodes || !string.IsNullOrWhiteSpace(x.EpisodeIncludeTitleRegex))).ToArray();
         if (!canIndex.Any() || canIndex.Count() > 1)
         {
