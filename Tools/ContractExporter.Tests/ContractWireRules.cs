@@ -32,6 +32,8 @@ public class ContractWireRules
                 "EpisodeDtoPersonMatch",
                 "EpisodeIdsDto",
                 "EpisodeImagesDto",
+                "EpisodeMergeRequest",
+                "EpisodeMergeResponse",
                 "EpisodeTrailerAttachRequest",
                 "EpisodeTrailerAttachResponse",
                 "EpisodeTvShowTrailerAttachRequest",
