@@ -67,6 +67,27 @@ public sealed class CatalogueParentYouTubeChannels
         !string.IsNullOrWhiteSpace(channelId) && All().Contains(channelId.Trim(), StringComparer.Ordinal);
 
     /// <summary>
+    /// True when <paramref name="channelId"/> is one of this parent's <see cref="NewsOrganisation.AdditionalYouTubeChannels"/>
+    /// and not also the main channel. A curator attached a brand channel to a desk (e.g. Nine's A Current Affair channel
+    /// on 9 News Australia); #1568 must not steal that claim to a foreign namesake matched only by channel title.
+    /// </summary>
+    public bool HoldsAsAdditional(string? channelId)
+    {
+        if (string.IsNullOrWhiteSpace(channelId))
+        {
+            return false;
+        }
+
+        var trimmed = channelId.Trim();
+        if (string.Equals(_mainChannelId, trimmed, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return _additional.Any(x => string.Equals(x.YouTubeChannelId, trimmed, StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// The playlist that scopes this parent on <paramref name="channelId"/>: that additional channel's own optional
     /// playlist when it is an additional channel, the main playlist for the main channel, and null (whole channel, or a
     /// channel the parent does not hold) otherwise. The main channel's playlist never scopes an additional channel.

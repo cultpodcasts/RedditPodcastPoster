@@ -110,38 +110,11 @@ public class PodcastService(
                 return Podcast(live[0]);
             }
 
-            // That's ACA shape (#1609): one playlist-scoped podcast on the channel, and the news organisation that
-            // should own programme clips has no indexing.youTubeChannelId yet. FindByOwner misses it; match by
-            // channel title and fall through so a playlist miss goes to the organisation, not the show podcast.
-            if (!string.IsNullOrWhiteSpace(live[0].YouTubePlaylistId) &&
-                !string.IsNullOrWhiteSpace(ids.YouTubeChannelTitle))
-            {
-                try
-                {
-                    parent = await catalogueParentLookup.FindUnclaimedByYouTubeChannelTitle(
-                        ids.YouTubeChannelTitle);
-                }
-                catch (AmbiguousParentNameException ex)
-                {
-                    logger.LogWarning(ex,
-                        "Multiple unclaimed parents match youtube channel title '{Title}' with no tie-break; the only live podcast on '{ChannelId}' keeps '{Url}' (main-compatible).",
-                        ids.YouTubeChannelTitle, channelId, url);
-                    return Podcast(live[0]);
-                }
-
-                if (parent == null)
-                {
-                    return Podcast(live[0]);
-                }
-
-                logger.LogWarning(
-                    "'{Url}' matched unclaimed {Kind} '{ParentName}' ({ParentId}) by channel title '{Title}' on youtube-channel-id '{ChannelId}'; indexing.youTubeChannelId is unset. Persist via admin API — the website field is read-only.",
-                    url, parent.Kind, parent.Parent.Name, parent.Parent.Id, ids.YouTubeChannelTitle, channelId);
-            }
-            else
-            {
-                return Podcast(live[0]);
-            }
+            // Sole live podcast on the channel and no catalogue parent claims the channel id (main or
+            // additionalYouTubeChannels). Do not fall back to FindUnclaimedByYouTubeChannelTitle: that matched US
+            // "A Current Affair" for Nine's @ACurrentAffair9 (#1609 rejected). Persist the channel on the desk
+            // (e.g. 9 News Australia additional channel) so FindByOwner wins; until then keep the podcast.
+            return Podcast(live[0]);
         }
 
         var playlistPodcasts = live.Where(x => !string.IsNullOrWhiteSpace(x.YouTubePlaylistId)).ToArray();
