@@ -14,7 +14,7 @@ A type is a root when it has `[ExportContract]` (`Cloud/Api/Contracts/ExportCont
 
 That exports every public concrete class, struct and enum in that exact namespace (not child namespaces).
 
-The roots are `SearchIndexerState`, `EpisodeUpdateResponse`, `EpisodeDto`, `PublicEpisodeDto`, `PodcastChangeRequest` (#1605), and the film and TV show trailer DTOs (#1602).
+The roots are `SearchIndexerState`, `EpisodeUpdateResponse`, `EpisodeDto`, `PublicEpisodeDto`, `PodcastChangeRequest` (#1605), the film and TV show trailer DTOs (#1602), and the duplicate-episode merge DTOs (#1471).
 
 The trailer roots are:
 
@@ -22,6 +22,7 @@ The trailer roots are:
 - `TvShowTrailerDto` and `TvShowTrailerChangeRequest`
 - `EpisodeTrailerAttachRequest` and `EpisodeTrailerAttachResponse` (film)
 - `EpisodeTvShowTrailerAttachRequest` and `EpisodeTvShowTrailerAttachResponse` (TV show)
+- `EpisodeMergeRequest` and `EpisodeMergeResponse` (duplicate-episode merge, #1471)
 
 A request DTO property the client may omit needs `[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]` (or `WhenWritingDefault`) so the generated Zod key is `.optional()`. A nullable CLR type alone is not enough: it generates a required key that must be sent as `null`, and the strict Zod object rejects a body that leaves the key out. `ContractWireRules` pins the omittable keys of the four trailer request DTOs.
 
