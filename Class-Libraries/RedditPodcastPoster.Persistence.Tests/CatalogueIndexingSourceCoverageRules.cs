@@ -21,7 +21,8 @@ public class CatalogueIndexingSourceCoverageRules
     /// </summary>
     private static readonly string[] PodcastOnlyFields =
     [
-        "youTubeNotificationSubscriptionLeaseExpiry"
+        "youTubeNotificationSubscriptionLeaseExpiry",
+        "bbcSoundsBrandPid"
     ];
 
     private readonly DomainTestFixture _fixture = new();
