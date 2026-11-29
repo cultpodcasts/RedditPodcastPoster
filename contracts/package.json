@@ -1,6 +1,6 @@
 {
   "name": "@\u0063\u0075\u006c\u0074\u0070\u006f\u0064\u0063\u0061\u0073\u0074\u0073/contracts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript, JSON Schema and Zod contracts generated from the \u0043\u0075\u006c\u0074\u0020\u0050\u006f\u0064\u0063\u0061\u0073\u0074\u0073 Azure Functions DTOs.",
   "license": "MIT",
   "type": "module",

@@ -21,6 +21,9 @@ public static class PodcastExtension
             PrimaryPostService = podcast.PrimaryPostService,
             SpotifyId = podcast.SpotifyId,
             AppleId = podcast.AppleId,
+            BbcSoundsBrandPid = string.IsNullOrWhiteSpace(podcast.BbcSoundsBrandPid)
+                ? null
+                : podcast.BbcSoundsBrandPid,
             YouTubePublishingDelayTimeSpan = podcast.YouTubePublicationOffset.HasValue
                 ? TimeSpan.FromTicks(podcast.YouTubePublicationOffset.Value).ToString("g")
                 : string.Empty,

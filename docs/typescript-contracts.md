@@ -14,7 +14,7 @@ A type is a root when it has `[ExportContract]` (`Cloud/Api/Contracts/ExportCont
 
 That exports every public concrete class, struct and enum in that exact namespace (not child namespaces).
 
-The roots are `SearchIndexerState`, `EpisodeUpdateResponse`, `EpisodeDto`, `PublicEpisodeDto`, and the film and TV show trailer DTOs (#1602).
+The roots are `SearchIndexerState`, `EpisodeUpdateResponse`, `EpisodeDto`, `PublicEpisodeDto`, `PodcastChangeRequest` (#1605), and the film and TV show trailer DTOs (#1602).
 
 The trailer roots are:
 

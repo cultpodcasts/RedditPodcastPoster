@@ -1,3 +1,5 @@
+using Api.Dtos.Mapping;
+
 namespace Api.Dtos.Extensions;
 
 public static class RequestModelExtensions
@@ -57,13 +59,14 @@ public static class RequestModelExtensions
         BypassShortEpisodeChecking = request.BypassShortEpisodeChecking,
         AlwaysPromoteAsHero = request.AlwaysPromoteAsHero,
         IndexRemoved = request.IndexRemoved,
-        ReleaseAuthority = request.ReleaseAuthority,
+        ReleaseAuthority = request.ReleaseAuthority.ToDomain(),
         UnsetReleaseAuthority = request.UnsetReleaseAuthority,
-        PrimaryPostService = request.PrimaryPostService,
+        PrimaryPostService = request.PrimaryPostService.ToDomain(),
         UnsetPrimaryPostService = request.UnsetPrimaryPostService,
         SpotifyId = request.SpotifyId,
         AppleId = request.AppleId,
         NullAppleId = request.NullAppleId,
+        BbcSoundsBrandPid = request.BbcSoundsBrandPid,
         YouTubePublishingDelayTimeSpan = request.YouTubePublishingDelayTimeSpan,
         SkipEnrichingFromYouTube = request.SkipEnrichingFromYouTube,
         TwitterHandle = request.TwitterHandle,
