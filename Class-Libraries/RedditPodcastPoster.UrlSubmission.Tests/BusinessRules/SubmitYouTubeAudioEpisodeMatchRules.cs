@@ -354,6 +354,54 @@ public class SubmitYouTubeAudioEpisodeMatchRules
         result.Should().BeFalse();
     }
 
+    [Fact(DisplayName =
+        "When Apple submit MatchOtherServices returns the YouTube id already on the only episode of a podcast " +
+        "that has no Apple show id and no Spotify show id, and the titles agree, IsMatchingEpisode is true so " +
+        "submit enriches that YouTube episode instead of creating another (#1608).")]
+    public void apple_submit_to_podcast_without_show_ids_matches_its_youtube_episode()
+    {
+        // Arrange
+        var stored = StoredYouTubeEpisode(_audioRelease.Add(YouTubeLagBehindAudio), YouTubeLength);
+        var youTubeId = EpisodeServicePresence.YouTubeEpisodeId(stored)!;
+        var appleId = _fixture.CreateAppleId();
+        var item = new CategorisedItem(
+            _podcast, [stored], null, null, AppleItem(appleId),
+            YouTubeItem(youTubeId, YouTubeTitle, _audioRelease.Add(YouTubeLagBehindAudio), YouTubeLength),
+            null, Service.Apple);
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        _podcast.AppleId.Should().BeNull();
+        _podcast.SpotifyId.Should().BeNullOrEmpty();
+        result.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "When Spotify submit MatchOtherServices returns the YouTube id already on the only episode of a podcast " +
+        "that has no Apple show id and no Spotify show id, and the titles agree, IsMatchingEpisode is true so " +
+        "submit enriches that YouTube episode instead of creating another (#1608).")]
+    public void spotify_submit_to_podcast_without_show_ids_matches_its_youtube_episode()
+    {
+        // Arrange
+        var stored = StoredYouTubeEpisode(_audioRelease.Add(YouTubeLagBehindAudio), YouTubeLength);
+        var youTubeId = EpisodeServicePresence.YouTubeEpisodeId(stored)!;
+        var item = SpotifySubmit(AudioTitle, _audioRelease, AudioLength) with
+        {
+            ResolvedYouTubeItem = YouTubeItem(youTubeId, YouTubeTitle, _audioRelease.Add(YouTubeLagBehindAudio),
+                YouTubeLength)
+        };
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        _podcast.AppleId.Should().BeNull();
+        _podcast.SpotifyId.Should().BeNullOrEmpty();
+        result.Should().BeTrue();
+    }
+
     private Episode StoredYouTubeEpisode(DateTime release, TimeSpan length) =>
         _fixture.CreateStoredEpisodeWithYouTubeOnly(_podcast, release, length, YouTubeTitle);
 
@@ -369,4 +417,13 @@ public class SubmitYouTubeAudioEpisodeMatchRules
     private CategorisedAppleItem AppleItem(long appleId) =>
         new(_fixture.CreateAppleId(), appleId, _podcast.Name, string.Empty, string.Empty, AudioTitle,
             string.Empty, _audioRelease, AudioLength, _fixture.DefaultAppleUrl(appleId), false, null);
+
+    private CategorisedYouTubeItem YouTubeItem(
+        string youTubeId,
+        string title,
+        DateTime release,
+        TimeSpan length) =>
+        new(
+            _fixture.CreateYouTubeChannelId(), youTubeId, _podcast.Name, string.Empty, string.Empty,
+            title, string.Empty, release, length, _fixture.DefaultYouTubeUrl(youTubeId), false, null, null);
 }
