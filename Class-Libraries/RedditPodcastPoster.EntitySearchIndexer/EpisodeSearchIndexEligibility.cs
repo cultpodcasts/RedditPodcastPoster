@@ -13,5 +13,5 @@ public static class EpisodeSearchIndexEligibility
     /// An unlisted podcast's episodes are excluded from public search while remaining in Cosmos (#1606).
     /// </remarks>
     public static bool ShouldExcludeFromSearch(Podcast podcast, Episode episode) =>
-        episode.IsRemoved() || episode.IsHeldForApproval() || podcast.IsRemoved() || podcast.IsUnlisted();
+        episode.IsRemoved() || episode.IsHeldForApproval() || podcast.IsRemoved();
 }

@@ -42,6 +42,7 @@ public static class CatalogueDtoMapping
         dto.Description = publisher.Description;
         dto.Language = publisher.Language;
         dto.Removed = publisher.IsRemoved();
+        dto.IndexRemoved = publisher.IsIndexRemoved() ? true : null;
         dto.TwitterHandle = publisher.TwitterHandle;
         dto.BlueskyHandle = publisher.BlueskyHandle;
         dto.HashTag = publisher.HashTag;

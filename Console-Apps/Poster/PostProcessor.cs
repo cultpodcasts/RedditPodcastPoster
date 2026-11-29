@@ -61,9 +61,9 @@ public class PostProcessor(
             }
 
             var selectedPodcast = await repository.GetPodcast(episode.PodcastId);
-            if (selectedPodcast == null || selectedPodcast.Removed == true || selectedPodcast.IsUnlisted())
+            if (selectedPodcast == null || selectedPodcast.Removed == true)
             {
-                throw new ArgumentException($"Podcast with id '{episode.PodcastId}' not found for episode-id '{request.EpisodeId.Value}' (Removed='{selectedPodcast?.Removed}', Unlisted='{selectedPodcast?.Unlisted}').");
+                throw new ArgumentException($"Podcast with id '{episode.PodcastId}' not found for episode-id '{request.EpisodeId.Value}' (Removed='{selectedPodcast?.Removed}').");
             }
 
             var podcastEpisode = new PodcastEpisode(selectedPodcast, episode);

@@ -26,10 +26,13 @@ public class PodcastDto
     [JsonPropertyName("alwaysPromoteAsHero")]
     public bool? AlwaysPromoteAsHero { get; set; }
 
-    /// <summary>Internal-only / unlisted series (#1606). Omitted when null/false on write; GET may echo true.</summary>
-    [JsonPropertyName("unlisted")]
+    /// <summary>
+    /// When true with <c>removed</c>, hourly Index still includes this podcast (#1606).
+    /// Omitted when null/false; GET may echo true.
+    /// </summary>
+    [JsonPropertyName("indexRemoved")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? Unlisted { get; set; }
+    public bool? IndexRemoved { get; set; }
 
     [JsonPropertyName("releaseAuthority")]
     [JsonConverter(typeof(JsonStringEnumConverter))]

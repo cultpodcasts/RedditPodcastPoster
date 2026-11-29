@@ -144,24 +144,18 @@ public class PodcastUpdateService(
                 await PropagatePodcastLanguageToEpisodes(podcast, previousPodcastLanguage, c);
             }
 
-            var becameUnlisted = podcastChangeRequestWrapper.Podcast.Unlisted == true;
-            if (podcastChangeRequestWrapper.Podcast.Removed == true || nameChanged || becameUnlisted ||
-                podcastChangeRequestWrapper.Podcast.Unlisted == false)
+            if (podcastChangeRequestWrapper.Podcast.Removed == true || nameChanged)
             {
                 await episodeProjectionHelper.HydrateDetachedEpisodePodcastProjection(podcast, c);
             }
 
             var failureDeletingFromIndex = false;
             var failureIndexingEpisodes = false;
-            if ((podcastChangeRequestWrapper.Podcast.Removed.HasValue &&
-                 podcastChangeRequestWrapper.Podcast.Removed.Value) ||
-                becameUnlisted)
+            if (podcastChangeRequestWrapper.Podcast.Removed.HasValue &&
+                podcastChangeRequestWrapper.Podcast.Removed.Value)
             {
                 failureDeletingFromIndex = !await DeleteEpisodesFromSearchIndex(c, podcast);
-                if (podcastChangeRequestWrapper.Podcast.Removed == true)
-                {
-                    await DeleteEpisodesFromShortner(podcast, c);
-                }
+                await DeleteEpisodesFromShortner(podcast, c);
             }
             else if (nameChanged)
             {

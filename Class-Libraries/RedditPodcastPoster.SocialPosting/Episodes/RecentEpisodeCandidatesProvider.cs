@@ -122,7 +122,7 @@ public class RecentEpisodeCandidatesProvider(
     private async Task<IReadOnlyCollection<PodcastEpisode>> LoadRecentPodcastEpisodes(DateTime releasedSince)
     {
         var recentPodcasts = await podcastRepository
-            .GetAllBy(PublisherCosmosFilters.ReleasedOnOrAfterListed(releasedSince))
+            .GetAllBy(PublisherCosmosFilters.ReleasedOnOrAfter<Podcast>(releasedSince))
             .ToArrayAsync();
 
         if (recentPodcasts.Length == 0)

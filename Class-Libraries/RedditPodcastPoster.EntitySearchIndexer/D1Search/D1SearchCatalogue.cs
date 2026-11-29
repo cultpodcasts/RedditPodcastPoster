@@ -107,8 +107,7 @@ public sealed class D1SearchCatalogue(
                            .GetAllBy(_ => true, p => new D1SearchPodcastRemovedRow
                            {
                                Id = p.Id,
-                               Removed = p.Removed,
-                               Unlisted = p.Unlisted
+                               Removed = p.Removed
                            })
                            .WithCancellation(cancellationToken))
         {
@@ -122,21 +121,17 @@ public sealed class D1SearchCatalogue(
                                PodcastId = e.PodcastId,
                                Removed = e.Removed,
                                ParentRemoved = e.ParentRemoved,
-                               ParentUnlisted = e.ParentUnlisted,
                                HeldForApproval = e.ApprovalStatus != null
                            })
                            .WithCancellation(cancellationToken))
         {
             // #1484: an episode held for approval is excluded here as the D1 mirror excludes it
             // (D1SearchEligibility), so the eligible count never counts it whatever its removed flag says.
-            // #1606: unlisted parents are excluded the same way as removed.
             if (podcasts.TryGetValue(episode.PodcastId, out var podcastRow)
                 && !episode.Removed
                 && !episode.HeldForApproval
                 && episode.ParentRemoved != true
-                && episode.ParentUnlisted != true
-                && podcastRow.Removed != true
-                && podcastRow.Unlisted != true)
+                && podcastRow.Removed != true)
             {
                 yield return episode.Id.ToString();
             }
@@ -372,7 +367,6 @@ internal sealed class D1SearchPodcastRemovedRow
 {
     public Guid Id { get; set; }
     public bool? Removed { get; set; }
-    public bool? Unlisted { get; set; }
 }
 
 internal sealed class D1SearchEpisodeEligibilityRow
@@ -381,7 +375,6 @@ internal sealed class D1SearchEpisodeEligibilityRow
     public Guid PodcastId { get; set; }
     public bool Removed { get; set; }
     public bool? ParentRemoved { get; set; }
-    public bool? ParentUnlisted { get; set; }
 
     /// <summary>#1484: <c>approvalStatus</c> is set (absent and null mean approved).</summary>
     public bool HeldForApproval { get; set; }

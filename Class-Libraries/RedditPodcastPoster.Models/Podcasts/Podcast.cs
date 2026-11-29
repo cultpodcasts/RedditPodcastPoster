@@ -58,15 +58,6 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     [JsonPropertyOrder(62)]
     public bool? AlwaysPromoteAsHero { get; set; }
 
-    /// <summary>
-    /// Indexed in Cosmos for curator/discovery, but never public search, homepage/hero/promotion, or social posting
-    /// (#1606). Null/false means listed (omitted from Cosmos JSON). TV show / news organisation follow-up.
-    /// </summary>
-    [JsonPropertyName("unlisted")]
-    [JsonPropertyOrder(63)]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? Unlisted { get; set; }
-
     [JsonPropertyName("minimumDuration")]
     [JsonPropertyOrder(61)]
     public TimeSpan? MinimumDuration { get; set; }
@@ -237,7 +228,4 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     {
         return IgnoreAllEpisodes.HasValue && IgnoreAllEpisodes.Value;
     }
-
-    /// <summary>True when the series is internal-only / unlisted (#1606).</summary>
-    public bool IsUnlisted() => Unlisted == true;
 }

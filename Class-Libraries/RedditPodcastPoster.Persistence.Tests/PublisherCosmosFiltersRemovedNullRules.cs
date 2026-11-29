@@ -12,10 +12,9 @@ using RedditPodcastPoster.Persistence.Providers;
 namespace RedditPodcastPoster.Persistence.Tests;
 
 /// <summary>
-/// #1102 / #1606: shared recently-active publisher filters. Podcasts use
-/// <see cref="PublisherCosmosFilters.ReleasedOnOrAfterListed"/> (Homepage + social candidates);
-/// TV / news use <see cref="PublisherCosmosFilters.ReleasedOnOrAfter{TPublisher}"/>. Both must
-/// select a stored <c>"removed": null</c>; the listed-podcast filter also excludes unlisted.
+/// #1102: shared recently-active publisher filters. Podcasts, TV and news use
+/// <see cref="PublisherCosmosFilters.ReleasedOnOrAfter{TPublisher}"/>. All must select a stored
+/// <c>"removed": null</c>.
 /// </summary>
 public class PublisherCosmosFiltersRemovedNullRules : IDisposable
 {
@@ -35,44 +34,21 @@ public class PublisherCosmosFiltersRemovedNullRules : IDisposable
             .ToQueryDefinition()
             .QueryText;
 
-    private string ToListedPodcastCosmosSql() =>
-        _client.GetContainer("db", "publishers").GetItemLinqQueryable<Podcast>()
-            .Where(PublisherCosmosFilters.ReleasedOnOrAfterListed(DomainTestFixture.UtcDaysAgo(7)))
-            .ToQueryDefinition()
-            .QueryText;
-
     [Fact(DisplayName =
-        "Recently-active listed podcasts: the Cosmos query selects a stored \"removed\": null as well as absent or false, " +
+        "Recently-active podcasts: the Cosmos query selects a stored \"removed\": null as well as absent or false, " +
         "because C# treats null as not removed and Cosmos drops null under 'removed = false' alone (#1102).")]
-    public void recent_listed_podcast_query_selects_a_stored_removed_null()
+    public void recent_podcast_query_selects_a_stored_removed_null()
     {
         // Arrange
-        // The filter is the shared recently-active listed-podcast predicate; the client is synthetic.
+        // The filter is the shared recently-active publisher predicate; the client is synthetic.
 
         // Act
-        var sql = ToListedPodcastCosmosSql();
+        var sql = ToCosmosSql<Podcast>();
 
         // Assert
         sql.Should().Contain("NOT IS_DEFINED(root[\"removed\"])");
         sql.Should().Contain("(root[\"removed\"] = null)");
         sql.Should().Contain("(root[\"removed\"] = false)");
-    }
-
-    [Fact(DisplayName =
-        "Recently-active listed podcasts: the Cosmos query also selects a stored \"unlisted\": null as well as absent or false, " +
-        "because Homepage and social candidates must skip unlisted parents the same way they skip removed (#1606).")]
-    public void recent_listed_podcast_query_selects_a_stored_unlisted_null()
-    {
-        // Arrange
-        // Shared ReleasedOnOrAfterListed used by HomepagePublisher and RecentEpisodeCandidatesProvider.
-
-        // Act
-        var sql = ToListedPodcastCosmosSql();
-
-        // Assert
-        sql.Should().Contain("NOT IS_DEFINED(root[\"unlisted\"])");
-        sql.Should().Contain("(root[\"unlisted\"] = null)");
-        sql.Should().Contain("(root[\"unlisted\"] = false)");
     }
 
     [Fact(DisplayName =

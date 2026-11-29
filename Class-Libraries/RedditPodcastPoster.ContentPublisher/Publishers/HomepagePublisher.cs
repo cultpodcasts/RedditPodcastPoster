@@ -65,7 +65,7 @@ public class HomepagePublisher(
 
         var recentPodcastsTask = podcastRepository
             .GetAllBy(
-                PublisherCosmosFilters.ReleasedOnOrAfterListed(recentCutoff),
+                PublisherCosmosFilters.ReleasedOnOrAfter<Podcast>(recentCutoff),
                 x => new PodcastEntry
                 {
                     Id = x.Id,
@@ -235,9 +235,7 @@ public class HomepagePublisher(
             durationEpisodesTask = episodeRepository
                 .GetAllBy(
                     EpisodeCosmosFilters.And(
-                        EpisodeCosmosFilters.And(
-                            EpisodeCosmosFilters.ParentNotRemoved,
-                            EpisodeCosmosFilters.ParentNotUnlisted),
+                        EpisodeCosmosFilters.ParentNotRemoved,
                         x => !x.Removed && !x.Ignored),
                     x => x.Length)
                 .ToListAsync(ct)
@@ -250,9 +248,7 @@ public class HomepagePublisher(
             countEpisodesTask = episodeRepository
                 .GetAllBy(
                     EpisodeCosmosFilters.And(
-                        EpisodeCosmosFilters.And(
-                            EpisodeCosmosFilters.ParentNotRemoved,
-                            EpisodeCosmosFilters.ParentNotUnlisted),
+                        EpisodeCosmosFilters.ParentNotRemoved,
                         x => !x.Removed),
                     x => x.Id)
                 .ToListAsync(ct)

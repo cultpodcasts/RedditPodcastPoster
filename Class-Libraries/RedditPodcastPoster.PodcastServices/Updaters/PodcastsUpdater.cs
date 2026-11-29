@@ -92,8 +92,9 @@ public class PodcastsUpdater(
                 youtubeAuthorityInBatch++;
             }
 
+            // Not removed, or removed-but-IndexRemoved so Cosmos stays fresh (#1606).
             var performAutoIndex = podcast != null &&
-                                   podcast.Removed != true &&
+                                   (podcast.Removed != true || podcast.IsIndexRemoved()) &&
                                    (podcast.IndexAllEpisodes ||
                                     !string.IsNullOrWhiteSpace(podcast.EpisodeIncludeTitleRegex));
             if (performAutoIndex)

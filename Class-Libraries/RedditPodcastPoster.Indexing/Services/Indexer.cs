@@ -87,7 +87,7 @@ public class Indexer(
             return new IndexPreviewResponse(IndexStatus.NotFound);
         }
 
-        if (podcast.Removed == true)
+        if (podcast.Removed == true && !podcast.IsIndexRemoved())
         {
             logger.LogWarning("Podcast '{PodcastName}' with id '{PodcastId}' is removed and will not be previewed.",
                 podcast.Name,
@@ -179,7 +179,7 @@ public class Indexer(
             return new IndexResponse(IndexStatus.NotFound);
         }
 
-        if (podcast.Removed == true)
+        if (podcast.Removed == true && !podcast.IsIndexRemoved())
         {
             logger.LogWarning("Podcast '{PodcastName}' with id '{PodcastId}' is removed and will not be indexed.",
                 podcast.Name,

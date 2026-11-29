@@ -29,6 +29,11 @@ public static class PublisherChangeApplier
             publisher.Removed = change.Removed.Value;
         }
 
+        if (change.IndexRemoved != null)
+        {
+            publisher.IndexRemoved = change.IndexRemoved.Value ? true : null;
+        }
+
         if (change.Language != null)
         {
             publisher.Language = EpisodeChangeApplier.NormaliseEpisodeLanguage(change.Language);

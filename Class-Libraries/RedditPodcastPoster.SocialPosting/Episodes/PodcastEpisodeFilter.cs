@@ -37,11 +37,11 @@ public class PodcastEpisodeFilter(
         IEnumerable<Episode> episodes,
         int numberOfDays)
     {
-        if (podcast.Removed == true || podcast.IsUnlisted())
+        if (podcast.Removed == true)
         {
             logger.LogInformation(
-                "No Podcast-Episode found ready to tweet for {Reason} podcast '{PodcastName}' with podcast-id '{PodcastId}'.",
-                podcast.IsUnlisted() ? "unlisted" : "removed", podcast.Name, podcast.Id);
+                "No Podcast-Episode found ready to tweet for removed podcast '{PodcastName}' with podcast-id '{PodcastId}'.",
+                podcast.Name, podcast.Id);
             return Task.FromResult(Enumerable.Empty<PodcastEpisode>());
         }
 
@@ -93,11 +93,11 @@ public class PodcastEpisodeFilter(
         bool spotifyRefreshed,
         int numberOfDays)
     {
-        if (podcast.Removed == true || podcast.IsUnlisted())
+        if (podcast.Removed == true)
         {
             logger.LogInformation(
-                "No Podcast-Episode found ready to tweet for {Reason} podcast '{PodcastName}' with podcast-id '{PodcastId}'.",
-                podcast.IsUnlisted() ? "unlisted" : "removed", podcast.Name, podcast.Id);
+                "No Podcast-Episode found ready to tweet for removed podcast '{PodcastName}' with podcast-id '{PodcastId}'.",
+                podcast.Name, podcast.Id);
             return Task.FromResult(Enumerable.Empty<PodcastEpisode>());
         }
 
@@ -130,11 +130,11 @@ public class PodcastEpisodeFilter(
         bool spotifyRefreshed,
         int numberOfDays)
     {
-        if (podcast.Removed == true || podcast.IsUnlisted())
+        if (podcast.Removed == true)
         {
             logger.LogWarning(
-                "No Podcast-Episode found ready to Bluesky for {Reason} podcast '{PodcastName}' with podcast-id '{PodcastId}'.",
-                podcast.IsUnlisted() ? "unlisted" : "removed", podcast.Name, podcast.Id);
+                "No Podcast-Episode found ready to Bluesky for removed podcast '{PodcastName}' with podcast-id '{PodcastId}'.",
+                podcast.Name, podcast.Id);
             return Task.FromResult(Enumerable.Empty<PodcastEpisode>());
         }
 
@@ -167,11 +167,11 @@ public class PodcastEpisodeFilter(
         IEnumerable<Episode> episodes,
         int numberOfDays)
     {
-        if (podcast.Removed == true || podcast.IsUnlisted())
+        if (podcast.Removed == true)
         {
             logger.LogWarning(
-                "No Podcast-Episode found ready to Bluesky for {Reason} podcast '{PodcastName}' with podcast-id '{PodcastId}'.",
-                podcast.IsUnlisted() ? "unlisted" : "removed", podcast.Name, podcast.Id);
+                "No Podcast-Episode found ready to Bluesky for removed podcast '{PodcastName}' with podcast-id '{PodcastId}'.",
+                podcast.Name, podcast.Id);
             return Task.FromResult(Enumerable.Empty<PodcastEpisode>());
         }
 
@@ -216,9 +216,7 @@ public class PodcastEpisodeFilter(
     private bool IsReadyToPost(Podcast podcast, Episode episode, DateTime since)
     {
         // #1484: an episode held for curator approval is never posted, whatever its other flags say.
-        // #1606: unlisted series are never posted.
-        if (podcast.IsUnlisted() ||
-            episode.Posted || episode.Ignored || episode.IsRemoved() || episode.IsHeldForApproval())
+        if (episode.Posted || episode.Ignored || episode.IsRemoved() || episode.IsHeldForApproval())
         {
             return false;
         }

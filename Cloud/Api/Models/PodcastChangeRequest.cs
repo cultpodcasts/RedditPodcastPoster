@@ -18,8 +18,8 @@ public class PodcastChangeRequest
 
     public bool? AlwaysPromoteAsHero { get; set; }
 
-    /// <summary>Internal-only / unlisted series (#1606). False or empty clears to null.</summary>
-    public bool? Unlisted { get; set; }
+    /// <summary>When true with Removed, hourly Index still includes this podcast (#1606). False clears to null.</summary>
+    public bool? IndexRemoved { get; set; }
 
     public Service? ReleaseAuthority { get; set; }
 

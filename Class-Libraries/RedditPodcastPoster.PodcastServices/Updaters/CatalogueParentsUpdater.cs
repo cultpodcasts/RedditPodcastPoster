@@ -161,14 +161,17 @@ public class CatalogueParentsUpdater(
 
     public async Task<Guid[]> GetIndexableParentIds()
     {
+        // Not removed (incl. null #1102), or removed-but-IndexRemoved (#1606).
         var tvShows = await tvShowRepository
-            .GetAllBy(x => (!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) &&
+            .GetAllBy(x => ((!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) ||
+                            (x.IndexRemoved.IsDefined() && x.IndexRemoved == true)) &&
                            x.Indexing != null &&
                            (x.Indexing.IndexAllEpisodes ||
                             (x.Indexing.EpisodeIncludeTitleRegex != null && x.Indexing.EpisodeIncludeTitleRegex != "")))
             .ToListAsync();
         var organisations = await newsOrganisationRepository
-            .GetAllBy(x => (!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) &&
+            .GetAllBy(x => ((!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) ||
+                            (x.IndexRemoved.IsDefined() && x.IndexRemoved == true)) &&
                            x.Indexing != null &&
                            (x.Indexing.IndexAllEpisodes ||
                             (x.Indexing.EpisodeIncludeTitleRegex != null && x.Indexing.EpisodeIncludeTitleRegex != "")))
@@ -286,7 +289,7 @@ public class CatalogueParentsUpdater(
         Func<TParent, IndexingContext, bool, AudioCatchUpReport, Task<IReadOnlyList<Playable>>> index,
         IndexingContext indexingContext) where TParent : Publisher
     {
-        if (parent.IsRemoved())
+        if (parent.IsRemoved() && !parent.IsIndexRemoved())
         {
             logger.LogWarning(
                 "On-demand index: catalogue parent kind='{Kind}' id='{ParentId}' name='{ParentName}' is removed.",
@@ -404,7 +407,7 @@ public class CatalogueParentsUpdater(
             // Re-read under the lease and re-evaluate IsIndexable / enrichOnly / SourcePodcastStillExists on that
             // document so we never index under a stale pre-lease decision or into a vanished partition.
             var live = await reload(parent.Id);
-            if (live is null || live.IsRemoved())
+            if (live is null || (live.IsRemoved() && !live.IsIndexRemoved()))
             {
                 var deleted = live is null;
                 logger.LogWarning(
@@ -609,10 +612,9 @@ public class CatalogueParentsUpdater(
 
     /// <summary>
     /// Whether the hourly podcast pass would index <paramref name="podcast"/>: selected by <c>IndexIdProvider</c>
-    /// (<c>Removed</c> undefined, null or false, and <c>IndexAllEpisodes</c> or a title regex) and then indexed by
-    /// <c>PodcastsUpdater</c> (not removed, and <c>IndexAllEpisodes</c> or a non-blank regex). A whitespace-only regex is
-    /// blank, as in <c>PodcastsUpdater</c> and
-    /// <c>CatalogueIndexingSource.IsAutoIndexed</c>.
+    /// (not removed including null #1102, or removed-but-<c>IndexRemoved</c> #1606, and <c>IndexAllEpisodes</c> or a
+    /// title regex) and then indexed by <c>PodcastsUpdater</c>. A whitespace-only regex is blank, as in
+    /// <c>PodcastsUpdater</c> and <c>CatalogueIndexingSource.IsAutoIndexed</c>.
     /// <para>
     /// <c>Removed == null</c> counts as not removed. In C# a podcast without a <c>removed</c> property and one with a
     /// stored <c>"removed": null</c> both read as null, so they cannot be told apart here; the hourly query therefore
@@ -622,11 +624,11 @@ public class CatalogueParentsUpdater(
     /// </para>
     /// </summary>
     private static bool IsIndexedByPodcastPass(Podcast podcast) =>
-        podcast.Removed != true &&
+        (podcast.Removed != true || podcast.IsIndexRemoved()) &&
         (podcast.IndexAllEpisodes || !string.IsNullOrWhiteSpace(podcast.EpisodeIncludeTitleRegex));
 
     private static bool IsIndexable(Publisher parent) =>
-        !parent.IsRemoved() && IndexingOf(parent) is { IsAutoIndexed: true };
+        (!parent.IsRemoved() || parent.IsIndexRemoved()) && IndexingOf(parent) is { IsAutoIndexed: true };
 
     /// <summary>Whether the parent has a Spotify show id or an Apple podcast id the audio catch-up can look up.</summary>
     private static bool HasAudioCatalogueId(Publisher parent) =>
