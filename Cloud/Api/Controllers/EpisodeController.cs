@@ -20,6 +20,7 @@ public class EpisodeController(
     IPublishEpisodeHandler publishEpisodeHandler,
     IDeleteEpisodeHandler deleteEpisodeHandler,
     IPostEpisodeFilmMoveHandler postEpisodeFilmMoveHandler,
+    IPostEpisodeMergeHandler postEpisodeMergeHandler,
     IPostEpisodeTrailerAttachHandler postEpisodeTrailerAttachHandler,
     IPostEpisodeTvShowTrailerAttachHandler postEpisodeTvShowTrailerAttachHandler,
     IPostEpisodeYouTubeAlternateAttachHandler postEpisodeYouTubeAlternateAttachHandler,
@@ -38,6 +39,7 @@ public class EpisodeController(
     private const string? PodcastIdentifierCatchAllRoute = "episode/{*podcastAndEpisode}";
     private const string? PodcastIdRoute = "episode/{podcastId:guid}/{episodeId:guid}";
     private const string? FilmMoveRoute = "episode/{podcastId:guid}/{episodeId:guid}/film";
+    private const string? MergeRoute = "episode/{podcastId:guid}/{episodeId:guid}/merge";
     private const string? TrailerAttachRoute = "episode/{podcastId:guid}/{episodeId:guid}/trailer";
     private const string? TvShowTrailerAttachRoute = "episode/{podcastId:guid}/{episodeId:guid}/tvshow-trailer";
     private const string? YouTubeAlternateAttachRoute = "episode/{podcastId:guid}/{episodeId:guid}/youtube-alternate";
@@ -237,6 +239,31 @@ public class EpisodeController(
             ["curate"],
             new EpisodeFilmMoveCommand(podcastId, episodeId, request.ToModel()),
             postEpisodeFilmMoveHandler.Handle,
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
+    /// Merges one or more duplicate episodes into this target episode (same podcast). Body:
+    /// <c>sourceEpisodeIds</c>. Service-link conflicts are 409; see <c>docs/merge-duplicate-episodes.md</c>.
+    /// </summary>
+    [Function("PodcastEpisodeMerge")]
+    public Task<HttpResponseData> Merge(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = MergeRoute)]
+        HttpRequestData req,
+        Guid podcastId,
+        Guid episodeId,
+        FunctionContext _,
+        [FromBody]
+        Dtos.EpisodeMergeRequest? request,
+        CancellationToken ct
+    )
+    {
+        return HandleRequest(
+            req,
+            ["curate"],
+            new EpisodeMergeCommand(podcastId, episodeId, request.ToModel()),
+            postEpisodeMergeHandler.Handle,
             Unauthorised,
             ct);
     }

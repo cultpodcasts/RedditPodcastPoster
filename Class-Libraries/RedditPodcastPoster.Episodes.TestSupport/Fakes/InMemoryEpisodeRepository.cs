@@ -295,6 +295,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             Removed = episode.Removed,
             ApprovalStatus = episode.ApprovalStatus,
             Subjects = [.. episode.Subjects],
+            RemovedSubjects = [.. episode.RemovedSubjects],
             SearchTerms = episode.SearchTerms,
             PodcastName = episode.PodcastName,
             PublisherSearchTerms = episode.PublisherSearchTerms,
