@@ -27,4 +27,8 @@
     </None>
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="ConsoleApps.Composition.Tests" />
+  </ItemGroup>
+
 </Project>
