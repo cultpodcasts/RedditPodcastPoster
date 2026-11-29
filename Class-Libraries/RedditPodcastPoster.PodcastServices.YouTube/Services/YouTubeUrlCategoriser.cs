@@ -229,21 +229,35 @@ public class YouTubeUrlCategoriser(
                 .Where(id => !string.IsNullOrWhiteSpace(id))
                 .ToHashSet(StringComparer.Ordinal);
             // Compare video ids: a playlist item's Id is the playlist-item id, not the video id.
+            static string? CandidateVideoId(PlaylistItem item) =>
+                item.Snippet?.ResourceId?.VideoId ?? item.Id;
             var unassignedChannelUploads =
-                items.Where(x => !podcastEpisodeYouTubeIds.Contains(x.Snippet?.ResourceId?.VideoId ?? x.Id)).ToList();
-            if (unassignedChannelUploads.Count == 0)
-            {
-                return null;
-            }
+                items.Where(x => !podcastEpisodeYouTubeIds.Contains(CandidateVideoId(x))).ToList();
+            // A YouTube-only episode's upload is already assigned. Dropping it made Apple/Spotify submit
+            // (including when the podcast has no show id on that platform) create a duplicate (#1608).
+            var alreadyAssignedUploads =
+                items.Where(x => podcastEpisodeYouTubeIds.Contains(CandidateVideoId(x))).ToList();
 
             // Same matcher as index/enrich (duration shortfall, CrossPlatformMatchScorer, preference).
+            // Unassigned uploads win, so a new episode is not glued onto an existing video when both match.
             var audioProbe = ToAudioProbeEpisode(criteria);
-            var matched = await playlistItemFinder.FindMatchingYouTubeVideo(
-                audioProbe,
-                unassignedChannelUploads,
-                matchingPodcast.YouTubePublishingDelay(),
-                indexingContext,
-                matchingPodcast);
+            var matched = unassignedChannelUploads.Count == 0
+                ? null
+                : await playlistItemFinder.FindMatchingYouTubeVideo(
+                    audioProbe,
+                    unassignedChannelUploads,
+                    matchingPodcast.YouTubePublishingDelay(),
+                    indexingContext,
+                    matchingPodcast);
+            if (matched?.PlaylistItem is null && alreadyAssignedUploads.Count > 0)
+            {
+                matched = await playlistItemFinder.FindMatchingYouTubeVideo(
+                    audioProbe,
+                    alreadyAssignedUploads,
+                    matchingPodcast.YouTubePublishingDelay(),
+                    indexingContext,
+                    matchingPodcast);
+            }
             if (matched?.PlaylistItem is null)
             {
                 return null;
