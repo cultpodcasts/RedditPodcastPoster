@@ -26,7 +26,8 @@ public interface ICatalogueParentLookup
     /// (no playlist, then the single auto-indexed one) → <see cref="AmbiguousParentNameException"/>.
     /// Without a video URL, a channel-wide claim wins over playlist-scoped peers (same as podcasts).
     /// A channel-wide holder whose name is not the YouTube channel title loses to the single live parent with that
-    /// exact title (#1568).
+    /// exact title (#1568), except when the channel-id owner holds the channel as an
+    /// <c>additionalYouTubeChannels</c> entry (desk + brand channel — keep the desk; do not steal to a foreign namesake).
     /// </summary>
     Task<CatalogueParentMatch?> FindByOwner(EpisodeUrlOwnerIds ids);
 
@@ -243,7 +244,8 @@ public class CatalogueParentLookup(
     /// one live news organisation / TV show has that exact title, prefer the name match (Times Radio shape: the
     /// real Times Radio channel id was stored on The Times and The Sunday Times while Times Radio held a stale
     /// id — #1568). Playlist-scoped owners that already won via membership are left alone. Ambiguous title names
-    /// keep the channel-id owner.
+    /// keep the channel-id owner. A desk that holds the channel as an <c>additionalYouTubeChannels</c> entry keeps
+    /// it (Nine + A Current Affair channel → 9 News Australia, not a US namesake titled like the channel — #1609).
     /// </summary>
     private async Task<CatalogueParentMatch?> PreferExactChannelTitleOverMismatchedChannelWide(
         CatalogueParentMatch? owner,
@@ -256,6 +258,13 @@ public class CatalogueParentLookup(
         }
 
         if (!string.IsNullOrWhiteSpace(owner.YouTubeChannels.PlaylistIdOn(channelId)))
+        {
+            return owner;
+        }
+
+        // Curator attached this channel as an additional brand channel on the desk — do not rewrite to a
+        // same-named foreign org (#1609 AU A Current Affair on 9 vs US Twentieth Television).
+        if (owner.YouTubeChannels.HoldsAsAdditional(channelId))
         {
             return owner;
         }

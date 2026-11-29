@@ -170,8 +170,10 @@ public class CatalogueParentRoutingRules
     }
 
     [Fact(DisplayName =
-        "A news organisation with no indexing block, or an indexing block with no YouTube channel id, gets a URL whose channel title is its name (any case) and nothing goes to the podcast pipeline.")]
-    public async Task unclaimed_parent_named_like_channel_title_gets_url()
+        "FindOwningParent (#1609): an unclaimed news organisation or TV show named like the YouTube channel title " +
+        "does not get the URL — channel-title matching is retired; the URL goes to the podcast pipeline until the " +
+        "desk holds the channel id (main or additionalYouTubeChannels).")]
+    public async Task unclaimed_parent_named_like_channel_title_does_not_get_url()
     {
         // Arrange
         var name = "Synthetic Outlet " + _fixture.CreateTitle();
@@ -193,16 +195,22 @@ public class CatalogueParentRoutingRules
         await sut.Submit(showUrl, new IndexingContext(), new SubmitOptions(null, true));
 
         // Assert
-        VerifyRoutedTo(organisation.Id, Times.Once());
-        VerifyRoutedTo(show.Id, Times.Once());
-        VerifyNoPodcastPipeline();
-        organisation.Indexing.Should().BeNull("the fallback only routes; it does not persist the channel id");
+        VerifyRoutedTo(organisation.Id, Times.Never());
+        VerifyRoutedTo(show.Id, Times.Never());
+        _mocker.GetMock<IUrlCategoriser>().Verify(c => c.Categorise(
+                null, organisationUrl, It.IsAny<IndexingContext>(),
+                It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()),
+            Times.Once);
+        _mocker.GetMock<IUrlCategoriser>().Verify(c => c.Categorise(
+                null, showUrl, It.IsAny<IndexingContext>(),
+                It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()),
+            Times.Once);
     }
 
     [Fact(DisplayName =
-        "When an unclaimed parent is matched by channel title, the warning names the missing youTubeChannelId and " +
-        "does not tell curators to set it in the website (field is read-only; persist via admin API).")]
-    public async Task title_route_warning_does_not_direct_curators_to_website()
+        "FindOwningParent (#1609): with no channel-id owner, FindOwningParent never logs the old title-route " +
+        "youTubeChannelId warning — title-unclaimed matching is gone, so that warning path is unreachable.")]
+    public async Task find_owning_parent_never_logs_title_route_channel_id_warning()
     {
         // Arrange
         var name = "Synthetic Outlet " + _fixture.CreateTitle();
@@ -217,9 +225,16 @@ public class CatalogueParentRoutingRules
         await sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true));
 
         // Assert
-        VerifyRoutedTo(organisation.Id, Times.Once());
+        VerifyRoutedTo(organisation.Id, Times.Never());
         organisation.Indexing.Should().BeNull();
-        VerifyTitleRouteChannelIdWarning(channelId);
+        _mocker.GetMock<ILogger<EpisodeUrlRouter>>().Verify(
+            x => x.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((v, _) => IsTitleRouteChannelIdWarning(v!.ToString(), channelId)),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
     }
 
     [Fact(DisplayName =
@@ -246,8 +261,9 @@ public class CatalogueParentRoutingRules
     }
 
     [Fact(DisplayName =
-        "Two unclaimed parents named like the channel title are ambiguous (a parent claiming another channel is left out), and nothing is stored.")]
-    public async Task many_unclaimed_parents_by_title_are_ambiguous()
+        "FindOwningParent (#1609): several unclaimed parents named like the channel title are not matched and do " +
+        "not raise AmbiguousParentNameException — title matching is retired, so the URL goes to the podcast pipeline.")]
+    public async Task many_unclaimed_parents_by_title_are_not_matched()
     {
         // Arrange
         var name = "Synthetic Shared " + _fixture.CreateTitle();
@@ -260,17 +276,21 @@ public class CatalogueParentRoutingRules
         var sut = _mocker.CreateInstance<UrlSubmitter>();
 
         // Act
-        var act = () => sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true));
+        await sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true));
 
         // Assert
-        var ex = await act.Should().ThrowAsync<AmbiguousParentNameException>();
-        ex.Which.ParentIds.Should().BeEquivalentTo([organisation.Id, show.Id]);
-        VerifyNoPodcastPipeline();
+        VerifyRoutedTo(organisation.Id, Times.Never());
+        VerifyRoutedTo(show.Id, Times.Never());
+        _mocker.GetMock<IUrlCategoriser>().Verify(c => c.Categorise(
+                null, url, It.IsAny<IndexingContext>(),
+                It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()),
+            Times.Once);
     }
 
     [Fact(DisplayName =
-        "A TV show whose indexing has an empty-string YouTube channel id counts as unclaimed and gets a URL whose channel title is its name.")]
-    public async Task parent_with_empty_channel_id_gets_url_by_title()
+        "FindOwningParent (#1609): a TV show whose indexing has an empty-string YouTube channel id is not matched " +
+        "by channel title — the URL goes to the podcast pipeline until the channel id is persisted.")]
+    public async Task parent_with_empty_channel_id_is_not_matched_by_title()
     {
         // Arrange
         var name = "Synthetic Drama " + _fixture.CreateTitle();
@@ -284,13 +304,17 @@ public class CatalogueParentRoutingRules
         await sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true));
 
         // Assert
-        VerifyRoutedTo(show.Id, Times.Once());
-        VerifyNoPodcastPipeline();
+        VerifyRoutedTo(show.Id, Times.Never());
+        _mocker.GetMock<IUrlCategoriser>().Verify(c => c.Categorise(
+                null, url, It.IsAny<IndexingContext>(),
+                It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()),
+            Times.Once);
     }
 
     [Fact(DisplayName =
-        "A removed parent named like the channel title is not matched by title: the active namesake gets the URL, and with none the URL goes to the podcast pipeline.")]
-    public async Task removed_parent_is_skipped_by_title()
+        "FindOwningParent (#1609): neither a removed nor a live parent named like the channel title gets the URL " +
+        "by title alone — the URL goes to the podcast pipeline.")]
+    public async Task parents_named_like_channel_title_are_not_matched()
     {
         // Arrange
         var name = "Synthetic Outlet " + _fixture.CreateTitle();
@@ -314,7 +338,7 @@ public class CatalogueParentRoutingRules
         var lonelyResult = await sut.Submit(lonelyUrl, new IndexingContext(), new SubmitOptions(null, true));
 
         // Assert
-        VerifyRoutedTo(active.Id, Times.Once());
+        VerifyRoutedTo(active.Id, Times.Never());
         VerifyRoutedTo(removed.Id, Times.Never());
         VerifyRoutedTo(lonelyRemoved.Id, Times.Never());
         lonelyResult.PodcastResult.Should().NotBe(SubmitResultState.PodcastRemoved);
@@ -631,6 +655,33 @@ public class CatalogueParentRoutingRules
         // Assert
         match!.Parent.Id.Should().Be(titleNamed.Id);
         match.Parent.Id.Should().NotBe(mismatchedHolder.Id);
+    }
+
+    [Fact(DisplayName =
+        "Desk + brand channel (#1609): when a news organisation holds the YouTube channel as additionalYouTubeChannels " +
+        "and a foreign live parent is named exactly like the channel title, the desk keeps the URL — #1568 must not " +
+        "steal AU A Current Affair clips from 9 News Australia onto US Twentieth Television.")]
+    public async Task additional_channel_desk_is_not_overridden_by_foreign_channel_title_namesake()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var channelTitle = "Synthetic Current Affair " + _fixture.CreateTitle();
+        var desk = AddOrganisation(
+            i => i.YouTubeChannelId = _fixture.CreateYouTubeChannelId(),
+            name: "Synthetic Nine Desk " + _fixture.CreateTitle());
+        desk.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(channelId)];
+        var foreignNamesake = AddOrganisation(
+            i => i.YouTubeChannelId = _fixture.CreateYouTubeChannelId(),
+            name: channelTitle);
+        var sut = _mocker.Get<ICatalogueParentLookup>();
+
+        // Act
+        var match = await sut.FindByOwner(
+            new EpisodeUrlOwnerIds(YouTubeChannelId: channelId, YouTubeChannelTitle: channelTitle));
+
+        // Assert
+        match!.Parent.Id.Should().Be(desk.Id);
+        match.Parent.Id.Should().NotBe(foreignNamesake.Id);
     }
 
     [Fact(DisplayName =
