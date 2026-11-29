@@ -864,6 +864,26 @@ public class CatalogueParentIndexingRules
     }
 
     [Fact(DisplayName =
+        "Catalogue parent indexing: when a Removed parent has IndexRemoved and Index discovers a new playable, then " +
+        "the saved playable is Removed by default, because IndexRemoved only keeps Cosmos fresh while new items stay " +
+        "publicly excluded like the parent (#1606).")]
+    public async Task index_removed_parent_saves_new_playables_removed()
+    {
+        // Arrange
+        var organisation = SeedOrganisation(AutoIndexedYouTubePodcast());
+        organisation.Removed = true;
+        organisation.IndexRemoved = true;
+        _discovered = [_fixture.CreateYouTubeCatalogueEpisode(b =>
+            b.WithRelease(DomainTestFixture.UtcDateDaysAgo(1)).WithDuration(PostableDuration))];
+
+        // Act
+        await Sut.UpdateParents([organisation.Id], Context());
+
+        // Assert
+        _savedReports.Should().ContainSingle().Which.Removed.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
         "Catalogue parent indexing: when a news organisation is flagged always-promote-as-hero, then a new report from " +
         "this week is appended to the hero list after it is saved, and one older than the week window is not, " +
         "because the flag must behave as it does for a podcast.")]

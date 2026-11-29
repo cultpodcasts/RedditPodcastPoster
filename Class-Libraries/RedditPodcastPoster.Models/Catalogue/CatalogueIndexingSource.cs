@@ -224,6 +224,7 @@ public sealed class CatalogueIndexingSource : IYouTubeIndexingSettings
             Language = parent.Language,
             LastIndexed = parent.LastIndexed,
             Removed = parent.Removed,
+            IndexRemoved = parent.IndexRemoved,
             PublisherName = parent.PublisherName,
             TwitterHandle = parent.TwitterHandle,
             BlueskyHandle = parent.BlueskyHandle,

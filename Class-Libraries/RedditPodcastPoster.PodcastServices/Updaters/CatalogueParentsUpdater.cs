@@ -900,6 +900,15 @@ public class CatalogueParentsUpdater(
             }
         }
 
+        // IndexRemoved keeps a Removed parent in hourly Index; new playables stay Removed by default (#1606).
+        if (podcast.IsIndexRemoved())
+        {
+            foreach (var added in addedEpisodes)
+            {
+                added.Removed = true;
+            }
+        }
+
         // The bypass check reads the skip flags as discovery left them: a Spotify rate limit hit by the optional
         // catch-up below must not stop lastIndexed moving for a pass whose discovery completed.
         var discoverySkipSpotify = indexingContext.SkipSpotifyUrlResolving;

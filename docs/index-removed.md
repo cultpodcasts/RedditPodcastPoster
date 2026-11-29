@@ -21,6 +21,15 @@ A parent marked **Removed** is gone from public surfaces (search, homepage/hero,
 
 Removed without `IndexRemoved` stays out of the hourly pass.
 
+## New playables under IndexRemoved
+
+When Index discovers or upserts **new** episodes / TV episodes / news reports under a parent with `IndexRemoved` (i.e. Removed + keep indexing), those playables are saved with **`Removed = true` by default** — same idea as `IgnoreAllEpisodes` marking new items ignored. Public surfaces already exclude a Removed parent; the playable flag keeps individual items removed if the parent is later un-removed without a curator review of the backlog. Existing stored playables are not bulk-flipped on Index; only newly added rows from the merge get the default.
+
+| Surface | Behaviour |
+|---------|-----------|
+| `PodcastUpdater` (Update + Preview) | `AddedEpisodes` get `Removed = true` when `podcast.IsIndexRemoved()` |
+| `CatalogueParentsUpdater` (TV / news) | Same on added episodes before `createPlayable` (transient podcast copies `IndexRemoved` from the parent via `ToTransientPodcast`) |
+
 ## Curator API
 
 | Kind | GET | PATCH |
