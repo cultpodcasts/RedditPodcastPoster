@@ -313,6 +313,26 @@ public class ContractWireRules
     }
 
     [Fact(DisplayName =
+        "When PodcastChangeRequest is exported, then omittable PATCH keys including bbcSoundsBrandPid are optional nullable so clients may send a sparse body (#1605).")]
+    public void podcast_change_request_exports_omittable_patch_keys()
+    {
+        // Arrange
+        var document = ContractGraph.Build(_options);
+        var contract = document.Types.Single(type => type.Name == "PodcastChangeRequest");
+
+        // Act
+        var files = ContractText.Render(document).ToDictionary(file => file.RelativePath, file => file.Contents);
+
+        // Assert
+        contract.Properties.Single(property => property.JsonName == "bbcSoundsBrandPid").Optional.Should().BeTrue();
+        files[ContractPaths.TypeScript].Should().Contain("export interface PodcastChangeRequest {");
+        files[ContractPaths.TypeScript].Should().Contain("\n  bbcSoundsBrandPid?: string | null;\n");
+        files[ContractPaths.Zod].Should().Contain("podcastChangeRequestSchema");
+        files[ContractPaths.Zod].Should().Contain("bbcSoundsBrandPid: z.string().nullable().optional(),");
+        files[ContractPaths.JsonSchema].Should().Contain("\"PodcastChangeRequest\"");
+    }
+
+    [Fact(DisplayName =
         "When an exported property's type is outside Api.Dtos, then the build throws and names that property, because a domain type has to be mapped to a boundary DTO before it can change the package.")]
     public void property_outside_api_dtos_fails_and_names_the_property()
     {
