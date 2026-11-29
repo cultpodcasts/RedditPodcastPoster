@@ -483,15 +483,19 @@ public class ContractWireRules
         contract.Properties.Where(property => property.Optional).Select(property => property.JsonName)
             .Should().BeEquivalentTo(optionalKeys);
         optionalKeys.Should().OnlyContain(key => contract.Properties.Any(property => property.JsonName == key));
+        // Scope to this type only — shared JSON names (e.g. id) appear on other exported DTOs (#1605 PodcastChangeRequest).
+        var typescript = TypeScriptInterfaceBody(files[ContractPaths.TypeScript], typeName);
+        var zod = ZodObjectBody(files[ContractPaths.Zod], typeName);
+
         foreach (var key in optionalKeys)
         {
-            files[ContractPaths.TypeScript].Should().MatchRegex($@"\n  {key}\?: ");
-            files[ContractPaths.Zod].Should().MatchRegex($@"\n  {key}: [^\n]*\.optional\(\),");
+            typescript.Should().MatchRegex($@"\n  {key}\?: ");
+            zod.Should().MatchRegex($@"\n  {key}: [^\n]*\.optional\(\),");
         }
 
         foreach (var key in requiredKeys)
         {
-            files[ContractPaths.Zod].Should().NotMatchRegex($@"\n  {key}: [^\n]*\.optional\(\),");
+            zod.Should().NotMatchRegex($@"\n  {key}: [^\n]*\.optional\(\),");
         }
 
         json.RootElement.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo(requiredKeys);
@@ -765,5 +769,32 @@ public class ContractWireRules
         }
 
         throw new InvalidOperationException("Repository root was not found from the test output directory.");
+    }
+
+    private static string CamelCase(string typeName) =>
+        string.IsNullOrEmpty(typeName)
+            ? typeName
+            : char.ToLowerInvariant(typeName[0]) + typeName[1..];
+
+    /// <summary>Body of <c>export interface {typeName} {{ ... }}</c> so key optional asserts do not see other DTOs.</summary>
+    private static string TypeScriptInterfaceBody(string typescript, string typeName)
+    {
+        var marker = $"export interface {typeName} {{";
+        var start = typescript.IndexOf(marker, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0, because: $"TypeScript should export interface {typeName}");
+        var end = typescript.IndexOf("\n}", start, StringComparison.Ordinal);
+        end.Should().BeGreaterThan(start);
+        return typescript[start..(end + 2)];
+    }
+
+    /// <summary>Body of <c>export const {camel}Schema = z.object({{ ... }}).strict();</c> for one DTO.</summary>
+    private static string ZodObjectBody(string zod, string typeName)
+    {
+        var marker = $"export const {CamelCase(typeName)}Schema = z.object({{";
+        var start = zod.IndexOf(marker, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0, because: $"Zod should export {CamelCase(typeName)}Schema");
+        var end = zod.IndexOf("}).strict();", start, StringComparison.Ordinal);
+        end.Should().BeGreaterThan(start);
+        return zod[start..(end + "}).strict();".Length)];
     }
 }
