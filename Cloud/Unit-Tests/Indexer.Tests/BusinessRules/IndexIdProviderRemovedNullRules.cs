@@ -74,4 +74,24 @@ public class IndexIdProviderRemovedNullRules
         sql.Should().Contain("(root[\"removed\"] = null)");
         sql.Should().Contain("(root[\"removed\"] = false)");
     }
+
+    [Fact(DisplayName =
+        "Hourly podcast query: a removed parent with indexRemoved true is still selected, because IndexRemoved keeps " +
+        "Cosmos fresh for curator work on removed series (#1606).")]
+    public async Task hourly_query_selects_removed_when_index_removed()
+    {
+        // Arrange
+        var activity = _mocker.CreateInstance<IndexIdProvider>();
+
+        // Act
+        await activity.Run(new IndexIdProviderRequest(1), _mocker.GetMock<FunctionContext>().Object);
+
+        // Assert
+        _selector.Should().NotBeNull();
+        var sql = ToCosmosSql(_selector!);
+        sql.Should().Contain("root[\"indexRemoved\"]");
+        sql.Should().Contain("(root[\"indexRemoved\"] = true)");
+        sql.Should().Contain("NOT IS_DEFINED(root[\"removed\"])");
+        sql.Should().Contain("(root[\"removed\"] = null)");
+    }
 }

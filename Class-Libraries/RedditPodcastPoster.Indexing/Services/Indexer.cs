@@ -87,7 +87,7 @@ public class Indexer(
             return new IndexPreviewResponse(IndexStatus.NotFound);
         }
 
-        if (podcast.Removed == true)
+        if (podcast.Removed == true && !podcast.IsIndexRemoved())
         {
             logger.LogWarning("Podcast '{PodcastName}' with id '{PodcastId}' is removed and will not be previewed.",
                 podcast.Name,
@@ -153,8 +153,9 @@ public class Indexer(
             return (IndexStatus.NotFound, null);
         }
 
+        // Align with Index(Guid) / Preview: Removed+IndexRemoved still auto-indexes (#1606).
         var canIndex = podcasts.Where(x =>
-            !(x.Removed.HasValue && x.Removed.Value) &&
+            (!(x.Removed.HasValue && x.Removed.Value) || x.IsIndexRemoved()) &&
             (x.IndexAllEpisodes || !string.IsNullOrWhiteSpace(x.EpisodeIncludeTitleRegex))).ToArray();
         if (!canIndex.Any() || canIndex.Count() > 1)
         {
@@ -179,7 +180,7 @@ public class Indexer(
             return new IndexResponse(IndexStatus.NotFound);
         }
 
-        if (podcast.Removed == true)
+        if (podcast.Removed == true && !podcast.IsIndexRemoved())
         {
             logger.LogWarning("Podcast '{PodcastName}' with id '{PodcastId}' is removed and will not be indexed.",
                 podcast.Name,

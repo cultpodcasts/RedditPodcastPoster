@@ -56,6 +56,7 @@ public static class RequestModelExtensions
         IndexAllEpisodes = request.IndexAllEpisodes,
         BypassShortEpisodeChecking = request.BypassShortEpisodeChecking,
         AlwaysPromoteAsHero = request.AlwaysPromoteAsHero,
+        IndexRemoved = request.IndexRemoved,
         ReleaseAuthority = request.ReleaseAuthority,
         UnsetReleaseAuthority = request.UnsetReleaseAuthority,
         PrimaryPostService = request.PrimaryPostService,
@@ -166,6 +167,7 @@ public static class RequestModelExtensions
         model.PublisherName = request.Publisher;
         model.Description = request.Description;
         model.Removed = request.Removed;
+        model.IndexRemoved = request.IndexRemoved;
         model.Language = request.Language;
         model.TwitterHandle = request.TwitterHandle;
         model.BlueskyHandle = request.BlueskyHandle;
