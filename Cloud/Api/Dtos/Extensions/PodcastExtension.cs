@@ -16,6 +16,7 @@ public static class PodcastExtension
             IndexAllEpisodes = podcast.IndexAllEpisodes,
             BypassShortEpisodeChecking = podcast.BypassShortEpisodeChecking,
             AlwaysPromoteAsHero = podcast.AlwaysPromoteAsHero,
+            IndexRemoved = podcast.IsIndexRemoved() ? true : null,
             ReleaseAuthority = podcast.ReleaseAuthority,
             PrimaryPostService = podcast.PrimaryPostService,
             SpotifyId = podcast.SpotifyId,

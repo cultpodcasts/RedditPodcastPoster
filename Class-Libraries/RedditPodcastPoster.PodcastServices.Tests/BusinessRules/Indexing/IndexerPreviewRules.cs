@@ -115,6 +115,32 @@ public class IndexerPreviewRules
     }
 
     [Fact(DisplayName =
+        "Previewing a removed podcast with IndexRemoved by name answers Performed with the updater's counts, because " +
+        "ResolvePodcastToIndex treats IndexRemoved like Index(Guid) / Preview and keeps auto-indexed removed parents " +
+        "in canIndex (#1606).")]
+    public async Task preview_of_removed_with_index_removed_by_name_runs_preview()
+    {
+        // Arrange
+        _podcast.Removed = true;
+        _podcast.IndexRemoved = true;
+        _podcastRepository.Seed(_podcast);
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var response = await sut.Preview(_podcast.Name, new IndexingContext(ReleasedSince))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.Should().Be(new IndexPreviewResponse(
+            IndexStatus.Performed,
+            _preview.NewEpisodeCount,
+            _preview.IgnoredEpisodeCount));
+        _mocker.GetMock<IPodcastUpdater>().Verify(
+            x => x.Preview(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
         "Previewing a podcast that neither indexes all episodes nor has an include-title regex answers NotPerformed without running the preview, because an on-demand index of it only enriches stored episodes.")]
     public async Task preview_of_a_podcast_that_is_not_auto_indexed_is_not_performed()
     {
