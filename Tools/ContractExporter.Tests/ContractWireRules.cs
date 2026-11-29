@@ -40,6 +40,7 @@ public class ContractWireRules
                 "FilmTrailerChangeRequest",
                 "FilmTrailerDto",
                 "PersonDto",
+                "PodcastChangeRequest",
                 "PublicEpisodeDto",
                 "SearchIndexerState",
                 "ServiceDto",
