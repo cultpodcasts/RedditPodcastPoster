@@ -276,6 +276,8 @@
     <Project Path="Console-Apps/DiscoveryTrainingTrain/DiscoveryTrainingTrain.csproj" />
 
     <Project Path="Console-Apps/EpisodeLanguageBackfill/EpisodeLanguageBackfill.csproj" />
+    <Project Path="Console-Apps/HydrateEpisodePodcastProjections/HydrateEpisodePodcastProjections.csproj" />
+    <Project Path="Console-Apps/HydrateEpisodePodcastProjections.Tests/HydrateEpisodePodcastProjections.Tests.csproj" />
     <Project Path="Console-Apps/UnusableFileKeyAudit/UnusableFileKeyAudit.csproj" />
     <Project Path="Console-Apps/UnusableFileKeyAudit.Tests/UnusableFileKeyAudit.Tests.csproj" />
     <Project Path="Console-Apps/StoredHashtagAudit/StoredHashtagAudit.csproj" />
