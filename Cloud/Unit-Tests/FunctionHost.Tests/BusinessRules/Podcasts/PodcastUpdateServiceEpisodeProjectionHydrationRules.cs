@@ -1,13 +1,20 @@
+using Api.Dtos.Extensions;
 using Api.Models;
 using Api.Services.Podcasts;
+using Azure;
 using Azure.Search.Documents;
+using Azure.Search.Documents.Models;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Moq;
 using Moq.AutoMock;
+using RedditPodcastPoster.EntitySearchIndexer.Models;
+using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Search.Models;
 using Xunit;
 using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 
@@ -19,21 +26,36 @@ public class PodcastUpdateServiceEpisodeProjectionHydrationRules
     private readonly AutoMocker _mocker = new();
     private readonly InMemoryPodcastRepository _podcasts = new();
     private readonly InMemoryEpisodeRepository _episodes = new();
+    private readonly Mock<SearchClient> _searchClient = new();
 
     public PodcastUpdateServiceEpisodeProjectionHydrationRules()
     {
         _mocker.Use<IPodcastRepository>(_podcasts);
         _mocker.Use<IEpisodeRepository>(_episodes);
-        _mocker.Use(CreateUninitializedSearchClient());
+        _searchClient
+            .Setup(c => c.DeleteDocumentsAsync(
+                It.IsAny<string>(),
+                It.IsAny<IEnumerable<string>>(),
+                It.IsAny<IndexDocumentsOptions>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, IEnumerable<string> keys, IndexDocumentsOptions _, CancellationToken _) =>
+                Response.FromValue(
+                    SearchModelFactory.IndexDocumentsResult(
+                        keys.Select(id => SearchModelFactory.IndexingResult(id, null, true, 200)).ToArray()),
+                    Mock.Of<Response>()));
+        _mocker.Use(_searchClient.Object);
         _mocker.Use(new PodcastChangeApplier(
             _mocker.GetMock<ILogger<PodcastChangeApplier>>().Object));
         _mocker.Use(new PodcastEpisodeProjectionHelper(_episodes));
+        _mocker.GetMock<IEpisodeSearchIndexerService>()
+            .Setup(s => s.IndexEpisodes(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntitySearchIndexerResponse { IndexerState = IndexerState.Executed });
         _mocker.GetMock<ILogger<PodcastUpdateService>>();
     }
 
     [Fact(DisplayName =
-        "A podcast search-terms-only edit hydrates each episode's publisherSearchTerms via SetPodcastProperties, " +
-        "because episodes denormalise publisher search terms and a terms-only change must not leave them lagging (#1621).")]
+        "A podcast search-terms-only edit hydrates each episode's publisherSearchTerms via SetPodcastProperties and " +
+        "push-indexes those episodes, because publisherSearchTerms is projected into search and must not lag (#1621).")]
     public async Task search_terms_only_edit_hydrates_publisher_search_terms()
     {
         // Arrange
@@ -51,9 +73,57 @@ public class PodcastUpdateServiceEpisodeProjectionHydrationRules
 
         // Assert
         result.Status.Should().Be(PodcastUpdateStatus.Accepted);
+        result.FailureIndexingEpisodes.Should().BeFalse();
         _podcasts.GetStored(podcast.Id).SearchTerms.Should().Be(nextTerms);
         _episodes.GetStored(episode.Id).PublisherSearchTerms.Should().Be(nextTerms);
         _episodes.SavedEpisodes.Should().ContainSingle(e => e.Id == episode.Id);
+        _mocker.GetMock<IEpisodeSearchIndexerService>().Verify(
+            s => s.IndexEpisodes(
+                It.Is<IEnumerable<Guid>>(ids => ids.Single() == episode.Id),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "Clearing podcast searchTerms with an empty string nulls the podcast field and hydrates publisherSearchTerms " +
+        "to null, because NormaliseSearchTerms treats blank as clear (#1621).")]
+    public async Task empty_search_terms_clears_publisher_search_terms()
+    {
+        // Arrange
+        var previousTerms = _fixture.CreateTitle();
+        var podcast = SeedPodcast(p => p.SearchTerms = previousTerms);
+        var episode = SeedEpisode(podcast, e => e.PublisherSearchTerms = previousTerms);
+
+        // Act
+        var result = await Update(podcast.Id, new PodcastChangeRequest { SearchTerms = string.Empty });
+
+        // Assert
+        result.Status.Should().Be(PodcastUpdateStatus.Accepted);
+        _podcasts.GetStored(podcast.Id).SearchTerms.Should().BeNull();
+        _episodes.GetStored(episode.Id).PublisherSearchTerms.Should().BeNull();
+        _episodes.SavedEpisodes.Should().ContainSingle(e => e.Id == episode.Id);
+        _mocker.GetMock<IEpisodeSearchIndexerService>().Verify(
+            s => s.IndexEpisodes(
+                It.Is<IEnumerable<Guid>>(ids => ids.Single() == episode.Id),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "PodcastDto / ToDto round-trips searchTerms so a CQRS GET after PATCH can bind the new value, matching " +
+        "PublisherFieldsDto on TV/News/Film (#1621).")]
+    public void podcast_dto_round_trips_search_terms()
+    {
+        // Arrange
+        var terms = _fixture.CreateTitle();
+        var podcast = _fixture.CreatePodcast(p => p.SearchTerms = terms);
+
+        // Act
+        var dto = podcast.ToDto();
+
+        // Assert
+        dto.SearchTerms.Should().Be(terms);
+        _fixture.CreatePodcast(p => p.SearchTerms = null).ToDto().SearchTerms.Should().BeNull();
     }
 
     [Fact(DisplayName =
@@ -73,6 +143,9 @@ public class PodcastUpdateServiceEpisodeProjectionHydrationRules
         _podcasts.GetStored(podcast.Id).Removed.Should().Be(false);
         _episodes.GetStored(episode.Id).ParentRemoved.Should().Be(false);
         _episodes.SavedEpisodes.Should().ContainSingle(e => e.Id == episode.Id);
+        _mocker.GetMock<IEpisodeSearchIndexerService>().Verify(
+            s => s.IndexEpisodes(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact(DisplayName =
@@ -89,8 +162,16 @@ public class PodcastUpdateServiceEpisodeProjectionHydrationRules
 
         // Assert
         result.Status.Should().Be(PodcastUpdateStatus.Accepted);
+        result.FailureDeletingFromIndex.Should().BeFalse();
         _episodes.GetStored(episode.Id).ParentRemoved.Should().Be(true);
         _episodes.SavedEpisodes.Should().ContainSingle(e => e.Id == episode.Id);
+        _searchClient.Verify(
+            c => c.DeleteDocumentsAsync(
+                "id",
+                It.Is<IEnumerable<string>>(keys => keys.Single() == episode.Id.ToString()),
+                It.IsAny<IndexDocumentsOptions>(),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     [Fact(DisplayName =
@@ -153,6 +234,9 @@ public class PodcastUpdateServiceEpisodeProjectionHydrationRules
         _episodes.GetStored(episode.Id).PublisherSearchTerms.Should().Be(laggingTerms);
         _episodes.GetStored(episode.Id).ParentRemoved.Should().Be(true);
         _episodes.SavedEpisodes.Should().BeEmpty();
+        _mocker.GetMock<IEpisodeSearchIndexerService>().Verify(
+            s => s.IndexEpisodes(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     private Podcast SeedPodcast(Action<Podcast>? configure = null)
@@ -173,9 +257,4 @@ public class PodcastUpdateServiceEpisodeProjectionHydrationRules
         _mocker.CreateInstance<PodcastUpdateService>().UpdateAsync(
             new PodcastChangeRequestWrapper(podcastId, change),
             CancellationToken.None);
-
-#pragma warning disable SYSLIB0050
-    private static SearchClient CreateUninitializedSearchClient() =>
-        (SearchClient)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(SearchClient));
-#pragma warning restore SYSLIB0050
 }

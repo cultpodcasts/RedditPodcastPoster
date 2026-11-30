@@ -12,6 +12,7 @@ public static class PodcastExtension
             Id = podcast.Id,
             Name = podcast.Name,
             Language = podcast.Language,
+            SearchTerms = podcast.SearchTerms,
             Removed = podcast.Removed,
             IndexAllEpisodes = podcast.IndexAllEpisodes,
             BypassShortEpisodeChecking = podcast.BypassShortEpisodeChecking,

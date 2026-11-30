@@ -14,6 +14,14 @@ public class PodcastDto
     [JsonPropertyName("lang")]
     public string? Language { get; set; }
 
+    /// <summary>
+    /// Publisher search terms denormalised onto episodes as <c>publisherSearchTerms</c> (#1621).
+    /// Null when unset/cleared; same wire name as <see cref="PublisherFieldsDto.SearchTerms"/>.
+    /// </summary>
+    [JsonPropertyName("searchTerms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SearchTerms { get; set; }
+
     [JsonPropertyName("removed")]
     public bool? Removed { get; set; }
 
