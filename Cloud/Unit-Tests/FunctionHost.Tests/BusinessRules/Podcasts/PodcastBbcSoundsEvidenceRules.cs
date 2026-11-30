@@ -39,7 +39,7 @@ public class PodcastBbcSoundsEvidenceRules
         EpisodeServicePresence.Upsert(
             episode,
             StreamingService.BbcSounds,
-            new Uri($"https://www.bbc.co.uk/sounds/play/{_fixture.CreateGuid():N}"),
+            _fixture.Create<Uri>(),
             null);
         await _episodes.Save(episode);
         var sut = _mocker.CreateInstance<PodcastGetService>();
@@ -65,7 +65,7 @@ public class PodcastBbcSoundsEvidenceRules
         EpisodeServicePresence.Upsert(
             episode,
             "bbc",
-            new Uri($"https://example.test/bbc/{_fixture.CreateGuid()}"),
+            _fixture.Create<Uri>(),
             null);
         await _episodes.Save(episode);
         var sut = _mocker.CreateInstance<PodcastGetService>();
@@ -76,6 +76,32 @@ public class PodcastBbcSoundsEvidenceRules
         // Assert
         result.Status.Should().Be(PodcastGetStatus.Found);
         result.HasBbcSoundsEpisode.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "When a podcast has only a services.bbcIplayer link, then GET maps hasBbcSoundsEpisode false, " +
+        "because iPlayer is not Sounds evidence for brand-PID URL lookup (website #734).")]
+    public async Task get_sets_has_bbc_sounds_episode_false_for_iplayer_only()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        await _podcasts.Save(podcast);
+        var episode = _fixture.CreateStoredEpisode(podcast);
+        EpisodeServicePresence.Upsert(
+            episode,
+            StreamingService.BbcIplayer,
+            _fixture.Create<Uri>(),
+            null);
+        await _episodes.Save(episode);
+        var sut = _mocker.CreateInstance<PodcastGetService>();
+
+        // Act
+        var result = await sut.GetAsync(new PodcastGetRequest(podcast.Id), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastGetStatus.Found);
+        result.HasBbcSoundsEpisode.Should().BeFalse();
+        podcast.ToDto(result.HasBbcSoundsEpisode).HasBbcSoundsEpisode.Should().BeFalse();
     }
 
     [Fact(DisplayName =

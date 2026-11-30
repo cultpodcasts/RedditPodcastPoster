@@ -173,13 +173,6 @@ public static class EpisodeServicePresence
     public static bool HasUrl(Episode episode, StreamingService service) =>
         HasUrl(episode, StreamingServiceWire.ToKey(service));
 
-    /// <summary>
-    /// True when the episode has a Sounds play URL under <c>bbcSounds</c>, or a legacy
-    /// <c>bbc</c> services key (pre-catalog split). Used for curator BBC brand-PID evidence.
-    /// </summary>
-    public static bool HasBbcSoundsOrLegacyBbcUrl(Episode episode) =>
-        HasUrl(episode, StreamingService.BbcSounds) || HasUrl(episode, "bbc");
-
     public static string? SpotifyEpisodeId(Episode episode)
     {
         ArgumentNullException.ThrowIfNull(episode);
