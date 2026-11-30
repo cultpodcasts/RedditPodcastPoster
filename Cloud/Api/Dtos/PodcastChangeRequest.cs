@@ -26,6 +26,14 @@ public class PodcastChangeRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Removed { get; set; }
 
+    /// <summary>
+    /// Publisher search terms. Empty string clears. Omitting leaves unchanged.
+    /// Episodes denormalise these as <c>publisherSearchTerms</c> (#1621).
+    /// </summary>
+    [JsonPropertyName("searchTerms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SearchTerms { get; set; }
+
     [JsonPropertyName("indexAllEpisodes")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? IndexAllEpisodes { get; set; }

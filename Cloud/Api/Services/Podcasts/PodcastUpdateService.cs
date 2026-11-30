@@ -144,7 +144,8 @@ public class PodcastUpdateService(
                 await PropagatePodcastLanguageToEpisodes(podcast, previousPodcastLanguage, c);
             }
 
-            if (podcastChangeRequestWrapper.Podcast.Removed == true || nameChanged)
+            // Name, search terms, and removed (set or clear) all affect denormalised episode projections (#1621).
+            if (nameChanged || podcastChangeRequestWrapper.Podcast.ChangesEpisodePodcastProjection)
             {
                 await episodeProjectionHelper.HydrateDetachedEpisodePodcastProjection(podcast, c);
             }
