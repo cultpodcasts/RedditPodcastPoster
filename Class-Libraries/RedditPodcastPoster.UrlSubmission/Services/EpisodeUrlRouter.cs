@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
@@ -102,9 +103,10 @@ public class EpisodeUrlRouter(
         Uri url,
         IndexingContext indexingContext)
     {
-        if (string.IsNullOrWhiteSpace(ids.YouTubeChannelId) ||
-            string.IsNullOrWhiteSpace(podcast.YouTubePlaylistId) ||
-            podcast.YouTubeChannelId != ids.YouTubeChannelId)
+        var channelId = ids.YouTubeChannelId;
+        var playlistId = CatalogueParentYouTubeChannels.Of(podcast).PlaylistIdOn(channelId);
+        // Playlist-scoped on this channel only (main or additional #1615); channel-wide podcasts keep the video.
+        if (string.IsNullOrWhiteSpace(channelId) || string.IsNullOrWhiteSpace(playlistId))
         {
             return (podcast, null);
         }
@@ -118,7 +120,7 @@ public class EpisodeUrlRouter(
             return (podcast, null);
         }
 
-        var inPlaylist = await podcastService.IsVideoInPodcastPlaylist(podcast, url, indexingContext);
+        var inPlaylist = await podcastService.IsVideoInPodcastPlaylist(podcast, url, indexingContext, channelId);
         if (inPlaylist == true)
         {
             return (podcast, null);
@@ -132,7 +134,7 @@ public class EpisodeUrlRouter(
 
         logger.LogInformation(
             "Video '{Url}' is not in playlist '{PlaylistId}' of podcast '{PodcastName}' ({PodcastId}); routing to channel owner {Kind} '{ParentName}' ({ParentId}).",
-            url, podcast.YouTubePlaylistId, podcast.Name, podcast.Id, channelOwner.Kind, channelOwner.Parent.Name,
+            url, playlistId, podcast.Name, podcast.Id, channelOwner.Kind, channelOwner.Parent.Name,
             channelOwner.Parent.Id);
         return (null, channelOwner);
     }

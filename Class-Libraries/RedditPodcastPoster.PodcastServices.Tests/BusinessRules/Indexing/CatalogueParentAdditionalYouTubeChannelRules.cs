@@ -437,4 +437,36 @@ public class CatalogueParentAdditionalYouTubeChannelRules
         success.Should().BeTrue();
         _savedReports.Should().ContainSingle().Which.Id.Should().Be(channelOnly.Id);
     }
+
+    [Fact(DisplayName =
+        "Catalogue parent indexing: a video on a channel-wide additional news channel that a podcast holds only as a " +
+        "playlist-scoped additionalYouTubeChannels entry is not also saved as a NewsReport, because sibling exclusion " +
+        "must see playlist-scoped podcast additional holdings (#1615).")]
+    public async Task additional_channel_video_held_by_podcast_additional_playlist_is_not_a_news_report()
+    {
+        // Arrange
+        var (organisation, mainChannelId, additionalChannelId) = SeedMultiChannelOrganisation();
+        var siblingPlaylistId = _fixture.CreateYouTubePlaylistId();
+        var playlistShow = _fixture.CreatePodcast(p =>
+        {
+            p.YouTubeChannelId = _fixture.CreateYouTubeChannelId();
+            p.YouTubePlaylistId = string.Empty;
+            p.AdditionalYouTubeChannels =
+                [AdditionalYouTubeChannel.ForPlaylist(additionalChannelId, siblingPlaylistId)];
+        });
+        _podcasts.Add(playlistShow);
+        var inPlaylist = NewVideo();
+        var channelOnly = NewVideo();
+        _podcastEpisodes.Add(_fixture.CreateStoredEpisode(playlistShow,
+            e => e.Ids = new EpisodeIds { YouTube = inPlaylist.Ids!.YouTube }));
+        _discoveredByChannel[mainChannelId] = [];
+        _discoveredByChannel[additionalChannelId] = [inPlaylist, channelOnly];
+
+        // Act
+        var success = await Sut.UpdateParents([organisation.Id], Context());
+
+        // Assert
+        success.Should().BeTrue();
+        _savedReports.Should().ContainSingle().Which.Id.Should().Be(channelOnly.Id);
+    }
 }

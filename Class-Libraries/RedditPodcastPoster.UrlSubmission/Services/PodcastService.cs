@@ -43,9 +43,16 @@ public class PodcastService(
             : await MatchYouTubeChannelOwner(ids, url, indexingContext);
     }
 
-    public Task<bool?> IsVideoInPodcastPlaylist(Podcast podcast, Uri url, IndexingContext indexingContext) =>
-        youTubePlaylistMembership.IsVideoInPlaylist(
-            youTubeService, podcast.YouTubePlaylistId, url, indexingContext.SkipYouTubeUrlResolving);
+    public Task<bool?> IsVideoInPodcastPlaylist(
+        Podcast podcast, Uri url, IndexingContext indexingContext, string? youTubeChannelId = null)
+    {
+        var playlistId = !string.IsNullOrWhiteSpace(youTubeChannelId) &&
+                         CatalogueParentYouTubeChannels.Of(podcast).Holds(youTubeChannelId)
+            ? CatalogueParentYouTubeChannels.Of(podcast).PlaylistIdOn(youTubeChannelId)
+            : podcast.YouTubePlaylistId;
+        return youTubePlaylistMembership.IsVideoInPlaylist(
+            youTubeService, playlistId, url, indexingContext.SkipYouTubeUrlResolving);
+    }
 
     /// <summary>
     /// The single decision point for which podcast, news organisation or TV show owns a YouTube video, from the

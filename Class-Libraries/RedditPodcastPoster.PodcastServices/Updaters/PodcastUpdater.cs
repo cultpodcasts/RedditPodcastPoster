@@ -8,6 +8,7 @@ using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.DependencyInjection;
 using RedditPodcastPoster.Episodes.Logging;
 using RedditPodcastPoster.Episodes.Matching;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
@@ -551,6 +552,17 @@ public class PodcastUpdater(
         // Filtering after merge would widen enrichment vs the old Cosmos re-read of unsaved documents.
         var episodesWithAssignedPlatformIds = platformIdentified.Where(HasAppleOrSpotifyId).ToList();
         var mergeResult = episodeMerger.MergeEpisodes(podcast, mergeEpisodes, newEpisodes);
+        // Channel-wide main and additional passes defer to playlist-scoped sibling podcasts on that channel (#1615 / #1370).
+        await ExcludeSiblingPodcastVideos(
+            podcast, podcast.YouTubeChannelId, podcast.YouTubePlaylistId, mergeResult.AddedEpisodes,
+            repositoryReleasedSince, cancellationToken);
+        foreach (var additionalChannel in podcast.AdditionalYouTubeChannels ?? [])
+        {
+            await ExcludeSiblingPodcastVideos(
+                podcast, additionalChannel.YouTubeChannelId, additionalChannel.YouTubePlaylistId,
+                mergeResult.AddedEpisodes, repositoryReleasedSince, cancellationToken);
+        }
+
         await DropAddedEpisodesOwnedByCatalogue(podcast, mergeResult, cancellationToken);
 
         // Merge does not change `episodes` list membership, but MergeInPlace mutates existing Episode
@@ -647,6 +659,71 @@ public class PodcastUpdater(
     }
 
     private sealed record AdditionalYouTubeChannelsDiscovery(IList<Episode> Episodes, bool FlagsChanged);
+
+    /// <summary>
+    /// When this podcast indexes a whole YouTube channel (main or additional), videos already held by a
+    /// playlist-scoped sibling podcast on that channel stay with the sibling (#1615 / #1370 parity with
+    /// <c>CatalogueParentsUpdater.ExcludeSiblingPodcastVideos</c>). Playlist-scoped passes skip the check.
+    /// </summary>
+    private async Task ExcludeSiblingPodcastVideos(
+        Podcast self,
+        string? channelId,
+        string? playlistId,
+        IList<Episode> added,
+        DateTime releasedSince,
+        CancellationToken cancellationToken)
+    {
+        var addedYouTubeIds = added
+            .Select(EpisodeServicePresence.YouTubeEpisodeId)
+            .Where(id => id != null)
+            .ToHashSet();
+        if (string.IsNullOrWhiteSpace(channelId) || !string.IsNullOrWhiteSpace(playlistId) ||
+            addedYouTubeIds.Count == 0)
+        {
+            return;
+        }
+
+        var siblings = (await podcastRepository
+                .GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channelId))
+                .ToListAsync(cancellationToken))
+            .Where(p => p.Id != self.Id &&
+                        !string.IsNullOrWhiteSpace(CatalogueParentYouTubeChannels.Of(p).PlaylistIdOn(channelId)))
+            .ToList();
+        if (siblings.Count == 0)
+        {
+            return;
+        }
+
+        var held = new HashSet<string>();
+        foreach (var sibling in siblings)
+        {
+            await foreach (var episode in episodeRepository.GetByPodcastId(
+                               sibling.Id, EpisodeCosmosFilters.ReleasedOnOrAfter(releasedSince))
+                               .WithCancellation(cancellationToken))
+            {
+                if (EpisodeServicePresence.YouTubeEpisodeId(episode) is { } id && addedYouTubeIds.Contains(id))
+                {
+                    held.Add(id);
+                }
+            }
+        }
+
+        if (held.Count == 0)
+        {
+            return;
+        }
+
+        logger.LogInformation(
+            "Podcast '{PodcastName}' ({PodcastId}): skipped {Count} video(s) already held by playlist-scoped sibling podcast(s) {PodcastIds} on channel '{ChannelId}'.",
+            self.Name, self.Id, held.Count, string.Join(", ", siblings.Select(x => x.Id)), channelId);
+        for (var i = added.Count - 1; i >= 0; i--)
+        {
+            if (EpisodeServicePresence.YouTubeEpisodeId(added[i]) is { } id && held.Contains(id))
+            {
+                added.RemoveAt(i);
+            }
+        }
+    }
 
     private async Task DropAddedEpisodesOwnedByCatalogue(
         Podcast podcast,

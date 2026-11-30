@@ -473,6 +473,34 @@ public class EpisodeResultsEnricherCatalogueParentRules
     }
 
     [Fact(DisplayName =
+        "A discovered video on a podcast's additional YouTube channel is matched to that podcast and, when the podcast indexes every episode, is index-all without a playlist lookup, because the main playlist does not scope an additional channel (#1615).")]
+    public async Task podcast_additional_channel_is_matched_channel_wide()
+    {
+        // Arrange
+        var additionalChannelId = _fixture.Create<string>();
+        var podcast = AddPodcast(p =>
+        {
+            p.YouTubeChannelId = _fixture.Create<string>();
+            p.YouTubePlaylistId = CreatePlaylistId();
+            p.IndexAllEpisodes = true;
+            p.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        });
+        var result = CreateEpisodeResult(ids => ids.YouTube = additionalChannelId);
+        AttachYouTube(result, CreateVideoId());
+
+        // Act
+        var enriched = await Enrich(result);
+
+        // Assert
+        var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
+        match.PodcastId.Should().Be(podcast.Id);
+        match.IndexAllEpisodes.Should().BeTrue();
+        match.YouTubePlaylistId.Should().BeEmpty();
+        _mocker.GetMock<IYouTubePlaylistMembership>().Verify(m => m.Contains(
+            It.IsAny<IYouTubeServiceWrapper>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
         "A discovered video on a news organisation's additional YouTube channel is matched to the organisation, and when the organisation indexes every episode it is index-all without a playlist lookup, because the main playlist does not scope an additional channel.")]
     public async Task additional_channel_is_matched_channel_wide()
     {

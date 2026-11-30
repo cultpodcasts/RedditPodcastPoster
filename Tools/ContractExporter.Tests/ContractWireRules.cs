@@ -25,6 +25,7 @@ public class ContractWireRules
         var expected =
             new[]
             {
+                "AdditionalYouTubeChannelDto",
                 "ApprovalStatusDto",
                 "ContentKindDto",
                 "EpisodeDto",
@@ -316,7 +317,7 @@ public class ContractWireRules
     }
 
     [Fact(DisplayName =
-        "When PodcastChangeRequest is exported, then omittable PATCH keys including bbcSoundsBrandPid are optional nullable so clients may send a sparse body (#1605).")]
+        "When PodcastChangeRequest is exported, then omittable PATCH keys including bbcSoundsBrandPid and additional YouTube channel fields are optional nullable so clients may send a sparse body (#1605 / #1615).")]
     public void podcast_change_request_exports_omittable_patch_keys()
     {
         // Arrange
@@ -328,11 +329,21 @@ public class ContractWireRules
 
         // Assert
         contract.Properties.Single(property => property.JsonName == "bbcSoundsBrandPid").Optional.Should().BeTrue();
+        contract.Properties.Single(property => property.JsonName == "additionalYouTubeChannels").Optional.Should()
+            .BeTrue();
+        contract.Properties.Single(property => property.JsonName == "additionalYouTubeChannelIds").Optional.Should()
+            .BeTrue();
         files[ContractPaths.TypeScript].Should().Contain("export interface PodcastChangeRequest {");
         files[ContractPaths.TypeScript].Should().Contain("\n  bbcSoundsBrandPid?: string | null;\n");
+        files[ContractPaths.TypeScript].Should().Contain("additionalYouTubeChannels?: AdditionalYouTubeChannelDto[] | null;");
+        files[ContractPaths.TypeScript].Should().Contain("additionalYouTubeChannelIds?: string[] | null;");
+        files[ContractPaths.TypeScript].Should().Contain("export interface AdditionalYouTubeChannelDto {");
         files[ContractPaths.Zod].Should().Contain("podcastChangeRequestSchema");
         files[ContractPaths.Zod].Should().Contain("bbcSoundsBrandPid: z.string().nullable().optional(),");
+        files[ContractPaths.Zod].Should().Contain("additionalYouTubeChannels:");
+        files[ContractPaths.Zod].Should().Contain("additionalYouTubeChannelIds:");
         files[ContractPaths.JsonSchema].Should().Contain("\"PodcastChangeRequest\"");
+        files[ContractPaths.JsonSchema].Should().Contain("\"AdditionalYouTubeChannelDto\"");
     }
 
     [Fact(DisplayName =

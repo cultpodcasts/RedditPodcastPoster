@@ -1504,9 +1504,12 @@ public class CatalogueParentsUpdater(
             return [.. added];
         }
 
-        var siblings = await podcastRepository
-            .GetAllBy(x => x.YouTubeChannelId == channelId && x.YouTubePlaylistId != "")
-            .ToListAsync(cancellationToken);
+        // Main or additionalYouTubeChannels with a playlist on *this* channel (#1615) — never main playlist alone.
+        var siblings = (await podcastRepository
+                .GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channelId))
+                .ToListAsync(cancellationToken))
+            .Where(p => !string.IsNullOrWhiteSpace(CatalogueParentYouTubeChannels.Of(p).PlaylistIdOn(channelId)))
+            .ToList();
         if (siblings.Count == 0)
         {
             return [.. added];
