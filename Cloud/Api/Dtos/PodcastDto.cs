@@ -61,6 +61,14 @@ public class PodcastDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? BbcSoundsBrandPid { get; set; }
 
+    /// <summary>
+    /// True when any episode under this podcast has a <c>services.bbcSounds</c> (or legacy
+    /// <c>services.bbc</c>) URL. Curator UI uses this to gate BBC Sounds brand-PID URL lookup
+    /// and the "are you sure this is a BBC podcast?" confirm (website #734).
+    /// </summary>
+    [JsonPropertyName("hasBbcSoundsEpisode")]
+    public bool HasBbcSoundsEpisode { get; set; }
+
     [JsonPropertyName("youTubePublicationDelay")]
     public string? YouTubePublishingDelayTimeSpan { get; set; }
 
