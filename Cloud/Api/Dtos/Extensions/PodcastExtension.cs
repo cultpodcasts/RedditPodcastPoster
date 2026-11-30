@@ -5,7 +5,7 @@ namespace Api.Dtos.Extensions;
 
 public static class PodcastExtension
 {
-    public static PodcastDto ToDto(this DomainPodcast podcast)
+    public static PodcastDto ToDto(this DomainPodcast podcast, bool hasBbcSoundsEpisode = false)
     {
         return new PodcastDto
         {
@@ -24,6 +24,7 @@ public static class PodcastExtension
             BbcSoundsBrandPid = string.IsNullOrWhiteSpace(podcast.BbcSoundsBrandPid)
                 ? null
                 : podcast.BbcSoundsBrandPid,
+            HasBbcSoundsEpisode = hasBbcSoundsEpisode,
             YouTubePublishingDelayTimeSpan = podcast.YouTubePublicationOffset.HasValue
                 ? TimeSpan.FromTicks(podcast.YouTubePublicationOffset.Value).ToString("g")
                 : string.Empty,

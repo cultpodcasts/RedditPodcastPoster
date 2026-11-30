@@ -21,7 +21,14 @@ public class PodcastGetService(
             var podcastResult = await GetPodcast(podcastGetRequest, c);
             if (podcastResult is { RetrievalState: PodcastRetrievalState.Found, Podcast: not null })
             {
-                return new PodcastGetResult(PodcastGetStatus.Found, podcastResult.Podcast);
+                var hasBbcSoundsEpisode = await PodcastBbcSoundsEvidence.AnyEpisodeAsync(
+                    episodeRepository,
+                    podcastResult.Podcast.Id,
+                    c);
+                return new PodcastGetResult(
+                    PodcastGetStatus.Found,
+                    podcastResult.Podcast,
+                    HasBbcSoundsEpisode: hasBbcSoundsEpisode);
             }
 
             if (podcastResult.RetrievalState == PodcastRetrievalState.NotFound)
