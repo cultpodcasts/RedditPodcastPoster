@@ -151,6 +151,12 @@ public class PodcastController(
     )
     {
         var resolution = PodcastGetRouteResolver.ForCatchAll(podcastIdentifier);
+        if (resolution.ContinuesAs == PodcastGetContinuation.IndexBacklogPreview)
+        {
+            // Typed PodcastIndexBacklogPreview lost to this catch-all (App Insights #1629).
+            return PreviewIndexBacklog(req, resolution.HandlerRequest.PodcastName!, ct);
+        }
+
         if (resolution.ContinuesAs == PodcastGetContinuation.GetWithEpisodeId)
         {
             return GetWithEpisodeId(
