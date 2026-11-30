@@ -135,14 +135,11 @@ public class TweetBuilder(
 
         tweetBuilder.AppendLine(SocialPostKindTemplate.ReleaseLine(podcastEpisode));
 
-        var endHashTags = string.Join(" ",
-            episodeHashtags
-                .Where(x => x.MatchingText == null)
-                .Select(x => x.Tag)
-                .Distinct()
-                .Where(x => !hashtagsAdded.Contains(x))
-                .Where(HashtagText.IsReproducedAsIs)
-                .Select(x => $"#{x.TrimStart('#')}"));
+        // Tags already linked in the enriched title stay off the end line (same rule as Bluesky
+        // SelectEndHashTags). Relying only on hashtagsAdded misses: (1) a title that already had
+        // #tag so AddHashTag returned false, and (2) enrichment that wrote #TagBody under a
+        // different HashTag.Tag than the podcast/episode end-tag token (#1633 duplicate regression).
+        var endHashTags = SelectEndHashTags(episodeTitle, episodeHashtags);
         if (!string.IsNullOrWhiteSpace(endHashTags))
         {
             tweetBuilder.AppendLine(endHashTags);
@@ -215,5 +212,25 @@ public class TweetBuilder(
         }
 
         return tweetBuilder.ToString();
+    }
+
+    /// <summary>
+    /// Tags already linked in <paramref name="title"/> stay off the end line. X treats tags as
+    /// case-insensitive, and a tag that cannot be written unchanged is left out.
+    /// </summary>
+    private static string SelectEndHashTags(string title, IEnumerable<HashTag> episodeHashtags)
+    {
+        var linkedTags = new HashSet<string>(
+            HashtagText.FindTagBodies(title), StringComparer.OrdinalIgnoreCase);
+        return string.Join(" ",
+            episodeHashtags
+                .Where(x => x.MatchingText == null)
+                .Select(x => x.Tag)
+                .Distinct()
+                .Where(HashtagText.IsReproducedAsIs)
+                .Select(HashtagText.ToTagText)
+                .OfType<string>()
+                .Where(linkedTags.Add)
+                .Select(x => $"#{x}"));
     }
 }
