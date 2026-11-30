@@ -54,7 +54,8 @@ public static class ChannelWideYouTubeClaimProjection
     /// must not run the clash check — pre-existing HOLD clashes must not freeze non-YouTube edits.
     /// </summary>
     public static bool ChangeAffectsClaim(PodcastChangeRequest change) =>
-        change.YouTubeChannelId != null || change.YouTubePlaylistId != null || change.Removed != null;
+        change.YouTubeChannelId != null || change.YouTubePlaylistId != null || change.Removed != null ||
+        change.AdditionalYouTubeChannels != null || change.AdditionalYouTubeChannelIds != null;
 
     /// <inheritdoc cref="ChangeAffectsClaim(PodcastChangeRequest)"/>
     public static bool ChangeAffectsClaim(ServiceIdsChange change) =>

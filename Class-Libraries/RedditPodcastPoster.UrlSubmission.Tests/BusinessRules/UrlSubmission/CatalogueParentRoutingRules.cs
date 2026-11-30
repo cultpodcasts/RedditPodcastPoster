@@ -925,7 +925,7 @@ public class CatalogueParentRoutingRules
     private void InPlaylist(Podcast podcast, Uri url, bool? inPlaylist) =>
         _mocker.GetMock<IPodcastService>()
             .Setup(s => s.IsVideoInPodcastPlaylist(
-                It.Is<Podcast>(p => p.Id == podcast.Id), url, It.IsAny<IndexingContext>()))
+                It.Is<Podcast>(p => p.Id == podcast.Id), url, It.IsAny<IndexingContext>(), It.IsAny<string?>()))
             .ReturnsAsync(inPlaylist);
 
     [Fact(DisplayName =
@@ -1001,7 +1001,7 @@ public class CatalogueParentRoutingRules
         // Assert
         VerifyRoutedTo(outlet.Id, Times.Never());
         _mocker.GetMock<IPodcastService>().Verify(s => s.IsVideoInPodcastPlaylist(
-            It.IsAny<Podcast>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>()), Times.Never);
+            It.IsAny<Podcast>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<string?>()), Times.Never);
         _mocker.GetMock<IUrlCategoriser>().Verify(c => c.Categorise(
                 It.Is<Podcast?>(p => p != null && p.Id == show.Id), url, It.IsAny<IndexingContext>(),
                 It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()),
@@ -1022,7 +1022,7 @@ public class CatalogueParentRoutingRules
 
         // Assert
         _mocker.GetMock<IPodcastService>().Verify(s => s.IsVideoInPodcastPlaylist(
-            It.IsAny<Podcast>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>()), Times.Never);
+            It.IsAny<Podcast>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<string?>()), Times.Never);
         _mocker.GetMock<IUrlCategoriser>().Verify(c => c.Categorise(
                 It.Is<Podcast?>(p => p != null && p.Id == show.Id), url, It.IsAny<IndexingContext>(),
                 It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()),

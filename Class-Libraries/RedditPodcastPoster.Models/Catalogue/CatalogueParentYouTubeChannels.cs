@@ -1,16 +1,16 @@
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.TvShows;
 
 namespace RedditPodcastPoster.Models.Catalogue;
 
 /// <summary>
-/// The YouTube channels a news organisation or TV show holds, and the playlist (if any) that scopes it on each: the
-/// main <see cref="CatalogueIndexingSource.YouTubeChannelId"/> with <see cref="CatalogueIndexingSource.YouTubePlaylistId"/>,
-/// and, for a news organisation only, each of <see cref="NewsOrganisation.AdditionalYouTubeChannels"/> with its own
-/// optional playlist (#1370). Shared owner lookup, discovery matching and the channel-wide claim checks read a parent's
-/// channels through this, so they treat an additional channel as they treat the main one without the shared
-/// <see cref="CatalogueIndexingSource"/> or <see cref="TvShow"/> knowing about additional channels. Built from
-/// <see cref="Of(NewsOrganisation)"/> or <see cref="Of(TvShow)"/>; a snapshot of the parent when it was built.
+/// The YouTube channels a news organisation, TV show, or podcast holds, and the playlist (if any) that scopes it on
+/// each: the main channel id with its playlist, and, for a news organisation (#1370) or podcast (#1615), each of
+/// <c>additionalYouTubeChannels</c> with its own optional playlist. TV shows hold the main channel only. Shared owner
+/// lookup, discovery matching and the channel-wide claim checks read a parent's channels through this. Built from
+/// <see cref="Of(NewsOrganisation)"/>, <see cref="Of(TvShow)"/>, or <see cref="Of(Podcast)"/>; a snapshot of the parent
+/// when it was built.
 /// </summary>
 public sealed class CatalogueParentYouTubeChannels
 {
@@ -19,12 +19,20 @@ public sealed class CatalogueParentYouTubeChannels
     private readonly IReadOnlyList<AdditionalYouTubeChannel> _additional;
 
     private CatalogueParentYouTubeChannels(
-        CatalogueIndexingSource? indexing,
+        string? mainChannelId,
+        string? mainPlaylistId,
         IReadOnlyList<AdditionalYouTubeChannel> additional)
     {
-        _mainChannelId = indexing?.YouTubeChannelId;
-        _mainPlaylistId = indexing?.YouTubePlaylistId;
+        _mainChannelId = string.IsNullOrWhiteSpace(mainChannelId) ? null : mainChannelId.Trim();
+        _mainPlaylistId = string.IsNullOrWhiteSpace(mainPlaylistId) ? null : mainPlaylistId.Trim();
         _additional = additional;
+    }
+
+    private CatalogueParentYouTubeChannels(
+        CatalogueIndexingSource? indexing,
+        IReadOnlyList<AdditionalYouTubeChannel> additional)
+        : this(indexing?.YouTubeChannelId, indexing?.YouTubePlaylistId, additional)
+    {
     }
 
     /// <summary>A TV show holds its main channel only.</summary>
@@ -40,6 +48,16 @@ public sealed class CatalogueParentYouTubeChannels
         ArgumentNullException.ThrowIfNull(organisation);
         return new CatalogueParentYouTubeChannels(
             organisation.Indexing, organisation.AdditionalYouTubeChannels ?? []);
+    }
+
+    /// <summary>A podcast holds its main <see cref="Podcast.YouTubeChannelId"/> and its additional channels (#1615).</summary>
+    public static CatalogueParentYouTubeChannels Of(Podcast podcast)
+    {
+        ArgumentNullException.ThrowIfNull(podcast);
+        return new CatalogueParentYouTubeChannels(
+            podcast.YouTubeChannelId,
+            podcast.YouTubePlaylistId,
+            podcast.AdditionalYouTubeChannels ?? []);
     }
 
     /// <summary>The main channel (when set) followed by each additional channel, without repeats.</summary>
@@ -67,9 +85,10 @@ public sealed class CatalogueParentYouTubeChannels
         !string.IsNullOrWhiteSpace(channelId) && All().Contains(channelId.Trim(), StringComparer.Ordinal);
 
     /// <summary>
-    /// True when <paramref name="channelId"/> is one of this parent's <see cref="NewsOrganisation.AdditionalYouTubeChannels"/>
-    /// and not also the main channel. A curator attached a brand channel to a desk (e.g. Nine's A Current Affair channel
-    /// on 9 News Australia); #1568 must not steal that claim to a foreign namesake matched only by channel title.
+    /// True when <paramref name="channelId"/> is one of this parent's additional channels and not also the main
+    /// channel. A curator attached a brand channel to a desk (e.g. Nine's A Current Affair channel on 9 News Australia);
+    /// #1568 must not steal that claim to a foreign namesake matched only by channel title. Same for a podcast's
+    /// additional channels (#1615).
     /// </summary>
     public bool HoldsAsAdditional(string? channelId)
     {

@@ -2,12 +2,14 @@ using Api.Models;
 using Api.Services.SubmitUrl;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Models.Languages;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Episodes.Logging;
 using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
@@ -608,7 +610,8 @@ public class DiscoveryCurationSubmitService(
         var channel = result.YouTubeChannelId;
         if (!string.IsNullOrWhiteSpace(channel))
         {
-            candidates.AddRange(await podcastRepository.GetAllBy(x => x.YouTubeChannelId == channel).ToListAsync());
+            candidates.AddRange(await podcastRepository
+                .GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channel)).ToListAsync());
         }
 
         var spotify = result.SpotifyId;
@@ -625,8 +628,12 @@ public class DiscoveryCurationSubmitService(
         var owners = new List<Podcast>();
         foreach (var podcast in candidates.DistinctBy(x => x.Id))
         {
-            if (string.IsNullOrEmpty(podcast.YouTubePlaylistId) || podcast.IsRemoved() ||
-                await VideoIsInPlaylist(result, podcast))
+            // Playlist that scopes *this* channel (#1615): never the main playlist for an additional channel.
+            var playlistId = !string.IsNullOrWhiteSpace(channel)
+                ? CatalogueParentYouTubeChannels.Of(podcast).PlaylistIdOn(channel)
+                : podcast.YouTubePlaylistId;
+            if (string.IsNullOrEmpty(playlistId) || podcast.IsRemoved() ||
+                await VideoIsInPlaylist(result, podcast, channel))
             {
                 owners.Add(podcast);
             }
@@ -635,14 +642,15 @@ public class DiscoveryCurationSubmitService(
         return PodcastShowOwnership.RemovedShowSuppresses(owners);
     }
 
-    private async Task<bool> VideoIsInPlaylist(DiscoveryResult result, Podcast podcast)
+    private async Task<bool> VideoIsInPlaylist(DiscoveryResult result, Podcast podcast, string? youTubeChannelId)
     {
         if (result.Urls.YouTube is not { } url)
         {
             return false;
         }
 
-        return await podcastService.IsVideoInPodcastPlaylist(podcast, url, new IndexingContext()) == true;
+        return await podcastService.IsVideoInPodcastPlaylist(
+            podcast, url, new IndexingContext(), youTubeChannelId) == true;
     }
 
     private static string Describe(Exception ex)

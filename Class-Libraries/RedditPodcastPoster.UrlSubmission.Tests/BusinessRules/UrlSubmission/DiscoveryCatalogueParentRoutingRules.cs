@@ -427,7 +427,7 @@ public class DiscoveryCatalogueParentRoutingRules
         OwnerIs(url, podcast, new EpisodeUrlOwnerIds(YouTubeChannelId: channelId));
         _mocker.GetMock<IPodcastService>()
             .Setup(s => s.IsVideoInPodcastPlaylist(It.Is<Podcast>(p => p.Id == podcast.Id), url,
-                It.IsAny<IndexingContext>()))
+                It.IsAny<IndexingContext>(), It.IsAny<string?>()))
             .ReturnsAsync(false);
         _parentResult = new SubmitResult(SubmitResultState.Created, SubmitResultState.None,
             ContentKind: SubmitClassification.NewsReport, PlayableId: _fixture.CreateGuid());

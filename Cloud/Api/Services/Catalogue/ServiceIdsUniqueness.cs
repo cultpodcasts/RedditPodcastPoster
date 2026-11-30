@@ -107,8 +107,10 @@ public class ServiceIdsUniqueness(
         var owners = await ParentOwners(
             NewsOrganisationCosmosFilters.OtherHoldsYouTubeChannel(parentId, channelId),
             x => x.Id != parentId && x.Indexing != null && x.Indexing.YouTubeChannelId == channelId);
-        var podcasts = await Podcasts(x => x.YouTubeChannelId == channelId);
-        owners.AddRange(podcasts.Where(p => string.IsNullOrEmpty(p.YouTubePlaylistId)).Select(p => p.Id));
+        var podcasts = await Podcasts(PodcastCosmosFilters.HoldsYouTubeChannel(channelId));
+        owners.AddRange(podcasts
+            .Where(p => CatalogueParentYouTubeChannels.Of(p).ClaimsChannelWide(channelId))
+            .Select(p => p.Id));
         if (owners.Count > 0)
         {
             return new ServiceIdConflict(field, channelId, owners);
@@ -116,9 +118,10 @@ public class ServiceIdsUniqueness(
 
         foreach (var podcast in podcasts)
         {
+            var playlistId = CatalogueParentYouTubeChannels.Of(podcast).PlaylistIdOn(channelId);
             logger.LogWarning(
                 "Parent '{ParentId}' shares {Field} '{ChannelId}' with playlist-scoped podcast '{PodcastId}' ('{PodcastName}', playlist '{PlaylistId}'); submission routes by playlist membership.",
-                parentId, field, channelId, podcast.Id, podcast.Name, podcast.YouTubePlaylistId);
+                parentId, field, channelId, podcast.Id, podcast.Name, playlistId);
         }
 
         return null;

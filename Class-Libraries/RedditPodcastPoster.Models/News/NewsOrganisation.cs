@@ -40,9 +40,10 @@ public sealed class NewsOrganisation : Publisher, IHasYouTubeIndexingSettings
     /// <summary>
     /// The organisation's further YouTube channels beside its main <see cref="CatalogueIndexingSource.YouTubeChannelId"/>
     /// (#1370, JSON <c>additionalYouTubeChannels</c>), for example an outlet's main channel and its archive channel. An
-    /// outlet can publish on several channels; a TV show or a podcast cannot, so this lives on the news organisation and
-    /// not on the shared <see cref="CatalogueIndexingSource"/>. Each channel is a whole channel, or is scoped to its own
-    /// optional <see cref="AdditionalYouTubeChannel.YouTubePlaylistId"/> on that channel (the main
+    /// outlet can publish on several channels; a TV show cannot (podcasts use the same shape on
+    /// <see cref="Podcast.AdditionalYouTubeChannels"/>, #1615). This lives on the news organisation and not on the shared
+    /// <see cref="CatalogueIndexingSource"/>. Each channel is a whole channel, or is scoped to its own optional
+    /// <see cref="AdditionalYouTubeChannel.YouTubePlaylistId"/> on that channel (the main
     /// <see cref="CatalogueIndexingSource.YouTubePlaylistId"/> only ever scopes the main channel). The hourly indexer
     /// discovers every one into this organisation, and URL submission, discovery and the curator uniqueness /
     /// channel-wide claim checks treat each one as they treat the main channel and its playlist

@@ -203,7 +203,7 @@ public class DiscoveryChannelBanService(
         var found = new List<Podcast>();
         if (identity.YouTubeChannelId is { } channel)
         {
-            found.AddRange(await podcastRepository.GetAllBy(x => x.YouTubeChannelId == channel)
+            found.AddRange(await podcastRepository.GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channel))
                 .ToListAsync(cancellationToken));
         }
 

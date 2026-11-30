@@ -25,9 +25,10 @@ namespace RedditPodcastPoster.Discovery.Enrichers;
 /// </para>
 /// <para>
 /// A news organisation owns each of its <see cref="NewsOrganisation.AdditionalYouTubeChannels"/> as it owns its main
-/// channel (#1370): a video on one of them is matched to the organisation, and that channel's own optional playlist
-/// (never the main channel's) scopes it there and is the playlist reported for the result. Owners' channels are read
-/// through <see cref="CatalogueParentYouTubeChannels"/>, so a TV show is only ever matched on its main channel.
+/// channel (#1370), and a podcast owns each of its <see cref="Podcast.AdditionalYouTubeChannels"/> the same way
+/// (#1615): a video on one of them is matched to that owner, and that channel's own optional playlist (never the main
+/// channel's) scopes it there and is the playlist reported for the result. Owners' channels are read through
+/// <see cref="CatalogueParentYouTubeChannels"/>, so a TV show is only ever matched on its main channel.
 /// </para>
 /// </summary>
 public class EpisodeResultsEnricher(
@@ -67,23 +68,27 @@ public class EpisodeResultsEnricher(
 
             if (episodeResult.PodcastIds.YouTube is { } channelId && !string.IsNullOrWhiteSpace(channelId))
             {
-                var channelPodcasts = await podcastRepository.GetAllBy(x => x.YouTubeChannelId == channelId)
+                // Main or additionalYouTubeChannels (#1615), same as news HoldsYouTubeChannel.
+                var channelPodcasts = await podcastRepository
+                    .GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channelId))
                     .ToArrayAsync();
-                var indexed = GetCurrentIndexed(PreferChannelWide(channelPodcasts, x => x.YouTubePlaylistId));
+                var indexed = GetCurrentIndexed(PreferChannelWide(
+                    channelPodcasts, x => CatalogueParentYouTubeChannels.Of(x).PlaylistIdOn(channelId)));
                 if (Add(podcasts, indexed))
                 {
-                    youTubePlaylistByOwner[indexed!.Id] = indexed.YouTubePlaylistId;
+                    youTubePlaylistByOwner[indexed!.Id] =
+                        CatalogueParentYouTubeChannels.Of(indexed).PlaylistIdOn(channelId);
                 }
 
                 var removedOutlet = channelPodcasts.Any(x =>
-                    x.IsRemoved() && string.IsNullOrEmpty(x.YouTubePlaylistId));
+                    x.IsRemoved() && CatalogueParentYouTubeChannels.Of(x).ClaimsChannelWide(channelId));
                 foreach (var match in channelPodcasts)
                 {
-                    var playlistId = match.YouTubePlaylistId;
+                    var playlistId = CatalogueParentYouTubeChannels.Of(match).PlaylistIdOn(channelId);
                     var livePlaylistShow = removedOutlet &&
                                            !match.IsRemoved() &&
                                            !string.IsNullOrEmpty(playlistId);
-                    if (livePlaylistShow && !await VideoIsInPlaylist(playlistId, episodeResult))
+                    if (livePlaylistShow && !await VideoIsInPlaylist(playlistId!, episodeResult))
                     {
                         continue;
                     }
@@ -106,11 +111,21 @@ public class EpisodeResultsEnricher(
             }
 
             var enriched = episodeResultEnricher.Enrich(episodeResult, podcasts.ToArray());
+            // Prefer the playlist for the matched YouTube channel (main or additional #1615), not the main playlist alone.
+            var podcastResults = enriched.PodcastResults.Select(result =>
+                youTubePlaylistByOwner.TryGetValue(result.PodcastId, out var channelPlaylist)
+                    ? new PodcastResult(
+                        result.PodcastId,
+                        result.IndexAllEpisodes,
+                        result.Removed,
+                        channelPlaylist ?? string.Empty,
+                        result.SuppressesUnrelatedShows)
+                    : result).ToArray();
             var combined = parents.Count == 0
-                ? enriched.PodcastResults
-                : enriched.PodcastResults
+                ? podcastResults
+                : podcastResults
                     .Concat(parents
-                        .Where(parent => enriched.PodcastResults.All(x => x.PodcastId != parent.Id))
+                        .Where(parent => podcastResults.All(x => x.PodcastId != parent.Id))
                         .Select(parent => new PodcastResult(
                             parent.Id,
                             parent.IndexAllEpisodes,

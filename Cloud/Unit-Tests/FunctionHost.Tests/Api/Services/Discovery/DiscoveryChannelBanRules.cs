@@ -169,6 +169,38 @@ public class DiscoveryChannelBanRules
     }
 
     [Fact(DisplayName =
+        "Banning a discovery result whose channel is held only as a podcast additionalYouTubeChannels entry marks that podcast removed and does not create another, because HoldsYouTubeChannel ownership includes additional channels (#1615).")]
+    public async Task existing_podcast_additional_channel_is_marked_removed()
+    {
+        // Arrange
+        var additionalChannelId = _fixture.CreateYouTubeChannelId();
+        var podcast = _fixture.CreatePodcast(p =>
+        {
+            p.YouTubeChannelId = _fixture.CreateYouTubeChannelId();
+            p.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        });
+        _podcasts.Add(podcast);
+        var result = new DiscoveryResult
+        {
+            Id = _fixture.CreateGuid(),
+            ShowName = _fixture.CreateTitle(),
+            YouTubeChannelId = additionalChannelId
+        };
+        _documents.Add(Document([result]));
+        var sut = _mocker.CreateInstance<DiscoveryChannelBanService>();
+
+        // Act
+        var outcome = await sut.BanAsync(result.Id, CancellationToken.None);
+
+        // Assert
+        outcome.Status.Should().Be(DiscoveryChannelBanStatus.Accepted);
+        _updates.Should().ContainSingle().Which.Podcast.Removed.Should().BeTrue();
+        _updates[0].PodcastId.Should().Be(podcast.Id);
+        _mocker.GetMock<IPodcastFactory>().Verify(f => f.Create(It.IsAny<string>()), Times.Never);
+        result.MatchingPodcastIds.Should().Equal(podcast.Id);
+    }
+
+    [Fact(DisplayName =
         "Banning a result that is not in the open queue is not found and writes nothing, because there is no show id to remove.")]
     public async Task missing_result_is_not_found()
     {

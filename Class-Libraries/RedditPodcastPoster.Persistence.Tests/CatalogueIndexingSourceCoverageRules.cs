@@ -22,7 +22,9 @@ public class CatalogueIndexingSourceCoverageRules
     private static readonly string[] PodcastOnlyFields =
     [
         "youTubeNotificationSubscriptionLeaseExpiry",
-        "bbcSoundsBrandPid"
+        "bbcSoundsBrandPid",
+        // Lives on Podcast / NewsOrganisation, not CatalogueIndexingSource (#1370 / #1615).
+        "additionalYouTubeChannels"
     ];
 
     private readonly DomainTestFixture _fixture = new();

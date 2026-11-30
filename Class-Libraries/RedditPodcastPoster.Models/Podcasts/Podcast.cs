@@ -2,12 +2,15 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
+using RedditPodcastPoster.Models.News;
 
 namespace RedditPodcastPoster.Models.Podcasts;
 
 [CosmosSelector(ModelType.Podcast)]
 public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingSettings
 {
+    private List<AdditionalYouTubeChannel>? _additionalYouTubeChannels;
+
     [JsonIgnore]
     public static readonly RegexOptions DescriptionFlags = RegexOptions.IgnoreCase | RegexOptions.Singleline;
 
@@ -117,6 +120,20 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     [JsonPropertyName("youTubeChannelId")]
     [JsonPropertyOrder(130)]
     public string YouTubeChannelId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Further YouTube channels beside <see cref="YouTubeChannelId"/> (#1615, JSON <c>additionalYouTubeChannels</c>),
+    /// same shape as <see cref="News.NewsOrganisation.AdditionalYouTubeChannels"/>. Each entry is channel-wide or scoped
+    /// to its own playlist; the main <see cref="YouTubePlaylistId"/> only scopes the main channel. Omitted when null.
+    /// </summary>
+    [JsonPropertyName("additionalYouTubeChannels")]
+    [JsonPropertyOrder(131)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AdditionalYouTubeChannel>? AdditionalYouTubeChannels
+    {
+        get => _additionalYouTubeChannels;
+        set => _additionalYouTubeChannels = AdditionalYouTubeChannel.Normalise(value);
+    }
 
     [JsonPropertyName("youTubePlaylistId")]
     [JsonPropertyOrder(140)]
@@ -240,4 +257,80 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     }
 
     public bool HasBbcSoundsBrand() => !string.IsNullOrWhiteSpace(BbcSoundsBrandPid);
+
+    /// <summary>The ids of <see cref="AdditionalYouTubeChannels"/>, in order (empty when none).</summary>
+    public IReadOnlyList<string> AdditionalYouTubeChannelIdList() =>
+        AdditionalYouTubeChannels?.Select(x => x.YouTubeChannelId).ToList() ?? [];
+
+    /// <summary>The additional-channel entry for <paramref name="channelId"/>, or null when it is not one.</summary>
+    public AdditionalYouTubeChannel? AdditionalYouTubeChannelFor(string? channelId) =>
+        string.IsNullOrWhiteSpace(channelId)
+            ? null
+            : AdditionalYouTubeChannels?.FirstOrDefault(x =>
+                string.Equals(x.YouTubeChannelId, channelId.Trim(), StringComparison.Ordinal));
+
+    /// <summary>True when this podcast holds <paramref name="channelId"/> as one of its additional channels.</summary>
+    public bool HoldsAdditionalYouTubeChannel(string? channelId) => AdditionalYouTubeChannelFor(channelId) != null;
+
+    /// <summary>
+    /// Transient podcast the indexer runs for one of <see cref="AdditionalYouTubeChannels"/> (#1615): same discovery /
+    /// filter / duration rules as this podcast, with <paramref name="channelId"/> as its only YouTube source (whole
+    /// channel or that entry's optional playlist). That channel's expensive-query and search-forbidden flags are
+    /// carried. The main channel's playlist, history, order and hints, its flags, and Spotify / Apple ids are not
+    /// carried, so the pass is YouTube-only and the main channel's indexer state is never moved by it. A channel that
+    /// is not one of <see cref="AdditionalYouTubeChannels"/> is read as a whole channel with no flags.
+    /// </summary>
+    public Podcast ToTransientPodcastForAdditionalYouTubeChannel(string channelId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(channelId);
+        var channel = AdditionalYouTubeChannelFor(channelId);
+        return new Podcast
+        {
+            Id = Id,
+            Name = Name,
+            Description = Description,
+            LatestReleased = LatestReleased,
+            Language = Language,
+            LastIndexed = LastIndexed,
+            Removed = Removed,
+            IndexRemoved = IndexRemoved,
+            PublisherName = PublisherName,
+            TwitterHandle = TwitterHandle,
+            BlueskyHandle = BlueskyHandle,
+            HashTag = HashTag,
+            EnrichmentHashTags = EnrichmentHashTags is null ? null : [.. EnrichmentHashTags],
+            IgnoredAssociatedSubjects = IgnoredAssociatedSubjects is null ? null : [.. IgnoredAssociatedSubjects],
+            IgnoredSubjects = IgnoredSubjects is null ? null : [.. IgnoredSubjects],
+            DefaultSubject = DefaultSubject,
+            SearchTerms = SearchTerms,
+            KnownTerms = KnownTerms is null ? null : [.. KnownTerms],
+            Bundles = Bundles,
+            IndexAllEpisodes = IndexAllEpisodes,
+            IgnoreAllEpisodes = IgnoreAllEpisodes,
+            BypassShortEpisodeChecking = BypassShortEpisodeChecking,
+            MinimumDuration = MinimumDuration,
+            AlwaysPromoteAsHero = AlwaysPromoteAsHero,
+            ReleaseAuthority = ReleaseAuthority,
+            PrimaryPostService = PrimaryPostService,
+            YouTubePublicationOffset = YouTubePublicationOffset,
+            TitleRegex = TitleRegex,
+            DescriptionRegex = DescriptionRegex,
+            EpisodeMatchRegex = EpisodeMatchRegex,
+            EpisodeIncludeTitleRegex = EpisodeIncludeTitleRegex,
+            YouTubeChannelId = channelId.Trim(),
+            YouTubePlaylistId = channel?.YouTubePlaylistId ?? string.Empty,
+            YouTubePlaylistOwnerChannelId = channel?.YouTubePlaylistId is null ? null : channelId.Trim(),
+            YouTubePlaylistIdHistory = null,
+            YouTubePlaylistOrder = null,
+            YouTubePlaylistQueryIsExpensive = channel?.YouTubePlaylistQueryIsExpensive,
+            YouTubeIndexingHints = null,
+            YouTubeChannelSearchForbidden = channel?.YouTubeChannelSearchForbidden,
+            SkipEnrichingFromYouTube = null,
+            SpotifyId = string.Empty,
+            SpotifyEpisodesQueryIsExpensive = null,
+            SpotifyEpisodeCount = null,
+            AppleId = null,
+            AppleEpisodeCount = null
+        };
+    }
 }
