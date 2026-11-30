@@ -16,7 +16,11 @@ public enum PodcastGetFunction
 public enum PodcastGetContinuation
 {
     GetByIdentifier,
-    GetWithEpisodeId
+    GetWithEpisodeId,
+    /// <summary>
+    /// Typed <c>GET podcast/index/{name}/backlog/preview</c> was stolen by the catch-all (App Insights #1629).
+    /// </summary>
+    IndexBacklogPreview
 }
 
 /// <summary>
@@ -51,11 +55,30 @@ public static class PodcastGetRouteResolver
             episodeId);
 
     /// <summary>
+    /// Suffix of a catch-all path that is the typed backlog-preview route under <c>podcast/index/…</c>.
+    /// </summary>
+    public const string IndexBacklogPreviewSuffix = "/backlog/preview";
+
+    /// <summary>
+    /// Prefix of a catch-all path that is under the typed index routes (<c>podcast/index/…</c>).
+    /// </summary>
+    public const string IndexRoutePrefix = "index/";
+
+    /// <summary>
     /// <c>podcast/{*podcastIdentifier}</c> (PodcastGetSlash) — used when hosts decode %2F or when
     /// the catch-all wins over the typed two-segment route.
     /// </summary>
     public static PodcastGetRouteResolution ForCatchAll(string podcastIdentifier)
     {
+        if (TryParseIndexBacklogPreview(podcastIdentifier, out var backlogPodcastName))
+        {
+            // Podcast name lives on HandlerRequest (same as other continuations).
+            return new(
+                PodcastGetFunction.PodcastGetSlash,
+                PodcastGetContinuation.IndexBacklogPreview,
+                PodcastGetRequest.FromRouteIdentifier(backlogPodcastName));
+        }
+
         if (PodcastEpisodePathParser.TrySplitTrailingEpisodeId(
                 podcastIdentifier, out var podcastSegment, out var episodeId))
         {
@@ -71,5 +94,41 @@ public static class PodcastGetRouteResolver
             PodcastGetFunction.PodcastGetSlash,
             PodcastGetContinuation.GetByIdentifier,
             PodcastGetRequest.FromRouteIdentifier(podcastIdentifier));
+    }
+
+    /// <summary>
+    /// When PodcastGetSlash steals <c>GET podcast/index/{name}/backlog/preview</c>, the catch-all
+    /// identifier is <c>index/{name}/backlog/preview</c> (cultpodcasts/RedditPodcastPoster#1629).
+    /// </summary>
+    public static bool TryParseIndexBacklogPreview(string podcastIdentifier, out string podcastName)
+    {
+        podcastName = string.Empty;
+        if (string.IsNullOrEmpty(podcastIdentifier) ||
+            !podcastIdentifier.StartsWith(IndexRoutePrefix, StringComparison.OrdinalIgnoreCase) ||
+            !podcastIdentifier.EndsWith(IndexBacklogPreviewSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var nameLength = podcastIdentifier.Length - IndexRoutePrefix.Length - IndexBacklogPreviewSuffix.Length;
+        if (nameLength <= 0)
+        {
+            return false;
+        }
+
+        var nameSpan = podcastIdentifier.AsSpan(IndexRoutePrefix.Length, nameLength);
+        // Trim a trailing slash left between the name and /backlog/preview if the client sent one.
+        if (nameSpan[^1] == '/')
+        {
+            nameSpan = nameSpan[..^1];
+        }
+
+        if (nameSpan.IsEmpty)
+        {
+            return false;
+        }
+
+        podcastName = PodcastRouteNameNormalizer.Normalize(nameSpan.ToString());
+        return podcastName.Length > 0;
     }
 }
