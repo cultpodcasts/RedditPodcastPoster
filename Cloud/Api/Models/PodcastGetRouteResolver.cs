@@ -32,9 +32,7 @@ public sealed record PodcastGetRouteResolution(
     PodcastGetContinuation ContinuesAs,
     PodcastGetRequest HandlerRequest,
     string? EpisodeRoutePodcastSegment = null,
-    Guid? EpisodeRouteEpisodeId = null,
-    /// <summary>Normalised podcast name when <see cref="ContinuesAs"/> is <see cref="PodcastGetContinuation.IndexBacklogPreview"/>.</summary>
-    string? IndexBacklogPreviewPodcastName = null);
+    Guid? EpisodeRouteEpisodeId = null);
 
 /// <summary>
 /// Maps podcast GET route shapes to handler requests. Prod often selects PodcastGetSlash for
@@ -74,12 +72,11 @@ public static class PodcastGetRouteResolver
     {
         if (TryParseIndexBacklogPreview(podcastIdentifier, out var backlogPodcastName))
         {
-            // HandlerRequest is unused for this continuation; placeholder keeps the record shape.
+            // Podcast name lives on HandlerRequest (same as other continuations).
             return new(
                 PodcastGetFunction.PodcastGetSlash,
                 PodcastGetContinuation.IndexBacklogPreview,
-                PodcastGetRequest.FromRouteIdentifier(backlogPodcastName),
-                IndexBacklogPreviewPodcastName: backlogPodcastName);
+                PodcastGetRequest.FromRouteIdentifier(backlogPodcastName));
         }
 
         if (PodcastEpisodePathParser.TrySplitTrailingEpisodeId(

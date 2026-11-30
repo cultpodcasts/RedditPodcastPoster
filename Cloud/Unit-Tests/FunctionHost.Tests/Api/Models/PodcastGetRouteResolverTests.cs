@@ -165,6 +165,7 @@ public class PodcastGetRouteResolverTests
     [InlineData("index/Nightly%20Desk/backlog/preview", "Nightly Desk")]
     [InlineData("index/News+Weather/backlog/preview", "News+Weather")]
     [InlineData("INDEX/Nightly Desk/BACKLOG/PREVIEW", "Nightly Desk")]
+    [InlineData("index/Cult? Show w/ Nested Slash/backlog/preview", "Cult? Show w/ Nested Slash")]
     public void catch_all_index_backlog_preview_continues_as_preview(string catchAllPath, string expectedName)
     {
         // Arrange / Act
@@ -173,7 +174,8 @@ public class PodcastGetRouteResolverTests
         // Assert
         resolution.InvokedFunction.Should().Be(PodcastGetFunction.PodcastGetSlash);
         resolution.ContinuesAs.Should().Be(PodcastGetContinuation.IndexBacklogPreview);
-        resolution.IndexBacklogPreviewPodcastName.Should().Be(expectedName);
+        resolution.HandlerRequest.PodcastName.Should().Be(expectedName);
+        resolution.HandlerRequest.PodcastId.Should().BeNull();
         resolution.EpisodeRouteEpisodeId.Should().BeNull();
     }
 
