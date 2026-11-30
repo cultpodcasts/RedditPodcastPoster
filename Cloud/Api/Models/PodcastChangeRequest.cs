@@ -74,6 +74,12 @@ public class PodcastChangeRequest
 
     public string? YouTubePlaylistId { get; set; }
 
+    /// <summary>#1615 — same rules as news <c>additionalYouTubeChannels</c>.</summary>
+    public AdditionalYouTubeChannelChange[]? AdditionalYouTubeChannels { get; set; }
+
+    /// <summary>Older ids-only form of <see cref="AdditionalYouTubeChannels"/> (#1615).</summary>
+    public string[]? AdditionalYouTubeChannelIds { get; set; }
+
     public bool? ClearYouTubeIndexingHints { get; set; }
 
     public string[]? IgnoredAssociatedSubjects { get; set; }

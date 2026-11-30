@@ -4,13 +4,15 @@ using RedditPodcastPoster.Models.Catalogue;
 namespace RedditPodcastPoster.Models.News;
 
 /// <summary>
-/// One of a news organisation's YouTube channels beside its main <see cref="CatalogueIndexingSource.YouTubeChannelId"/>
-/// (#1370, <see cref="NewsOrganisation.AdditionalYouTubeChannels"/>, JSON <c>additionalYouTubeChannels[]</c> on the
-/// news organisation document). Only a news organisation holds these. The channel is indexed and owned as a whole channel, or,
-/// when <see cref="YouTubePlaylistId"/> is set, only through that playlist (which must belong to this channel). The
-/// curator sets <see cref="YouTubeChannelId"/> and <see cref="YouTubePlaylistId"/> through the news organisation PATCH;
-/// the indexer owns <see cref="YouTubePlaylistQueryIsExpensive"/> and <see cref="YouTubeChannelSearchForbidden"/> for
-/// this channel, as it owns the same flags on the main channel. Blank values are read and set as null and never written.
+/// One further YouTube channel beside a parent's main channel id (#1370 news; #1615 podcast):
+/// <see cref="NewsOrganisation.AdditionalYouTubeChannels"/> (beside <see cref="CatalogueIndexingSource.YouTubeChannelId"/>)
+/// or <see cref="Podcasts.Podcast.AdditionalYouTubeChannels"/> (beside <see cref="Podcasts.Podcast.YouTubeChannelId"/>).
+/// TV shows do not hold these. JSON <c>additionalYouTubeChannels[]</c>. The channel is indexed and owned as a whole
+/// channel, or, when <see cref="YouTubePlaylistId"/> is set, only through that playlist (which must belong to this
+/// channel). The curator sets <see cref="YouTubeChannelId"/> and <see cref="YouTubePlaylistId"/> through the parent
+/// PATCH; the indexer owns <see cref="YouTubePlaylistQueryIsExpensive"/> and <see cref="YouTubeChannelSearchForbidden"/>
+/// for this channel, as it owns the same flags on the main channel. Blank values are read and set as null and never
+/// written.
 /// </summary>
 public sealed class AdditionalYouTubeChannel
 {

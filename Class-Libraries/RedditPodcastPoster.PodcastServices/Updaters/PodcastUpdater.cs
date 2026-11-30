@@ -88,6 +88,7 @@ public class PodcastUpdater(
         // Discovery branch: Apple/Spotify enrichment membership frozen from the merge read before MergeInPlace.
         IList<Episode>? episodesWithAssignedPlatformIds = null;
         EpisodeMergeResult mergeResult;
+        var additionalYouTubeChannelFlagsChanged = false;
         var youTubePublishingDelay = podcast.YouTubePublishingDelay();
 
         var (releasedSince, repositoryReleasedSince) =
@@ -113,6 +114,7 @@ public class PodcastUpdater(
             episodesWithAssignedPlatformIds = discovered.EpisodesWithAssignedPlatformIds;
             episodes = discovered.Episodes;
             mergeResult = discovered.MergeResult;
+            additionalYouTubeChannelFlagsChanged = discovered.AdditionalYouTubeChannelFlagsChanged;
         }
         else
         {
@@ -354,7 +356,8 @@ public class PodcastUpdater(
                              discoveredYouTubeExpensiveQuery || clearedYouTubeExpensiveQuery ||
                              discoveredYouTubeChannelSearchForbidden ||
                              discoveredSpotifyExpensiveQuery || clearedSpotifyExpensiveQuery ||
-                             showEpisodeCountsChanged || youTubeIndexingHintsChanged;
+                             showEpisodeCountsChanged || youTubeIndexingHintsChanged ||
+                             additionalYouTubeChannelFlagsChanged;
 
         if (indexSucceeded)
         {
@@ -483,11 +486,18 @@ public class PodcastUpdater(
     private sealed record DiscoveredAndMerged(
         IList<Episode> Episodes,
         IList<Episode> EpisodesWithAssignedPlatformIds,
-        EpisodeMergeResult MergeResult);
+        EpisodeMergeResult MergeResult,
+        bool AdditionalYouTubeChannelFlagsChanged);
+
+    /// <summary>
+    /// App Insights search key for one additional YouTube channel's discovery line on a podcast (#1615).
+    /// </summary>
+    public const string AdditionalYouTubeChannelMessagePrefix = "IndexerPodcastAdditionalYouTubeChannel";
 
     /// <summary>
     /// The read-only front half of a full pass, shared by <see cref="Update"/> and <see cref="Preview"/>: read stored
-    /// episodes in the window, discover, apply the short-episode floor, merge, and drop catalogue-owned URLs.
+    /// episodes in the window, discover (main channel plus <see cref="Podcast.AdditionalYouTubeChannels"/>), apply the
+    /// short-episode floor, merge, and drop catalogue-owned URLs.
     /// </summary>
     private async Task<DiscoveredAndMerged> DiscoverAndMerge(
         Podcast podcast,
@@ -505,6 +515,9 @@ public class PodcastUpdater(
         PodcastRunScope.Current.ReportStage("discover-episodes", $"stored-in-window={releaseScopedEpisodes.Count}");
         var newEpisodes = await episodeProvider.GetEpisodes(podcast, releaseScopedEpisodes, indexingContext);
         cancellationToken.ThrowIfCancellationRequested();
+        var additionalDiscovery = await DiscoverAdditionalYouTubeChannels(
+            podcast, releaseScopedEpisodes, newEpisodes, indexingContext, cancellationToken);
+        newEpisodes = additionalDiscovery.Episodes;
         // Explicit podcast MinimumDuration always applies. Bypass only skips the global posting-criteria floor.
         var bypassGlobalShortCheck = podcast.BypassShortEpisodeChecking == true;
         var enforceMinimumDuration = podcast.MinimumDuration.HasValue || !bypassGlobalShortCheck;
@@ -548,8 +561,92 @@ public class PodcastUpdater(
             .Concat(mergeResult.AddedEpisodes)
             .Where(x => EpisodeInIndexingScope(x, podcast, youTubePublishingDelay, releasedSince))
             .ToList();
-        return new DiscoveredAndMerged(episodes, episodesWithAssignedPlatformIds, mergeResult);
+        return new DiscoveredAndMerged(
+            episodes, episodesWithAssignedPlatformIds, mergeResult, additionalDiscovery.FlagsChanged);
     }
+
+    /// <summary>
+    /// Multi-channel podcasts (#1615): after the main discovery, each additional channel is discovered as a whole
+    /// channel or through its own optional playlist via a YouTube-only transient podcast. Videos join this pass's
+    /// discovered list (de-duplicated by YouTube id). Per-channel indexer flags are copied back onto the entry so the
+    /// podcast save persists them. A pass that skips YouTube skips these channels too.
+    /// </summary>
+    private async Task<AdditionalYouTubeChannelsDiscovery> DiscoverAdditionalYouTubeChannels(
+        Podcast podcast,
+        IReadOnlyList<Episode> existing,
+        IList<Episode> discovered,
+        IndexingContext indexingContext,
+        CancellationToken cancellationToken)
+    {
+        var additionalChannels = (podcast.AdditionalYouTubeChannels ?? [])
+            .Where(channel => !string.Equals(
+                channel.YouTubeChannelId, podcast.YouTubeChannelId, StringComparison.Ordinal))
+            .ToList();
+        if (additionalChannels.Count == 0 || indexingContext.SkipYouTubeUrlResolving)
+        {
+            return new AdditionalYouTubeChannelsDiscovery(discovered, false);
+        }
+
+        var combined = new List<Episode>(discovered);
+        var flagsChanged = false;
+        var discoveredYouTubeIds = combined
+            .Select(EpisodeServicePresence.YouTubeEpisodeId)
+            .Where(id => id != null)
+            .ToHashSet();
+        foreach (var channel in additionalChannels)
+        {
+            var channelId = channel.YouTubeChannelId;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (indexingContext.SkipYouTubeUrlResolving)
+            {
+                break;
+            }
+
+            PodcastRunScope.Current.ReportStage("discover-additional-youtube-channel", $"channel={channelId}");
+            var transient = podcast.ToTransientPodcastForAdditionalYouTubeChannel(channelId);
+            var found = await episodeProvider.GetEpisodes(transient, existing, indexingContext);
+            var added = 0;
+            foreach (var episode in found)
+            {
+                if (EpisodeServicePresence.YouTubeEpisodeId(episode) is { } youTubeId &&
+                    !discoveredYouTubeIds.Add(youTubeId))
+                {
+                    continue;
+                }
+
+                combined.Add(episode);
+                added++;
+            }
+
+            logger.LogInformation(
+                "{Prefix} podcast-id='{PodcastId}' name='{PodcastName}' channel='{ChannelId}' playlist='{PlaylistId}' discovered='{Discovered}' added='{Added}'.",
+                AdditionalYouTubeChannelMessagePrefix, podcast.Id, podcast.Name, channelId,
+                channel.YouTubePlaylistId ?? string.Empty, found.Count, added);
+            flagsChanged |= CaptureAdditionalChannelFlags(podcast, channel, transient);
+        }
+
+        return new AdditionalYouTubeChannelsDiscovery(combined, flagsChanged);
+    }
+
+    private bool CaptureAdditionalChannelFlags(
+        Podcast podcast, AdditionalYouTubeChannel channel, Podcast transient)
+    {
+        if (channel.YouTubeChannelSearchForbidden == transient.YouTubeChannelSearchForbidden &&
+            channel.YouTubePlaylistQueryIsExpensive == transient.YouTubePlaylistQueryIsExpensive)
+        {
+            return false;
+        }
+
+        logger.LogInformation(
+            "{Prefix} podcast-id='{PodcastId}' name='{PodcastName}' channel='{ChannelId}' youtube-channel-search-forbidden='{SearchForbidden}' youtube-playlist-query-is-expensive='{PlaylistExpensive}'; stored for this channel.",
+            AdditionalYouTubeChannelMessagePrefix, podcast.Id, podcast.Name, channel.YouTubeChannelId,
+            transient.YouTubeChannelSearchForbidden, transient.YouTubePlaylistQueryIsExpensive);
+        channel.YouTubeChannelSearchForbidden = transient.YouTubeChannelSearchForbidden;
+        channel.YouTubePlaylistQueryIsExpensive = transient.YouTubePlaylistQueryIsExpensive;
+        return true;
+    }
+
+    private sealed record AdditionalYouTubeChannelsDiscovery(IList<Episode> Episodes, bool FlagsChanged);
 
     private async Task DropAddedEpisodesOwnedByCatalogue(
         Podcast podcast,

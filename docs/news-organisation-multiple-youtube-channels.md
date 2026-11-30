@@ -4,8 +4,8 @@ A news organisation can own more than one YouTube channel, and each channel can 
 own playlists. The main channel stays in `indexing.youTubeChannelId` (with its optional `indexing.youTubePlaylistId`).
 Extra channels are a property of the news organisation itself, `additionalYouTubeChannels` (`NewsOrganisation.AdditionalYouTubeChannels`),
 beside `indexing` on the document. They are **not** on the shared `indexing` block (`CatalogueIndexingSource`), which TV
-shows also use: TV shows and podcasts have no such field in their object model, and a stray one on a stored TV show
-document is neither read nor written back.
+shows also use: TV shows have no such field (a stray one on a stored TV show is neither read nor written back). Podcasts
+have the same shape on `Podcast.AdditionalYouTubeChannels` (#1615) — see that ticket / `PodcastUpdater`.
 
 ```json
 "indexing": {
@@ -27,8 +27,8 @@ on the main channel are. The curator API never sets them.
 - **Per-channel playlist.** An entry without `youTubePlaylistId` is claimed **channel-wide**. An entry with one is
   scoped to that playlist on that channel only. The main `youTubePlaylistId` never scopes an additional channel, and an
   additional channel's playlist never scopes the main channel. Shared code reads a parent's channels through
-  `CatalogueParentYouTubeChannels.Of(newsOrganisation | tvShow)` (`All()`, `Holds`, `PlaylistIdOn(channelId)`,
-  `ClaimsChannelWide`); only the news-organisation overload includes additional channels.
+  `CatalogueParentYouTubeChannels.Of(newsOrganisation | tvShow | podcast)` (`All()`, `Holds`, `PlaylistIdOn(channelId)`,
+  `ClaimsChannelWide`); news and podcast overloads include additional channels, TV does not.
 - **Stored normalised.** Ids are trimmed, an entry with a blank channel id is dropped, a repeated channel keeps its
   first entry, and an empty list is not stored (the field is omitted from the document, so a document without it is an
   organisation with one channel).

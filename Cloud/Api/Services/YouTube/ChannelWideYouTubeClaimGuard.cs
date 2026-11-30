@@ -35,18 +35,22 @@ public class ChannelWideYouTubeClaimGuard(
 
         var conflicting = new List<Guid>();
 
-        if (kind != ChannelWideYouTubeClaimKind.Podcast)
+        // Other podcasts (main or additionalYouTubeChannels, #1615): always check when this claim is channel-wide,
+        // including when the entity being saved is itself a podcast (two channel-wide podcasts must not share a
+        // channel). News/TV edits already needed this; podcast edits need OtherHolds so self is excluded.
+        var podcastMatch = kind == ChannelWideYouTubeClaimKind.Podcast
+            ? PodcastCosmosFilters.OtherHoldsYouTubeChannel(entityId, channelId)
+            : PodcastCosmosFilters.HoldsYouTubeChannel(channelId);
+        await foreach (var podcast in podcastRepository.GetAllBy(podcastMatch)
+                           .WithCancellation(cancellationToken))
         {
-            await foreach (var podcast in podcastRepository.GetAllBy(p => p.YouTubeChannelId == channelId)
-                               .WithCancellation(cancellationToken))
+            if (podcast.IsRemoved() ||
+                !CatalogueParentYouTubeChannels.Of(podcast).ClaimsChannelWide(channelId))
             {
-                if (podcast.IsRemoved() || !string.IsNullOrWhiteSpace(podcast.YouTubePlaylistId))
-                {
-                    continue;
-                }
-
-                conflicting.Add(podcast.Id);
+                continue;
             }
+
+            conflicting.Add(podcast.Id);
         }
 
         if (kind != ChannelWideYouTubeClaimKind.NewsOrganisation)

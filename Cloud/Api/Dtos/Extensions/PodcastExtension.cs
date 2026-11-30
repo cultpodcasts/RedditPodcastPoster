@@ -40,6 +40,16 @@ public static class PodcastExtension
             IgnoreAllEpisodes = podcast.IgnoreAllEpisodes ?? false,
             YouTubeChannelId = podcast.YouTubeChannelId,
             YouTubePlaylistId = podcast.YouTubePlaylistId,
+            AdditionalYouTubeChannels = (podcast.AdditionalYouTubeChannels ?? [])
+                .Select(c => new AdditionalYouTubeChannelDto
+                {
+                    YouTubeChannelId = c.YouTubeChannelId,
+                    YouTubePlaylistId = c.YouTubePlaylistId
+                })
+                .ToArray(),
+            AdditionalYouTubeChannelIds = (podcast.AdditionalYouTubeChannels ?? [])
+                .Select(c => c.YouTubeChannelId)
+                .ToArray(),
             YouTubePlaylistIdHistory = podcast.YouTubePlaylistIdHistory?.ToArray(),
             YouTubeIndexingHints = podcast.CurrentYouTubeIndexingHints()?.Copy(),
             IgnoredAssociatedSubjects = podcast.IgnoredAssociatedSubjects,

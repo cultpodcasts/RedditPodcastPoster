@@ -119,6 +119,14 @@ public class PodcastDto
     [JsonPropertyName("youTubePlaylistId")]
     public string? YouTubePlaylistId { get; set; }
 
+    /// <summary>Further YouTube channels beside the main channel (#1615). Empty when none.</summary>
+    [JsonPropertyName("additionalYouTubeChannels")]
+    public AdditionalYouTubeChannelDto[] AdditionalYouTubeChannels { get; set; } = [];
+
+    /// <summary>Channel ids of <see cref="AdditionalYouTubeChannels"/>, in order (older clients).</summary>
+    [JsonPropertyName("additionalYouTubeChannelIds")]
+    public string[] AdditionalYouTubeChannelIds { get; set; } = [];
+
     /// <summary>Former YouTube playlist ids (id + replaced-at UTC), newest last. Read-only for operators.</summary>
     [JsonPropertyName("youTubePlaylistIdHistory")]
     public YouTubePlaylistIdHistoryEntry[]? YouTubePlaylistIdHistory { get; set; }

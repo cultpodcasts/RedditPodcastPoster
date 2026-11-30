@@ -144,6 +144,8 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
             YouTubePlaylistIdChange.Apply(podcast, podcastChangeRequest.YouTubePlaylistId, logger);
         }
 
+        PodcastAdditionalYouTubeChannels.Apply(podcast, podcastChangeRequest);
+
         if (podcastChangeRequest.ClearYouTubeIndexingHints == true)
         {
             podcast.YouTubeIndexingHints = null;

@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Extensions;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Apple;
@@ -72,7 +74,8 @@ public class PodcastService(
         EpisodeUrlOwnerIds ids, Uri url, IndexingContext indexingContext)
     {
         var channelId = ids.YouTubeChannelId!;
-        var all = await podcastRepository.GetAllBy(podcast => podcast.YouTubeChannelId == channelId).ToArrayAsync();
+        // Main youTubeChannelId or additionalYouTubeChannels (#1615), same as news HoldsYouTubeChannel.
+        var all = await podcastRepository.GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channelId)).ToArrayAsync();
         if (all.Length == 0)
         {
             return new EpisodeUrlOwner(null, ids);
@@ -117,15 +120,22 @@ public class PodcastService(
             return Podcast(live[0]);
         }
 
-        var playlistPodcasts = live.Where(x => !string.IsNullOrWhiteSpace(x.YouTubePlaylistId)).ToArray();
-        var channelWide = live.Where(x => string.IsNullOrWhiteSpace(x.YouTubePlaylistId)).ToArray();
+        // Playlist that scopes *this* channel: main playlist for the main channel, or the additional entry's own
+        // playlist (#1615) — never the main playlist for an additional channel.
+        var playlistPodcasts = live
+            .Where(x => !string.IsNullOrWhiteSpace(CatalogueParentYouTubeChannels.Of(x).PlaylistIdOn(channelId)))
+            .ToArray();
+        var channelWide = live
+            .Where(x => CatalogueParentYouTubeChannels.Of(x).ClaimsChannelWide(channelId))
+            .ToArray();
 
         var containing = new List<Podcast>();
         var unknown = new List<Podcast>();
         foreach (var candidate in playlistPodcasts)
         {
+            var playlistId = CatalogueParentYouTubeChannels.Of(candidate).PlaylistIdOn(channelId);
             var inPlaylist = await youTubePlaylistMembership.IsVideoInPlaylist(
-                youTubeService, candidate.YouTubePlaylistId, url, indexingContext.SkipYouTubeUrlResolving);
+                youTubeService, playlistId, url, indexingContext.SkipYouTubeUrlResolving);
             if (inPlaylist == true)
             {
                 containing.Add(candidate);

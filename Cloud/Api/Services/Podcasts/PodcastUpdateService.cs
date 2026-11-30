@@ -94,6 +94,34 @@ public class PodcastUpdateService(
                     Code: refusedChannel.Code);
             }
 
+            if (PodcastAdditionalYouTubeChannels.Check(podcast, podcastChangeRequestWrapper.Podcast) is
+                { } additionalRefused)
+            {
+                logger.LogWarning("{method}: podcast-id '{podcastId}' refused: {code}. {message}", nameof(UpdateAsync),
+                    podcastChangeRequestWrapper.PodcastId, additionalRefused.Code, additionalRefused.Message);
+                return new PodcastUpdateResult(
+                    PodcastUpdateStatus.BadRequest,
+                    podcastChangeRequestWrapper.PodcastId,
+                    Error: additionalRefused.Message,
+                    Code: additionalRefused.Code);
+            }
+
+            if (await PodcastAdditionalYouTubeChannels.CheckPlaylists(
+                    podcast, podcastChangeRequestWrapper.Podcast, youTubePlaylistGuard, c) is
+                { } additionalPlaylistRefused)
+            {
+                logger.LogWarning("{method}: podcast-id '{podcastId}' refused: {code}. {message}", nameof(UpdateAsync),
+                    podcastChangeRequestWrapper.PodcastId, additionalPlaylistRefused.Code,
+                    additionalPlaylistRefused.Message);
+                return new PodcastUpdateResult(
+                    additionalPlaylistRefused.IsRetryable
+                        ? PodcastUpdateStatus.ServiceUnavailable
+                        : PodcastUpdateStatus.BadRequest,
+                    podcastChangeRequestWrapper.PodcastId,
+                    Error: additionalPlaylistRefused.Message,
+                    Code: additionalPlaylistRefused.Code);
+            }
+
             if (ChannelWideYouTubeClaimProjection.ChangeAffectsClaim(podcastChangeRequestWrapper.Podcast))
             {
                 var (projectedChannel, projectedPlaylist, projectedRemoved) =
@@ -113,6 +141,33 @@ public class PodcastUpdateService(
                         podcastChangeRequestWrapper.PodcastId,
                         Error: claimConflict.Message,
                         Code: ChannelWideYouTubeClaimConflict.Code);
+                }
+            }
+
+            if (PodcastAdditionalYouTubeChannels.ListRequested(podcastChangeRequestWrapper.Podcast) ||
+                podcastChangeRequestWrapper.Podcast.Removed != null)
+            {
+                var projectedRemoved = podcastChangeRequestWrapper.Podcast.Removed ?? podcast.IsRemoved();
+                foreach (var additionalChannel in PodcastAdditionalYouTubeChannels.Projected(
+                             podcast, podcastChangeRequestWrapper.Podcast))
+                {
+                    if (await channelWideYouTubeClaimGuard.Check(
+                            podcast.Id,
+                            ChannelWideYouTubeClaimKind.Podcast,
+                            additionalChannel.YouTubeChannelId,
+                            additionalChannel.YouTubePlaylistId,
+                            projectedRemoved,
+                            c) is { } additionalConflict)
+                    {
+                        logger.LogWarning("{method}: podcast-id '{podcastId}' refused: {code}. {message}",
+                            nameof(UpdateAsync), podcastChangeRequestWrapper.PodcastId,
+                            ChannelWideYouTubeClaimConflict.Code, additionalConflict.Message);
+                        return new PodcastUpdateResult(
+                            PodcastUpdateStatus.BadRequest,
+                            podcastChangeRequestWrapper.PodcastId,
+                            Error: additionalConflict.Message,
+                            Code: ChannelWideYouTubeClaimConflict.Code);
+                    }
                 }
             }
 

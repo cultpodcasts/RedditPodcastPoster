@@ -147,6 +147,19 @@ public class PodcastChangeRequest
     public string? YouTubePlaylistId { get; set; }
 
     /// <summary>
+    /// Further YouTube channels beside the main channel (#1615). Same shape as news organisations.
+    /// Omitted leaves unchanged; <c>[]</c> clears.
+    /// </summary>
+    [JsonPropertyName("additionalYouTubeChannels")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AdditionalYouTubeChannelDto[]? AdditionalYouTubeChannels { get; set; }
+
+    /// <summary>Older channel-id-only form of <see cref="AdditionalYouTubeChannels"/> (#1615).</summary>
+    [JsonPropertyName("additionalYouTubeChannelIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? AdditionalYouTubeChannelIds { get; set; }
+
+    /// <summary>
     /// When <c>true</c>, clears indexer-owned <c>youTubeIndexingHints</c> so the next indexing pass
     /// does a full playlist walk. Other fields are unchanged. Omitting or <c>false</c> leaves hints alone.
     /// </summary>

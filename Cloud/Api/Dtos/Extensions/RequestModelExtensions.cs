@@ -82,6 +82,10 @@ public static class RequestModelExtensions
         IgnoreAllEpisodes = request.IgnoreAllEpisodes,
         YouTubeChannelId = request.YouTubeChannelId,
         YouTubePlaylistId = request.YouTubePlaylistId,
+        AdditionalYouTubeChannels = request.AdditionalYouTubeChannels?
+            .Select(x => new Models.AdditionalYouTubeChannelChange(x?.YouTubeChannelId, x?.YouTubePlaylistId))
+            .ToArray(),
+        AdditionalYouTubeChannelIds = request.AdditionalYouTubeChannelIds?.ToArray(),
         ClearYouTubeIndexingHints = request.ClearYouTubeIndexingHints,
         IgnoredAssociatedSubjects = request.IgnoredAssociatedSubjects,
         IgnoredSubjects = request.IgnoredSubjects,
