@@ -144,7 +144,11 @@ public class PodcastUpdateService(
                 await PropagatePodcastLanguageToEpisodes(podcast, previousPodcastLanguage, c);
             }
 
-            if (podcastChangeRequestWrapper.Podcast.Removed == true || nameChanged)
+            // Name, search terms, and removed (set or clear) all affect denormalised episode projections (#1621).
+            // Language propagation already runs SetPodcastProperties on each episode — skip a second Cosmos walk.
+            var languagePropagated = podcastChangeRequestWrapper.Podcast.Language != null;
+            if ((nameChanged || podcastChangeRequestWrapper.Podcast.ChangesEpisodePodcastProjection)
+                && !languagePropagated)
             {
                 await episodeProjectionHelper.HydrateDetachedEpisodePodcastProjection(podcast, c);
             }
@@ -157,8 +161,12 @@ public class PodcastUpdateService(
                 failureDeletingFromIndex = !await DeleteEpisodesFromSearchIndex(c, podcast);
                 await DeleteEpisodesFromShortner(podcast, c);
             }
-            else if (nameChanged)
+            else if ((nameChanged || podcastChangeRequestWrapper.Podcast.SearchTerms != null)
+                     && !languagePropagated)
             {
+                // Search-terms (and rename) push-index immediately — same as language / rename parity (#1621).
+                // Removed-clear relies on the pull indexer re-add (ParentChangeCascade restore story).
+                // Language propagation already IndexEpisodes for episodes it saved.
                 var episodeIds = await episodeProjectionHelper.GetEpisodeIdsByPodcastId(podcast.Id, c);
                 if (episodeIds.Count > 0)
                 {
@@ -169,7 +177,7 @@ public class PodcastUpdateService(
                     catch (Exception ex)
                     {
                         logger.LogError(ex,
-                            "{method}: Failed to re-index all episodes after podcast rename for podcast-id '{podcastId}'.",
+                            "{method}: Failed to re-index episodes after podcast projection change for podcast-id '{podcastId}'.",
                             nameof(UpdateAsync), podcastChangeRequestWrapper.PodcastId);
                         failureIndexingEpisodes = true;
                     }

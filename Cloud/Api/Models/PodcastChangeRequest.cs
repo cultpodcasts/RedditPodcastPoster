@@ -12,6 +12,15 @@ public class PodcastChangeRequest
 
     public bool? Removed { get; set; }
 
+    /// <summary>"" clears. Omitting leaves unchanged. Episodes denormalise as <c>publisherSearchTerms</c> (#1621).</summary>
+    public string? SearchTerms { get; set; }
+
+    /// <summary>
+    /// Episode denormalises podcast search terms and removed (as <c>parentRemoved</c>).
+    /// Name changes are applied separately via <see cref="PodcastChangeRequestWrapper.AllowNameChange"/>.
+    /// </summary>
+    public bool ChangesEpisodePodcastProjection => SearchTerms != null || Removed != null;
+
     public bool? IndexAllEpisodes { get; set; }
 
     public bool? BypassShortEpisodeChecking { get; set; }

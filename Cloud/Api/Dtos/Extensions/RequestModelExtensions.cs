@@ -55,6 +55,7 @@ public static class RequestModelExtensions
         Name = request.Name,
         Language = request.Language,
         Removed = request.Removed,
+        SearchTerms = request.SearchTerms,
         IndexAllEpisodes = request.IndexAllEpisodes,
         BypassShortEpisodeChecking = request.BypassShortEpisodeChecking,
         AlwaysPromoteAsHero = request.AlwaysPromoteAsHero,

@@ -188,9 +188,9 @@ public static class PlayableChangeApplier
             ? guests.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToArray()
             : null;
 
-    /// <summary>"" clears.</summary>
+    /// <summary>"" clears; non-blank values are trimmed (matches <c>Episode.SetPodcastProperties</c>).</summary>
     public static string? NormaliseSearchTerms(string searchTerms) =>
-        string.IsNullOrWhiteSpace(searchTerms) ? null : searchTerms;
+        string.IsNullOrWhiteSpace(searchTerms) ? null : searchTerms.Trim();
 
     /// <summary>"" clears; keeps only tokens permitted on both X and Bluesky.</summary>
     public static string? NormaliseHashTag(string hashTag) =>
