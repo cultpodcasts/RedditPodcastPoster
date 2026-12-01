@@ -1,7 +1,6 @@
-using System.Text.RegularExpressions;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.YouTube;
-using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.News;
 
 namespace Api.Services.News;
@@ -25,8 +24,9 @@ public sealed record AdditionalYouTubeChannelsRefusal(string Code, string Messag
 /// and none may be the organisation's main channel after the PATCH. A new or changed playlist must exist and belong to
 /// its channel (<see cref="CheckPlaylists"/>), with the main-channel playlist error codes. The indexer's per-channel
 /// flags are kept for a channel that stays (the expensive-query flag only while its playlist is unchanged).
+/// Shared core: <see cref="AdditionalYouTubeChannelsCore"/> (#1626).
 /// </summary>
-public static partial class AdditionalYouTubeChannels
+public static class AdditionalYouTubeChannels
 {
     public const string InvalidChannelIdCode = "invalidAdditionalYouTubeChannelId";
 
@@ -34,13 +34,11 @@ public static partial class AdditionalYouTubeChannels
 
     /// <summary>True when the PATCH sends a list of additional channels (either form).</summary>
     public static bool ListRequested(NewsOrganisationChangeRequest change) =>
-        change.AdditionalYouTubeChannels != null || change.AdditionalYouTubeChannelIds != null;
+        AdditionalYouTubeChannelsCore.ListRequested(change.AdditionalYouTubeChannels, change.AdditionalYouTubeChannelIds);
 
     /// <summary>The body field the PATCH used for the list, for messages.</summary>
     public static string FieldName(NewsOrganisationChangeRequest change) =>
-        change.AdditionalYouTubeChannelIds != null && change.AdditionalYouTubeChannels == null
-            ? "additionalYouTubeChannelIds"
-            : "additionalYouTubeChannels";
+        AdditionalYouTubeChannelsCore.FieldName(change.AdditionalYouTubeChannels, change.AdditionalYouTubeChannelIds);
 
     /// <summary>True when the PATCH touches the main or the additional channels, so the rules must be checked.</summary>
     public static bool ChangeAffectsChannels(NewsOrganisationChangeRequest change) =>
@@ -53,89 +51,28 @@ public static partial class AdditionalYouTubeChannels
     /// </summary>
     public static IReadOnlyList<AdditionalYouTubeChannel> Projected(
         NewsOrganisation? organisation,
-        NewsOrganisationChangeRequest change)
-    {
-        if (Requested(organisation, change) is { } requested)
-        {
-            return AdditionalYouTubeChannel.Normalise(
-                requested.Select(x =>
-                    AdditionalYouTubeChannel.ForPlaylist(x.YouTubeChannelId ?? string.Empty, x.YouTubePlaylistId))) ?? [];
-        }
-
-        return organisation?.AdditionalYouTubeChannels ?? [];
-    }
+        NewsOrganisationChangeRequest change) =>
+        AdditionalYouTubeChannelsCore.Projected(
+            change.AdditionalYouTubeChannels,
+            change.AdditionalYouTubeChannelIds,
+            organisation is null ? null : id => organisation.AdditionalYouTubeChannelFor(id)?.YouTubePlaylistId,
+            organisation?.AdditionalYouTubeChannels);
 
     /// <summary>Null when the projected channels may be stored; otherwise the 400 refusal. Makes no YouTube call.</summary>
     public static AdditionalYouTubeChannelsRefusal? Check(
         NewsOrganisation organisation,
         NewsOrganisationChangeRequest change)
     {
-        if (!ChangeAffectsChannels(change))
-        {
-            return null;
-        }
-
-        if (change.AdditionalYouTubeChannels != null && change.AdditionalYouTubeChannelIds != null)
-        {
-            return new AdditionalYouTubeChannelsRefusal(
-                InvalidChannelIdCode,
-                "Send additionalYouTubeChannels or the older additionalYouTubeChannelIds, not both.");
-        }
-
-        if (Requested(organisation, change) is { } requested)
-        {
-            var seen = new Dictionary<string, string?>(StringComparer.Ordinal);
-            foreach (var entry in requested)
-            {
-                var channelId = Trimmed(entry.YouTubeChannelId);
-                var playlistId = Trimmed(entry.YouTubePlaylistId);
-                if (channelId == null)
-                {
-                    if (playlistId != null)
-                    {
-                        return new AdditionalYouTubeChannelsRefusal(
-                            InvalidChannelIdCode,
-                            $"An additional YouTube channel with youTubePlaylistId '{playlistId}' has no youTubeChannelId.");
-                    }
-
-                    continue;
-                }
-
-                if (!ChannelIdPattern().IsMatch(channelId))
-                {
-                    return new AdditionalYouTubeChannelsRefusal(
-                        InvalidChannelIdCode,
-                        $"'{channelId}' is not a YouTube channel id (UC followed by 22 characters).");
-                }
-
-                if (seen.TryGetValue(channelId, out var earlierPlaylistId))
-                {
-                    if (!string.Equals(earlierPlaylistId, playlistId, StringComparison.Ordinal))
-                    {
-                        return new AdditionalYouTubeChannelsRefusal(
-                            InvalidChannelIdCode,
-                            $"YouTube channel '{channelId}' is listed more than once with different playlists; list it once.");
-                    }
-
-                    continue;
-                }
-
-                seen[channelId] = playlistId;
-            }
-        }
-
-        var additional = Projected(organisation, change);
         var main = change.YouTubeChannelId != null
-            ? Trimmed(change.YouTubeChannelId)
+            ? change.YouTubeChannelId
             : organisation.Indexing?.YouTubeChannelId;
-        if (main != null && additional.Any(x => string.Equals(x.YouTubeChannelId, main, StringComparison.Ordinal)))
-        {
-            return new AdditionalYouTubeChannelsRefusal(
-                MainChannelCode,
-                $"YouTube channel '{main}' is the main youTubeChannelId; it cannot also be an additional channel.");
-        }
-
-        return null;
+        return AdditionalYouTubeChannelsCore.Check(
+            change.AdditionalYouTubeChannels,
+            change.AdditionalYouTubeChannelIds,
+            ChangeAffectsChannels(change),
+            main,
+            id => organisation.AdditionalYouTubeChannelFor(id)?.YouTubePlaylistId,
+            organisation.AdditionalYouTubeChannels);
     }
 
     /// <summary>
@@ -145,7 +82,7 @@ public static partial class AdditionalYouTubeChannels
     /// <c>youTubePlaylistNotFound</c>, <c>youTubePlaylistChannelMismatch</c> (400), or a retryable
     /// <c>youTubePlaylistLookupFailed</c> (503).
     /// </summary>
-    public static async Task<AdditionalYouTubeChannelsRefusal?> CheckPlaylists(
+    public static Task<AdditionalYouTubeChannelsRefusal?> CheckPlaylists(
         NewsOrganisation organisation,
         NewsOrganisationChangeRequest change,
         IYouTubePlaylistGuard youTubePlaylistGuard,
@@ -153,29 +90,14 @@ public static partial class AdditionalYouTubeChannels
     {
         if (!ListRequested(change))
         {
-            return null;
+            return Task.FromResult<AdditionalYouTubeChannelsRefusal?>(null);
         }
 
-        foreach (var channel in Projected(organisation, change))
-        {
-            if (channel.YouTubePlaylistId is not { } playlistId ||
-                string.Equals(organisation.AdditionalYouTubeChannelFor(channel.YouTubeChannelId)?.YouTubePlaylistId,
-                    playlistId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (await youTubePlaylistGuard.CheckChannelOwnsPlaylist(
-                    channel.YouTubeChannelId, playlistId, cancellationToken) is { IsAllowed: false } refused)
-            {
-                return new AdditionalYouTubeChannelsRefusal(
-                    refused.Code!,
-                    $"Additional YouTube channel '{channel.YouTubeChannelId}': {refused.Message}",
-                    refused.IsRetryable);
-            }
-        }
-
-        return null;
+        return AdditionalYouTubeChannelsCore.CheckPlaylists(
+            Projected(organisation, change),
+            id => organisation.AdditionalYouTubeChannelFor(id)?.YouTubePlaylistId,
+            youTubePlaylistGuard,
+            cancellationToken);
     }
 
     /// <summary>
@@ -191,42 +113,8 @@ public static partial class AdditionalYouTubeChannels
             return;
         }
 
-        organisation.AdditionalYouTubeChannels = Projected(organisation, change)
-            .Select(channel =>
-            {
-                if (organisation.AdditionalYouTubeChannelFor(channel.YouTubeChannelId) is { } stored)
-                {
-                    channel.YouTubeChannelSearchForbidden = stored.YouTubeChannelSearchForbidden;
-                    if (string.Equals(stored.YouTubePlaylistId, channel.YouTubePlaylistId, StringComparison.Ordinal))
-                    {
-                        channel.YouTubePlaylistQueryIsExpensive = stored.YouTubePlaylistQueryIsExpensive;
-                    }
-                }
-
-                return channel;
-            })
-            .ToList();
+        organisation.AdditionalYouTubeChannels = AdditionalYouTubeChannelsCore.WithPreservedFlags(
+            Projected(organisation, change),
+            id => organisation.AdditionalYouTubeChannelFor(id));
     }
-
-    private static IReadOnlyList<AdditionalYouTubeChannelChange>? Requested(
-        NewsOrganisation? organisation,
-        NewsOrganisationChangeRequest change)
-    {
-        if (change.AdditionalYouTubeChannels is { } channels)
-        {
-            return channels.Where(x => x != null).ToList();
-        }
-
-        // The ids-only form cannot express a playlist, so it must not clear one: a channel that is already stored keeps
-        // its playlist (and, in Apply, its flags, because the playlist is unchanged). A new id is a whole channel.
-        return change.AdditionalYouTubeChannelIds?
-            .Select(id => new AdditionalYouTubeChannelChange(
-                id, organisation?.AdditionalYouTubeChannelFor(id)?.YouTubePlaylistId))
-            .ToList();
-    }
-
-    private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-    [GeneratedRegex("^UC[A-Za-z0-9_-]{22}$", RegexOptions.CultureInvariant)]
-    private static partial Regex ChannelIdPattern();
 }
