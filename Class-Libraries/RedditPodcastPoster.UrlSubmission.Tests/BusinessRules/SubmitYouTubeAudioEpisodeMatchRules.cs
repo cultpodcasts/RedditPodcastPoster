@@ -438,6 +438,33 @@ public class SubmitYouTubeAudioEpisodeMatchRules
         result.Should().BeTrue();
     }
 
+    [Fact(DisplayName =
+        "When Spotify submit MatchOtherServices returns the YouTube id already on a YouTube-only Part 2 sibling, " +
+        "release and duration agree, but the Spotify title is Part 1, IsMatchingEpisode is false, because conflicting " +
+        "part markers must reject exact-YouTube-id enrichment of the wrong multi-part holder (#1637 / #1445).")]
+    public void spotify_part_one_does_not_enrich_part_two_youtube_holder_by_secondary_id()
+    {
+        // Arrange
+        var stem = _fixture.CreateTitle();
+        var spotifyTitle = $"{stem} (Part 1)";
+        var youTubeTitle = $"{stem} (Part 2)";
+        var youTubeRelease = _audioRelease.Add(YouTubeLagBehindAudio);
+        var stored = _fixture.CreateStoredEpisodeWithYouTubeOnly(
+            _podcast, youTubeRelease, YouTubeLength, youTubeTitle);
+        var youTubeId = EpisodeServicePresence.YouTubeEpisodeId(stored)!;
+        var item = SpotifySubmit(spotifyTitle, _audioRelease, AudioLength) with
+        {
+            ResolvedYouTubeItem = YouTubeItem(youTubeId, youTubeTitle, youTubeRelease, YouTubeLength)
+        };
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        EpisodeTitlePartMarkers.Conflict(spotifyTitle, youTubeTitle).Should().BeTrue();
+        result.Should().BeFalse();
+    }
+
     private Episode StoredYouTubeEpisode(DateTime release, TimeSpan length) =>
         _fixture.CreateStoredEpisodeWithYouTubeOnly(_podcast, release, length, YouTubeTitle);
 

@@ -103,10 +103,13 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
             // #1637: MatchOtherServices returned this episode's YouTube id for a Spotify/Apple submit.
             // Exact YouTube ownership on a YouTube-only episode plus release/duration agreement is
             // enough to enrich even when titles diverge (Spotify show-notes title vs YouTube live
-            // title). Without this, CreateEpisode stamps the same YouTube id onto a new audio episode.
+            // title). Still reject conflicting part/episode markers so a same-day multi-part sibling
+            // is not enriched when MatchOtherServices pointed at the wrong holder's YouTube id (#1445).
+            // Without this path, CreateEpisode stamps the same YouTube id onto a new audio episode.
             if (matchingYouTube &&
                 authority is not null &&
                 IsYouTubeAudioPair(episode, authority.Service) &&
+                !EpisodeTitlePartMarkers.Conflict(authority.Title, NormaliseTitle(episode.Title)) &&
                 ReleaseAndDurationAgree(episode, authority, categorisedItem.MatchingPodcast))
             {
                 return true;

@@ -50,18 +50,19 @@ public class EpisodeFactoryYouTubeUniquenessRules
     {
         // Arrange
         var youTubeId = _fixture.CreateYouTubeId();
+        var length = _fixture.CreateDuration();
         var sibling = _fixture.CreateStoredEpisodeWithYouTubeOnly(
-            _podcast, DomainTestFixture.UtcToday, TimeSpan.FromMinutes(45), _fixture.CreateTitle());
+            _podcast, DomainTestFixture.UtcToday, length, _fixture.CreateTitle());
         EpisodeServicePresence.SetYouTubeIdentity(sibling, youTubeId);
         var spotifyId = _fixture.CreateSpotifyId();
         var spotifyTitle = _fixture.CreateTitle();
         var spotify = new CategorisedSpotifyItem(
             _fixture.CreateSpotifyId(), spotifyId, _podcast.Name, string.Empty, string.Empty, spotifyTitle,
-            string.Empty, DomainTestFixture.UtcToday, TimeSpan.FromMinutes(45),
+            string.Empty, DomainTestFixture.UtcToday, length,
             _fixture.DefaultSpotifyUrl(spotifyId), false, null);
         var youTube = new CategorisedYouTubeItem(
             _fixture.CreateYouTubeChannelId(), youTubeId, _podcast.Name, string.Empty, string.Empty,
-            _fixture.CreateTitle(), string.Empty, DomainTestFixture.UtcToday, TimeSpan.FromMinutes(45),
+            _fixture.CreateTitle(), string.Empty, DomainTestFixture.UtcToday, length,
             _fixture.DefaultYouTubeUrl(youTubeId), false, null, null);
         var item = new CategorisedItem(
             _podcast, [sibling], null, spotify, null, youTube, null, Service.Spotify);
