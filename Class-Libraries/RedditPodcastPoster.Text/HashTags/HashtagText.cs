@@ -178,14 +178,22 @@ public static class HashtagText
 
     /// <summary>
     /// Tag bodies already written as <c>#tag</c> in <paramref name="text"/> (source casing).
-    /// Same find rules as Bluesky <c>HashtagScanner.Find</c> without facet byte offsets — used so
-    /// X and Bluesky end-hashtag lines skip tags already linked in the enriched title.
+    /// Shared find rules with Bluesky <c>HashtagScanner.Find</c> (that path adds facet byte
+    /// offsets from the same char indices) — used so X and Bluesky end-hashtag lines skip tags
+    /// already linked in the enriched title.
     /// </summary>
-    public static IReadOnlyList<string> FindTagBodies(string text)
+    public static IReadOnlyList<string> FindTagBodies(string text) =>
+        FindMatches(text).Select(match => match.Tag).ToList();
+
+    /// <summary>
+    /// Valid hashtag matches with UTF-16 indices so Bluesky facets can compute UTF-8 byte offsets
+    /// without re-scanning (same rules as <see cref="FindTagBodies"/>).
+    /// </summary>
+    internal static IReadOnlyList<HashtagMatch> FindMatches(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
 
-        var found = new List<string>();
+        var found = new List<HashtagMatch>();
         for (var i = 0; i < text.Length; i++)
         {
             if (!IsHashMark(text[i]) || !HasLeadingBoundary(text, i))
@@ -209,7 +217,7 @@ public static class HashtagText
             var tag = text[bodyStart..trimmedEnd];
             if (IsValidTag(tag))
             {
-                found.Add(tag);
+                found.Add(new HashtagMatch(tag, i, trimmedEnd));
             }
 
             i = bodyEnd - 1;
