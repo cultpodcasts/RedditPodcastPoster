@@ -171,7 +171,9 @@ public class PodcastEpisodeProvider(
             podcastEpisodes.AddRange(filtered);
         }
 
-        logger.LogInformation(
+        // Warning so App Insights adaptive sampling does not drop the only signal that a social
+        // run had ready vs filtered candidates (#1631).
+        logger.LogWarning(
             "{method} candidate summary. Total-candidates: {totalCandidates}, removed-podcast-candidates: {removedPodcastCandidates}, filtered-out-candidates: {filteredOutCandidates}, ready-candidates: {readyCandidates}.",
             methodName,
             totalCandidateEpisodeCount,
