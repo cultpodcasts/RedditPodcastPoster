@@ -221,8 +221,9 @@ public class PodcastService(
         }
 
         // Several playlist-scoped podcasts share the channel and none contain the video: do not invent a
-        // channel-wide owner. Surface the candidates so Submit URL / discovery can return a structured
-        // conflict and the curator picks (cultpodcasts/RedditPodcastPoster#1635 Option A).
+        // channel-wide owner. Surface the candidates so Submit URL can return a structured 409 conflict
+        // and the curator picks (cultpodcasts/RedditPodcastPoster#1635 Option A). Discovery ingest still
+        // Error-paths this AmbiguousPodcastNameException unless a follow-up maps it to an identity hold.
         var ambiguousIds = playlistPodcasts.Select(x => x.Id).ToArray();
         logger.LogWarning(
             "'{Url}' is not in the playlist of any of the {Count} podcasts on youtube-channel-id '{ChannelId}'. Ambiguous podcast ids: {PodcastIds}.",
