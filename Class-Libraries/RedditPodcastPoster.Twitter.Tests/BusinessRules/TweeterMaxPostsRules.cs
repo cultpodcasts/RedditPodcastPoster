@@ -87,7 +87,7 @@ public class TweeterMaxPostsRules
             .Verify(x => x.PostTweet(item, It.IsAny<Uri?>(), It.IsAny<bool>()), times);
 
     private static bool LogStateContains(object? state, string fragment) =>
-        state?.ToString()?.Contains(fragment, StringComparison.Ordinal) == true;
+        state != null && (state.ToString() ?? string.Empty).Contains(fragment, StringComparison.Ordinal);
 
     private void VerifyWarningContaining(string fragment) =>
         _mocker.GetMock<ILogger<Tweeter>>().Verify(
