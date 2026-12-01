@@ -424,14 +424,15 @@ public class PodcastServiceYouTubeChannelRoutingRules
     }
 
     [Fact(DisplayName =
-        "Several playlist podcasts on a channel none of which contain the video, with no parent claiming it, is ambiguous rather than a new channel-wide podcast.")]
+        "Several playlist podcasts on a channel none of which contain the video, with no parent claiming it, " +
+        "is a structured AmbiguousPodcastNameException with those podcast ids so the curator can pick (#1635 Option A).")]
     public async Task all_playlist_podcasts_miss_without_parent_is_ambiguous()
     {
         // Arrange
         var playlistA = _fixture.CreateYouTubePlaylistId();
         var playlistB = _fixture.CreateYouTubePlaylistId();
-        await AddPodcast(playlistA);
-        await AddPodcast(playlistB);
+        var first = await AddPodcast(playlistA);
+        var second = await AddPodcast(playlistB);
         InPlaylist(playlistA, false);
         InPlaylist(playlistB, false);
         var sut = _mocker.CreateInstance<PodcastService>();
@@ -440,7 +441,9 @@ public class PodcastServiceYouTubeChannelRoutingRules
         var act = () => sut.GetEpisodeUrlOwner(_url, new IndexingContext());
 
         // Assert
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not in the playlist of any*");
+        var ex = await act.Should().ThrowAsync<AmbiguousPodcastNameException>();
+        ex.Which.PodcastIds.Should().BeEquivalentTo([first.Id, second.Id]);
+        ex.Which.PodcastName.Should().Be($"youtube-channel:{_channelId}");
     }
 
     [Fact(DisplayName =

@@ -220,8 +220,14 @@ public class PodcastService(
             return Podcast(playlistPodcasts[0]);
         }
 
-        throw FailClosed(
-            $"'{url}' is not in the playlist of any of the {playlistPodcasts.Length} podcasts on youtube-channel-id '{channelId}'. Submit it with a podcast name.");
+        // Several playlist-scoped podcasts share the channel and none contain the video: do not invent a
+        // channel-wide owner. Surface the candidates so Submit URL / discovery can return a structured
+        // conflict and the curator picks (cultpodcasts/RedditPodcastPoster#1635 Option A).
+        var ambiguousIds = playlistPodcasts.Select(x => x.Id).ToArray();
+        logger.LogWarning(
+            "'{Url}' is not in the playlist of any of the {Count} podcasts on youtube-channel-id '{ChannelId}'. Ambiguous podcast ids: {PodcastIds}.",
+            url, ambiguousIds.Length, channelId, string.Join(", ", ambiguousIds));
+        throw new AmbiguousPodcastNameException($"youtube-channel:{channelId}", ambiguousIds);
     }
 
     private InvalidOperationException FailClosed(string message)
