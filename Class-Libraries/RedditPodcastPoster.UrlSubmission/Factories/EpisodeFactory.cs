@@ -100,12 +100,29 @@ public class EpisodeFactory(
 
         if (categorisedItem.ResolvedYouTubeItem != null)
         {
-            EpisodeServicePresence.SetYouTubeIdentity(newEpisode, categorisedItem.ResolvedYouTubeItem.EpisodeId);
-            EpisodeServicePresence.Upsert(
-                newEpisode,
-                ServiceKeys.YouTube,
-                categorisedItem.ResolvedYouTubeItem.Url,
-                categorisedItem.ResolvedYouTubeItem.Image);
+            var youTubeId = categorisedItem.ResolvedYouTubeItem.EpisodeId;
+            // #1637: never stamp a YouTube id another episode on this podcast already holds.
+            // Match should have enriched that holder; if it did not, create Spotify/Apple-only.
+            var heldBySibling = categorisedItem.MatchingPodcastEpisodes?.Any(existing =>
+                string.Equals(
+                    EpisodeServicePresence.YouTubeEpisodeId(existing),
+                    youTubeId,
+                    StringComparison.Ordinal)) == true;
+            if (heldBySibling)
+            {
+                logger.LogWarning(
+                    "Skipping YouTube id '{YouTubeId}' on new episode '{EpisodeTitle}': another episode on podcast '{PodcastName}' already holds it.",
+                    youTubeId, title, categorisedItem.MatchingPodcast?.Name ?? "(none)");
+            }
+            else
+            {
+                EpisodeServicePresence.SetYouTubeIdentity(newEpisode, youTubeId);
+                EpisodeServicePresence.Upsert(
+                    newEpisode,
+                    ServiceKeys.YouTube,
+                    categorisedItem.ResolvedYouTubeItem.Url,
+                    categorisedItem.ResolvedYouTubeItem.Image);
+            }
         }
 
         if (categorisedItem.ResolvedNonPodcastServiceItem?.Url is { } nonPodcastUrl)

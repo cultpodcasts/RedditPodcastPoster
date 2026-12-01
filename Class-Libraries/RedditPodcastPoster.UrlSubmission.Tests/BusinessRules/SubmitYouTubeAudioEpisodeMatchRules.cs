@@ -402,6 +402,42 @@ public class SubmitYouTubeAudioEpisodeMatchRules
         result.Should().BeTrue();
     }
 
+    // #1637 prod pair: Discovery YouTube live title vs Spotify show-notes title. Kept verbatim so the
+    // fuzzy score below the cross-platform bar stays the regression signal.
+    private const string StrategySessionsYouTubeTitle =
+        "Cult Marketing with Dr Mara Einstein | Strategy Sessions Podcast Live";
+
+    private const string StrategySessionsSpotifyTitle =
+        "Cult Marketing (Part 1) – Do Marketers Use The Same Tactics As Cults? With Dr Mara Einstein";
+
+    [Fact(DisplayName =
+        "When Spotify submit MatchOtherServices returns the YouTube id already on a YouTube-only episode, " +
+        "release and duration agree, but the Spotify show-notes title and YouTube live title score below the " +
+        "cross-platform fuzzy bar, IsMatchingEpisode is still true, because exact YouTube ownership must enrich " +
+        "that holder instead of CreateNew stamping the same YouTube id onto a duplicate (#1637).")]
+    public void spotify_submit_with_divergent_titles_still_matches_youtube_holder_by_secondary_id()
+    {
+        // Arrange
+        var youTubeRelease = _audioRelease.Add(YouTubeLagBehindAudio);
+        var stored = _fixture.CreateStoredEpisodeWithYouTubeOnly(
+            _podcast, youTubeRelease, YouTubeLength, StrategySessionsYouTubeTitle);
+        var youTubeId = EpisodeServicePresence.YouTubeEpisodeId(stored)!;
+        var item = SpotifySubmit(StrategySessionsSpotifyTitle, _audioRelease, AudioLength) with
+        {
+            ResolvedYouTubeItem = YouTubeItem(
+                youTubeId, StrategySessionsYouTubeTitle, youTubeRelease, YouTubeLength)
+        };
+        var titleScore = FuzzyMatcher.Score(StrategySessionsSpotifyTitle, StrategySessionsYouTubeTitle);
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        titleScore.Should().BeLessThan(EpisodeHelper.MinCrossPlatformFuzzyTitleMatch,
+            "the prod titles must stay below the title-evidence bar so this path is the exact YouTube-id rule");
+        result.Should().BeTrue();
+    }
+
     private Episode StoredYouTubeEpisode(DateTime release, TimeSpan length) =>
         _fixture.CreateStoredEpisodeWithYouTubeOnly(_podcast, release, length, YouTubeTitle);
 
