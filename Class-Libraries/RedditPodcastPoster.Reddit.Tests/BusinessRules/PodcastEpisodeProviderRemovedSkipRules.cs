@@ -91,7 +91,7 @@ public class PodcastEpisodeProviderRemovedSkipRules
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
                 It.Is<It.IsAnyType>((state, _) =>
-                    state.ToString()!.Contains("candidate summary", StringComparison.Ordinal)),
+                    (state.ToString() ?? string.Empty).Contains("candidate summary", StringComparison.Ordinal)),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
