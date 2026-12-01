@@ -40,17 +40,37 @@ public class Tweeter(
             throw;
         }
 
+        var podcastCandidates = untweeted.ToArray();
         var run = new SocialPostRunBudget(_options.MaxPosts, _options.MaxFailures, "tweet run", logger);
-        foreach (var podcastEpisode in untweeted.ToArray())
+        if (podcastCandidates.Length > 0)
         {
-            if (!await TryTweet(podcastEpisode, run))
+            // Warning (same as Bluesky): Information is often adaptive-sampled away in App Insights, which
+            // made Dec 2026 usage-cap recovery look like a silent no-op (#1631).
+            logger.LogWarning(
+                "Tweet posting run started with {candidateCount} candidate episodes. Max-posts: {maxPosts}, Max-failures: {maxFailures}.",
+                podcastCandidates.Length,
+                _options.MaxPosts,
+                _options.MaxFailures);
+
+            foreach (var podcastEpisode in podcastCandidates)
             {
-                break;
+                if (!await TryTweet(podcastEpisode, run))
+                {
+                    break;
+                }
             }
+        }
+        else
+        {
+            logger.LogWarning(
+                "Tweet posting skipped podcast episodes because no candidates were returned from the provider. youTubeRefreshed: {youTubeRefreshed}, spotifyRefreshed: {spotifyRefreshed}.",
+                youTubeRefreshed,
+                spotifyRefreshed);
         }
 
         // Podcast episodes go first. TV episodes, news reports and films fill any remaining
         // slots in the same max-posts and failure budget.
+        var catalogueCount = 0;
         if (run.HasCapacity)
         {
             IReadOnlyList<PodcastEpisode> catalogueUntweeted;
@@ -61,9 +81,11 @@ public class Tweeter(
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failure to find untweeted TV episodes, news reports or films.");
+                LogTweetRunCompleted(run, podcastCandidates.Length, catalogueCount: 0);
                 return;
             }
 
+            catalogueCount = catalogueUntweeted.Count;
             foreach (var item in catalogueUntweeted)
             {
                 if (!await TryTweet(item, run))
@@ -71,6 +93,28 @@ public class Tweeter(
                     break;
                 }
             }
+        }
+
+        LogTweetRunCompleted(run, podcastCandidates.Length, catalogueCount);
+    }
+
+    private void LogTweetRunCompleted(SocialPostRunBudget run, int podcastCandidateCount, int catalogueCount)
+    {
+        var candidateCount = podcastCandidateCount + catalogueCount;
+        if (run.Posts == 0)
+        {
+            logger.LogWarning(
+                "Tweet posting run completed with zero posts. Candidate-count: {candidateCount}, failures: {failures}.",
+                candidateCount,
+                run.Failures);
+        }
+        else
+        {
+            logger.LogWarning(
+                "Tweet posting run completed. Posts: {posts}, candidate-count: {candidateCount}, failures: {failures}.",
+                run.Posts,
+                candidateCount,
+                run.Failures);
         }
     }
 
