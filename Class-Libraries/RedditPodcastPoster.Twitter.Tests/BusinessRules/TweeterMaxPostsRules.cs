@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
@@ -84,6 +85,56 @@ public class TweeterMaxPostsRules
     private void VerifyPosted(PodcastEpisode item, Times times) =>
         _mocker.GetMock<ITweetPoster>()
             .Verify(x => x.PostTweet(item, It.IsAny<Uri?>(), It.IsAny<bool>()), times);
+
+    private static bool LogStateContains(object? state, string fragment) =>
+        state != null && (state.ToString() ?? string.Empty).Contains(fragment, StringComparison.Ordinal);
+
+    private void VerifyWarningContaining(string fragment) =>
+        _mocker.GetMock<ILogger<Tweeter>>().Verify(
+            x => x.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => LogStateContains(state, fragment)),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.AtLeastOnce);
+
+    [Fact(DisplayName =
+        "When the provider returns no podcast candidates, then a Warning says podcast episodes were skipped and the run completed with zero posts, because App Insights must keep that signal above adaptive sampling (#1631).")]
+    public async Task empty_podcast_candidates_log_warning_run_summary()
+    {
+        // Arrange
+        UseOptions();
+        SetupPodcasts();
+        SetupCatalogue();
+        var sut = _mocker.CreateInstance<Tweeter>();
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+
+        // Assert
+        VerifyWarningContaining("Tweet posting skipped podcast episodes because no candidates were returned");
+        VerifyWarningContaining("Tweet posting run completed with zero posts");
+    }
+
+    [Fact(DisplayName =
+        "When a podcast episode is tweeted, then a Warning records the run start and a completed post count, because Bluesky already keeps those lines at Warning and Tweet must match for production diagnosis (#1631).")]
+    public async Task successful_run_logs_warning_start_and_completed_posts()
+    {
+        // Arrange
+        UseOptions();
+        var first = CreatePodcastEpisode();
+        SetupPodcasts(first);
+        PosterReturns(first, TweetSendStatus.Sent);
+        var sut = _mocker.CreateInstance<Tweeter>();
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+
+        // Assert
+        VerifyWarningContaining("Tweet posting run started with");
+        VerifyWarningContaining("Tweet posting run completed. Posts:");
+    }
 
     [Fact(DisplayName =
         "When MaxPosts is left at its default of 1 and the first podcast episode is tweeted, then no later podcast episode or catalogue item is tried, because the historical one-tweet-per-run cadence is unchanged.")]

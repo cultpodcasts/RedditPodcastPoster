@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
@@ -85,5 +86,16 @@ public class PodcastEpisodeProviderRemovedSkipRules
                 It.IsAny<int>()),
             Times.Once);
         _readyFilterInvoked.Should().BeTrue();
+        _mocker.GetMock<ILogger<PodcastEpisodeProvider>>().Verify(
+            x => x.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => LogStateContains(state, "candidate summary")),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
     }
+
+    private static bool LogStateContains(object? state, string fragment) =>
+        state != null && (state.ToString() ?? string.Empty).Contains(fragment, StringComparison.Ordinal);
 }
