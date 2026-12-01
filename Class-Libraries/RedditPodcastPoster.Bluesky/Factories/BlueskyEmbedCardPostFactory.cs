@@ -4,7 +4,6 @@ using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Bluesky.Client;
 using RedditPodcastPoster.Bluesky.Configuration;
 using RedditPodcastPoster.Bluesky.Models;
-using RedditPodcastPoster.Bluesky.RichText;
 using RedditPodcastPoster.SocialPosting.Factories;
 using RedditPodcastPoster.SocialPosting.Templates;
 using RedditPodcastPoster.Models.Episodes;
@@ -228,7 +227,7 @@ public class BlueskyEmbedCardPostFactory(
     private static string SelectEndHashTags(string title, IEnumerable<HashTag> episodeHashtags)
     {
         var linkedTags = new HashSet<string>(
-            HashtagScanner.Find(title).Select(x => x.Tag), StringComparer.OrdinalIgnoreCase);
+            HashtagText.FindTagBodies(title), StringComparer.OrdinalIgnoreCase);
         return string.Join(" ",
             episodeHashtags
                 .Where(x => x.MatchingText == null)
