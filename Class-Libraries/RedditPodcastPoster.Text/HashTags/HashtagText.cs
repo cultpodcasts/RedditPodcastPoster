@@ -176,7 +176,75 @@ public static class HashtagText
         return IsPermittedHashTag(writtenForm) ? ToTagText(writtenForm) : null;
     }
 
+    /// <summary>
+    /// Tag bodies already written as <c>#tag</c> in <paramref name="text"/> (source casing).
+    /// Shared find rules with Bluesky <c>HashtagScanner.Find</c> (that path adds facet byte
+    /// offsets from the same char indices) — used so X and Bluesky end-hashtag lines skip tags
+    /// already linked in the enriched title.
+    /// </summary>
+    public static IReadOnlyList<string> FindTagBodies(string text) =>
+        FindMatches(text).Select(match => match.Tag).ToList();
+
+    /// <summary>
+    /// Valid hashtag matches with UTF-16 indices so Bluesky facets can compute UTF-8 byte offsets
+    /// without re-scanning (same rules as <see cref="FindTagBodies"/>).
+    /// </summary>
+    internal static IReadOnlyList<HashtagMatch> FindMatches(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        var found = new List<HashtagMatch>();
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (!IsHashMark(text[i]) || !HasLeadingBoundary(text, i))
+            {
+                continue;
+            }
+
+            var bodyStart = i + 1;
+            var bodyEnd = bodyStart;
+            while (bodyEnd < text.Length && TryReadTagRune(text, bodyEnd, out var width))
+            {
+                bodyEnd += width;
+            }
+
+            var trimmedEnd = bodyEnd;
+            while (trimmedEnd > bodyStart && text[trimmedEnd - 1] == '_')
+            {
+                trimmedEnd--;
+            }
+
+            var tag = text[bodyStart..trimmedEnd];
+            if (IsValidTag(tag))
+            {
+                found.Add(new HashtagMatch(tag, i, trimmedEnd));
+            }
+
+            i = bodyEnd - 1;
+        }
+
+        return found;
+    }
+
     internal static bool IsHashMark(char c) => c is '#' or '＃';
+
+    // Start of text or whitespace, then any run of opening quotes or brackets (so "#Tag" in a
+    // quoted tweet title still counts as already linked).
+    private static bool HasLeadingBoundary(string text, int hashIndex)
+    {
+        var j = hashIndex - 1;
+        while (j >= 0 && IsOpener(text[j]))
+        {
+            j--;
+        }
+
+        return j < 0 || char.IsWhiteSpace(text[j]);
+    }
+
+    private static bool IsOpener(char c) =>
+        c is '"' or '\'' ||
+        CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.OpenPunctuation
+            or UnicodeCategory.InitialQuotePunctuation;
 
     // A tag continues through letters, digits, '_' and combining marks (accents, Indic vowel signs),
     // read as whole runes so letters outside the BMP count. Anything else ends it: dashes,

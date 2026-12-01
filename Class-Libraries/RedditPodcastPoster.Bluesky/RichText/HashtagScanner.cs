@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using RedditPodcastPoster.Text.HashTags;
 
@@ -34,39 +33,12 @@ public static class HashtagScanner
     {
         ArgumentNullException.ThrowIfNull(text);
 
-        var found = new List<HashtagToken>();
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (!HashtagText.IsHashMark(text[i]) || !HasLeadingBoundary(text, i))
-            {
-                continue;
-            }
-
-            var bodyStart = i + 1;
-            var bodyEnd = bodyStart;
-            while (bodyEnd < text.Length && HashtagText.TryReadTagRune(text, bodyEnd, out var width))
-            {
-                bodyEnd += width;
-            }
-
-            // The body holds only letters, digits, marks and '_', so the only trailing character
-            // to trim is '_' ("#Cult_" links "#Cult").
-            var trimmedEnd = bodyEnd;
-            while (trimmedEnd > bodyStart && text[trimmedEnd - 1] == '_')
-            {
-                trimmedEnd--;
-            }
-
-            var tag = text[bodyStart..trimmedEnd];
-            if (HashtagText.IsValidTag(tag))
-            {
-                found.Add(new HashtagToken(tag, Utf8BytePosition(text, i), Utf8BytePosition(text, trimmedEnd)));
-            }
-
-            i = bodyEnd - 1;
-        }
-
-        return found;
+        return HashtagText.FindMatches(text)
+            .Select(match => new HashtagToken(
+                match.Tag,
+                Utf8BytePosition(text, match.HashCharIndex),
+                Utf8BytePosition(text, match.TrimmedEndCharIndex)))
+            .ToList();
     }
 
     /// <summary>
@@ -79,23 +51,6 @@ public static class HashtagScanner
     /// Same definition as <see cref="HashtagText.IsReproducedAsIs"/>.
     /// </summary>
     public static bool IsReproducedAsIs(string? stored) => HashtagText.IsReproducedAsIs(stored);
-
-    // Start of text or whitespace, then any run of opening quotes or brackets.
-    private static bool HasLeadingBoundary(string text, int hashIndex)
-    {
-        var j = hashIndex - 1;
-        while (j >= 0 && IsOpener(text[j]))
-        {
-            j--;
-        }
-
-        return j < 0 || char.IsWhiteSpace(text[j]);
-    }
-
-    private static bool IsOpener(char c) =>
-        c is '"' or '\'' ||
-        CharUnicodeInfo.GetUnicodeCategory(c) is UnicodeCategory.OpenPunctuation
-            or UnicodeCategory.InitialQuotePunctuation;
 
     private static long Utf8BytePosition(string text, int charIndex) =>
         Encoding.UTF8.GetByteCount(text.AsSpan(0, charIndex));
