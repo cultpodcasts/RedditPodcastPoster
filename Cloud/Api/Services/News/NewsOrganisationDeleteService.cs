@@ -19,6 +19,10 @@ namespace Api.Services.News;
 /// orphaned. The count and the delete run under the parent indexing lease (<see cref="IParentIndexingLockStore"/>),
 /// so an indexer pass cannot add a report in between; while the organisation is being indexed the delete is refused
 /// (409).</item>
+/// <item>Also refused (<see cref="NewsOrganisationDeleteStatus.HasShows"/>, 409) while the organisation owns any news
+/// show (<see cref="INewsShowRepository.CountByNewsOrganisationId"/>), so no show is ever orphaned. The show count runs
+/// under the same lease as the report count, and <see cref="NewsShowService.CreateAsync"/> takes that lease too, so a
+/// show cannot be created between the count and the delete.</item>
 /// <item>With <c>redirectToNewsOrganisationId</c> (the organisation its reports went to), when the names differ the old
 /// name route is redirected to the target's, with the same Cloudflare KV redirect and loop guard as the admin rename
 /// (<see cref="IRedirectService"/>). As in rename, no redirect is written while another news organisation still has the
@@ -31,6 +35,7 @@ namespace Api.Services.News;
 /// </summary>
 public class NewsOrganisationDeleteService(
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     INewsReportRepository newsReportRepository,
     IFileKeyAllocator fileKeyAllocator,
     IRedirectService redirectService,
@@ -123,7 +128,16 @@ public class NewsOrganisationDeleteService(
                 logger.LogWarning(
                     "{method}: News organisation '{organisationId}' still has {count} report(s); not deleted.",
                     nameof(DeleteAsync), newsOrganisationId, remaining);
-                return new NewsOrganisationDeleteResult(NewsOrganisationDeleteStatus.HasReports, remaining);
+                return new NewsOrganisationDeleteResult(NewsOrganisationDeleteStatus.HasReports, RemainingReportCount: remaining);
+            }
+
+            var remainingShows = await newsShowRepository.CountByNewsOrganisationId(newsOrganisationId);
+            if (remainingShows > 0)
+            {
+                logger.LogWarning(
+                    "{method}: News organisation '{organisationId}' still has {count} news show(s); not deleted.",
+                    nameof(DeleteAsync), newsOrganisationId, remainingShows);
+                return new NewsOrganisationDeleteResult(NewsOrganisationDeleteStatus.HasShows, RemainingShowCount: remainingShows);
             }
 
             cancellationToken.ThrowIfCancellationRequested();

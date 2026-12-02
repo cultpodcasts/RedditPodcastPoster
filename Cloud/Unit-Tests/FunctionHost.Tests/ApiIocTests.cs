@@ -3,6 +3,7 @@ using Api.Handlers.Discovery;
 using Api.Handlers.DiscoverySchedule;
 using Api.Handlers.Episodes;
 using Api.Handlers.Homepage;
+using Api.Handlers.News;
 using Api.Handlers.People;
 using Api.Handlers.Films;
 using Api.Handlers.Catalogue;
@@ -30,6 +31,11 @@ public class ApiIocTests
         [typeof(IPostTvShowHandler)],
         [typeof(IGetTvShowEpisodeHandler)],
         [typeof(IPostTvShowEpisodeHandler)],
+        [typeof(IPostNewsShowCreateHandler)],
+        [typeof(IGetNewsShowHandler)],
+        [typeof(IPostNewsShowHandler)],
+        [typeof(IGetNewsOrganisationShowsHandler)],
+        [typeof(IDeleteNewsOrganisationHandler)],
         [typeof(IGetFilmHandler)],
         [typeof(IPostFilmHandler)],
         [typeof(IIndexPodcastHandler)],

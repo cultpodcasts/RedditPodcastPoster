@@ -98,4 +98,22 @@ public class NewsOrganisationDeleteHandlerRules
         // Assert
         _ctx.Verify(x => x.BadRequest(It.IsAny<ApiErrorResponse>(), It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact(DisplayName =
+        "Deleting an organisation that still owns news shows responds 409 with the remaining show count.")]
+    public async Task delete_maps_has_shows_to_409_with_count()
+    {
+        // Arrange
+        var remainingShows = _fixture.Create<int>() % 10 + 1;
+        DeleteReturns(new NewsOrganisationDeleteResult(NewsOrganisationDeleteStatus.HasShows, RemainingShowCount: remainingShows));
+        var sut = _mocker.CreateInstance<DeleteNewsOrganisationHandler>();
+
+        // Act
+        await sut.Handle(_ctx.Object, _fixture.CreateGuid(), CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<object>(body => Equals(Property(body, "remainingShowCount"), remainingShows)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

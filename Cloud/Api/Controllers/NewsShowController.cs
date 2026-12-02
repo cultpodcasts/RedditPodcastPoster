@@ -1,0 +1,70 @@
+using Api.Configuration;
+using Api.Dtos.Extensions;
+using Api.Factories;
+using Api.Handlers.News;
+using Api.Models;
+using Azure.Diagnostics;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Api.Controllers;
+
+public class NewsShowController(
+    IPostNewsShowCreateHandler postNewsShowCreateHandler,
+    IGetNewsShowHandler getNewsShowHandler,
+    IPostNewsShowHandler postNewsShowHandler,
+    IClientPrincipalFactory clientPrincipalFactory,
+    ILogger<NewsShowController> logger,
+    IOptions<HostingOptions> hostingOptions,
+    IMemoryProbeOrchestrator memoryProbeOrchestrator)
+    : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
+{
+    [Function("NewsShowCreate")]
+    public Task<HttpResponseData> Create(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow")]
+        HttpRequestData req,
+        [FromBody] Dtos.NewsShowCreateRequest request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            // A missing body binds to null: an empty command is refused by the service as "name is required" (400).
+            request?.ToModel() ?? new NewsShowCreateCommand(),
+            postNewsShowCreateHandler.Handle,
+            Unauthorised,
+            ct);
+
+    [Function("NewsShowGet")]
+    public Task<HttpResponseData> Get(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "newsshow/{newsShowIdentifier}")]
+        HttpRequestData req,
+        string newsShowIdentifier,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate"], newsShowIdentifier, getNewsShowHandler.Handle, Unauthorised, ct);
+
+    // Rare fallback: App Service decodes %2F to '/' (Azure/azure-functions-host#9290; same as NewsOrganisationGetSlash).
+    [Function("NewsShowGetSlash")]
+    public Task<HttpResponseData> GetSlash(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "newsshow/{*newsShowIdentifier}")]
+        HttpRequestData req,
+        string newsShowIdentifier,
+        CancellationToken ct) =>
+        Get(req, newsShowIdentifier, ct);
+
+    [Function("NewsShowPatch")]
+    public Task<HttpResponseData> Patch(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "patch", Route = "newsshow/{newsShowId:guid}")]
+        HttpRequestData req,
+        Guid newsShowId,
+        [FromBody] Dtos.NewsShowChangeRequest change,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            new NewsShowChangeRequestWrapper(newsShowId, change.ToModel()),
+            postNewsShowHandler.Handle,
+            Unauthorised,
+            ct);
+}

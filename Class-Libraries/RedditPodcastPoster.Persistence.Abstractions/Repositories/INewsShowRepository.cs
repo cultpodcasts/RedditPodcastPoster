@@ -6,6 +6,8 @@ namespace RedditPodcastPoster.Persistence.Abstractions.Repositories;
 public interface INewsShowRepository : IRepository<NewsShow>, IFilterableRepository<NewsShow>
 {
     Task<NewsShow?> GetNewsShow(Guid newsShowId);
+    Task<int> CountByNewsOrganisationId(Guid newsOrganisationId);
+    IAsyncEnumerable<NewsShow> GetByNewsOrganisationId(Guid newsOrganisationId);
     Task Delete(Guid newsShowId);
 
     /// <summary>
