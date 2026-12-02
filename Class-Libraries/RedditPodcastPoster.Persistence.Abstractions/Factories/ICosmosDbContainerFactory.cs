@@ -10,6 +10,7 @@ public interface ICosmosDbContainerFactory
     Container CreateTvShowEpisodesContainer();
     Container CreateFilmsContainer();
     Container CreateNewsOrganisationsContainer();
+    Container CreateNewsShowsContainer();
     Container CreateNewsReportsContainer();
     Container CreateSubjectsContainer();
     Container CreatePeopleContainer();

@@ -158,6 +158,21 @@ resource newsOrganisationsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDa
   }
 }
 
+resource newsShowsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'NewsShows'
+  properties: {
+    resource: {
+      id: 'NewsShows'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+    }
+    options: {}
+  }
+}
+
 resource newsReportsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'NewsReports'

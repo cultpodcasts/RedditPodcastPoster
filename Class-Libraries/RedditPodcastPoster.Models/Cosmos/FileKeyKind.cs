@@ -6,5 +6,6 @@ public enum FileKeyKind
     Podcast,
     TvShow,
     NewsOrganisation,
+    NewsShow,
     Film
 }

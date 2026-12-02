@@ -184,6 +184,7 @@ Local deploy scripts are **code-only**. App settings come from bicep ([`Infrastr
 | `cosmosdb__TvShowEpisodesContainer` | `TvShowEpisodes` |
 | `cosmosdb__FilmsContainer` | `Films` |
 | `cosmosdb__NewsOrganisationsContainer` | `NewsOrganisations` |
+| `cosmosdb__NewsShowsContainer` | `NewsShows` (#1616 slice 1; container must be provisioned before code that validates it is live) |
 | `cosmosdb__NewsReportsContainer` | `NewsReports` |
 | `cosmosdb__FileKeyClaimsContainer` | `FileKeyClaims` |
 | `cosmosdb__EpisodeLookupMissesContainer` | `EpisodeLookupMisses` (Index miss memory #1558) |

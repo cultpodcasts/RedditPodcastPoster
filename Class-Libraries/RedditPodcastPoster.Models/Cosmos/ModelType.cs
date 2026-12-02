@@ -110,5 +110,8 @@ public enum ModelType
     TvShowTrailerClaim = 35,
 
     [JsonPropertyName(nameof(EpisodeLookupMisses))]
-    EpisodeLookupMisses = 36
+    EpisodeLookupMisses = 36,
+
+    [JsonPropertyName(nameof(NewsShow))]
+    NewsShow = 37
 }

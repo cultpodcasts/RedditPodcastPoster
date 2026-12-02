@@ -62,6 +62,7 @@ internal static class ConsoleAppCompositionSupport
             ["cosmosdb:TvShowEpisodesContainer"] = "TvShowEpisodes",
             ["cosmosdb:FilmsContainer"] = "Films",
             ["cosmosdb:NewsOrganisationsContainer"] = "NewsOrganisations",
+            ["cosmosdb:NewsShowsContainer"] = "NewsShows",
             ["cosmosdb:NewsReportsContainer"] = "NewsReports",
             ["cosmosdb:SubjectsContainer"] = "Subjects",
             ["cosmosdb:PeopleContainer"] = "People",
@@ -149,6 +150,7 @@ internal static class ConsoleAppCompositionSupport
         containerFactory.Setup(x => x.CreateTvShowEpisodesContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateFilmsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateNewsOrganisationsContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateNewsShowsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateNewsReportsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateSubjectsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreatePeopleContainer()).Returns(container);

@@ -107,6 +107,15 @@ public static class ServiceCollectionExtensions
                         logger,
                         s.GetRequiredService<IFileKeyClaimStore>());
                 })
+                .AddSingleton<INewsShowRepository>(s =>
+                {
+                    var containerFactory = s.GetRequiredService<ICosmosDbContainerFactory>();
+                    var logger = s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NewsShowRepository>>();
+                    return new NewsShowRepository(
+                        containerFactory.CreateNewsShowsContainer(),
+                        logger,
+                        s.GetRequiredService<IFileKeyClaimStore>());
+                })
                 .AddSingleton<INewsReportRepository>(s =>
                 {
                     var containerFactory = s.GetRequiredService<ICosmosDbContainerFactory>();

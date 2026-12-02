@@ -33,6 +33,7 @@ internal static class FunctionHostTestSupport
             ["cosmosdb:TvShowEpisodesContainer"] = "TvShowEpisodes",
             ["cosmosdb:FilmsContainer"] = "Films",
             ["cosmosdb:NewsOrganisationsContainer"] = "NewsOrganisations",
+            ["cosmosdb:NewsShowsContainer"] = "NewsShows",
             ["cosmosdb:NewsReportsContainer"] = "NewsReports",
             ["cosmosdb:SubjectsContainer"] = "Subjects",
             ["cosmosdb:PeopleContainer"] = "People",
@@ -169,6 +170,7 @@ internal static class FunctionHostTestSupport
         mockContainerFactory.Setup(x => x.CreateTvShowEpisodesContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateFilmsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateNewsOrganisationsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateNewsShowsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateNewsReportsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateSubjectsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreatePeopleContainer()).Returns(mockContainer.Object);
