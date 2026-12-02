@@ -168,10 +168,10 @@ public class DiscoveryUrlSubmitter(
         SubmitOptions submitOptions)
     {
         var parent = parentRoutes[0].Route.Parent!;
-        if (parent.Parent.IsRemoved())
+        if (parent.IsRemoved)
         {
             throw new InvalidOperationException(
-                $"{parent.Kind} '{parent.Parent.Name}' ({parent.Parent.Id}) owns the channel of this discovery result but is removed.");
+                $"{parent.Kind} '{parent.Parent.Name}' ({parent.Parent.Id}) (or its owning organisation) is removed and cannot take this discovery result.");
         }
 
         logger.LogInformation(

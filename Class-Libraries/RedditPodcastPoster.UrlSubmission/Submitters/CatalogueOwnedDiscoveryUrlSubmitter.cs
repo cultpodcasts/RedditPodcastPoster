@@ -18,6 +18,7 @@ public class CatalogueOwnedDiscoveryUrlSubmitter(
     IDiscoveryUrlSubmitter inner,
     ICatalogueOwnershipGuard catalogueOwnershipGuard,
     IEpisodeUrlRouter episodeUrlRouter,
+    ICatalogueParentLookup catalogueParentLookup,
     ILogger<CatalogueOwnedDiscoveryUrlSubmitter> logger
 ) : IDiscoveryUrlSubmitter
 {
@@ -26,6 +27,8 @@ public class CatalogueOwnedDiscoveryUrlSubmitter(
         IndexingContext indexingContext,
         SubmitOptions submitOptions)
     {
+        CatalogueParentMatch? explicitParent = null;
+        var explicitParentLoaded = false;
         Uri?[] urls = [discoveryResult.Urls.Spotify, discoveryResult.Urls.Apple, discoveryResult.Urls.YouTube];
         foreach (var url in urls.OfType<Uri>())
         {
@@ -35,10 +38,29 @@ public class CatalogueOwnedDiscoveryUrlSubmitter(
                 continue;
             }
 
-            // Only a TV episode / news report (not a film or a trailer) can continue, and only under its own parent: route just this URL.
-            var parent = owner.AlwaysStopsSubmit
-                ? null
-                : (await episodeUrlRouter.RouteByOwner(url, indexingContext)).Parent;
+            // Only a TV episode / news report (not a film or a trailer) can continue, and only under its own parent:
+            // check explicit submitOptions.Parent when present, otherwise route this URL by channel/show owner.
+            CatalogueParentMatch? parent;
+            if (owner.AlwaysStopsSubmit)
+            {
+                parent = null;
+            }
+            else if (submitOptions.Parent is { } target)
+            {
+                if (!explicitParentLoaded)
+                {
+                    explicitParent = await catalogueParentLookup.FindById(target.Kind, target.Id)
+                        ?? throw new SubmitParentNotFoundException(target.Kind, target.Id);
+                    explicitParentLoaded = true;
+                }
+
+                parent = explicitParent;
+            }
+            else
+            {
+                parent = (await episodeUrlRouter.RouteByOwner(url, indexingContext)).Parent;
+            }
+
             if (CatalogueOwnershipGuard.Blocks(owner, parent))
             {
                 logger.LogInformation(

@@ -27,6 +27,7 @@ public class EpisodeResultsEnricherCatalogueParentRules
     private readonly List<Podcast> _podcasts = [];
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<TvShow> _shows = [];
+    private readonly List<NewsShow> _newsShows = [];
 
     public EpisodeResultsEnricherCatalogueParentRules()
     {
@@ -39,6 +40,9 @@ public class EpisodeResultsEnricherCatalogueParentRules
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
             .Returns((Expression<Func<TvShow, bool>> p) => ToAsync(_shows.Where(p.Compile())));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> p) => ToAsync(_newsShows.Where(p.Compile())));
         _mocker.Use<IEpisodeResultEnricher>(new EpisodeResultEnricher());
     }
 
@@ -70,6 +74,33 @@ public class EpisodeResultsEnricherCatalogueParentRules
         var show = new TvShow(_fixture.Create<string>()) { Indexing = new CatalogueIndexingSource() };
         indexing(show.Indexing);
         _shows.Add(show);
+        return show;
+    }
+
+    private NewsShow AddNewsShow(
+        NewsOrganisation organisation,
+        Action<CatalogueIndexingSource>? indexing = null,
+        string? additionalChannelId = null,
+        bool removed = false)
+    {
+        var show = new NewsShow(_fixture.Create<string>())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            Removed = removed ? true : null
+        };
+        if (indexing is not null)
+        {
+            show.Indexing = new CatalogueIndexingSource();
+            indexing(show.Indexing);
+        }
+
+        if (additionalChannelId is not null)
+        {
+            show.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        }
+
+        _newsShows.Add(show);
         return show;
     }
 
@@ -198,6 +229,8 @@ public class EpisodeResultsEnricherCatalogueParentRules
             r => r.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()), Times.Once);
         _mocker.GetMock<ITvShowRepository>().Verify(
             r => r.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()), Times.Once);
+        _mocker.GetMock<INewsShowRepository>().Verify(
+            r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -625,6 +658,70 @@ public class EpisodeResultsEnricherCatalogueParentRules
         var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
         match.PodcastId.Should().Be(organisation.Id);
         match.YouTubePlaylistId.Should().Be(additionalPlaylistId);
+    }
+
+    [Fact(DisplayName =
+        "A discovered video on a news show's main or additional YouTube channel is matched to the show's id (with " +
+        "index-all when flagged, and without scoping additional channels to the main playlist), so discovery sees " +
+        "show-owned channels just like organisation-owned channels (#1644).")]
+    public async Task news_show_main_and_additional_channels_are_matched()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.Create<string>());
+        _organisations.Add(organisation);
+        var mainChannelId = _fixture.Create<string>();
+        var additionalChannelId = _fixture.Create<string>();
+        var show = AddNewsShow(
+            organisation,
+            i =>
+            {
+                i.YouTubeChannelId = mainChannelId;
+                i.YouTubePlaylistId = CreatePlaylistId();
+                i.IndexAllEpisodes = true;
+            },
+            additionalChannelId);
+        var mainResult = CreateEpisodeResult(ids => ids.YouTube = mainChannelId);
+        AttachYouTube(mainResult, CreateVideoId(), show.Indexing!.YouTubePlaylistId);
+        var additionalResult = CreateEpisodeResult(ids => ids.YouTube = additionalChannelId);
+        AttachYouTube(additionalResult, CreateVideoId());
+        var sut = _mocker.CreateInstance<EpisodeResultsEnricher>();
+
+        // Act
+        var enriched = await sut.EnrichWithPodcastDetails([mainResult, additionalResult]).ToListAsync();
+
+        // Assert
+        var mainMatch = enriched[0].PodcastResults.Should().ContainSingle().Subject;
+        mainMatch.PodcastId.Should().Be(show.Id);
+        mainMatch.IndexAllEpisodes.Should().BeTrue();
+
+        var additionalMatch = enriched[1].PodcastResults.Should().ContainSingle().Subject;
+        additionalMatch.PodcastId.Should().Be(show.Id);
+        additionalMatch.IndexAllEpisodes.Should().BeTrue();
+        additionalMatch.YouTubePlaylistId.Should().BeEmpty();
+        _mocker.GetMock<IYouTubePlaylistMembership>().Verify(m => m.Contains(
+            It.IsAny<IYouTubeServiceWrapper>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A discovered video owned by an unremoved news show under a removed owning news organisation is marked " +
+        "Removed and suppresses unrelated shows, because the owning organisation's removal suppresses its shows too (#1644).")]
+    public async Task news_show_under_removed_organisation_is_marked_removed()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.Create<string>()) { Removed = true };
+        _organisations.Add(organisation);
+        var channelId = _fixture.Create<string>();
+        var show = AddNewsShow(organisation, i => i.YouTubeChannelId = channelId);
+        var result = CreateEpisodeResult(ids => ids.YouTube = channelId);
+
+        // Act
+        var enriched = await Enrich(result);
+
+        // Assert
+        var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
+        match.PodcastId.Should().Be(show.Id);
+        match.Removed.Should().BeTrue();
+        match.SuppressesUnrelatedShows.Should().BeTrue();
     }
 
     private static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)

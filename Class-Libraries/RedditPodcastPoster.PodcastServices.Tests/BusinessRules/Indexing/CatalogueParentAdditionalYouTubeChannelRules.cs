@@ -36,9 +36,12 @@ public class CatalogueParentAdditionalYouTubeChannelRules
     private readonly List<NewsReport> _savedReports = [];
     private readonly List<(Guid Id, CatalogueParentIndexerPatch Patch)> _showPatches = [];
     private readonly List<(Guid Id, CatalogueParentIndexerPatch Patch)> _organisationPatches = [];
+    private readonly List<(Guid Id, CatalogueParentIndexerPatch Patch)> _newsShowPatches = [];
     private readonly List<(Guid Id, List<AdditionalYouTubeChannel> Channels)> _channelFlagPatches = [];
+    private readonly List<(Guid Id, List<AdditionalYouTubeChannel> Channels)> _newsShowChannelFlagPatches = [];
     private readonly Dictionary<Guid, TvShow> _shows = [];
     private readonly Dictionary<Guid, NewsOrganisation> _organisations = [];
+    private readonly Dictionary<Guid, NewsShow> _newsShows = [];
     private readonly List<TvShowEpisode> _storedTvEpisodes = [];
     private readonly List<NewsReport> _storedReports = [];
     private readonly Dictionary<string, List<Episode>> _discoveredByChannel = [];
@@ -77,6 +80,20 @@ public class CatalogueParentAdditionalYouTubeChannelRules
                 It.IsAny<Guid>(), It.IsAny<IReadOnlyList<AdditionalYouTubeChannel>>()))
             .Callback((Guid id, IReadOnlyList<AdditionalYouTubeChannel> channels) =>
                 _channelFlagPatches.Add((id, channels.Select(x => x.Copy()).ToList())))
+            .ReturnsAsync(true);
+
+        var newsShows = _mocker.GetMock<INewsShowRepository>();
+        newsShows.Setup(x => x.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.GetValueOrDefault(id));
+        newsShows.Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns(() => _newsShows.Values.ToAsyncEnumerable());
+        newsShows.Setup(x => x.PatchIndexerState(It.IsAny<Guid>(), It.IsAny<CatalogueParentIndexerPatch>()))
+            .Callback((Guid id, CatalogueParentIndexerPatch patch) => _newsShowPatches.Add((id, patch)))
+            .ReturnsAsync(true);
+        newsShows.Setup(x => x.PatchAdditionalYouTubeChannelFlags(
+                It.IsAny<Guid>(), It.IsAny<IReadOnlyList<AdditionalYouTubeChannel>>()))
+            .Callback((Guid id, IReadOnlyList<AdditionalYouTubeChannel> channels) =>
+                _newsShowChannelFlagPatches.Add((id, channels.Select(x => x.Copy()).ToList())))
             .ReturnsAsync(true);
 
         var tvEpisodes = _mocker.GetMock<ITvShowEpisodeRepository>();
@@ -152,6 +169,97 @@ public class CatalogueParentAdditionalYouTubeChannelRules
         organisation.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
         _organisations[organisation.Id] = organisation;
         return (organisation, podcast.YouTubeChannelId, additionalChannelId);
+    }
+
+    /// <summary>A news show under one organisation, with a main channel plus one additional channel.</summary>
+    private (NewsShow Show, NewsOrganisation Organisation, string MainChannelId, string AdditionalChannelId)
+        SeedMultiChannelNewsShow()
+    {
+        var organisation = CatalogueParentKindMapper.ToNewsOrganisation(
+            _fixture.CreateYouTubeReleaseAuthorityPodcast(_fixture.CreateYouTubeChannelId(), 0));
+        _organisations[organisation.Id] = organisation;
+        var mainChannelId = _fixture.CreateYouTubeChannelId();
+        var additionalChannelId = _fixture.CreateYouTubeChannelId();
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            Indexing = new CatalogueIndexingSource { IndexAllEpisodes = true, YouTubeChannelId = mainChannelId }
+        };
+        show.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        _newsShows[show.Id] = show;
+        return (show, organisation, mainChannelId, additionalChannelId);
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent indexing: when a news show has an additional YouTube channel, then new videos on the " +
+        "main channel and on the additional channel are both saved as NewsReports carrying the show and its " +
+        "organisation, because the show's extra channel is the show's own (#1644).")]
+    public async Task videos_on_main_and_additional_channels_are_saved_under_one_news_show()
+    {
+        // Arrange
+        var (show, organisation, mainChannelId, additionalChannelId) = SeedMultiChannelNewsShow();
+        var mainVideo = NewVideo();
+        var archiveVideo = NewVideo();
+        _discoveredByChannel[mainChannelId] = [mainVideo];
+        _discoveredByChannel[additionalChannelId] = [archiveVideo];
+
+        // Act
+        var success = await Sut.UpdateParents([show.Id], Context());
+
+        // Assert
+        success.Should().BeTrue();
+        _savedReports.Select(x => x.Id).Should().BeEquivalentTo([mainVideo.Id, archiveVideo.Id]);
+        _savedReports.Should().OnlyContain(x =>
+            x.NewsOrganisationId == organisation.Id &&
+            x.NewsShowId == show.Id &&
+            x.NewsShowName == show.Name);
+        _providerCalls.Select(x => x.YouTubeChannelId).Should().Equal(mainChannelId, additionalChannelId);
+        var additionalPass = _providerCalls[1];
+        additionalPass.Id.Should().Be(show.Id);
+        additionalPass.YouTubePlaylistId.Should().BeEmpty();
+        additionalPass.SpotifyId.Should().BeEmpty();
+        additionalPass.AppleId.Should().BeNull();
+        _newsShowPatches.Should().ContainSingle().Which.Patch.LastIndexed.Should().NotBeNull();
+        _newsShowChannelFlagPatches.Should().BeEmpty();
+        _channelFlagPatches.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent indexing: when YouTube refuses search for a news show's additional channel, the flags are " +
+        "stored on that channel's entry in the show's own additionalYouTubeChannels and patched on the show, " +
+        "and the main channel's flags are left alone, because each channel's YouTube cost must be remembered (#1644).")]
+    public async Task news_show_additional_channel_flags_are_persisted_per_channel()
+    {
+        // Arrange
+        var (show, organisation, mainChannelId, additionalChannelId) = SeedMultiChannelNewsShow();
+        _discoveredByChannel[mainChannelId] = [];
+        _discoveredByChannel[additionalChannelId] = [NewVideo()];
+        _onProviderCall = podcast =>
+        {
+            if (podcast.YouTubeChannelId == additionalChannelId)
+            {
+                podcast.YouTubePlaylistQueryIsExpensive = true;
+                podcast.YouTubeChannelSearchForbidden = true;
+            }
+        };
+
+        // Act
+        var success = await Sut.UpdateParents([show.Id], Context());
+
+        // Assert
+        success.Should().BeTrue();
+        var flagPatch = _newsShowChannelFlagPatches.Should().ContainSingle().Subject;
+        flagPatch.Id.Should().Be(show.Id);
+        var stored = flagPatch.Channels.Should().ContainSingle().Subject;
+        stored.YouTubeChannelId.Should().Be(additionalChannelId);
+        stored.YouTubePlaylistQueryIsExpensive.Should().BeTrue();
+        stored.YouTubeChannelSearchForbidden.Should().BeTrue();
+        show.Indexing!.YouTubePlaylistQueryIsExpensive.Should().NotBe(true);
+        show.Indexing.YouTubeChannelSearchForbidden.Should().NotBe(true);
+        show.AdditionalYouTubeChannelIdList().Should().Equal(additionalChannelId);
+        _channelFlagPatches.Should().BeEmpty();
     }
 
     [Fact(DisplayName =

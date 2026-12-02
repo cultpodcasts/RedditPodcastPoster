@@ -40,6 +40,7 @@ public class NewsOrganisationAdditionalYouTubeChannelsRules
     private readonly SearchCleanupMock _search = new();
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<TvShow> _shows = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<Podcast> _podcasts = [];
     private Podcast? _savedPodcast;
     private NewsOrganisation? _savedOrganisation;
@@ -82,6 +83,15 @@ public class NewsOrganisationAdditionalYouTubeChannelsRules
                 It.IsAny<Expression<Func<TvShow, Guid>>>()))
             .Returns((Expression<Func<TvShow, bool>> match, Expression<Func<TvShow, Guid>> project) =>
                 _shows.Where(match.Compile()).Select(project.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> match) =>
+                _newsShows.Where(match.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>(),
+                It.IsAny<Expression<Func<NewsShow, Guid>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> match, Expression<Func<NewsShow, Guid>> project) =>
+                _newsShows.Where(match.Compile()).Select(project.Compile()).ToAsyncEnumerable());
         _mocker.GetMock<IPodcastRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
             .Returns((Expression<Func<Podcast, bool>> match) =>
@@ -110,10 +120,12 @@ public class NewsOrganisationAdditionalYouTubeChannelsRules
             _mocker.GetMock<IPodcastRepository>().Object,
             _mocker.GetMock<INewsOrganisationRepository>().Object,
             _mocker.GetMock<ITvShowRepository>().Object,
+            _mocker.GetMock<INewsShowRepository>().Object,
             NullLogger<ChannelWideYouTubeClaimGuard>.Instance));
         _mocker.Use<IServiceIdsUniqueness>(new ServiceIdsUniqueness(
             _mocker.GetMock<INewsOrganisationRepository>().Object,
             _mocker.GetMock<ITvShowRepository>().Object,
+            _mocker.GetMock<INewsShowRepository>().Object,
             _mocker.GetMock<IPodcastRepository>().Object,
             NullLogger<ServiceIdsUniqueness>.Instance));
     }

@@ -208,8 +208,7 @@ public class UrlMembershipLookup(
                 serviceKey, canonical, stored, youTubeId));
         if (report != null)
         {
-            return new CatalogueServiceUrlOwner(
-                SubmitClassification.NewsReport, report.NewsOrganisationName, report.Id, report.NewsOrganisationId);
+            return NewsReportOwner(report);
         }
 
         // Podcast-episode additionalYouTube only: after a YouTube-alternate attach (targetKind Episode)
@@ -289,8 +288,7 @@ public class UrlMembershipLookup(
             item => item.Id));
         if (report != null)
         {
-            return new CatalogueServiceUrlOwner(
-                SubmitClassification.NewsReport, report.NewsOrganisationName, report.Id, report.NewsOrganisationId);
+            return NewsReportOwner(report);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -309,6 +307,15 @@ public class UrlMembershipLookup(
 
         return null;
     }
+
+    private static CatalogueServiceUrlOwner NewsReportOwner(NewsReport report) =>
+        new(
+            SubmitClassification.NewsReport,
+            report.NewsShowId is not null && !string.IsNullOrWhiteSpace(report.NewsShowName)
+                ? report.NewsShowName
+                : report.NewsOrganisationName,
+            report.Id,
+            report.NewsShowId ?? report.NewsOrganisationId);
 
     /// <summary>
     /// A TV show that holds the URL as a trailer. The owner is the show (kind TvShowEpisode, the show's name and id as parent);

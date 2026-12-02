@@ -1,10 +1,15 @@
 using System.Linq.Expressions;
 using Api.Models;
 using Api.Services.Catalogue;
+using Api.Services.Episodes;
 using Api.Services.News;
 using Api.Services.YouTube;
+using Azure;
+using Azure.Search.Documents;
+using Azure.Search.Documents.Models;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -31,6 +36,9 @@ public class NewsShowServiceRules
     private readonly List<NewsShow> _shows = [];
     private readonly List<NewsShow> _savedShows = [];
     private readonly List<NewsReport> _reports = [];
+    private readonly List<NewsReport> _savedReports = [];
+    private readonly List<Guid> _deletedSearchIds = [];
+    private readonly Mock<SearchClient> _searchClient = new();
     private readonly InMemoryParentIndexingLockStore _locks = new();
     private YouTubePlaylistValidation? _playlistCheck;
     private YouTubePlaylistValidation? _channelOwnsPlaylistCheck;
@@ -71,6 +79,21 @@ public class NewsShowServiceRules
                 It.IsAny<Guid>(), It.IsAny<Expression<Func<NewsReport, bool>>>()))
             .Returns((Guid orgId, Expression<Func<NewsReport, bool>> selector) =>
                 _reports.Where(r => r.NewsOrganisationId == orgId).Where(selector.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.Save(It.IsAny<IEnumerable<NewsReport>>()))
+            .Callback<IEnumerable<NewsReport>>(reports => _savedReports.AddRange(reports))
+            .Returns(Task.CompletedTask);
+        _searchClient
+            .Setup(c => c.DeleteDocumentsAsync(
+                It.IsAny<string>(), It.IsAny<IEnumerable<string>>(), It.IsAny<IndexDocumentsOptions>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<string, IEnumerable<string>, IndexDocumentsOptions, CancellationToken>(
+                (_, ids, _, _) => _deletedSearchIds.AddRange(ids.Select(Guid.Parse)))
+            .ReturnsAsync(Response.FromValue(
+                SearchModelFactory.IndexDocumentsResult([SearchModelFactory.IndexingResult("id", null, true, 200)]),
+                Mock.Of<Response>()));
+        _mocker.Use(new EpisodeSearchIndexCleanup(
+            _searchClient.Object, NullLogger<EpisodeSearchIndexCleanup>.Instance));
 
         _mocker.GetMock<IFileKeyAllocator>()
             .Setup(a => a.Allocate(FileKeyKind.NewsShow, It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()))
@@ -89,7 +112,9 @@ public class NewsShowServiceRules
             .ReturnsAsync((Guid _, ServiceIdsChange change) => _serviceIdConflictFor?.Invoke(change) ?? _serviceIdConflict);
 
         _mocker.Use<IParentIndexingLockStore>(_locks);
-        _mocker.Use(TimeProvider.System);
+        _mocker.GetMock<TimeProvider>()
+            .Setup(t => t.GetUtcNow())
+            .Returns(new DateTimeOffset(DomainTestFixture.UtcToday, TimeSpan.Zero));
         _mocker.GetMock<ILogger<NewsShowService>>();
     }
 
@@ -168,7 +193,7 @@ public class NewsShowServiceRules
     {
         // Arrange
         var org = SeedOrganisation();
-        await _locks.TryAcquire(org.Id, DateTime.UtcNow, TimeSpan.FromMinutes(5), ParentIndexingLock.SourceHourly);
+        await _locks.TryAcquire(org.Id, DomainTestFixture.UtcToday, TimeSpan.FromMinutes(5), ParentIndexingLock.SourceHourly);
         var sut = _mocker.CreateInstance<NewsShowService>();
 
         // Act
@@ -202,7 +227,7 @@ public class NewsShowServiceRules
             NewsOrganisationId = org.Id
         }, CancellationToken.None);
         var reacquired = await _locks.TryAcquire(
-            org.Id, DateTime.UtcNow, TimeSpan.FromMinutes(5), ParentIndexingLock.SourceHourly);
+            org.Id, DomainTestFixture.UtcToday, TimeSpan.FromMinutes(5), ParentIndexingLock.SourceHourly);
 
         // Assert
         result.Status.Should().Be(NewsShowCreateStatus.Accepted);
@@ -564,24 +589,24 @@ public class NewsShowServiceRules
     }
 
     [Fact(DisplayName =
-        "While reports carry the news show, patching removed, searchTerms or language is refused as BadRequest with the report-projection code and nothing is saved, because the show-to-report cascade is not implemented yet.")]
-    public async Task patch_projection_fields_is_refused_while_reports_carry_the_show()
+        "Patching removed on a news show cascades the show-to-report projection onto reports carrying the show (Accepted, show saved, reports re-projected with the show's removed, and search documents cleaned up), replacing the interim refusal.")]
+    public async Task patch_removed_cascades_projection_to_reports_carrying_the_show()
     {
         // Arrange
         var org = SeedOrganisation();
         var show = SeedShow(org);
-        SeedReport(org, show);
+        var report = SeedReport(org, show);
 
         // Act
-        var removed = await Patch(show, new global::Api.Models.NewsShowChangeRequest { Removed = true });
-        var searchTerms = await Patch(show, new global::Api.Models.NewsShowChangeRequest { SearchTerms = _fixture.Create<string>() });
-        var language = await Patch(show, new global::Api.Models.NewsShowChangeRequest { Language = _fixture.Create<string>() });
+        var result = await Patch(show, new global::Api.Models.NewsShowChangeRequest { Removed = true });
 
         // Assert
-        new[] { removed, searchTerms, language }.Should().OnlyContain(
-            r => r.Status == NewsShowUpdateStatus.BadRequest && r.Code == NewsShowService.ReportProjectionDeferredCode);
-        _savedShows.Should().BeEmpty();
-        show.Removed.Should().NotBe(true);
+        result.Status.Should().Be(NewsShowUpdateStatus.Accepted);
+        _savedShows.Should().ContainSingle();
+        show.Removed.Should().Be(true);
+        report.ParentRemoved.Should().Be(true);
+        _savedReports.Should().ContainSingle().Which.Id.Should().Be(report.Id);
+        _deletedSearchIds.Should().Contain(report.Id);
     }
 
     [Fact(DisplayName =
@@ -607,5 +632,60 @@ public class NewsShowServiceRules
         show.Removed.Should().BeTrue();
         description.Status.Should().Be(NewsShowUpdateStatus.Accepted);
         carriedShow.Description.Should().Be(newDescription);
+    }
+
+    [Fact(DisplayName =
+        "Patching a NewsShow under a Removed NewsOrganisation preserves ParentRemoved=true on every report carrying " +
+        "the show even when searchTerms, language, or removed=false changes, and still removes their search documents (#1644).")]
+    public async Task patch_show_under_removed_organisation_preserves_parent_removed_and_cleans_search()
+    {
+        // Arrange
+        var org = SeedOrganisation(o => o.Removed = true);
+        var show = SeedShow(org, configure: s => s.Removed = true);
+        var report = SeedReport(org, show);
+        report.SetNewsShowProperties(show, org.Removed);
+        report.ParentRemoved.Should().BeTrue();
+
+        // Act
+        var result = await Patch(show, new global::Api.Models.NewsShowChangeRequest
+        {
+            Removed = false,
+            SearchTerms = "show terms",
+            Language = "fr"
+        });
+
+        // Assert
+        result.Status.Should().Be(NewsShowUpdateStatus.Accepted);
+        show.Removed.Should().BeFalse();
+        report.PublisherSearchTerms.Should().Be("show terms");
+        report.PublisherLanguage.Should().Be("fr");
+        report.ParentRemoved.Should().BeTrue();
+        _deletedSearchIds.Should().Contain(report.Id);
+    }
+
+    [Fact(DisplayName =
+        "Patching searchTerms or language on a NewsShow under an active NewsOrganisation cascades the show projection " +
+        "onto reports carrying the show and keeps ParentRemoved false (#1644).")]
+    public async Task patch_search_terms_and_language_cascades_to_show_reports()
+    {
+        // Arrange
+        var org = SeedOrganisation(o => o.Removed = false);
+        var show = SeedShow(org);
+        var report = SeedReport(org, show);
+        report.SetNewsShowProperties(show, org.Removed);
+
+        // Act
+        var result = await Patch(show, new global::Api.Models.NewsShowChangeRequest
+        {
+            SearchTerms = "new show terms",
+            Language = "es"
+        });
+
+        // Assert
+        result.Status.Should().Be(NewsShowUpdateStatus.Accepted);
+        report.PublisherSearchTerms.Should().Be("new show terms");
+        report.PublisherLanguage.Should().Be("es");
+        report.ParentRemoved.Should().BeFalse();
+        _savedReports.Should().ContainSingle().Which.Id.Should().Be(report.Id);
     }
 }

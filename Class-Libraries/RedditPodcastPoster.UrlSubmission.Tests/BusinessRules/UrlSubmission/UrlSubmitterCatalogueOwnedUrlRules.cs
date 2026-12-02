@@ -10,6 +10,7 @@ using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Films;
+using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -349,5 +350,75 @@ public class UrlSubmitterCatalogueOwnedUrlRules
         result.ContentKind.Should().Be(SubmitClassification.Episode);
         result.PlayableId.Should().Be(holder.Id);
         VerifyNothingSubmitted();
+    }
+
+    [Theory(DisplayName =
+        "When a YouTube URL is stored on a news show's report, resubmit/enrichment reaches ICatalogueParentSubmitter " +
+        "only when routed or targeted to that news show, and stops as already-exists when routed/targeted to the " +
+        "owning desk organisation or another show (#1644).")]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task news_show_report_url_allows_its_own_show_and_blocks_desk_or_other_show(
+        bool targetShow, bool targetOrganisation)
+    {
+        // Arrange
+        var url = YouTubeUrl();
+        var organisation = new NewsOrganisation(_fixture.CreateTitle());
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        var otherShow = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        var report = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            Services = new Dictionary<string, ServiceLink> { [ServiceKeys.YouTube] = new() { Url = url } }
+        };
+        report.SetNewsShowProperties(show);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetBy(It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .ReturnsAsync((Expression<Func<NewsReport, bool>> predicate) => predicate.Compile()(report) ? report : null);
+        _mocker.Use(Options.Create(new SubmitContentTypesOptions { Enabled = true }));
+        _mocker.Use<IUrlMembershipLookup>(_mocker.CreateInstance<UrlMembershipLookup>());
+
+        var targetParent = targetShow
+            ? CatalogueParentMatch.For(show)
+            : targetOrganisation
+                ? CatalogueParentMatch.For(organisation)
+                : CatalogueParentMatch.For(otherShow);
+        var expected = new SubmitResult(SubmitResultState.Enriched, SubmitResultState.None,
+            ContentKind: SubmitClassification.NewsReport, PlayableId: report.Id);
+        _mocker.GetMock<ICatalogueParentSubmitter>()
+            .Setup(s => s.Submit(targetParent, url, It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(expected);
+        _mocker.GetMock<IEpisodeUrlRouter>()
+            .Setup(x => x.RouteByOwner(url, It.IsAny<IndexingContext>()))
+            .ReturnsAsync(new EpisodeUrlRoute(null, null, targetParent));
+        var sut = CreateSut();
+
+        // Act
+        var result = await sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        if (targetShow)
+        {
+            result.Should().BeSameAs(expected);
+            _mocker.GetMock<ICatalogueParentSubmitter>().Verify(
+                s => s.Submit(targetParent, url, It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()),
+                Times.Once);
+        }
+        else
+        {
+            result.EpisodeResult.Should().Be(SubmitResultState.EpisodeAlreadyExists);
+            result.ContentKind.Should().Be(SubmitClassification.NewsReport);
+            result.PlayableId.Should().Be(report.Id);
+            VerifyNothingSubmitted();
+        }
     }
 }

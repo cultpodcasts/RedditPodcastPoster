@@ -11,6 +11,14 @@ public interface INewsShowRepository : IRepository<NewsShow>, IFilterableReposit
     Task Delete(Guid newsShowId);
 
     /// <summary>
+    /// Patch only the Indexer-owned flags on <see cref="NewsShow.AdditionalYouTubeChannels"/>, so a curator edit
+    /// to the channel/playlist list saved during an index pass is not overwritten (same guarded set as
+    /// <see cref="INewsOrganisationRepository.PatchAdditionalYouTubeChannelFlags"/>). Returns false when the
+    /// NewsShow no longer exists.
+    /// </summary>
+    Task<bool> PatchAdditionalYouTubeChannelFlags(Guid newsShowId, IReadOnlyList<AdditionalYouTubeChannel> channels);
+
+    /// <summary>
     /// Patch only the Indexer-owned fields (<see cref="CatalogueParentIndexerPatch"/>), so a curator edit,
     /// rename or removal saved during an index pass is not overwritten. Returns false when the NewsShow no
     /// longer exists.

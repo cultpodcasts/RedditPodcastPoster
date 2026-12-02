@@ -36,16 +36,21 @@ public class ChannelWideYouTubeClaimRules
     private readonly SearchCleanupMock _search = new();
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<TvShow> _shows = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<Podcast> _podcasts = [];
     private Podcast? _savedPodcast;
     private NewsOrganisation? _savedOrganisation;
     private TvShow? _savedShow;
+    private NewsShow? _savedNewsShow;
 
     public ChannelWideYouTubeClaimRules()
     {
         _mocker.Use(System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(SearchClient)) as SearchClient);
         _mocker.Use(NullLogger<NewsOrganisationService>.Instance);
+        _mocker.Use(NullLogger<NewsShowService>.Instance);
         _mocker.Use(NullLogger<TvShowService>.Instance);
+        _mocker.Use<TimeProvider>(TimeProvider.System);
+        _mocker.Use<IParentIndexingLockStore>(new RedditPodcastPoster.Episodes.TestSupport.Fakes.InMemoryParentIndexingLockStore());
         _mocker.Use(NullLogger<PodcastUpdateService>.Instance);
         _mocker.Use(_search.Cleanup);
         _mocker.GetMock<IYouTubePlaylistGuard>()
@@ -76,6 +81,15 @@ public class ChannelWideYouTubeClaimRules
                 It.IsAny<Expression<Func<TvShow, Guid>>>()))
             .Returns((Expression<Func<TvShow, bool>> match, Expression<Func<TvShow, Guid>> project) =>
                 _shows.Where(match.Compile()).Select(project.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> match) =>
+                _newsShows.Where(match.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>(),
+                It.IsAny<Expression<Func<NewsShow, Guid>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> match, Expression<Func<NewsShow, Guid>> project) =>
+                _newsShows.Where(match.Compile()).Select(project.Compile()).ToAsyncEnumerable());
         _mocker.GetMock<IPodcastRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
             .Returns((Expression<Func<Podcast, bool>> match) =>
@@ -87,6 +101,10 @@ public class ChannelWideYouTubeClaimRules
         _mocker.GetMock<INewsOrganisationRepository>()
             .Setup(r => r.Save(It.IsAny<NewsOrganisation>()))
             .Callback<NewsOrganisation>(o => _savedOrganisation = o)
+            .Returns(Task.CompletedTask);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.Save(It.IsAny<NewsShow>()))
+            .Callback<NewsShow>(show => _savedNewsShow = show)
             .Returns(Task.CompletedTask);
         _mocker.GetMock<ITvShowRepository>()
             .SetupSaveViaReplace(s => _savedShow = s);
@@ -104,10 +122,12 @@ public class ChannelWideYouTubeClaimRules
             _mocker.GetMock<IPodcastRepository>().Object,
             _mocker.GetMock<INewsOrganisationRepository>().Object,
             _mocker.GetMock<ITvShowRepository>().Object,
+            _mocker.GetMock<INewsShowRepository>().Object,
             NullLogger<ChannelWideYouTubeClaimGuard>.Instance));
         _mocker.Use<IServiceIdsUniqueness>(new ServiceIdsUniqueness(
             _mocker.GetMock<INewsOrganisationRepository>().Object,
             _mocker.GetMock<ITvShowRepository>().Object,
+            _mocker.GetMock<INewsShowRepository>().Object,
             _mocker.GetMock<IPodcastRepository>().Object,
             NullLogger<ServiceIdsUniqueness>.Instance));
     }
@@ -162,6 +182,24 @@ public class ChannelWideYouTubeClaimRules
     private Task<TvShowUpdateResult> PatchShow(TvShow show, TvShowChangeRequest change) =>
         _mocker.CreateInstance<TvShowService>()
             .UpdateAsync(new TvShowChangeRequestWrapper(show.Id, change), CancellationToken.None);
+
+    private NewsShow AddNewsShow(CatalogueIndexingSource? indexing = null)
+    {
+        var organisation = AddOrganisation();
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            Indexing = indexing
+        };
+        _newsShows.Add(show);
+        _mocker.GetMock<INewsShowRepository>().Setup(r => r.GetNewsShow(show.Id)).ReturnsAsync(show);
+        return show;
+    }
+
+    private Task<NewsShowUpdateResult> PatchNewsShow(NewsShow show, NewsShowChangeRequest change) =>
+        _mocker.CreateInstance<NewsShowService>()
+            .UpdateAsync(new NewsShowChangeRequestWrapper(show.Id, change), CancellationToken.None);
 
     [Fact(DisplayName =
         "PATCH podcast channel-wide on a channel a channel-wide news organisation already claims is a BadRequest with channelWideYouTubeConflict asking for a playlist id, and nothing is saved.")]
@@ -429,6 +467,53 @@ public class ChannelWideYouTubeClaimRules
     }
 
     [Fact(DisplayName =
+        "PATCH news show channel-wide on a channel a channel-wide podcast already claims is a BadRequest with channelWideYouTubeConflict, and nothing is saved.")]
+    public async Task news_show_refused_when_podcast_claims_channel_wide()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var podcast = AddPodcast(p =>
+        {
+            p.YouTubeChannelId = channelId;
+            p.YouTubePlaylistId = string.Empty;
+        });
+        var show = AddNewsShow();
+
+        // Act
+        var result = await PatchNewsShow(show, new NewsShowChangeRequest { YouTubeChannelId = channelId });
+
+        // Assert
+        result.Status.Should().Be(NewsShowUpdateStatus.BadRequest);
+        result.Code.Should().Be(ChannelWideYouTubeClaimConflict.Code);
+        result.Message.Should().Contain(podcast.Id.ToString());
+        _savedNewsShow.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "PATCH podcast channel-wide on a channel a channel-wide news show already claims is a BadRequest with channelWideYouTubeConflict, and nothing is saved.")]
+    public async Task podcast_refused_when_news_show_claims_channel_wide()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var show = AddNewsShow(new CatalogueIndexingSource { YouTubeChannelId = channelId });
+        var podcast = AddPodcast(p =>
+        {
+            p.YouTubeChannelId = string.Empty;
+            p.YouTubePlaylistId = string.Empty;
+        });
+
+        // Act
+        var result = await PatchPodcast(podcast, new PodcastChangeRequest { YouTubeChannelId = channelId });
+
+        // Assert
+        result.Status.Should().Be(PodcastUpdateStatus.BadRequest);
+        result.Code.Should().Be(ChannelWideYouTubeClaimConflict.Code);
+        result.Error.Should().Contain(show.Id.ToString());
+        podcast.YouTubeChannelId.Should().BeEmpty();
+        _savedPodcast.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
         "Language-only PATCH on a channel-wide podcast that already clashes with a channel-wide news organisation is Accepted and saved, because the claim gate only runs when YouTube channel, playlist, or removed changes.")]
     public async Task language_only_patch_on_already_clashing_podcast_is_accepted()
     {
@@ -451,5 +536,43 @@ public class ChannelWideYouTubeClaimRules
         _savedPodcast.Should().NotBeNull();
         _savedPodcast!.Language.Should().Be(language);
         _savedPodcast.YouTubeChannelId.Should().Be(channelId);
+    }
+
+    [Fact(DisplayName =
+        "PATCH news show adding a channel-wide additionalYouTubeChannels entry on a channel claimed channel-wide by " +
+        "a TV show is refused with channelWideYouTubeConflict, whereas adding an additional channel shared only with " +
+        "a playlist-scoped podcast is Accepted (#1644).")]
+    public async Task news_show_additional_channel_wide_refused_and_playlist_scoped_podcast_allowed()
+    {
+        // Arrange
+        var claimedChannel = _fixture.CreateYouTubeChannelId();
+        var sharedPlaylistChannel = _fixture.CreateYouTubeChannelId();
+        var playlistId = _fixture.CreateYouTubePlaylistId();
+        var tvShow = AddShow(new CatalogueIndexingSource { YouTubeChannelId = claimedChannel });
+        AddPodcast(p =>
+        {
+            p.YouTubeChannelId = sharedPlaylistChannel;
+            p.YouTubePlaylistId = playlistId;
+        });
+        var newsShow = AddNewsShow();
+
+        // Act
+        var refused = await PatchNewsShow(newsShow, new NewsShowChangeRequest
+        {
+            AdditionalYouTubeChannels = [new AdditionalYouTubeChannelChange(claimedChannel)]
+        });
+        var accepted = await PatchNewsShow(newsShow, new NewsShowChangeRequest
+        {
+            AdditionalYouTubeChannels = [new AdditionalYouTubeChannelChange(sharedPlaylistChannel)]
+        });
+
+        // Assert
+        refused.Status.Should().Be(NewsShowUpdateStatus.BadRequest);
+        refused.Code.Should().Be(ChannelWideYouTubeClaimConflict.Code);
+        refused.Message.Should().Contain(tvShow.Id.ToString());
+        accepted.Status.Should().Be(NewsShowUpdateStatus.Accepted);
+        _savedNewsShow.Should().BeSameAs(newsShow);
+        _savedNewsShow!.AdditionalYouTubeChannels.Should().ContainSingle()
+            .Which.YouTubeChannelId.Should().Be(sharedPlaylistChannel);
     }
 }

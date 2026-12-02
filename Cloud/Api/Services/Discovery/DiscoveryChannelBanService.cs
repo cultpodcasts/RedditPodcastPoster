@@ -28,6 +28,7 @@ public class DiscoveryChannelBanService(
     IPodcastUpdateService podcastUpdateService,
     IPodcastService podcastService,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ITvShowRepository tvShowRepository,
     ILogger<DiscoveryChannelBanService> logger) : IDiscoveryChannelBanService
 {
@@ -101,7 +102,7 @@ public class DiscoveryChannelBanService(
             if (await ParentOwns(identity, cancellationToken))
             {
                 return new DiscoveryChannelBanResult(DiscoveryChannelBanStatus.Conflict,
-                    "A news organisation or TV show already owns this channel.");
+                    "A news organisation, news show or TV show already owns this channel.");
             }
 
             var name = FirstName(result.ShowName, identity.YouTubeChannelTitle);
@@ -287,6 +288,13 @@ public class DiscoveryChannelBanService(
                 return true;
             }
 
+            var newsShowStream = newsShowRepository
+                .GetAllBy(NewsShowCosmosFilters.HoldsYouTubeChannel(channel));
+            if (newsShowStream is not null && await newsShowStream.AnyAsync(cancellationToken))
+            {
+                return true;
+            }
+
             if (await tvShowRepository
                     .GetAllBy(x => x.Indexing != null && x.Indexing.YouTubeChannelId == channel)
                     .AnyAsync(cancellationToken))
@@ -304,6 +312,13 @@ public class DiscoveryChannelBanService(
                 return true;
             }
 
+            var newsShowSpotify = newsShowRepository
+                .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotify);
+            if (newsShowSpotify is not null && await newsShowSpotify.AnyAsync(cancellationToken))
+            {
+                return true;
+            }
+
             if (await tvShowRepository
                     .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotify)
                     .AnyAsync(cancellationToken))
@@ -317,6 +332,13 @@ public class DiscoveryChannelBanService(
             if (await newsOrganisationRepository
                     .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == apple)
                     .AnyAsync(cancellationToken))
+            {
+                return true;
+            }
+
+            var newsShowApple = newsShowRepository
+                .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == apple);
+            if (newsShowApple is not null && await newsShowApple.AnyAsync(cancellationToken))
             {
                 return true;
             }

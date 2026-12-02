@@ -21,13 +21,22 @@ public static class CatalogueSubmitSearchIndexing
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        var contentKind = source.Kind == CatalogueParentKind.NewsOrganisation
+        var contentKind = source.Kind is CatalogueParentKind.NewsOrganisation or CatalogueParentKind.NewsShow
             ? SearchContentKind.NewsReport
             : SearchContentKind.TvShowEpisode;
         try
         {
             var documents = CatalogueSearchDocuments.FromPodcastEpisodes(
                 source.Parent, [source.Episode], contentKind);
+            if (!string.IsNullOrWhiteSpace(source.SeriesName))
+            {
+                var seriesName = source.SeriesName.Trim();
+                foreach (var document in documents)
+                {
+                    document.SeriesName = seriesName;
+                }
+            }
+
             if (await playableSearch.UploadAsync(documents, cancellationToken))
             {
                 return true;

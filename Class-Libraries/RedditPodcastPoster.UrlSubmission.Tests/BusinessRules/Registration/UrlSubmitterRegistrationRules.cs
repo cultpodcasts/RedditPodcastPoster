@@ -36,6 +36,7 @@ public class UrlSubmitterRegistrationRules
         services.Replace(ServiceDescriptor.Scoped(_ => Mock.Of<IPodcastProcessor>()));
         services.AddSingleton(Mock.Of<IPodcastRepository>());
         services.AddSingleton(Mock.Of<INewsOrganisationRepository>());
+        services.AddSingleton(Mock.Of<INewsShowRepository>());
         services.AddSingleton(Mock.Of<ITvShowRepository>());
         services.AddSingleton(Mock.Of<INewsReportRepository>());
         services.AddSingleton(Mock.Of<ITvShowEpisodeRepository>());

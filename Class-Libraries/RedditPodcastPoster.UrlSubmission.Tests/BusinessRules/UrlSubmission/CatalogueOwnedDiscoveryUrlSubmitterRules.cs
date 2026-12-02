@@ -8,8 +8,10 @@ using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Models.Films;
+using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
@@ -270,6 +272,83 @@ public class CatalogueOwnedDiscoveryUrlSubmitterRules
 
         // Assert
         result.Should().BeSameAs(inner);
+    }
+
+    [Theory(DisplayName =
+        "When a news show's report owns a discovery URL, explicit submitOptions.Parent targeting that NewsShow " +
+        "passes the ownership guard and invokes IDiscoveryUrlSubmitter, whereas targeting the owning desk " +
+        "NewsOrganisation or another show stops as already-exists (#1644).")]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task news_show_report_explicit_parent_allows_its_own_show_and_blocks_desk_or_other_show(
+        bool targetOwnShow, bool targetOrganisation)
+    {
+        // Arrange
+        var url = YouTubeUrl();
+        var organisation = new NewsOrganisation(_fixture.CreateTitle());
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        var otherShow = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        var report = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            Services = new Dictionary<string, ServiceLink> { [ServiceKeys.YouTube] = new() { Url = url } }
+        };
+        report.SetNewsShowProperties(show);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetBy(It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .ReturnsAsync((Expression<Func<NewsReport, bool>> predicate) => predicate.Compile()(report) ? report : null);
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(r => r.GetNewsOrganisation(organisation.Id))
+            .ReturnsAsync(organisation);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetNewsShow(show.Id))
+            .ReturnsAsync(show);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetNewsShow(otherShow.Id))
+            .ReturnsAsync(otherShow);
+        _mocker.Use(Options.Create(new SubmitContentTypesOptions { Enabled = true }));
+        _mocker.Use<IUrlMembershipLookup>(_mocker.CreateInstance<UrlMembershipLookup>());
+        _mocker.Use<ICatalogueParentLookup>(_mocker.CreateInstance<CatalogueParentLookup>());
+
+        var target = targetOwnShow
+            ? new CatalogueParentTarget(CatalogueParentKind.NewsShow, show.Id, show.Name)
+            : targetOrganisation
+                ? new CatalogueParentTarget(CatalogueParentKind.NewsOrganisation, organisation.Id, organisation.Name)
+                : new CatalogueParentTarget(CatalogueParentKind.NewsShow, otherShow.Id, otherShow.Name);
+        var discoveryResult = Result(url);
+        var innerResult = new DiscoverySubmitResult(DiscoverySubmitResultState.EnrichedEpisode,
+            ContentKind: SubmitClassification.NewsReport, PlayableId: report.Id, ParentId: show.Id);
+        _mocker.GetMock<IDiscoveryUrlSubmitter>()
+            .Setup(x => x.Submit(discoveryResult, It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(innerResult);
+        var sut = CreateSut();
+
+        // Act
+        var result = await sut.Submit(discoveryResult, new IndexingContext(),
+            new SubmitOptions(null, true, Parent: target));
+
+        // Assert
+        if (targetOwnShow)
+        {
+            result.Should().BeSameAs(innerResult);
+        }
+        else
+        {
+            result.State.Should().Be(DiscoverySubmitResultState.EpisodeAlreadyExists);
+            result.ContentKind.Should().Be(SubmitClassification.NewsReport);
+            result.PlayableId.Should().Be(report.Id);
+            result.ParentId.Should().Be(show.Id);
+            VerifyInnerNotCalled();
+        }
     }
 
         /// <summary>The decorator with the real ownership guard over the (mocked or real) membership lookup.</summary>

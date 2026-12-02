@@ -93,6 +93,55 @@ public class SubmitUrlServiceTests
     }
 
     [Fact(DisplayName =
+        "A URL routed to a news show is indexed immediately as a NewsReport search document whose seriesName is " +
+        "the owning NewsOrganisation name (never the show name), matching the pull indexer (#1644).")]
+    public async Task routed_news_show_report_is_indexed_immediately_under_organisation_name()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation("Synthetic Org " + _fixture.CreateTitle())
+        {
+            SearchTerms = "org terms"
+        };
+        var show = new NewsShow("Synthetic Show " + _fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            SearchTerms = "show terms"
+        };
+        var transient = new CatalogueIndexingSource().ToTransientPodcast(show);
+        var episode = _fixture.CreateEpisode();
+        IReadOnlyList<EpisodeSearchRecord>? uploaded = null;
+        _mocker.GetMock<IPlayableSearchDocumentSwap>()
+            .Setup(s => s.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()))
+            .Callback((IReadOnlyList<EpisodeSearchRecord> docs, CancellationToken _) => uploaded = docs)
+            .ReturnsAsync(true);
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(s => s.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(new SubmitResult(
+                SubmitResultState.Created,
+                SubmitResultState.None,
+                ContentKind: SubmitClassification.NewsReport,
+                PlayableId: episode.Id,
+                CatalogueSearchSource: new CatalogueSearchSource(
+                    transient, episode, CatalogueParentKind.NewsShow, SeriesName: show.NewsOrganisationName)));
+        var sut = _mocker.CreateInstance<SubmitUrlService>();
+
+        // Act
+        var result = await sut.SubmitAsync(
+            new SubmitUrlRequest { Url = new Uri($"https://www.youtube.com/watch?v={_fixture.CreateYouTubeId()}") },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(SubmitUrlStatus.Ok);
+        uploaded.Should().ContainSingle();
+        uploaded![0].Id.Should().Be(episode.Id.ToString());
+        uploaded[0].ContentKind.Should().Be(SearchContentKind.NewsReport);
+        uploaded[0].SeriesName.Should().Be(organisation.Name);
+        uploaded[0].SeriesName.Should().NotBe(show.Name);
+        uploaded[0].PublisherSearchTerms.Should().Be("show terms");
+    }
+
+    [Fact(DisplayName =
         "A saved film is indexed immediately as a Film search document keyed by the film id, without the podcast-episode indexer.")]
     public async Task film_is_indexed_immediately()
     {

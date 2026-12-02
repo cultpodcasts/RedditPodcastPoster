@@ -1372,4 +1372,57 @@ public class UrlMembershipLookupRules
         owner.PlayableId.Should().Be(other.Id);
         owner.ParentId.Should().Be(other.PodcastId);
     }
+
+    [Fact(DisplayName =
+        "FindCatalogueServiceUrlOwner returns NewsShowId and NewsShowName as the owner parent when a news report " +
+        "belongs to a news show, and falls back to NewsOrganisationId/Name for a desk report, so enrichment routed " +
+        "to the show is never blocked by the ownership guard (#1644).")]
+    public async Task news_report_owner_prefers_news_show_over_organisation()
+    {
+        // Arrange
+        var showUrl = YouTubeServiceUrl();
+        var deskUrl = YouTubeServiceUrl();
+        var orgId = _fixture.CreateGuid();
+        var orgName = _fixture.CreateTitle();
+        var showId = _fixture.CreateGuid();
+        var showName = _fixture.CreateTitle();
+        var showReport = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = orgId,
+            NewsOrganisationName = orgName,
+            NewsShowId = showId,
+            NewsShowName = showName,
+            Services = new Dictionary<string, ServiceLink> { [ServiceKeys.YouTube] = new() { Url = showUrl } }
+        };
+        var deskReport = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = orgId,
+            NewsOrganisationName = orgName,
+            Services = new Dictionary<string, ServiceLink> { [ServiceKeys.YouTube] = new() { Url = deskUrl } }
+        };
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetBy(It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .ReturnsAsync((Expression<Func<NewsReport, bool>> predicate) =>
+                new[] { showReport, deskReport }.FirstOrDefault(predicate.Compile()));
+        var sut = _mocker.CreateInstance<UrlMembershipLookup>();
+
+        // Act
+        var showOwner = await sut.FindCatalogueServiceUrlOwner(showUrl, CancellationToken.None);
+        var deskOwner = await sut.FindCatalogueServiceUrlOwner(deskUrl, CancellationToken.None);
+
+        // Assert
+        showOwner.Should().NotBeNull();
+        showOwner!.ContentKind.Should().Be(SubmitClassification.NewsReport);
+        showOwner.PlayableId.Should().Be(showReport.Id);
+        showOwner.ParentId.Should().Be(showId);
+        showOwner.ParentName.Should().Be(showName);
+
+        deskOwner.Should().NotBeNull();
+        deskOwner!.ContentKind.Should().Be(SubmitClassification.NewsReport);
+        deskOwner.PlayableId.Should().Be(deskReport.Id);
+        deskOwner.ParentId.Should().Be(orgId);
+        deskOwner.ParentName.Should().Be(orgName);
+    }
 }

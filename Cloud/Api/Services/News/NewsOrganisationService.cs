@@ -21,6 +21,7 @@ namespace Api.Services.News;
 /// </summary>
 public class NewsOrganisationService(
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     INewsReportRepository newsReportRepository,
     EpisodeSearchIndexCleanup searchIndexCleanup,
     IServiceIdsUniqueness serviceIdsUniqueness,
@@ -222,10 +223,23 @@ public class NewsOrganisationService(
             }
 
             // Reports carry the organisation's search terms, language and removed (publisherSearchTerms /
-            // publisherLanguage / parentRemoved). Removal cascades like a podcast removal; see ParentChangeCascade.
+            // publisherLanguage / parentRemoved). Reports belonging to a NewsShow keep the show's search terms,
+            // language and metadata version while combining both ancestors' removal flags (#1644).
+            var showsById = new Dictionary<Guid, NewsShow>();
+            var showsStream = newsShowRepository.GetByNewsOrganisationId(organisation.Id);
+            if (showsStream is not null)
+            {
+                await foreach (var show in showsStream.WithCancellation(cancellationToken))
+                {
+                    showsById[show.Id] = show;
+                }
+            }
+
             var cascade = await ParentChangeCascade.Run(
                 newsReportRepository.GetByNewsOrganisationId(organisation.Id),
-                report => report.SetNewsOrganisationProperties(organisation).Updated,
+                report => report.SyncOrganisationCascade(
+                    organisation,
+                    report.NewsShowId is { } showId ? showsById.GetValueOrDefault(showId) : null).Updated,
                 newsReportRepository.Save,
                 request.Change.Removed == true,
                 organisation.Name,

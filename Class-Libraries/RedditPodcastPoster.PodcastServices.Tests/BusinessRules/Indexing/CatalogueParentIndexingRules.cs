@@ -36,8 +36,10 @@ public class CatalogueParentIndexingRules
     private readonly List<NewsReport> _savedReports = [];
     private readonly List<(Guid Id, CatalogueParentIndexerPatch Patch)> _showPatches = [];
     private readonly List<(Guid Id, CatalogueParentIndexerPatch Patch)> _organisationPatches = [];
+    private readonly List<(Guid Id, CatalogueParentIndexerPatch Patch)> _newsShowPatches = [];
     private readonly Dictionary<Guid, TvShow> _shows = [];
     private readonly Dictionary<Guid, NewsOrganisation> _organisations = [];
+    private readonly Dictionary<Guid, NewsShow> _newsShows = [];
     private List<TvShowEpisode> _storedTvEpisodes = [];
     private List<NewsReport> _storedReports = [];
     private IList<Episode> _discovered = [];
@@ -70,6 +72,15 @@ public class CatalogueParentIndexingRules
             .Returns(() => _organisations.Values.ToAsyncEnumerable());
         organisations.Setup(x => x.PatchIndexerState(It.IsAny<Guid>(), It.IsAny<CatalogueParentIndexerPatch>()))
             .Callback((Guid id, CatalogueParentIndexerPatch patch) => _organisationPatches.Add((id, patch)))
+            .ReturnsAsync(true);
+
+        var newsShows = _mocker.GetMock<INewsShowRepository>();
+        newsShows.Setup(x => x.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.GetValueOrDefault(id));
+        newsShows.Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns(() => _newsShows.Values.ToAsyncEnumerable());
+        newsShows.Setup(x => x.PatchIndexerState(It.IsAny<Guid>(), It.IsAny<CatalogueParentIndexerPatch>()))
+            .Callback((Guid id, CatalogueParentIndexerPatch patch) => _newsShowPatches.Add((id, patch)))
             .ReturnsAsync(true);
 
         var tvEpisodes = _mocker.GetMock<ITvShowEpisodeRepository>();
@@ -150,6 +161,24 @@ public class CatalogueParentIndexingRules
         var organisation = CatalogueParentKindMapper.ToNewsOrganisation(podcast);
         _organisations[organisation.Id] = organisation;
         return organisation;
+    }
+
+    private NewsShow SeedNewsShow(NewsOrganisation organisation, Podcast? podcast = null)
+    {
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            Indexing = new CatalogueIndexingSource { IndexAllEpisodes = true }
+        };
+        if (podcast is not null)
+        {
+            show.Indexing.YouTubeChannelId = podcast.YouTubeChannelId;
+        }
+
+        _newsShows[show.Id] = show;
+        return show;
     }
 
     [Fact(DisplayName =
@@ -472,6 +501,58 @@ public class CatalogueParentIndexingRules
     }
 
     [Fact(DisplayName =
+        "Catalogue parent indexing: a news show with a new YouTube video is saved as a NewsReport carrying the " +
+        "show and its organisation, with the show's LastIndexed patched, because the hourly pass must index shows " +
+        "exactly like organisations (#1644).")]
+    public async Task new_video_on_news_show_is_saved_as_news_report()
+    {
+        // Arrange
+        var organisation = SeedOrganisation(AutoIndexedYouTubePodcast());
+        var podcast = AutoIndexedYouTubePodcast();
+        var show = SeedNewsShow(organisation, podcast);
+        var discovered = _fixture.CreateYouTubeCatalogueEpisode(b =>
+            b.WithRelease(DomainTestFixture.UtcDateDaysAgo(1)).WithDuration(PostableDuration));
+        _discovered = [discovered];
+
+        // Act
+        var success = await Sut.UpdateParents([show.Id], Context());
+
+        // Assert
+        success.Should().BeTrue();
+        var saved = _savedReports.Should().ContainSingle().Subject;
+        saved.Id.Should().Be(discovered.Id);
+        saved.NewsOrganisationId.Should().Be(organisation.Id);
+        saved.NewsShowId.Should().Be(show.Id);
+        saved.NewsShowName.Should().Be(show.Name);
+        _newsShowPatches.Should().ContainSingle().Which.Id.Should().Be(show.Id);
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent indexing: an on-demand index of a news show whose owning organisation is removed is refused " +
+        "as NotIndexable (Removed) and saves nothing, because its reports stay suppressed until the organisation is " +
+        "restored (#1644).")]
+    public async Task news_show_under_removed_organisation_is_skipped()
+    {
+        // Arrange
+        var organisation = SeedOrganisation(AutoIndexedYouTubePodcast());
+        organisation.Removed = true;
+        var show = SeedNewsShow(organisation, AutoIndexedYouTubePodcast());
+        _discovered = [_fixture.CreateYouTubeCatalogueEpisode(b =>
+            b.WithRelease(DomainTestFixture.UtcDateDaysAgo(1)).WithDuration(PostableDuration))];
+
+        // Act
+        var result = await Sut.IndexParent(show, Context());
+        var hourlySuccess = await Sut.UpdateParents([show.Id], Context());
+
+        // Assert
+        result.Status.Should().Be(CatalogueParentIndexStatus.NotIndexable);
+        result.NotIndexableReason.Should().Be(CatalogueParentNotIndexableReason.Removed);
+        hourlySuccess.Should().BeTrue();
+        _savedReports.Should().BeEmpty();
+        _newsShowPatches.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
         "Catalogue parent indexing: when a same-id podcast is Removed with IndexRemoved and would be indexed by the " +
         "podcast pass, then the organisation is deferred, because IndexRemoved makes the podcast pass still index it " +
         "and indexing both would save each video twice (#1606).")]
@@ -588,13 +669,14 @@ public class CatalogueParentIndexingRules
     }
 
     [Fact(DisplayName =
-        "Catalogue parent indexing: indexable parent ids are the auto-indexed, non-removed TV shows and news " +
-        "organisations in id order, because the hourly passes split them like podcast ids.")]
+        "Catalogue parent indexing: indexable parent ids are the auto-indexed, non-removed TV shows, news " +
+        "organisations and news shows in id order, because the hourly passes split them like podcast ids.")]
     public async Task indexable_parent_ids_are_auto_indexed_and_ordered()
     {
         // Arrange
         var show = SeedTvShow(AutoIndexedYouTubePodcast());
         var organisation = SeedOrganisation(AutoIndexedYouTubePodcast());
+        var newsShow = SeedNewsShow(organisation);
         var removed = SeedTvShow(AutoIndexedYouTubePodcast());
         removed.Removed = true;
         var bare = SeedOrganisation(AutoIndexedYouTubePodcast());
@@ -604,7 +686,7 @@ public class CatalogueParentIndexingRules
         var ids = await Sut.GetIndexableParentIds();
 
         // Assert
-        ids.Should().Equal(new[] { show.Id, organisation.Id }.Order());
+        ids.Should().Equal(new[] { show.Id, organisation.Id, newsShow.Id }.Order());
     }
 
     [Fact(DisplayName =

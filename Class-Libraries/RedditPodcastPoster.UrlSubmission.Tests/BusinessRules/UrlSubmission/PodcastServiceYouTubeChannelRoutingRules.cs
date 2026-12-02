@@ -1014,6 +1014,9 @@ public class PodcastServiceYouTubeChannelRoutingRules
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<System.Linq.Expressions.Expression<Func<RedditPodcastPoster.Models.TvShows.TvShow, bool>>>()))
             .Returns(ToAsync(Array.Empty<RedditPodcastPoster.Models.TvShows.TvShow>()));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<System.Linq.Expressions.Expression<Func<NewsShow, bool>>>()))
+            .Returns(ToAsync(Array.Empty<NewsShow>()));
         _mocker.Use<ICatalogueParentLookup>(_mocker.CreateInstance<CatalogueParentLookup>());
         var sut = _mocker.CreateInstance<PodcastService>();
 

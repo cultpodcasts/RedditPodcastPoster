@@ -29,6 +29,7 @@ public class DiscoveryCatalogueParentRoutingRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
     private readonly List<NewsOrganisation> _organisations = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<TvShow> _shows = [];
     private SubmitResult _parentResult = new(SubmitResultState.None, SubmitResultState.None);
 
@@ -37,9 +38,18 @@ public class DiscoveryCatalogueParentRoutingRules
         _mocker.GetMock<INewsOrganisationRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
             .Returns((Expression<Func<NewsOrganisation, bool>> p) => ToAsync(_organisations.Where(p.Compile())));
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(r => r.GetNewsOrganisation(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _organisations.SingleOrDefault(x => x.Id == id));
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
             .Returns((Expression<Func<TvShow, bool>> p) => ToAsync(_shows.Where(p.Compile())));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> p) => ToAsync(_newsShows.Where(p.Compile())));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.SingleOrDefault(x => x.Id == id));
         _mocker.GetMock<ICatalogueParentSubmitter>()
             .Setup(s => s.Submit(It.IsAny<CatalogueParentMatch>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>(),
                 It.IsAny<SubmitOptions>()))
@@ -64,6 +74,19 @@ public class DiscoveryCatalogueParentRoutingRules
         indexing(organisation.Indexing);
         _organisations.Add(organisation);
         return organisation;
+    }
+
+    private NewsShow AddNewsShow(NewsOrganisation organisation, Action<CatalogueIndexingSource> indexing)
+    {
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            Indexing = new CatalogueIndexingSource()
+        };
+        indexing(show.Indexing);
+        _newsShows.Add(show);
+        return show;
     }
 
     private TvShow AddShow(Action<CatalogueIndexingSource> indexing)
@@ -469,6 +492,62 @@ public class DiscoveryCatalogueParentRoutingRules
             It.Is<Podcast?>(x => x != null && x.Id == podcast.Id)), Times.Once);
         _mocker.GetMock<ICatalogueParentSubmitter>().Verify(s => s.Submit(It.IsAny<CatalogueParentMatch>(),
             It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A live news show under a removed news organisation also fails the discovery item with a clear error and " +
+        "stores nothing (whether routed by channel or targeted explicitly via Parent), because removing the owning " +
+        "organisation disables all of its shows (#1644).")]
+    public async Task live_news_show_under_removed_organisation_fails_the_item()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var organisation = AddOrganisation(_ => { });
+        organisation.Removed = true;
+        var show = AddNewsShow(organisation, i => i.YouTubeChannelId = channelId);
+        var url = YouTubeUrl();
+        OwnerIs(url, null, new EpisodeUrlOwnerIds(YouTubeChannelId: channelId));
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+
+        // Act
+        var byRoute = () => sut.Submit(Result(youTube: url), new IndexingContext(), Options());
+        var byTarget = () => sut.Submit(Result(youTube: url), new IndexingContext(),
+            new SubmitOptions(null, true, CreationSource: EpisodeCreationSource.Discovery,
+                Parent: new CatalogueParentTarget(CatalogueParentKind.NewsShow, show.Id, show.Name)));
+
+        // Assert
+        (await byRoute.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*removed*");
+        (await byTarget.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*removed*");
+        _mocker.GetMock<ICatalogueParentSubmitter>().Verify(s => s.Submit(It.IsAny<CatalogueParentMatch>(),
+            It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()), Times.Never);
+        VerifyNoPodcastPipeline();
+    }
+
+    [Fact(DisplayName =
+        "An explicit Parent targeting a live news show routes the discovery submit to that show even when the URL's " +
+        "channel is not claimed by any parent (#1644).")]
+    public async Task explicit_parent_target_routes_discovery_to_news_show()
+    {
+        // Arrange
+        var organisation = AddOrganisation(_ => { });
+        var show = AddNewsShow(organisation, _ => { });
+        var url = YouTubeUrl();
+        var playableId = _fixture.CreateGuid();
+        _parentResult = new SubmitResult(SubmitResultState.Created, SubmitResultState.None,
+            ContentKind: SubmitClassification.NewsReport, PlayableId: playableId);
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+
+        // Act
+        var result = await sut.Submit(Result(youTube: url), new IndexingContext(),
+            new SubmitOptions(null, true, CreationSource: EpisodeCreationSource.Discovery,
+                Parent: new CatalogueParentTarget(CatalogueParentKind.NewsShow, show.Id, show.Name)));
+
+        // Assert
+        result.State.Should().Be(DiscoverySubmitResultState.CreatedEpisode);
+        result.ParentId.Should().Be(show.Id);
+        result.PlayableId.Should().Be(playableId);
+        VerifySubmittedToParent(show.Id, url, Times.Once());
+        VerifyNoPodcastPipeline();
     }
 
     private static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)

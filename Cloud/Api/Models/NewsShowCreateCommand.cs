@@ -17,4 +17,13 @@ public class NewsShowCreateCommand
     public string? Language { get; set; }
 
     public string? SearchTerms { get; set; }
+
+    /// <summary>Internal migration fields set by TV show -> news show move (#1644); not exposed on HTTP create DTO.</summary>
+    public bool? Removed { get; set; }
+
+    public bool? IndexRemoved { get; set; }
+
+    public string[]? KnownTerms { get; set; }
+
+    public Guid? MigratedFromTvShowId { get; set; }
 }
