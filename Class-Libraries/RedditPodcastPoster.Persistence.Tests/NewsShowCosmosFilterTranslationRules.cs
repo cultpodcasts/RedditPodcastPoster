@@ -6,6 +6,7 @@ using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Providers;
+using RedditPodcastPoster.PodcastServices.Updaters;
 
 namespace RedditPodcastPoster.Persistence.Tests;
 
@@ -134,5 +135,28 @@ public class NewsShowCosmosFilterTranslationRules : IDisposable
         sql.Should().Contain("root[\"newsShowId\"]");
         sql.Should().Contain(showId.ToString());
         sql.Should().NotContain("NewsShowId");
+    }
+
+    [Fact(DisplayName =
+        "When the catalogue parent updater scopes a release-window news report filter to one news show, then the " +
+        "composed Cosmos SQL keeps the releaseSort window and filters on the stored camelCase newsShowId with the " +
+        "show's id, because the helper is the only thing that keeps other shows' reports out of a show's discovery " +
+        "counts and a wrong translation would miss or leak reports in production (#1644).")]
+    public void catalogue_parents_updater_with_news_show_translates_to_camel_case_with_show_id()
+    {
+        // Arrange
+        var showId = _fixture.CreateGuid();
+        var since = DomainTestFixture.UtcDaysAgo(7);
+        var baseFilter = PlayableCosmosFilters.ReleasedOnOrAfter<NewsReport>(since);
+
+        // Act
+        var sql = ToNewsReportCosmosQuery(CatalogueParentsUpdater.WithNewsShow(showId, baseFilter)).QueryText;
+
+        // Assert
+        sql.Should().Contain("root[\"releaseSort\"]");
+        sql.Should().Contain("root[\"newsShowId\"]");
+        sql.Should().Contain(showId.ToString());
+        sql.Should().NotContain("NewsShowId");
+        sql.Should().NotContain("ReleaseSort");
     }
 }
