@@ -156,6 +156,21 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("NewsOrganisationsContainer");
     }
 
+    [Fact(DisplayName = "Fails when NewsShowsContainer is blank")]
+    public void Fails_when_NewsShowsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.NewsShowsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("NewsShowsContainer");
+    }
+
     [Fact(DisplayName = "Fails when NewsReportsContainer is blank")]
     public void Fails_when_NewsReportsContainer_is_blank()
     {
@@ -332,6 +347,7 @@ public class CosmosDbSettingsValidatorTests
         TvShowEpisodesContainer = "tvshowepisodes",
         FilmsContainer = "films",
         NewsOrganisationsContainer = "newsorganisations",
+        NewsShowsContainer = "newsshows",
         NewsReportsContainer = "newsreports",
         SubjectsContainer = "subjects",
         PeopleContainer = "people",

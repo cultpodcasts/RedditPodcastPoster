@@ -29,7 +29,7 @@ public class FileKeyAllocatorCosmosFilterTranslationRules
                 UseSystemTextJsonSerializerWithOptions = new JsonSerializerOptionsProvider().GetJsonSerializerOptions()
             });
 
-    public static TheoryData<string> PublicKinds => [nameof(Podcast), nameof(TvShow), nameof(NewsOrganisation), nameof(Film)];
+    public static TheoryData<string> PublicKinds => [nameof(Podcast), nameof(TvShow), nameof(NewsOrganisation), nameof(NewsShow), nameof(Film)];
 
     [Theory(DisplayName =
         "When the file-key allocator reads taken keys for a public kind, then the Cosmos SQL filters on fileKey with STARTSWITH and an id exclusion, because a renamed member or a changed filter shape would match no stored key and hand out duplicate file names.")]
@@ -47,6 +47,7 @@ public class FileKeyAllocatorCosmosFilterTranslationRules
             nameof(Podcast) => Translate<Podcast>(client, candidate, id),
             nameof(TvShow) => Translate<TvShow>(client, candidate, id),
             nameof(NewsOrganisation) => Translate<NewsOrganisation>(client, candidate, id),
+            nameof(NewsShow) => Translate<NewsShow>(client, candidate, id),
             _ => Translate<Film>(client, candidate, id)
         };
 

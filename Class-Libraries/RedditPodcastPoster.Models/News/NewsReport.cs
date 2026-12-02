@@ -33,6 +33,22 @@ public sealed class NewsReport : Playable, ICatalogueYouTubeItem
     [JsonPropertyOrder(90)]
     public string? NewsOrganisationName { get; set; }
 
+    /// <summary>
+    /// Optional branded show under the owning <see cref="NewsOrganisation"/> (#1616: Panorama,
+    /// A Current Affair). When set, it must belong to <see cref="NewsOrganisationId"/>; desk reports omit it.
+    /// Slice 1 stores the field only — the cascade that denormalises it lands in the indexer/cascade slice.
+    /// </summary>
+    [JsonPropertyName("newsShowId")]
+    [JsonPropertyOrder(4)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? NewsShowId { get; set; }
+
+    /// <summary>Denormalised <see cref="NewsShow.Name"/> for display and search projection.</summary>
+    [JsonPropertyName("newsShowName")]
+    [JsonPropertyOrder(91)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NewsShowName { get; set; }
+
     private string? _youTubeId;
 
     /// <summary>

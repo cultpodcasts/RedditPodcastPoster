@@ -11,6 +11,7 @@ public class CosmosDbSettings
     public required string TvShowEpisodesContainer { get; set; }
     public required string FilmsContainer { get; set; }
     public required string NewsOrganisationsContainer { get; set; }
+    public required string NewsShowsContainer { get; set; }
     public required string NewsReportsContainer { get; set; }
     public required string SubjectsContainer { get; set; }
     public required string PeopleContainer { get; set; }

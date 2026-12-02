@@ -47,7 +47,7 @@ public class CreateSearchIndexProcessorSiblingRules
             Endpoint = "https://synthetic.documents.example/", AuthKeyOrResourceToken = "synthetic",
             DatabaseId = "db", PodcastsContainer = "podcasts", EpisodesContainer = "episodes",
             TvShowsContainer = "tvshows", TvShowEpisodesContainer = "tvshowepisodes", FilmsContainer = "films",
-            NewsOrganisationsContainer = "newsorganisations", NewsReportsContainer = "newsreports",
+            NewsOrganisationsContainer = "newsorganisations", NewsShowsContainer = "newsshows", NewsReportsContainer = "newsreports",
             SubjectsContainer = "subjects", PeopleContainer = "people", ActivitiesContainer = "activities",
             DiscoveryContainer = "discovery", DiscoverySubmissionsContainer = "submissions",
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",

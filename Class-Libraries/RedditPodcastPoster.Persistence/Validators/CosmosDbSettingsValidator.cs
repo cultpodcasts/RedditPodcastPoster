@@ -61,6 +61,12 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.NewsOrganisationsContainer)} must not be null or empty (config key: cosmosdb__NewsOrganisationsContainer).");
         }
 
+        if (string.IsNullOrWhiteSpace(options.NewsShowsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.NewsShowsContainer)} must not be null or empty (config key: cosmosdb__NewsShowsContainer).");
+        }
+
         if (string.IsNullOrWhiteSpace(options.NewsReportsContainer))
         {
             return ValidateOptionsResult.Fail(

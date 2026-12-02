@@ -88,6 +88,7 @@ Use colon notation in user-secrets; Azure uses `__` instead of `:`.
   "cosmosdb:TvShowEpisodesContainer": "TvShowEpisodes",
   "cosmosdb:FilmsContainer": "Films",
   "cosmosdb:NewsOrganisationsContainer": "NewsOrganisations",
+  "cosmosdb:NewsShowsContainer": "NewsShows",
   "cosmosdb:NewsReportsContainer": "NewsReports",
   "cosmosdb:SubjectsContainer": "Subjects",
   "cosmosdb:PeopleContainer": "People",
