@@ -956,6 +956,123 @@ public class CatalogueContentTypeModelRulesTests
     }
 
     [Fact(DisplayName =
+        "NewsReport.SetNewsShowProperties: when show id, name, search terms, language, removed, and " +
+        "metadata version differ, then all are denormalised (name/searchTerms/language trimmed), because the show " +
+        "is the nearest ancestor and its projection wins over the organisation's until the desk cascade runs.")]
+    public void NewsReport_SetNewsShowProperties_denormalises_full_parent_projection()
+    {
+        // Arrange
+        var showId = _fixture.Create<Guid>();
+        var showName = _fixture.Create<string>();
+        var searchTerms = _fixture.Create<string>();
+        var language = _fixture.Create<string>();
+        var metadataVersion = _fixture.Create<long>();
+        var show = new NewsShow
+        {
+            Id = showId,
+            Name = $" {showName} ",
+            SearchTerms = $" {searchTerms} ",
+            Language = $" {language} ",
+            Removed = true,
+            Timestamp = metadataVersion
+        };
+        var report = new NewsReport();
+
+        // Act
+        var (updated, updatedMetadata) = report.SetNewsShowProperties(show);
+
+        // Assert
+        updated.Should().BeTrue();
+        updatedMetadata.Should().BeTrue();
+        report.NewsShowId.Should().Be(showId);
+        report.NewsShowName.Should().Be(showName);
+        report.PublisherSearchTerms.Should().Be(searchTerms);
+        report.PublisherLanguage.Should().Be(language);
+        report.ParentRemoved.Should().BeTrue();
+        report.ParentMetadataVersion.Should().Be(metadataVersion);
+    }
+
+    [Fact(DisplayName =
+        "NewsReport.SetNewsShowProperties: when the show projection already matches (including trimmed values), " +
+        "then updated and updatedMetadata are both false, because the idempotent cascade saves nothing.")]
+    public void NewsReport_SetNewsShowProperties_returns_false_when_unchanged()
+    {
+        // Arrange
+        var showId = _fixture.Create<Guid>();
+        var showName = _fixture.Create<string>();
+        var searchTerms = _fixture.Create<string>();
+        var language = _fixture.Create<string>();
+        var metadataVersion = _fixture.Create<long>();
+        var show = new NewsShow
+        {
+            Id = showId,
+            Name = showName,
+            SearchTerms = searchTerms,
+            Language = language,
+            Removed = false,
+            Timestamp = metadataVersion
+        };
+        var report = new NewsReport();
+        report.SetNewsShowProperties(show);
+
+        // Act
+        var (updated, updatedMetadata) = report.SetNewsShowProperties(show);
+
+        // Assert
+        updated.Should().BeFalse();
+        updatedMetadata.Should().BeFalse();
+        report.NewsShowId.Should().Be(showId);
+        report.NewsShowName.Should().Be(showName);
+        report.PublisherSearchTerms.Should().Be(searchTerms);
+        report.PublisherLanguage.Should().Be(language);
+        report.ParentRemoved.Should().BeFalse();
+        report.ParentMetadataVersion.Should().Be(metadataVersion);
+    }
+
+    [Fact(DisplayName =
+        "NewsReport.SetNewsShowProperties: when clearing the show (move to desk), then only the show pair is " +
+        "nulled and the projection fields keep the show's values, because restoring the organisation's values is " +
+        "the organisation cascade's job, not the clear's, and the report stays under its organisation.")]
+    public void NewsReport_SetNewsShowProperties_null_clears_only_the_show_pair()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation
+        {
+            Id = _fixture.Create<Guid>(),
+            Name = _fixture.Create<string>(),
+            SearchTerms = _fixture.Create<string>(),
+            Language = _fixture.Create<string>(),
+            Removed = false,
+            Timestamp = _fixture.Create<long>()
+        };
+        var showSearchTerms = _fixture.Create<string>();
+        var show = new NewsShow(_fixture.Create<string>())
+        {
+            Id = _fixture.Create<Guid>(),
+            NewsOrganisationId = organisation.Id,
+            SearchTerms = $" {showSearchTerms} ",
+            Language = _fixture.Create<string>(),
+            Removed = true,
+            Timestamp = _fixture.Create<long>()
+        };
+        var report = new NewsReport();
+        report.SetNewsOrganisationProperties(organisation);
+        report.SetNewsShowProperties(show);
+
+        // Act
+        var (updated, _) = report.SetNewsShowProperties(null);
+
+        // Assert
+        updated.Should().BeTrue();
+        report.NewsShowId.Should().BeNull();
+        report.NewsShowName.Should().BeNull();
+        report.NewsOrganisationId.Should().Be(organisation.Id);
+        report.NewsOrganisationName.Should().Be(organisation.Name.Trim());
+        report.PublisherSearchTerms.Should().Be(showSearchTerms);
+        report.ParentRemoved.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
         "INTEGRITY PublisherSearchTerms JSON: Episode, TvShowEpisode, and NewsReport all serialize " +
         "Playable publisherSearchTerms/publisherLanguage only; never podcast*, tvShow*, newsOrganisation*, " +
         "or PascalCase; values round-trip through the shared Playable members.")]

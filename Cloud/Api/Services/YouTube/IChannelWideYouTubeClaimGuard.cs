@@ -9,7 +9,8 @@ public enum ChannelWideYouTubeClaimKind
 {
     Podcast,
     NewsOrganisation,
-    TvShow
+    TvShow,
+    NewsShow
 }
 
 /// <summary>

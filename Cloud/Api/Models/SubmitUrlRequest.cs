@@ -13,7 +13,7 @@ public class SubmitUrlRequest
 
     public string? PodcastName { get; set; }
 
-    /// <summary><c>NewsOrganisation</c> or <c>TvShow</c>, case-insensitive (website hub Submit URL).</summary>
+    /// <summary><c>NewsOrganisation</c>, <c>TvShow</c> or <c>NewsShow</c>, case-insensitive (website hub Submit URL).</summary>
     public string? ParentKind { get; set; }
 
     public Guid? ParentId { get; set; }
@@ -60,7 +60,7 @@ public class SubmitUrlRequest
         !string.IsNullOrWhiteSpace(ParentKind) || ParentId != null || !string.IsNullOrWhiteSpace(ParentName);
 
     /// <summary>
-    /// The explicit news organisation / TV show target, or null when none was sent. <paramref name="error"/> is set
+    /// The explicit news organisation / TV show / news show target, or null when none was sent. <paramref name="error"/> is set
     /// (and the result null) for an unknown kind, a missing / empty id, or parent and podcast fields together.
     /// </summary>
     public CatalogueParentTarget? GetParentTarget(out string? error)
@@ -82,7 +82,7 @@ public class SubmitUrlRequest
             !Enum.TryParse<CatalogueParentKind>(kindText, ignoreCase: true, out var kind) ||
             !Enum.IsDefined(kind))
         {
-            error = "parentKind must be 'NewsOrganisation' or 'TvShow'.";
+            error = "parentKind must be 'NewsOrganisation', 'TvShow' or 'NewsShow'.";
             return null;
         }
 

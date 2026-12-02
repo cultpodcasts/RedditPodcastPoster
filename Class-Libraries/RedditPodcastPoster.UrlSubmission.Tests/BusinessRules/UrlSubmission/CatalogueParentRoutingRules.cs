@@ -32,6 +32,7 @@ public class CatalogueParentRoutingRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
     private readonly List<NewsOrganisation> _organisations = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<TvShow> _shows = [];
     private readonly List<NewsReport> _reports = [];
     private readonly List<TvShowEpisode> _tvEpisodes = [];
@@ -56,6 +57,12 @@ public class CatalogueParentRoutingRules
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetTvShow(It.IsAny<Guid>()))
             .ReturnsAsync((Guid id) => _shows.SingleOrDefault(x => x.Id == id));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> p) => ToAsync(_newsShows.Where(p.Compile())));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.SingleOrDefault(x => x.Id == id));
         _mocker.GetMock<INewsReportRepository>()
             .Setup(r => r.GetBy(It.IsAny<Expression<Func<NewsReport, bool>>>()))
             .ReturnsAsync((Expression<Func<NewsReport, bool>> p) => _reports.FirstOrDefault(p.Compile()));
@@ -113,6 +120,32 @@ public class CatalogueParentRoutingRules
         return show;
     }
 
+    private NewsShow AddNewsShow(
+        NewsOrganisation organisation,
+        Action<CatalogueIndexingSource>? indexing = null,
+        string? name = null,
+        string? additionalChannelId = null)
+    {
+        var show = new NewsShow(name ?? _fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        if (indexing != null)
+        {
+            show.Indexing = new CatalogueIndexingSource();
+            indexing(show.Indexing);
+        }
+
+        if (additionalChannelId is not null)
+        {
+            show.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        }
+
+        _newsShows.Add(show);
+        return show;
+    }
+
     private void VerifyTitleRouteChannelIdWarning(string channelId) =>
         _mocker.GetMock<ILogger<EpisodeUrlRouter>>().Verify(
             x => x.Log(
@@ -166,6 +199,60 @@ public class CatalogueParentRoutingRules
         // Assert
         result.Should().Be(expected);
         VerifyRoutedTo(organisation.Id, Times.Once());
+        VerifyNoPodcastPipeline();
+    }
+
+    [Fact(DisplayName =
+        "A YouTube URL whose channel a news show's indexing owns, but no podcast and no organisation does, is stored under the show as a news report and never reaches the podcast pipeline.")]
+    public async Task channel_owned_by_news_show_routes_there()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var organisation = AddOrganisation();
+        var show = AddNewsShow(organisation, i => i.YouTubeChannelId = channelId);
+        var url = YouTubeUrl();
+        OwnerIs(url, null, new EpisodeUrlOwnerIds(YouTubeChannelId: channelId));
+        var expected = new SubmitResult(SubmitResultState.Created, SubmitResultState.None,
+            ContentKind: SubmitClassification.NewsReport, PlayableId: Guid.NewGuid());
+        _mocker.GetMock<ICatalogueParentSubmitter>()
+            .Setup(s => s.Submit(It.IsAny<CatalogueParentMatch>(), url, It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(expected);
+        var sut = _mocker.CreateInstance<UrlSubmitter>();
+
+        // Act
+        var result = await sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        result.Should().Be(expected);
+        VerifyRoutedTo(show.Id, Times.Once());
+        VerifyRoutedTo(organisation.Id, Times.Never());
+        VerifyNoPodcastPipeline();
+    }
+
+    [Fact(DisplayName =
+        "A YouTube URL whose channel is only a news show's additional YouTube channel is stored under the show, because the show owns its extra channel as it owns its main channel.")]
+    public async Task channel_only_on_news_show_additional_routes_there()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var organisation = AddOrganisation();
+        var show = AddNewsShow(organisation, additionalChannelId: channelId);
+        var url = YouTubeUrl();
+        OwnerIs(url, null, new EpisodeUrlOwnerIds(YouTubeChannelId: channelId));
+        var expected = new SubmitResult(SubmitResultState.Created, SubmitResultState.None,
+            ContentKind: SubmitClassification.NewsReport, PlayableId: Guid.NewGuid());
+        _mocker.GetMock<ICatalogueParentSubmitter>()
+            .Setup(s => s.Submit(It.IsAny<CatalogueParentMatch>(), url, It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(expected);
+        var sut = _mocker.CreateInstance<UrlSubmitter>();
+
+        // Act
+        var result = await sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        result.Should().Be(expected);
+        VerifyRoutedTo(show.Id, Times.Once());
+        VerifyRoutedTo(organisation.Id, Times.Never());
         VerifyNoPodcastPipeline();
     }
 

@@ -19,7 +19,7 @@ public sealed record ServiceIdConflict(string Field, string Value, IReadOnlyList
 }
 
 /// <summary>
-/// Read-only check run before a news organisation / TV show PATCH stores service ids, so URL submission keeps one
+/// Read-only check run before a news organisation / news show / TV show PATCH stores service ids, so URL submission keeps one
 /// owner per id. Only ids the PATCH sets are checked (clearing never conflicts).
 /// <list type="bullet">
 /// <item>Another news organisation or TV show with the same <c>youTubeChannelId</c>, <c>spotifyId</c> or
@@ -44,6 +44,7 @@ public interface IServiceIdsUniqueness
 public class ServiceIdsUniqueness(
     INewsOrganisationRepository newsOrganisationRepository,
     ITvShowRepository tvShowRepository,
+    INewsShowRepository newsShowRepository,
     IPodcastRepository podcastRepository,
     ILogger<ServiceIdsUniqueness> logger) : IServiceIdsUniqueness
 {
@@ -56,13 +57,23 @@ public class ServiceIdsUniqueness(
             return channelConflict;
         }
 
-        if (change is NewsOrganisationChangeRequest organisationChange &&
-            AdditionalYouTubeChannels.ListRequested(organisationChange))
+        // Additional channels of a news organisation or a news show are checked like the main channel (#1370 / #1616).
+        (IReadOnlyList<AdditionalYouTubeChannelChange>? additionalChannels,
+            IReadOnlyList<string>? additionalChannelIds) = change switch
+        {
+            NewsOrganisationChangeRequest organisationChange =>
+                (organisationChange.AdditionalYouTubeChannels, organisationChange.AdditionalYouTubeChannelIds),
+            NewsShowChangeRequest showChange =>
+                (showChange.AdditionalYouTubeChannels, showChange.AdditionalYouTubeChannelIds),
+            _ => (null, null)
+        };
+        if (AdditionalYouTubeChannelsCore.ListRequested(additionalChannels, additionalChannelIds))
         {
             // A playlist on an additional channel does not share the channel: the channel itself is held once, as the
             // main channel is whatever its playlist.
-            var field = AdditionalYouTubeChannels.FieldName(organisationChange);
-            foreach (var additionalChannel in AdditionalYouTubeChannels.Projected(null, organisationChange))
+            var field = AdditionalYouTubeChannelsCore.FieldName(additionalChannels, additionalChannelIds);
+            foreach (var additionalChannel in AdditionalYouTubeChannelsCore.Projected(
+                         additionalChannels, additionalChannelIds, _ => null, null))
             {
                 if (await FindYouTubeChannelConflict(parentId, field, additionalChannel.YouTubeChannelId) is
                     { } additionalConflict)
@@ -77,6 +88,7 @@ public class ServiceIdsUniqueness(
         {
             var owners = await ParentOwners(
                 x => x.Id != parentId && x.Indexing != null && x.Indexing.SpotifyId == spotifyId,
+                x => x.Id != parentId && x.Indexing != null && x.Indexing.SpotifyId == spotifyId,
                 x => x.Id != parentId && x.Indexing != null && x.Indexing.SpotifyId == spotifyId);
             owners.AddRange((await Podcasts(x => x.SpotifyId == spotifyId)).Select(p => p.Id));
             if (owners.Count > 0)
@@ -88,6 +100,7 @@ public class ServiceIdsUniqueness(
         if (change.NullAppleId != true && change.AppleId is { } appleId)
         {
             var owners = await ParentOwners(
+                x => x.Id != parentId && x.Indexing != null && x.Indexing.AppleId == appleId,
                 x => x.Id != parentId && x.Indexing != null && x.Indexing.AppleId == appleId,
                 x => x.Id != parentId && x.Indexing != null && x.Indexing.AppleId == appleId);
             owners.AddRange((await Podcasts(x => x.AppleId == appleId)).Select(p => p.Id));
@@ -102,11 +115,12 @@ public class ServiceIdsUniqueness(
 
     private async Task<ServiceIdConflict?> FindYouTubeChannelConflict(Guid parentId, string field, string channelId)
     {
-        // A news organisation holds a channel as its main channel or as one of its own additional channels; a TV show
-        // only ever holds its main channel.
+        // A news organisation or news show holds a channel as its main channel or as one of its own additional
+        // channels; a TV show only ever holds its main channel.
         var owners = await ParentOwners(
             NewsOrganisationCosmosFilters.OtherHoldsYouTubeChannel(parentId, channelId),
-            x => x.Id != parentId && x.Indexing != null && x.Indexing.YouTubeChannelId == channelId);
+            x => x.Id != parentId && x.Indexing != null && x.Indexing.YouTubeChannelId == channelId,
+            NewsShowCosmosFilters.OtherHoldsYouTubeChannel(parentId, channelId));
         var podcasts = await Podcasts(PodcastCosmosFilters.HoldsYouTubeChannel(channelId));
         owners.AddRange(podcasts
             .Where(p => CatalogueParentYouTubeChannels.Of(p).ClaimsChannelWide(channelId))
@@ -129,7 +143,8 @@ public class ServiceIdsUniqueness(
 
     private async Task<List<Guid>> ParentOwners(
         Expression<Func<NewsOrganisation, bool>> organisationMatch,
-        Expression<Func<TvShow, bool>> showMatch)
+        Expression<Func<TvShow, bool>> showMatch,
+        Expression<Func<NewsShow, bool>> newsShowMatch)
     {
         var ids = new List<Guid>();
         await foreach (var id in newsOrganisationRepository.GetAllBy(organisationMatch, x => x.Id))
@@ -138,6 +153,11 @@ public class ServiceIdsUniqueness(
         }
 
         await foreach (var id in tvShowRepository.GetAllBy(showMatch, x => x.Id))
+        {
+            ids.Add(id);
+        }
+
+        await foreach (var id in newsShowRepository.GetAllBy(newsShowMatch, x => x.Id))
         {
             ids.Add(id);
         }

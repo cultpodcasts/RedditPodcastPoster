@@ -18,6 +18,7 @@ public class TvShowController(
     IPostTvShowHandler postTvShowHandler,
     ICatalogueRenameHandler catalogueRenameHandler,
     ICatalogueIndexHandler catalogueIndexHandler,
+    Api.Handlers.News.IPostTvShowNewsShowMoveHandler postTvShowNewsShowMoveHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<TvShowController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -102,4 +103,24 @@ public class TvShowController(
         string tvShowIdentifier,
         CancellationToken ct) =>
         Index(req, tvShowIdentifier, ct);
+
+    /// <summary>
+    /// Migrates this TV show and its TV episodes into a news show and news reports (Panorama path, #1644): curate.
+    /// Body: <c>newsOrganisationId</c> (required), optional <c>newsShowName</c> (default: the TV show's name).
+    /// Playable GUIDs are preserved and the search content kind becomes NewsReport.
+    /// </summary>
+    [Function("TvShowMoveToNewsShow")]
+    public Task<HttpResponseData> MoveToNewsShow(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "tvshow/{tvShowId:guid}/newsshow")]
+        HttpRequestData req,
+        Guid tvShowId,
+        [FromBody] Dtos.TvShowNewsShowMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            request.ToCommand(tvShowId),
+            postTvShowNewsShowMoveHandler.Handle,
+            Unauthorised,
+            ct);
 }

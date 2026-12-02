@@ -87,4 +87,36 @@ public sealed class NewsShow : Publisher, IHasYouTubeIndexingSettings
 
     /// <summary>True when this show holds <paramref name="channelId"/> as one of its additional channels.</summary>
     public bool HoldsAdditionalYouTubeChannel(string? channelId) => AdditionalYouTubeChannelFor(channelId) != null;
+
+    /// <summary>
+    /// The transient podcast the indexer runs for one of <see cref="AdditionalYouTubeChannels"/> (#1616): the
+    /// <see cref="CatalogueIndexingSource.ToTransientPodcast"/> of this show with <paramref name="channelId"/> as its
+    /// only source, as a whole channel or through that channel's own optional playlist (owned by the channel, so
+    /// <see cref="Podcast.YouTubePlaylistOwnerChannelId"/> is the channel). That channel's own expensive-query and
+    /// search-forbidden flags are carried. The main channel's playlist, history, order and hints, its flags, and the
+    /// Spotify / Apple ids are not carried, so the pass is a YouTube-only discovery. The discovery, filter and
+    /// duration rules are the show's. A channel that is not one of <see cref="AdditionalYouTubeChannels"/> is read
+    /// as a whole channel with no flags.
+    /// </summary>
+    public Podcast ToTransientPodcastForAdditionalYouTubeChannel(string channelId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(channelId);
+        var channel = AdditionalYouTubeChannelFor(channelId);
+        var podcast = (Indexing ?? new CatalogueIndexingSource()).ToTransientPodcast(this);
+        podcast.YouTubeChannelId = channelId.Trim();
+        podcast.YouTubePlaylistId = channel?.YouTubePlaylistId ?? string.Empty;
+        podcast.YouTubePlaylistOwnerChannelId = channel?.YouTubePlaylistId is null ? null : podcast.YouTubeChannelId;
+        podcast.YouTubePlaylistIdHistory = null;
+        podcast.YouTubePlaylistOrder = null;
+        podcast.YouTubePlaylistQueryIsExpensive = channel?.YouTubePlaylistQueryIsExpensive;
+        podcast.YouTubeIndexingHints = null;
+        podcast.YouTubeChannelSearchForbidden = channel?.YouTubeChannelSearchForbidden;
+        podcast.SkipEnrichingFromYouTube = null;
+        podcast.SpotifyId = string.Empty;
+        podcast.SpotifyEpisodesQueryIsExpensive = null;
+        podcast.SpotifyEpisodeCount = null;
+        podcast.AppleId = null;
+        podcast.AppleEpisodeCount = null;
+        return podcast;
+    }
 }

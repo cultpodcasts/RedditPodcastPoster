@@ -168,6 +168,50 @@ public static class CatalogueParentKindMapper
     }
 
     /// <summary>
+    /// A report created under a news show (#1616): same playable copy as for an organisation, then the show's
+    /// denormalised pair. The owning organisation comes from <paramref name="show"/> so a report always has
+    /// both <c>newsOrganisationId</c> (from the show) and <c>newsShowId</c>.
+    /// </summary>
+    public static NewsReport ToNewsReport(Episode episode, NewsShow show)
+    {
+        ArgumentNullException.ThrowIfNull(episode);
+        ArgumentNullException.ThrowIfNull(show);
+        var playable = new NewsReport(episode.Title)
+        {
+            Id = episode.Id
+        };
+        CopyPlayable(episode, playable);
+        playable.YouTubeId = EpisodeServicePresence.CatalogueYouTubeIdForCreate(episode);
+        playable.NewsOrganisationId = show.NewsOrganisationId;
+        playable.NewsOrganisationName = (show.NewsOrganisationName ?? string.Empty).Trim();
+        playable.SetNewsShowProperties(show);
+        playable.ModelType = ModelType.NewsReport;
+        return playable;
+    }
+
+    /// <summary>
+    /// A TV episode migrated into a news show (#1616, Panorama path): same id, playable fields copied as for an
+    /// episode, the owning organisation (from the show) and the show's denormalised fields set. A TV episode
+    /// has Services only, so its compact YouTube id is copied as is.
+    /// </summary>
+    public static NewsReport ToNewsReport(TvShowEpisode episode, NewsShow show)
+    {
+        ArgumentNullException.ThrowIfNull(episode);
+        ArgumentNullException.ThrowIfNull(show);
+        var playable = new NewsReport(episode.Title)
+        {
+            Id = episode.Id
+        };
+        CopyPlayable(episode, playable);
+        playable.YouTubeId = episode.YouTubeId;
+        playable.NewsOrganisationId = show.NewsOrganisationId;
+        playable.NewsOrganisationName = (show.NewsOrganisationName ?? string.Empty).Trim();
+        playable.SetNewsShowProperties(show);
+        playable.ModelType = ModelType.NewsReport;
+        return playable;
+    }
+
+    /// <summary>
     /// Read-only social-post projection of a TV episode: the show stands in for the podcast.
     /// Never save the projection; posted state is written back to the TV episode.
     /// </summary>
@@ -177,6 +221,10 @@ public static class CatalogueParentKindMapper
     /// <summary>Read-only social-post projection of a news report: the organisation stands in for the podcast.</summary>
     public static PodcastEpisode ToPostProjection(NewsReport playable, NewsOrganisation organisation) =>
         ToPostProjection(playable, organisation, nameof(ContentKinds.ContentKind.NewsReport));
+
+    /// <summary>Read-only social-post projection of a news report under a show: the show stands in for the podcast.</summary>
+    public static PodcastEpisode ToPostProjection(NewsReport playable, NewsShow show) =>
+        ToPostProjection(playable, show, nameof(ContentKinds.ContentKind.NewsReport));
 
     /// <summary>
     /// Read-only social-post projection of a film. A film has no parent, so the film's own
@@ -239,6 +287,7 @@ public static class CatalogueParentKindMapper
         {
             TvShow show => show.Indexing,
             NewsOrganisation organisation => organisation.Indexing,
+            NewsShow show => show.Indexing,
             _ => null
         } ?? new CatalogueIndexingSource();
         return indexing.ToTransientPodcast(parent);

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.Azure.Cosmos.Linq;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -32,7 +33,7 @@ using RedditPodcastPoster.Text.EliminationTerms;
 namespace RedditPodcastPoster.PodcastServices.Updaters;
 
 /// <summary>
-/// Indexes TvShow and NewsOrganisation parents that kept auto-index discovery settings
+/// Indexes TvShow, NewsOrganisation and NewsShow parents that kept auto-index discovery settings
 /// (<see cref="CatalogueIndexingSource"/>) from their migrated podcast. Each parent becomes a
 /// transient <see cref="Podcast"/>; its playables in the release window are projected to
 /// <see cref="Episode"/> (provider ids derived from <c>services</c> URLs, since playables do
@@ -94,6 +95,7 @@ public class CatalogueParentsUpdater(
     ITvShowRepository tvShowRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     INewsReportRepository newsReportRepository,
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
@@ -176,9 +178,17 @@ public class CatalogueParentsUpdater(
                            (x.Indexing.IndexAllEpisodes ||
                             (x.Indexing.EpisodeIncludeTitleRegex != null && x.Indexing.EpisodeIncludeTitleRegex != "")))
             .ToListAsync();
+        var shows = await newsShowRepository
+            .GetAllBy(x => ((!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) ||
+                            (x.IndexRemoved.IsDefined() && x.IndexRemoved == true)) &&
+                           x.Indexing != null &&
+                           (x.Indexing.IndexAllEpisodes ||
+                            (x.Indexing.EpisodeIncludeTitleRegex != null && x.Indexing.EpisodeIncludeTitleRegex != "")))
+            .ToListAsync();
 
         return tvShows.Where(IsIndexable).Select(x => x.Id)
             .Concat(organisations.Where(IsIndexable).Select(x => x.Id))
+            .Concat(shows.Where(IsIndexable).Select(x => x.Id))
             .Distinct()
             .Order()
             .ToArray();
@@ -226,6 +236,21 @@ public class CatalogueParentsUpdater(
                     {
                         success = false;
                     }
+
+                    continue;
+                }
+
+                var newsShow = await newsShowRepository.GetNewsShow(parentId);
+                if (newsShow is not null && IsIndexable(newsShow) &&
+                    !await SourcePodcastStillExists("NewsShow", newsShow))
+                {
+                    var run = await IndexWithinBudget("NewsShow", newsShow,
+                        newsShowRepository.GetNewsShow,
+                        (context, live, _) => IndexNewsShow(live, context), indexingContext, expensivePass);
+                    if (run.Status == ParentIndexRunStatus.TimedOut)
+                    {
+                        success = false;
+                    }
                 }
             }
             catch (Exception ex)
@@ -261,8 +286,11 @@ public class CatalogueParentsUpdater(
                     newsOrganisationRepository.GetNewsOrganisation,
                     (live, context, enrichOnly, report) => IndexNewsOrganisation(live, context, enrichOnly, report),
                     indexingContext),
+                NewsShow show => await IndexOnDemand("NewsShow", show, newsShowRepository.GetNewsShow,
+                    (live, context, enrichOnly, report) => IndexNewsShow(live, context, enrichOnly, report),
+                    indexingContext),
                 _ => throw new ArgumentException(
-                    $"Only a TV show or a news organisation can be indexed, not '{parent.GetType().Name}'.",
+                    $"Only a TV show, a news organisation or a news show can be indexed, not '{parent.GetType().Name}'.",
                     nameof(parent))
             };
         }
@@ -639,6 +667,7 @@ public class CatalogueParentsUpdater(
     {
         TvShow show => show.Indexing,
         NewsOrganisation organisation => organisation.Indexing,
+        NewsShow show => show.Indexing,
         _ => null
     };
 
@@ -744,6 +773,86 @@ public class CatalogueParentsUpdater(
         }
 
         LogOutcome("NewsOrganisation", organisation, outcome);
+        return outcome.ChangedPlayables;
+    }
+
+    /// <summary>
+    /// The hourly indexer pass for a <see cref="NewsShow"/> (#1616), mirroring <see cref="IndexNewsOrganisation"/>:
+    /// the show's reports are those of its owning organisation carrying this show's id, discovered on the show's main
+    /// channel plus its additional channels, and created via
+    /// <see cref="CatalogueParentKindMapper.ToNewsReport(Episode, NewsShow)"/>. A show whose owning organisation is
+    /// removed is not indexed (its reports stay unindexed until the organisation is restored).
+    /// </summary>
+    private async Task<IReadOnlyList<Playable>> IndexNewsShow(
+        NewsShow show, IndexingContext context, bool enrichOnly = false,
+        AudioCatchUpReport? catchUpReport = null)
+    {
+        var organisation = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
+        if (organisation is null || organisation.IsRemoved())
+        {
+            logger.LogInformation(
+                "Skipping news show index: news show '{ShowId}' '{ShowName}' owning organisation '{OrgId}' is gone or removed.",
+                show.Id, show.Name, show.NewsOrganisationId);
+            return [];
+        }
+
+        var outcome = await IndexParent(
+            show,
+            show.Indexing!,
+            (since, cancellationToken) => newsReportRepository
+                .GetByNewsOrganisationId(
+                    show.NewsOrganisationId,
+                    WithNewsShow(show.Id, PlayableCosmosFilters.ReleasedOnOrAfter<NewsReport>(since)))
+                .ToListAsync(cancellationToken).AsTask(),
+            (since, cancellationToken) => newsReportRepository
+                .GetByNewsOrganisationId(
+                    show.NewsOrganisationId,
+                    WithNewsShow(show.Id,
+                        PlayableCosmosFilters.HoldsSpotifyOrAppleLinkReleasedOnOrAfter<NewsReport>(since)))
+                .ToListAsync(cancellationToken).AsTask(),
+            (since, before, lookUpSpotify, lookUpApple, cancellationToken) => newsReportRepository
+                .GetByNewsOrganisationId(
+                    show.NewsOrganisationId,
+                    WithNewsShow(show.Id,
+                        PlayableCosmosFilters.MissingAudioLinkReleasedInHalfOpenRange<NewsReport>(
+                            since, before, lookUpSpotify, lookUpApple)))
+                .ToListAsync(cancellationToken).AsTask(),
+            episode => CatalogueParentKindMapper.ToNewsReport(episode, show),
+            enrichOnly ? [] : AdditionalYouTubeChannelSources(show),
+            context,
+            enrichOnly,
+            catchUpReport);
+        var cancellationToken = PodcastRunScope.Current.CancellationToken;
+        if (outcome.ChangedPlayables.Count > 0)
+        {
+            PodcastRunScope.Current.ReportStage("save-playables", $"changed={outcome.ChangedPlayables.Count}");
+            cancellationToken.ThrowIfCancellationRequested();
+            await newsReportRepository.Save(outcome.ChangedPlayables);
+            await PromoteHeroes(show, outcome.HeroIds, cancellationToken);
+        }
+
+        if (outcome.AdditionalYouTubeChannelFlagsChanged && show.AdditionalYouTubeChannels is { } channels)
+        {
+            // Before the parent patch, so /lastIndexed (written last there) still marks a fully written pass.
+            PodcastRunScope.Current.ReportStage("patch-additional-youtube-channels");
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!await newsShowRepository.PatchAdditionalYouTubeChannelFlags(show.Id, channels))
+            {
+                LogParentGone("NewsShow", show);
+            }
+        }
+
+        if (!outcome.ParentPatch.IsEmpty)
+        {
+            PodcastRunScope.Current.ReportStage("patch-parent");
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!await newsShowRepository.PatchIndexerState(show.Id, outcome.ParentPatch))
+            {
+                LogParentGone("NewsShow", show);
+            }
+        }
+
+        LogOutcome("NewsShow", show, outcome);
         return outcome.ChangedPlayables;
     }
 
@@ -1393,6 +1502,19 @@ public class CatalogueParentsUpdater(
         .ToList();
 
     /// <summary>
+    /// A news show's additional YouTube channels to discover this pass (#1616), without its main channel, each with
+    /// the transient podcast <see cref="NewsShow.ToTransientPodcastForAdditionalYouTubeChannel"/> builds.
+    /// </summary>
+    private static IReadOnlyList<AdditionalYouTubeChannelSource> AdditionalYouTubeChannelSources(
+        NewsShow show) =>
+        (show.AdditionalYouTubeChannels ?? [])
+        .Where(channel => !string.Equals(
+            channel.YouTubeChannelId, show.Indexing?.YouTubeChannelId, StringComparison.Ordinal))
+        .Select(channel => new AdditionalYouTubeChannelSource(
+            channel, show.ToTransientPodcastForAdditionalYouTubeChannel(channel.YouTubeChannelId)))
+        .ToList();
+
+    /// <summary>
     /// Multi-channel news organisations (#1370): after the main discovery, each additional channel is discovered, as a
     /// whole channel or through its own optional playlist, by the same <see cref="IEpisodeProvider"/> on that channel's
     /// transient podcast. Its videos join this pass's discovered list, so the merge, duration, sibling-podcast and
@@ -1562,6 +1684,32 @@ public class CatalogueParentsUpdater(
                 newEpisodes.Remove(shortEpisode);
             }
         }
+    }
+
+    /// <summary>
+    /// ANDs <paramref name="filter"/> with <c>report.NewsShowId == showId</c> into one Cosmos-translatable
+    /// predicate (the filter's parameter is re-bound to the outer one). Used so a show pass loads only its own
+    /// reports out of the shared organisation partition.
+    /// </summary>
+    private static Expression<Func<NewsReport, bool>> WithNewsShow(
+        Guid showId, Expression<Func<NewsReport, bool>> filter)
+    {
+        var parameter = Expression.Parameter(typeof(NewsReport), "report");
+        var showPredicate = Expression.Lambda<Func<NewsReport, bool>>(
+            Expression.Equal(
+                Expression.Property(parameter, nameof(NewsReport.NewsShowId)),
+                Expression.Constant(showId, typeof(Guid?))),
+            parameter);
+        var rebound = new ParameterRebinder(filter.Parameters[0], parameter).Visit(filter.Body)!;
+        return Expression.Lambda<Func<NewsReport, bool>>(
+            Expression.AndAlso(showPredicate.Body, rebound), parameter);
+    }
+
+    private sealed class ParameterRebinder(ParameterExpression from, ParameterExpression to)
+        : ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node) =>
+            node == from ? to : base.VisitParameter(node);
     }
 
     /// <summary>Episode view of a stored playable, for the podcast merger and filters.</summary>

@@ -4,6 +4,7 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.Azure.Cosmos.Linq;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Providers;
 
 namespace RedditPodcastPoster.Persistence.Tests;
@@ -46,5 +47,64 @@ public class NewsShowCosmosFilterTranslationRules : IDisposable
         sql.Should().Contain("root[\"newsOrganisationId\"]");
         sql.Should().Contain(organisationId.ToString());
         sql.Should().NotContain("NewsOrganisationId");
+    }
+
+    [Fact(DisplayName =
+        "When a news show is looked up by YouTube channel, then the Cosmos SQL matches the main indexing.youTubeChannelId or an EXISTS over additionalYouTubeChannels[].youTubeChannelId with the stored camelCase names, because a wrong translation would match no show in production while the in-memory rules still pass (#1644).")]
+    public void holds_channel_translates_to_main_or_additional_channel()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+
+        // Act
+        var sql = ToCosmosQuery(NewsShowCosmosFilters.HoldsYouTubeChannel(channelId)).QueryText;
+
+        // Assert
+        sql.Should().Contain("root[\"indexing\"][\"youTubeChannelId\"]");
+        sql.Should().Contain("EXISTS(");
+        sql.Should().Contain("root[\"additionalYouTubeChannels\"]");
+        sql.Should().MatchRegex("\\[\"additionalYouTubeChannels\"\\][\\s\\S]*\\[\"youTubeChannelId\"\\]");
+        sql.Should().Contain(channelId);
+        sql.Should().NotContain("YouTubeChannelId\"]");
+        sql.Should().NotContain("AdditionalYouTubeChannels");
+        sql.Should().NotContain("Indexing");
+    }
+
+    [Fact(DisplayName =
+        "When another news show is checked for a YouTube channel during an edit, then the Cosmos SQL excludes the edited show's id and keeps the main-or-additional channel match with camelCase names, because the uniqueness and channel-wide claim checks must see a channel held by another show (#1644).")]
+    public void other_holds_channel_translates_with_id_exclusion()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var editedId = _fixture.CreateGuid();
+
+        // Act
+        var sql = ToCosmosQuery(NewsShowCosmosFilters.OtherHoldsYouTubeChannel(editedId, channelId)).QueryText;
+
+        // Assert
+        sql.Should().Contain("root[\"id\"] != ");
+        sql.Should().Contain(editedId.ToString());
+        sql.Should().Contain("root[\"indexing\"][\"youTubeChannelId\"]");
+        sql.Should().Contain("EXISTS(");
+        sql.Should().Contain("root[\"additionalYouTubeChannels\"]");
+        sql.Should().MatchRegex("\\[\"additionalYouTubeChannels\"\\][\\s\\S]*\\[\"youTubeChannelId\"\\]");
+        sql.Should().NotContain("AdditionalYouTubeChannels");
+    }
+
+    [Fact(DisplayName =
+        "When discovery loads the news shows that can own an episode, then the Cosmos SQL selects those with indexing or additionalYouTubeChannels by their camelCase names, because a show with only additional channels still owns their videos (#1644).")]
+    public void has_indexing_or_additional_channels_translates_to_camel_case()
+    {
+        // Arrange
+        // The filter takes no arguments; the client is synthetic.
+
+        // Act
+        var sql = ToCosmosQuery(NewsShowCosmosFilters.HasIndexingOrAdditionalYouTubeChannels()).QueryText;
+
+        // Assert
+        sql.Should().Contain("root[\"indexing\"]");
+        sql.Should().Contain("root[\"additionalYouTubeChannels\"]");
+        sql.Should().NotContain("AdditionalYouTubeChannels");
+        sql.Should().NotContain("Indexing");
     }
 }

@@ -27,6 +27,7 @@ namespace Api.Services.Catalogue;
 public class CatalogueParentIndexService(
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ICatalogueParentsUpdater catalogueParentsUpdater,
     CataloguePlayableSearchSync searchSync,
     IOptions<IndexerOptions> indexerOptions,
@@ -38,6 +39,9 @@ public class CatalogueParentIndexService(
     public Task<CatalogueIndexResult> IndexNewsOrganisation(string identifier, CancellationToken cancellationToken) =>
         Index("news organisation", newsOrganisationRepository, newsOrganisationRepository.GetNewsOrganisation,
             identifier, cancellationToken);
+
+    public Task<CatalogueIndexResult> IndexNewsShow(string identifier, CancellationToken cancellationToken) =>
+        Index("news show", newsShowRepository, newsShowRepository.GetNewsShow, identifier, cancellationToken);
 
     private async Task<CatalogueIndexResult> Index<TEntity>(
         string kind,

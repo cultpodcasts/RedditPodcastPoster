@@ -531,6 +531,7 @@ public class CatalogueKindSubmitter(
         {
             TvShow show => show.Indexing,
             NewsOrganisation organisation => organisation.Indexing,
+            NewsShow show => show.Indexing,
             _ => null
         };
         var transient = (indexing ?? new CatalogueIndexingSource()).ToTransientPodcast(parent);

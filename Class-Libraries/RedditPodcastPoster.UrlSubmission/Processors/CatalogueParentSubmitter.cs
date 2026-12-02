@@ -26,7 +26,7 @@ public interface ICatalogueParentSubmitter
 }
 
 /// <summary>
-/// Stores a URL from a channel / show owned by a news organisation or TV show as a NewsReport /
+/// Stores a URL from a channel / show owned by a news organisation, news show or TV show as a NewsReport /
 /// TvShowEpisode, never as a podcast episode. The parent runs through the podcast pipeline as the same
 /// transient podcast the indexer uses (<see cref="CatalogueIndexingSource.ToTransientPodcast"/>), so
 /// categorise, cross-service matching, subjects and guests behave as for a podcast submit; the episode
@@ -88,8 +88,15 @@ public class CatalogueParentSubmitter(
 
         if (submitOptions.EnforceLanguageGate || submitOptions.LanguageProbe)
         {
-            var parentNoun = parent.Kind == CatalogueParentKind.NewsOrganisation ? "News organisation" : "TV show";
-            var childNoun = parent.Kind == CatalogueParentKind.NewsOrganisation ? "Report" : "Episode";
+            var parentNoun = parent.Kind switch
+            {
+                CatalogueParentKind.NewsOrganisation => "News organisation",
+                CatalogueParentKind.NewsShow => "News show",
+                _ => "TV show"
+            };
+            var childNoun = parent.Kind is CatalogueParentKind.NewsOrganisation or CatalogueParentKind.NewsShow
+                ? "Report"
+                : "Episode";
             // Admit from categorised authority texts before create/enrich (same order as CategorisedItemProcessor).
             var podcastShaped = CatalogueLanguageTextReader.FromCategorisedItem(
                 categorisedItem,
@@ -127,7 +134,7 @@ public class CatalogueParentSubmitter(
         }
 
         if (submitOptions.TargetNewsReportId is Guid targetReportId &&
-            parent.Kind == CatalogueParentKind.NewsOrganisation)
+            parent.Kind is CatalogueParentKind.NewsOrganisation or CatalogueParentKind.NewsShow)
         {
             return await AttachToTargetedNewsReport(
                 parent, transient, categorisedItem, targetReportId, submitOptions);
@@ -178,6 +185,7 @@ public class CatalogueParentSubmitter(
         Playable playable = parent.Parent switch
         {
             NewsOrganisation organisation => CatalogueParentKindMapper.ToNewsReport(episode, organisation),
+            NewsShow newsShow => CatalogueParentKindMapper.ToNewsReport(episode, newsShow),
             TvShow show => CatalogueParentKindMapper.ToTvShowEpisode(episode, show),
             _ => throw new InvalidOperationException($"Unsupported catalogue parent '{parent.Parent.GetType().Name}'.")
         };
@@ -290,7 +298,9 @@ public class CatalogueParentSubmitter(
         Guid reportId,
         SubmitOptions submitOptions)
     {
-        var organisationId = parent.Parent.Id;
+        // A report's Cosmos partition is its organisation, so a show target resolves the organisation through the
+        // show; an organisation target is its own partition (#1616).
+        var organisationId = parent.Parent is NewsShow show ? show.NewsOrganisationId : parent.Parent.Id;
         var version = await newsReports.GetNewsReportWithETag(organisationId, reportId);
         if (version == null)
         {
@@ -380,6 +390,16 @@ public class CatalogueParentSubmitter(
         if (parent.Kind == CatalogueParentKind.NewsOrganisation)
         {
             await foreach (var report in newsReports.GetByNewsOrganisationId(parent.Parent.Id))
+            {
+                playables.Add(report);
+            }
+        }
+        else if (parent.Kind == CatalogueParentKind.NewsShow)
+        {
+            // Only the show's own reports, not the whole desk (a show submit must not match a desk report, #1616).
+            var orgId = parent.Parent is NewsShow show ? show.NewsOrganisationId : parent.Parent.Id;
+            await foreach (var report in newsReports.GetByNewsOrganisationId(
+                               orgId, report => report.NewsShowId == parent.Parent.Id))
             {
                 playables.Add(report);
             }

@@ -11,13 +11,13 @@ namespace RedditPodcastPoster.UrlSubmission.Services;
 
 public interface ICatalogueParentLookup
 {
-    /// <summary>The news organisation or TV show with this id (a curator targeting a parent by id).</summary>
+    /// <summary>The news organisation, news show or TV show with this id (a curator targeting a parent by id).</summary>
     Task<CatalogueParentMatch?> FindById(Guid id);
 
     /// <summary>The <paramref name="kind"/> row with this id only (an explicit parent target).</summary>
     Task<CatalogueParentMatch?> FindById(CatalogueParentKind kind, Guid id);
 
-    /// <summary>Case-insensitive name match across news organisations and TV shows. Many → <see cref="AmbiguousParentNameException"/>.</summary>
+    /// <summary>Case-insensitive name match across news organisations, news shows and TV shows. Many → <see cref="AmbiguousParentNameException"/>.</summary>
     Task<CatalogueParentMatch?> FindByName(string name);
 
     /// <summary>
@@ -39,7 +39,7 @@ public interface ICatalogueParentLookup
     Task<CatalogueParentMatch?> FindByOwner(EpisodeUrlOwnerIds ids, Uri url, IndexingContext indexingContext);
 
     /// <summary>
-    /// Fallback when no parent's <c>indexing</c> holds a YouTube channel id: the news organisation or TV show whose
+    /// Fallback when no parent's <c>indexing</c> holds a YouTube channel id: the news organisation, news show or TV show whose
     /// name is the channel title (case-insensitive, exact) and which claims no YouTube channel yet (no
     /// <c>indexing</c>, or an empty <c>youTubeChannelId</c> and no <c>additionalYouTubeChannels</c>). Parents already claiming a channel, and removed parents
     /// (a name is too weak to block a submit on a removed parent), are skipped.
@@ -55,6 +55,7 @@ public interface ICatalogueParentLookup
 public class CatalogueParentLookup(
     INewsOrganisationRepository newsOrganisations,
     ITvShowRepository tvShows,
+    INewsShowRepository newsShows,
     IYouTubeServiceWrapper youTubeService,
     IYouTubePlaylistMembership youTubePlaylistMembership,
     ILogger<CatalogueParentLookup> logger) : ICatalogueParentLookup
@@ -70,7 +71,13 @@ public class CatalogueParentLookup(
         }
 
         var show = await tvShows.GetTvShow(id);
-        return show == null ? null : CatalogueParentMatch.For(show);
+        if (show != null)
+        {
+            return CatalogueParentMatch.For(show);
+        }
+
+        var newsShow = await newsShows.GetNewsShow(id);
+        return newsShow == null ? null : CatalogueParentMatch.For(newsShow);
     }
 
     public async Task<CatalogueParentMatch?> FindById(CatalogueParentKind kind, Guid id)
@@ -79,6 +86,12 @@ public class CatalogueParentLookup(
         {
             var organisation = await newsOrganisations.GetNewsOrganisation(id);
             return organisation == null ? null : CatalogueParentMatch.For(organisation);
+        }
+
+        if (kind == CatalogueParentKind.NewsShow)
+        {
+            var newsShow = await newsShows.GetNewsShow(id);
+            return newsShow == null ? null : CatalogueParentMatch.For(newsShow);
         }
 
         var show = await tvShows.GetTvShow(id);
@@ -94,7 +107,10 @@ public class CatalogueParentLookup(
 
         var organisations = await PublisherNameAttachLookup.FindByName(newsOrganisations, name);
         var shows = await PublisherNameAttachLookup.FindByName(tvShows, name);
-        var matches = organisations.Select(CatalogueParentMatch.For).Concat(shows.Select(CatalogueParentMatch.For))
+        var newsShowsByName = await PublisherNameAttachLookup.FindByName(newsShows, name);
+        var matches = organisations.Select(CatalogueParentMatch.For)
+            .Concat(shows.Select(CatalogueParentMatch.For))
+            .Concat(newsShowsByName.Select(CatalogueParentMatch.For))
             .ToList();
         return Single(matches, name.Trim());
     }
@@ -129,6 +145,10 @@ public class CatalogueParentLookup(
             matches.AddRange((await tvShows
                     .GetAllBy(x => x.Indexing != null && x.Indexing.YouTubeChannelId == channelId).ToListAsync())
                 .Select(CatalogueParentMatch.For));
+            matches.AddRange((await newsShows
+                    .GetAllBy(NewsShowCosmosFilters.HoldsYouTubeChannel(channelId))
+                    .ToListAsync())
+                .Select(CatalogueParentMatch.For));
             if (matches.Count > 1)
             {
                 matches = await ResolveYouTubeChannelTie(matches, channelId, url, indexingContext);
@@ -148,6 +168,9 @@ public class CatalogueParentLookup(
             matches.AddRange((await tvShows
                     .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotifyId).ToListAsync())
                 .Select(CatalogueParentMatch.For));
+            matches.AddRange((await newsShows
+                    .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotifyId).ToListAsync())
+                .Select(CatalogueParentMatch.For));
             return Single(matches, spotifyId);
         }
 
@@ -156,6 +179,9 @@ public class CatalogueParentLookup(
                 .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId).ToListAsync())
             .Select(CatalogueParentMatch.For));
         matches.AddRange((await tvShows
+                .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId).ToListAsync())
+            .Select(CatalogueParentMatch.For));
+        matches.AddRange((await newsShows
                 .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId).ToListAsync())
             .Select(CatalogueParentMatch.For));
         return Single(matches, appleId.ToString());
@@ -307,8 +333,10 @@ public class CatalogueParentLookup(
         var title = channelTitle.Trim();
         var organisations = await PublisherNameAttachLookup.FindByName(newsOrganisations, title);
         var shows = await PublisherNameAttachLookup.FindByName(tvShows, title);
+        var newsShowsByTitle = await PublisherNameAttachLookup.FindByName(newsShows, title);
         var matches = organisations.Select(CatalogueParentMatch.For)
             .Concat(shows.Select(CatalogueParentMatch.For))
+            .Concat(newsShowsByTitle.Select(CatalogueParentMatch.For))
             .Where(x => !x.Parent.IsRemoved() && x.YouTubeChannels.All().Count == 0)
             .ToList();
         return Single(matches, title);

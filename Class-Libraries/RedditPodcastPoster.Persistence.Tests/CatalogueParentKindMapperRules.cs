@@ -239,7 +239,7 @@ public class CatalogueParentKindMapperRules
     }
 
     [Fact(DisplayName =
-        "CatalogueParentKind lists only TvShow and NewsOrganisation; Film is not a parent transfer target.")]
+        "CatalogueParentKind lists only TvShow, NewsOrganisation and NewsShow; Film is not a parent transfer target.")]
     public void parent_kind_enum_excludes_film()
     {
         // Arrange
@@ -249,10 +249,14 @@ public class CatalogueParentKindMapperRules
         var values = Enum.GetValues<CatalogueParentKind>();
 
         // Assert
-        names.Should().BeEquivalentTo([nameof(CatalogueParentKind.TvShow), nameof(CatalogueParentKind.NewsOrganisation)]);
-        values.Should().HaveCount(2);
+        names.Should().BeEquivalentTo([
+            nameof(CatalogueParentKind.TvShow),
+            nameof(CatalogueParentKind.NewsOrganisation),
+            nameof(CatalogueParentKind.NewsShow)]);
+        values.Should().HaveCount(3);
         values.Should().Contain(CatalogueParentKind.TvShow);
         values.Should().Contain(CatalogueParentKind.NewsOrganisation);
+        values.Should().Contain(CatalogueParentKind.NewsShow);
         names.Should().NotContain("Film");
     }
 

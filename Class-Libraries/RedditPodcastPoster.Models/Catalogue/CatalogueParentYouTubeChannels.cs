@@ -5,8 +5,8 @@ using RedditPodcastPoster.Models.TvShows;
 namespace RedditPodcastPoster.Models.Catalogue;
 
 /// <summary>
-/// The YouTube channels a news organisation, TV show, or podcast holds, and the playlist (if any) that scopes it on
-/// each: the main channel id with its playlist, and, for a news organisation (#1370) or podcast (#1615), each of
+/// The YouTube channels a news organisation, news show, TV show, or podcast holds, and the playlist (if any) that scopes it on
+/// each: the main channel id with its playlist, and, for a news organisation (#1370), news show (#1616) or podcast (#1615), each of
 /// <c>additionalYouTubeChannels</c> with its own optional playlist. TV shows hold the main channel only. Shared owner
 /// lookup, discovery matching and the channel-wide claim checks read a parent's channels through this. Built from
 /// <see cref="Of(NewsOrganisation)"/>, <see cref="Of(TvShow)"/>, or <see cref="Of(Podcast)"/>; a snapshot of the parent
@@ -48,6 +48,14 @@ public sealed class CatalogueParentYouTubeChannels
         ArgumentNullException.ThrowIfNull(organisation);
         return new CatalogueParentYouTubeChannels(
             organisation.Indexing, organisation.AdditionalYouTubeChannels ?? []);
+    }
+
+    /// <summary>A news show holds its main channel and its additional channels (#1616).</summary>
+    public static CatalogueParentYouTubeChannels Of(NewsShow show)
+    {
+        ArgumentNullException.ThrowIfNull(show);
+        return new CatalogueParentYouTubeChannels(
+            show.Indexing, show.AdditionalYouTubeChannels ?? []);
     }
 
     /// <summary>A podcast holds its main <see cref="Podcast.YouTubeChannelId"/> and its additional channels (#1615).</summary>

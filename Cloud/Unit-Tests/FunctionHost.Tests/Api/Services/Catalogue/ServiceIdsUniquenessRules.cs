@@ -33,6 +33,7 @@ public class ServiceIdsUniquenessRules
     private readonly SearchCleanupMock _search = new();
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<TvShow> _shows = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<Podcast> _podcasts = [];
     private NewsOrganisation? _savedOrganisation;
     private TvShow? _savedShow;
@@ -52,6 +53,11 @@ public class ServiceIdsUniquenessRules
                 It.IsAny<Expression<Func<TvShow, Guid>>>()))
             .Returns((Expression<Func<TvShow, bool>> match, Expression<Func<TvShow, Guid>> project) =>
                 _shows.Where(match.Compile()).Select(project.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>(),
+                It.IsAny<Expression<Func<NewsShow, Guid>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> match, Expression<Func<NewsShow, Guid>> project) =>
+                _newsShows.Where(match.Compile()).Select(project.Compile()).ToAsyncEnumerable());
         _mocker.GetMock<IPodcastRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
             .Returns((Expression<Func<Podcast, bool>> match) => _podcasts.Where(match.Compile()).ToAsyncEnumerable());
@@ -72,6 +78,7 @@ public class ServiceIdsUniquenessRules
         _mocker.Use<IServiceIdsUniqueness>(new ServiceIdsUniqueness(
             _mocker.GetMock<INewsOrganisationRepository>().Object,
             _mocker.GetMock<ITvShowRepository>().Object,
+            _mocker.GetMock<INewsShowRepository>().Object,
             _mocker.GetMock<IPodcastRepository>().Object,
             NullLogger<ServiceIdsUniqueness>.Instance));
     }
@@ -90,6 +97,18 @@ public class ServiceIdsUniquenessRules
         var show = new TvShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Indexing = indexing };
         _shows.Add(show);
         _mocker.GetMock<ITvShowRepository>().Setup(r => r.GetTvShow(show.Id)).ReturnsAsync(show);
+        return show;
+    }
+
+    private NewsShow AddNewsShow(CatalogueIndexingSource? indexing = null, string? additionalChannelId = null)
+    {
+        var show = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Indexing = indexing };
+        if (additionalChannelId is not null)
+        {
+            show.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        }
+
+        _newsShows.Add(show);
         return show;
     }
 
@@ -125,6 +144,43 @@ public class ServiceIdsUniquenessRules
         result.Status.Should().Be(NewsOrganisationUpdateStatus.Conflict);
         result.ConflictingIds.Should().Equal(show.Id);
         result.Message.Should().Contain("youTubeChannelId");
+        _savedOrganisation.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "PATCH news organisation youTubeChannelId which is a news show's main channel is a 409 naming the show and saves nothing, because submission could not tell a show's uploads apart from the desk's.")]
+    public async Task channel_on_a_news_show_main_channel_conflicts()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var newsShow = AddNewsShow(new CatalogueIndexingSource { YouTubeChannelId = channelId });
+        var organisation = AddOrganisation();
+
+        // Act
+        var result = await Patch(organisation, new NewsOrganisationChangeRequest { YouTubeChannelId = channelId });
+
+        // Assert
+        result.Status.Should().Be(NewsOrganisationUpdateStatus.Conflict);
+        result.ConflictingIds.Should().Equal(newsShow.Id);
+        result.Message.Should().Contain("youTubeChannelId");
+        _savedOrganisation.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "PATCH news organisation youTubeChannelId which is a news show's additional channel is a 409 naming the show, because a show holds an additional channel the same as its main channel.")]
+    public async Task channel_on_a_news_show_additional_channel_conflicts()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var newsShow = AddNewsShow(additionalChannelId: channelId);
+        var organisation = AddOrganisation();
+
+        // Act
+        var result = await Patch(organisation, new NewsOrganisationChangeRequest { YouTubeChannelId = channelId });
+
+        // Assert
+        result.Status.Should().Be(NewsOrganisationUpdateStatus.Conflict);
+        result.ConflictingIds.Should().Equal(newsShow.Id);
         _savedOrganisation.Should().BeNull();
     }
 

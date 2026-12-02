@@ -12,6 +12,7 @@ public class ChannelWideYouTubeClaimGuard(
     IPodcastRepository podcastRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     ITvShowRepository tvShowRepository,
+    INewsShowRepository newsShowRepository,
     ILogger<ChannelWideYouTubeClaimGuard> logger) : IChannelWideYouTubeClaimGuard
 {
     public async Task<ChannelWideYouTubeClaimConflict?> Check(
@@ -78,6 +79,23 @@ public class ChannelWideYouTubeClaimGuard(
             await foreach (var show in tvShowRepository.GetAllBy(match).WithCancellation(cancellationToken))
             {
                 if (show.IsRemoved() || !string.IsNullOrWhiteSpace(show.Indexing?.YouTubePlaylistId))
+                {
+                    continue;
+                }
+
+                conflicting.Add(show.Id);
+            }
+        }
+
+        if (kind != ChannelWideYouTubeClaimKind.NewsShow)
+        {
+            var match = NewsShowCosmosFilters.OtherHoldsYouTubeChannel(entityId, channelId);
+            await foreach (var show in newsShowRepository.GetAllBy(match).WithCancellation(cancellationToken))
+            {
+                // An additional channel (#1616) is channel-wide unless its own playlist scopes it; the main playlist
+                // never scopes it.
+                if (show.IsRemoved() ||
+                    !CatalogueParentYouTubeChannels.Of(show).ClaimsChannelWide(channelId))
                 {
                     continue;
                 }

@@ -15,6 +15,7 @@ public class NewsShowController(
     IPostNewsShowCreateHandler postNewsShowCreateHandler,
     IGetNewsShowHandler getNewsShowHandler,
     IPostNewsShowHandler postNewsShowHandler,
+    IPostNewsReportNewsShowMoveHandler postNewsReportNewsShowMoveHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsShowController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -65,6 +66,26 @@ public class NewsShowController(
             ["curate"],
             new NewsShowChangeRequestWrapper(newsShowId, change.ToModel()),
             postNewsShowHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>
+    /// Moves news reports onto this news show, keeping their ids (#1644): curate, like the other report moves.
+    /// Body: <c>reportIds</c> (1-500). Reports already in the show's organisation are a field patch; reports from
+    /// another organisation move organisations first, then attach to the show.
+    /// </summary>
+    [Function("NewsShowReportsMove")]
+    public Task<HttpResponseData> MoveReports(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/{newsShowId:guid}/reports/move")]
+        HttpRequestData req,
+        Guid newsShowId,
+        [FromBody] Dtos.NewsReportNewsShowMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            request.ToCommand(newsShowId),
+            postNewsReportNewsShowMoveHandler.Handle,
             Unauthorised,
             ct);
 }

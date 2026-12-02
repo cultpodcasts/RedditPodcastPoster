@@ -31,6 +31,7 @@ public class PodcastAdditionalYouTubeChannelsRules
     private readonly List<Podcast> _podcasts = [];
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<TvShow> _shows = [];
+    private readonly List<NewsShow> _newsShows = [];
     private Podcast? _savedPodcast;
 
     public PodcastAdditionalYouTubeChannelsRules()
@@ -70,11 +71,16 @@ public class PodcastAdditionalYouTubeChannelsRules
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
             .Returns((Expression<Func<TvShow, bool>> match) =>
                 _shows.Where(match.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> match) =>
+                _newsShows.Where(match.Compile()).ToAsyncEnumerable());
 
         _mocker.Use<IChannelWideYouTubeClaimGuard>(new ChannelWideYouTubeClaimGuard(
             _mocker.GetMock<IPodcastRepository>().Object,
             _mocker.GetMock<INewsOrganisationRepository>().Object,
             _mocker.GetMock<ITvShowRepository>().Object,
+            _mocker.GetMock<INewsShowRepository>().Object,
             NullLogger<ChannelWideYouTubeClaimGuard>.Instance));
     }
 

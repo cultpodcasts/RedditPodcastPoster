@@ -29,6 +29,7 @@ public class DiscoveryCatalogueParentRoutingRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
     private readonly List<NewsOrganisation> _organisations = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<TvShow> _shows = [];
     private SubmitResult _parentResult = new(SubmitResultState.None, SubmitResultState.None);
 
@@ -40,6 +41,9 @@ public class DiscoveryCatalogueParentRoutingRules
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
             .Returns((Expression<Func<TvShow, bool>> p) => ToAsync(_shows.Where(p.Compile())));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> p) => ToAsync(_newsShows.Where(p.Compile())));
         _mocker.GetMock<ICatalogueParentSubmitter>()
             .Setup(s => s.Submit(It.IsAny<CatalogueParentMatch>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>(),
                 It.IsAny<SubmitOptions>()))

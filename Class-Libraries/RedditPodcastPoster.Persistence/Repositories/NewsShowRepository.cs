@@ -40,6 +40,11 @@ public class NewsShowRepository(
     public Task<bool> PatchIndexerState(Guid newsShowId, CatalogueParentIndexerPatch patch) =>
         CatalogueParentIndexerPatchOperations.Apply(newsShowsContainer, newsShowId, patch);
 
+    public Task<bool> PatchAdditionalYouTubeChannelFlags(
+        Guid newsShowId,
+        IReadOnlyList<AdditionalYouTubeChannel> channels) =>
+        NewsOrganisationAdditionalYouTubeChannelsPatchOperations.Apply(newsShowsContainer, newsShowId, channels);
+
     public Task<bool> RaiseLatestReleased(Guid newsShowId, DateTime latestReleased) =>
         CatalogueParentIndexerPatchOperations.RaiseLatestReleased(newsShowsContainer, newsShowId, latestReleased);
 

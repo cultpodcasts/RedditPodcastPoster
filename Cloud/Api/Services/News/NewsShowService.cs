@@ -1,5 +1,6 @@
 using Api.Models;
 using Api.Services.Catalogue;
+using Api.Services.Episodes;
 using Api.Services.YouTube;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Catalogue;
@@ -13,19 +14,17 @@ using RedditPodcastPoster.UrlSubmission.Services;
 namespace Api.Services.News;
 
 /// <summary>
-/// Curator create/get/list/patch for <see cref="NewsShow"/> (#1616 / #1642). Mirrors <see cref="NewsOrganisationService"/>
-/// for lookup (id, or unique case-insensitive name) and PATCH validation (publisher fields, service ids, YouTube playlist
-/// guard, and <c>additionalYouTubeChannels</c> via <see cref="AdditionalYouTubeChannelsCore"/>).
+/// Curator create/get/list/patch for <see cref="NewsShow"/> (#1616 / #1642, cascade #1644). Mirrors
+/// <see cref="NewsOrganisationService"/> for lookup (id, or unique case-insensitive name) and PATCH validation
+/// (publisher fields, service ids, YouTube playlist guard, channel-wide claim guard for the main and additional
+/// channels, and <c>additionalYouTubeChannels</c> via <see cref="AdditionalYouTubeChannelsCore"/>).
 /// <list type="bullet">
 /// <item>Create takes the owning organisation's parent indexing lease (<see cref="IParentIndexingLockStore"/>, the
 /// lease <see cref="NewsOrganisationDeleteService"/> holds while it counts children and deletes), so a show can never be
 /// saved under an organisation that is being deleted. While the lease is held create is refused as
 /// <see cref="NewsShowCreateStatus.Busy"/> and nothing is written.</item>
-/// <item>Patching <c>removed</c>, <c>searchTerms</c> or <c>language</c> is refused (400,
-/// <see cref="ReportProjectionDeferredCode"/>) while any report carries this show's id: the show-to-report projection
-/// cascade (<c>parentRemoved</c>, <c>publisherSearchTerms</c>, <c>publisherLanguage</c> and search documents, as
-/// <see cref="ParentChangeCascade"/> does for organisations) lands with the indexer/cascade slice of #1616, and a silent
-/// no-op would leave those reports stale.</item>
+/// <item>Patching <c>removed</c>, <c>searchTerms</c> or <c>language</c> cascades the show-to-report projection onto
+/// every report carrying this show's id (<see cref="ParentChangeCascade"/>), as organisations do for their reports.</item>
 /// </list>
 /// </summary>
 public class NewsShowService(
@@ -35,14 +34,13 @@ public class NewsShowService(
     IFileKeyAllocator fileKeyAllocator,
     IServiceIdsUniqueness serviceIdsUniqueness,
     IYouTubePlaylistGuard youTubePlaylistGuard,
+    IChannelWideYouTubeClaimGuard channelWideYouTubeClaimGuard,
+    EpisodeSearchIndexCleanup searchIndexCleanup,
     IParentIndexingLockStore indexingLockStore,
     TimeProvider timeProvider,
     ILogger<NewsShowService> logger) : INewsShowService
 {
     public const string LockSource = "NewsShowCreate";
-
-    /// <summary>Error code when a projection-affecting PATCH is refused because reports already carry the show.</summary>
-    public const string ReportProjectionDeferredCode = "news-show-has-reports";
 
     public async Task<NewsShowCreateResult> CreateAsync(
         NewsShowCreateCommand request,
@@ -228,19 +226,6 @@ public class NewsShowService(
                 return new NewsShowUpdateResult(NewsShowUpdateStatus.NotFound);
             }
 
-            // The show-to-report projection cascade is not implemented yet (see the class doc), so a projection-affecting
-            // edit on a show that reports already carry is refused rather than silently ignored.
-            if (request.Change.ChangesChildProjection && await HasReports(show, cancellationToken))
-            {
-                logger.LogWarning(
-                    "{method}: '{id}' refused: removed/searchTerms/language cannot change while reports carry this news show.",
-                    nameof(UpdateAsync), show.Id);
-                return new NewsShowUpdateResult(
-                    NewsShowUpdateStatus.BadRequest,
-                    "removed, searchTerms and language cannot be changed while news reports are attached to this news show",
-                    Code: ReportProjectionDeferredCode);
-            }
-
             var listRequested = AdditionalYouTubeChannelsCore.ListRequested(
                 request.Change.AdditionalYouTubeChannels,
                 request.Change.AdditionalYouTubeChannelIds);
@@ -298,10 +283,53 @@ public class NewsShowService(
                     Code: additionalPlaylistRefused.Code);
             }
 
+            if (ChannelWideYouTubeClaimProjection.ChangeAffectsClaim(request.Change))
+            {
+                var (projectedChannel, projectedPlaylist, projectedRemoved) =
+                    ChannelWideYouTubeClaimProjection.ForParent(
+                        show.Indexing, show.IsRemoved(), request.Change);
+                if (await channelWideYouTubeClaimGuard.Check(
+                        show.Id,
+                        ChannelWideYouTubeClaimKind.NewsShow,
+                        projectedChannel,
+                        projectedPlaylist,
+                        projectedRemoved,
+                        cancellationToken) is { } claimConflict)
+                {
+                    logger.LogWarning("{method}: '{id}' refused: {code}. {message}", nameof(UpdateAsync),
+                        show.Id, ChannelWideYouTubeClaimConflict.Code, claimConflict.Message);
+                    return new NewsShowUpdateResult(
+                        NewsShowUpdateStatus.BadRequest,
+                        claimConflict.Message,
+                        Code: ChannelWideYouTubeClaimConflict.Code);
+                }
+            }
+
+            if (listRequested || request.Change.Removed != null)
+            {
+                // An additional channel is claimed channel-wide unless its own playlist scopes it.
+                var projectedRemoved = request.Change.Removed ?? show.IsRemoved();
+                foreach (var additionalChannel in projectedAdditional)
+                {
+                    if (await channelWideYouTubeClaimGuard.Check(
+                            show.Id,
+                            ChannelWideYouTubeClaimKind.NewsShow,
+                            additionalChannel.YouTubeChannelId,
+                            additionalChannel.YouTubePlaylistId,
+                            projectedRemoved,
+                            cancellationToken) is { } additionalConflict)
+                    {
+                        logger.LogWarning("{method}: '{id}' refused: {code}. {message}", nameof(UpdateAsync),
+                            show.Id, ChannelWideYouTubeClaimConflict.Code, additionalConflict.Message);
+                        return new NewsShowUpdateResult(
+                            NewsShowUpdateStatus.BadRequest,
+                            additionalConflict.Message,
+                            Code: ChannelWideYouTubeClaimConflict.Code);
+                    }
+                }
+            }
+
             PublisherChangeApplier.Apply(show, request.Change);
-            // Slice 3 owns NewsShow in ServiceIdsUniqueness.FindConflict (the show's additionalYouTubeChannels are not
-            // enumerated for ownership/uniqueness yet) and in IChannelWideYouTubeClaimGuard, as NewsOrganisationService
-            // has them (#1616: the slice-3 ticket lists both).
             if (await serviceIdsUniqueness.FindConflict(show.Id, request.Change) is { } conflict)
             {
                 logger.LogWarning("{method}: {message}", nameof(UpdateAsync), conflict.Message);
@@ -358,6 +386,33 @@ public class NewsShowService(
                 });
 
             await newsShowRepository.Save(show);
+            if (!request.Change.ChangesChildProjection)
+            {
+                return new NewsShowUpdateResult(NewsShowUpdateStatus.Accepted);
+            }
+
+            // Reports carry the show's search terms, language and removed (publisherSearchTerms / publisherLanguage /
+            // parentRemoved). Removal cascades like an organisation removal; see ParentChangeCascade (#1644, replacing
+            // the interim news-show-has-reports refusal).
+            var cascade = await ParentChangeCascade.Run(
+                newsReportRepository.GetByNewsOrganisationId(
+                    show.NewsOrganisationId, report => report.NewsShowId == show.Id),
+                report => report.SetNewsShowProperties(show).Updated,
+                newsReportRepository.Save,
+                request.Change.Removed == true,
+                show.Name,
+                searchIndexCleanup,
+                logger,
+                cancellationToken);
+
+            // The cascade is idempotent: a 500 here tells the curator to retry, which finishes the search clean-up.
+            if (!cascade.SearchDeleteSucceeded)
+            {
+                logger.LogError("{method}: removed '{id}' but deleting its children's search documents failed.",
+                    nameof(UpdateAsync), show.Id);
+                return new NewsShowUpdateResult(NewsShowUpdateStatus.Failed, "Search clean-up failed; retry the request.");
+            }
+
             return new NewsShowUpdateResult(NewsShowUpdateStatus.Accepted);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -368,8 +423,4 @@ public class NewsShowService(
         }
     }
 
-    private async Task<bool> HasReports(NewsShow show, CancellationToken cancellationToken) =>
-        await newsReportRepository
-            .GetByNewsOrganisationId(show.NewsOrganisationId, report => report.NewsShowId == show.Id)
-            .AnyAsync(cancellationToken);
 }

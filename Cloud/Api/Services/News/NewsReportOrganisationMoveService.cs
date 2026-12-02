@@ -20,8 +20,9 @@ namespace Api.Services.News;
 /// <para>
 /// Every report keeps its content, services, subjects, posted / tweeted / Bluesky state and its ignored and removed
 /// flags; only the parent fields change (<see cref="NewsReport.SetNewsOrganisationProperties"/>: id, name,
-/// parent-removed, publisher search terms and language). Removed reports move too, as in Move to news, and their
-/// search documents are deleted instead of rewritten.
+/// parent-removed, publisher search terms and language). A report's news-show fields are cleared: a show belongs to
+/// exactly one organisation, so a cross-organisation move orphans them (#1644). Removed reports move too, as in
+/// Move to news, and their search documents are deleted instead of rewritten.
 /// </para>
 /// The whole request holds the parent indexing lease on both organisations (<see cref="IParentIndexingLockStore"/>, the
 /// same single-flight marker the indexers take), so an indexer pass cannot write a source row after it was read or index
@@ -158,6 +159,12 @@ public class NewsReportOrganisationMoveService(
                 foreach (var report in reports)
                 {
                     report.SetNewsOrganisationProperties(target);
+                    // A report keeps its show only inside its own organisation: moving organisations orphans the
+                    // show fields, so clear them (never leave a show id from the old organisation, #1644).
+                    if (report.NewsShowId is not null)
+                    {
+                        report.SetNewsShowProperties(null);
+                    }
                 }
 
                 await SaveReports(reports);
