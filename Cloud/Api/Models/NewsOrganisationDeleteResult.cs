@@ -8,6 +8,9 @@ public enum NewsOrganisationDeleteStatus
     /// <summary>The organisation still has reports (removed ones included), so nothing was deleted.</summary>
     HasReports,
 
+    /// <summary>The organisation still owns news shows, so nothing was deleted.</summary>
+    HasShows,
+
     /// <summary>The organisation is being indexed; nothing was deleted, retry shortly.</summary>
     Busy,
 
@@ -17,7 +20,11 @@ public enum NewsOrganisationDeleteStatus
 }
 
 /// <param name="RemainingReportCount">For <see cref="NewsOrganisationDeleteStatus.HasReports"/>: how many are left.</param>
-public record NewsOrganisationDeleteResult(NewsOrganisationDeleteStatus Status, int? RemainingReportCount = null)
+/// <param name="RemainingShowCount">For <see cref="NewsOrganisationDeleteStatus.HasShows"/>: how many shows are left.</param>
+public record NewsOrganisationDeleteResult(
+    NewsOrganisationDeleteStatus Status,
+    int? RemainingReportCount = null,
+    int? RemainingShowCount = null)
 {
     /// <summary>For <see cref="NewsOrganisationDeleteStatus.BadRequest"/>: why.</summary>
     public string? Error { get; init; }

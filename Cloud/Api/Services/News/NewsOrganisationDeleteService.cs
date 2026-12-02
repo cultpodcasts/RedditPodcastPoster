@@ -31,6 +31,7 @@ namespace Api.Services.News;
 /// </summary>
 public class NewsOrganisationDeleteService(
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     INewsReportRepository newsReportRepository,
     IFileKeyAllocator fileKeyAllocator,
     IRedirectService redirectService,
@@ -123,7 +124,16 @@ public class NewsOrganisationDeleteService(
                 logger.LogWarning(
                     "{method}: News organisation '{organisationId}' still has {count} report(s); not deleted.",
                     nameof(DeleteAsync), newsOrganisationId, remaining);
-                return new NewsOrganisationDeleteResult(NewsOrganisationDeleteStatus.HasReports, remaining);
+                return new NewsOrganisationDeleteResult(NewsOrganisationDeleteStatus.HasReports, RemainingReportCount: remaining);
+            }
+
+            var remainingShows = await newsShowRepository.CountByNewsOrganisationId(newsOrganisationId);
+            if (remainingShows > 0)
+            {
+                logger.LogWarning(
+                    "{method}: News organisation '{organisationId}' still has {count} news show(s); not deleted.",
+                    nameof(DeleteAsync), newsOrganisationId, remainingShows);
+                return new NewsOrganisationDeleteResult(NewsOrganisationDeleteStatus.HasShows, RemainingShowCount: remainingShows);
             }
 
             cancellationToken.ThrowIfCancellationRequested();

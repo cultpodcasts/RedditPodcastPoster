@@ -30,6 +30,7 @@ public class NewsOrganisationDeleteServiceRules
     private readonly List<CatalogueRedirect> _redirects = [];
     private readonly InMemoryParentIndexingLockStore _locks = new();
     private int _reportCount;
+    private int _showCount;
     private bool _redirectSafe = true;
 
     public NewsOrganisationDeleteServiceRules()
@@ -49,6 +50,9 @@ public class NewsOrganisationDeleteServiceRules
         _mocker.GetMock<INewsReportRepository>()
             .Setup(r => r.Count(It.IsAny<Guid>()))
             .ReturnsAsync(() => _reportCount);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.CountByNewsOrganisationId(It.IsAny<Guid>()))
+            .ReturnsAsync(() => _showCount);
         _mocker.GetMock<IFileKeyAllocator>()
             .Setup(a => a.Release(It.IsAny<string>(), It.IsAny<Guid>()))
             .Callback<string, Guid>((fileKey, ownerId) => _released.Add((fileKey, ownerId)))
@@ -110,6 +114,26 @@ public class NewsOrganisationDeleteServiceRules
         // Assert
         result.Status.Should().Be(NewsOrganisationDeleteStatus.HasReports);
         result.RemainingReportCount.Should().Be(_reportCount);
+        _deleted.Should().BeEmpty();
+        _released.Should().BeEmpty();
+        _redirects.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "An organisation that still owns news shows is not deleted and the remaining show count is returned, so no show is ever orphaned.")]
+    public async Task organisation_with_shows_is_not_deleted()
+    {
+        // Arrange
+        var organisation = SeedOrganisation();
+        var target = SeedOrganisation();
+        _showCount = _fixture.Create<int>() % 10 + 1;
+
+        // Act
+        var result = await Delete(organisation.Id, target.Id);
+
+        // Assert
+        result.Status.Should().Be(NewsOrganisationDeleteStatus.HasShows);
+        result.RemainingShowCount.Should().Be(_showCount);
         _deleted.Should().BeEmpty();
         _released.Should().BeEmpty();
         _redirects.Should().BeEmpty();

@@ -73,4 +73,18 @@ public sealed class NewsShow : Publisher, IHasYouTubeIndexingSettings
     /// <summary>The YouTube discovery settings and hints live on <see cref="Indexing"/>.</summary>
     [JsonIgnore]
     public IYouTubeIndexingSettings? YouTubeIndexing => Indexing;
+
+    /// <summary>The ids of <see cref="AdditionalYouTubeChannels"/>, in order (empty when none).</summary>
+    public IReadOnlyList<string> AdditionalYouTubeChannelIdList() =>
+        AdditionalYouTubeChannels?.Select(x => x.YouTubeChannelId).ToList() ?? [];
+
+    /// <summary>The additional-channel entry for <paramref name="channelId"/>, or null when it is not one.</summary>
+    public AdditionalYouTubeChannel? AdditionalYouTubeChannelFor(string? channelId) =>
+        string.IsNullOrWhiteSpace(channelId)
+            ? null
+            : AdditionalYouTubeChannels?.FirstOrDefault(x =>
+                string.Equals(x.YouTubeChannelId, channelId.Trim(), StringComparison.Ordinal));
+
+    /// <summary>True when this show holds <paramref name="channelId"/> as one of its additional channels.</summary>
+    public bool HoldsAdditionalYouTubeChannel(string? channelId) => AdditionalYouTubeChannelFor(channelId) != null;
 }

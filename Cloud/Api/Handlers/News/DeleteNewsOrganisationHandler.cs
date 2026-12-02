@@ -40,6 +40,11 @@ public class DeleteNewsOrganisationHandler(INewsOrganisationDeleteService delete
                 message = "The news organisation still has reports. Move them first",
                 remainingReportCount = result.RemainingReportCount
             }, c),
+            NewsOrganisationDeleteStatus.HasShows => await ctx.Conflict(new
+            {
+                message = "The news organisation still has news shows. Delete or move them first",
+                remainingShowCount = result.RemainingShowCount
+            }, c),
             NewsOrganisationDeleteStatus.Busy => await ctx.Conflict(new
             {
                 message = "The news organisation is being indexed. Retry in a few minutes",

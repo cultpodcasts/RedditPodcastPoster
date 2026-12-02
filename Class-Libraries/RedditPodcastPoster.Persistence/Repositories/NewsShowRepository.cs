@@ -67,6 +67,24 @@ public class NewsShowRepository(
             ex => logger.LogError(ex, "{method}: error counting news shows.", nameof(Count)));
     }
 
+    public Task<int> CountByNewsOrganisationId(Guid newsOrganisationId)
+    {
+        var iterator = newsShowsContainer.GetItemQueryIterator<int>(
+            new QueryDefinition("SELECT VALUE COUNT(1) FROM c WHERE c.newsOrganisationId = @orgId")
+                .WithParameter("@orgId", newsOrganisationId.ToString()));
+
+        return CatalogueFeed.Count(
+            iterator,
+            ex => logger.LogError(
+                ex,
+                "{method}: error counting news shows by org-id '{OrgId}'.",
+                nameof(CountByNewsOrganisationId),
+                newsOrganisationId));
+    }
+
+    public IAsyncEnumerable<NewsShow> GetByNewsOrganisationId(Guid newsOrganisationId) =>
+        GetAllBy(x => x.NewsOrganisationId == newsOrganisationId);
+
     public IAsyncEnumerable<NewsShow> GetAll()
     {
         var query = newsShowsContainer
