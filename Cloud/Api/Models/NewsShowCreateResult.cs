@@ -6,6 +6,9 @@ public enum NewsShowCreateStatus
     OrganisationNotFound,
     BadRequest,
     Conflict,
+
+    /// <summary>The organisation's indexing lease is held (indexed or being deleted); nothing was written, retry shortly.</summary>
+    Busy,
     Failed
 }
 

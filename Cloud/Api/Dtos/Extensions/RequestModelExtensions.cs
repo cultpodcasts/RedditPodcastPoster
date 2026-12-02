@@ -166,6 +166,16 @@ public static class RequestModelExtensions
             AdditionalYouTubeChannelIds = request.AdditionalYouTubeChannelIds?.ToArray()
         }));
 
+    public static Models.NewsShowCreateCommand ToModel(this NewsShowCreateRequest request) => new()
+    {
+        Name = request.Name,
+        NewsOrganisationId = request.NewsOrganisationId,
+        Description = request.Description,
+        Publisher = request.Publisher,
+        Language = request.Language,
+        SearchTerms = request.SearchTerms
+    };
+
     public static Models.NewsShowChangeRequest ToModel(this NewsShowChangeRequest request) =>
         request.CopyServiceIdsTo(request.CopyPublisherFieldsTo(new Models.NewsShowChangeRequest
         {

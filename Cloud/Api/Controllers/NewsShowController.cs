@@ -25,9 +25,16 @@ public class NewsShowController(
     public Task<HttpResponseData> Create(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow")]
         HttpRequestData req,
-        [FromBody] NewsShowCreateRequest request,
+        [FromBody] Dtos.NewsShowCreateRequest request,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], request, postNewsShowCreateHandler.Handle, Unauthorised, ct);
+        HandleRequest(
+            req,
+            ["curate"],
+            // A missing body binds to null: an empty command is refused by the service as "name is required" (400).
+            request?.ToModel() ?? new NewsShowCreateCommand(),
+            postNewsShowCreateHandler.Handle,
+            Unauthorised,
+            ct);
 
     [Function("NewsShowGet")]
     public Task<HttpResponseData> Get(

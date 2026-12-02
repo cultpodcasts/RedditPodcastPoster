@@ -7,6 +7,7 @@ using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.PodcastServices.Updaters;
 using RedditPodcastPoster.UrlSubmission.Services;
 
 namespace Api.Services.News;
@@ -15,17 +16,36 @@ namespace Api.Services.News;
 /// Curator create/get/list/patch for <see cref="NewsShow"/> (#1616 / #1642). Mirrors <see cref="NewsOrganisationService"/>
 /// for lookup (id, or unique case-insensitive name) and PATCH validation (publisher fields, service ids, YouTube playlist
 /// guard, and <c>additionalYouTubeChannels</c> via <see cref="AdditionalYouTubeChannelsCore"/>).
+/// <list type="bullet">
+/// <item>Create takes the owning organisation's parent indexing lease (<see cref="IParentIndexingLockStore"/>, the
+/// lease <see cref="NewsOrganisationDeleteService"/> holds while it counts children and deletes), so a show can never be
+/// saved under an organisation that is being deleted. While the lease is held create is refused as
+/// <see cref="NewsShowCreateStatus.Busy"/> and nothing is written.</item>
+/// <item>Patching <c>removed</c>, <c>searchTerms</c> or <c>language</c> is refused (400,
+/// <see cref="ReportProjectionDeferredCode"/>) while any report carries this show's id: the show-to-report projection
+/// cascade (<c>parentRemoved</c>, <c>publisherSearchTerms</c>, <c>publisherLanguage</c> and search documents, as
+/// <see cref="ParentChangeCascade"/> does for organisations) lands with the indexer/cascade slice of #1616, and a silent
+/// no-op would leave those reports stale.</item>
+/// </list>
 /// </summary>
 public class NewsShowService(
     INewsShowRepository newsShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsReportRepository newsReportRepository,
     IFileKeyAllocator fileKeyAllocator,
     IServiceIdsUniqueness serviceIdsUniqueness,
     IYouTubePlaylistGuard youTubePlaylistGuard,
+    IParentIndexingLockStore indexingLockStore,
+    TimeProvider timeProvider,
     ILogger<NewsShowService> logger) : INewsShowService
 {
+    public const string LockSource = "NewsShowCreate";
+
+    /// <summary>Error code when a projection-affecting PATCH is refused because reports already carry the show.</summary>
+    public const string ReportProjectionDeferredCode = "news-show-has-reports";
+
     public async Task<NewsShowCreateResult> CreateAsync(
-        NewsShowCreateRequest request,
+        NewsShowCreateCommand request,
         CancellationToken cancellationToken)
     {
         try
@@ -49,6 +69,26 @@ public class NewsShowService(
             if (request.NewsOrganisationId == Guid.Empty)
             {
                 return new NewsShowCreateResult(NewsShowCreateStatus.BadRequest, Error: "newsOrganisationId is required");
+            }
+
+            // Same lease NewsOrganisationDeleteService takes around its child count + delete: either the delete sees this
+            // show (and refuses) or this create sees the organisation gone (404), never an orphaned show.
+            await using var lease = await ParentIndexingLease.TryStart(
+                indexingLockStore,
+                timeProvider,
+                request.NewsOrganisationId,
+                CatalogueParentsUpdater.IndexingLockStaleAfter,
+                NewsReportOrganisationMoveService.LockHeartbeatInterval,
+                LockSource,
+                logger);
+            if (lease is null)
+            {
+                logger.LogWarning(
+                    "{method}: News organisation '{orgId}' is being indexed or deleted; news show '{name}' not created.",
+                    nameof(CreateAsync), request.NewsOrganisationId, name);
+                return new NewsShowCreateResult(
+                    NewsShowCreateStatus.Busy,
+                    Error: "The news organisation is being indexed. Retry in a few minutes");
             }
 
             var organisation = await newsOrganisationRepository.GetNewsOrganisation(request.NewsOrganisationId);
@@ -139,7 +179,7 @@ public class NewsShowService(
                 NewsShowGetStatus.Conflict,
                 AmbiguousIds: matches.Select(show => show.Id).ToArray());
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "{method}: Failed to get news show '{identifier}'.", nameof(GetAsync), identifier);
             return new NewsShowGetResult(NewsShowGetStatus.Failed);
@@ -186,6 +226,19 @@ public class NewsShowService(
             if (show is null)
             {
                 return new NewsShowUpdateResult(NewsShowUpdateStatus.NotFound);
+            }
+
+            // The show-to-report projection cascade is not implemented yet (see the class doc), so a projection-affecting
+            // edit on a show that reports already carry is refused rather than silently ignored.
+            if (request.Change.ChangesChildProjection && await HasReports(show, cancellationToken))
+            {
+                logger.LogWarning(
+                    "{method}: '{id}' refused: removed/searchTerms/language cannot change while reports carry this news show.",
+                    nameof(UpdateAsync), show.Id);
+                return new NewsShowUpdateResult(
+                    NewsShowUpdateStatus.BadRequest,
+                    "removed, searchTerms and language cannot be changed while news reports are attached to this news show",
+                    Code: ReportProjectionDeferredCode);
             }
 
             var listRequested = AdditionalYouTubeChannelsCore.ListRequested(
@@ -246,6 +299,9 @@ public class NewsShowService(
             }
 
             PublisherChangeApplier.Apply(show, request.Change);
+            // Slice 3 owns NewsShow in ServiceIdsUniqueness.FindConflict (the show's additionalYouTubeChannels are not
+            // enumerated for ownership/uniqueness yet) and in IChannelWideYouTubeClaimGuard, as NewsOrganisationService
+            // has them (#1616: the slice-3 ticket lists both).
             if (await serviceIdsUniqueness.FindConflict(show.Id, request.Change) is { } conflict)
             {
                 logger.LogWarning("{method}: {message}", nameof(UpdateAsync), conflict.Message);
@@ -304,11 +360,16 @@ public class NewsShowService(
             await newsShowRepository.Save(show);
             return new NewsShowUpdateResult(NewsShowUpdateStatus.Accepted);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "{method}: Failed to update news show '{id}'.", nameof(UpdateAsync),
                 request.NewsShowId);
             return new NewsShowUpdateResult(NewsShowUpdateStatus.Failed);
         }
     }
+
+    private async Task<bool> HasReports(NewsShow show, CancellationToken cancellationToken) =>
+        await newsReportRepository
+            .GetByNewsOrganisationId(show.NewsOrganisationId, report => report.NewsShowId == show.Id)
+            .AnyAsync(cancellationToken);
 }

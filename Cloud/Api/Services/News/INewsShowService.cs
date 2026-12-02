@@ -4,7 +4,7 @@ namespace Api.Services.News;
 
 public interface INewsShowService
 {
-    Task<NewsShowCreateResult> CreateAsync(NewsShowCreateRequest request, CancellationToken cancellationToken);
+    Task<NewsShowCreateResult> CreateAsync(NewsShowCreateCommand request, CancellationToken cancellationToken);
     Task<NewsShowGetResult> GetAsync(string identifier, CancellationToken cancellationToken);
     Task<NewsShowListResult> ListByOrganisationAsync(Guid newsOrganisationId, CancellationToken cancellationToken);
     Task<NewsShowUpdateResult> UpdateAsync(NewsShowChangeRequestWrapper request, CancellationToken cancellationToken);

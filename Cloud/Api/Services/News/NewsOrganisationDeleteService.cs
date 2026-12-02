@@ -19,6 +19,10 @@ namespace Api.Services.News;
 /// orphaned. The count and the delete run under the parent indexing lease (<see cref="IParentIndexingLockStore"/>),
 /// so an indexer pass cannot add a report in between; while the organisation is being indexed the delete is refused
 /// (409).</item>
+/// <item>Also refused (<see cref="NewsOrganisationDeleteStatus.HasShows"/>, 409) while the organisation owns any news
+/// show (<see cref="INewsShowRepository.CountByNewsOrganisationId"/>), so no show is ever orphaned. The show count runs
+/// under the same lease as the report count, and <see cref="NewsShowService.CreateAsync"/> takes that lease too, so a
+/// show cannot be created between the count and the delete.</item>
 /// <item>With <c>redirectToNewsOrganisationId</c> (the organisation its reports went to), when the names differ the old
 /// name route is redirected to the target's, with the same Cloudflare KV redirect and loop guard as the admin rename
 /// (<see cref="IRedirectService"/>). As in rename, no redirect is written while another news organisation still has the

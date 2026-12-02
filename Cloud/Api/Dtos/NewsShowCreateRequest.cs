@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Api.Models;
+namespace Api.Dtos;
 
 /// <summary>POST body for <c>newsshow</c>: creates a <c>NewsShow</c> under an existing <c>NewsOrganisation</c> (#1642).</summary>
 public class NewsShowCreateRequest

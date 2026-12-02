@@ -5,5 +5,5 @@ namespace Api.Handlers.News;
 
 public interface IPostNewsShowCreateHandler
 {
-    Task<HttpResponseData> Handle(IHandlerContext ctx, NewsShowCreateRequest request, CancellationToken c);
+    Task<HttpResponseData> Handle(IHandlerContext ctx, NewsShowCreateCommand request, CancellationToken c);
 }
