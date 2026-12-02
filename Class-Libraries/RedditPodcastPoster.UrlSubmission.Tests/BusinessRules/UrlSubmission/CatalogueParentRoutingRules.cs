@@ -80,6 +80,29 @@ public class CatalogueParentRoutingRules
         _mocker.GetMock<INewsReportRepository>()
             .Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
             .Returns((Guid id) => ToAsync(_reports.Where(x => x.NewsOrganisationId == id)));
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.GetByNewsOrganisationId(
+                It.IsAny<Guid>(), It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .Returns((Guid id, Expression<Func<NewsReport, bool>> filter) =>
+                ToAsync(_reports.Where(x => x.NewsOrganisationId == id).Where(filter.Compile())));
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.GetNewsReportWithETag(It.IsAny<Guid>(), It.IsAny<Guid>()))
+            .ReturnsAsync((Guid orgId, Guid reportId) =>
+            {
+                var found = _reports.FirstOrDefault(x => x.NewsOrganisationId == orgId && x.Id == reportId);
+                return found is null
+                    ? null
+                    : new RedditPodcastPoster.Persistence.Abstractions.Repositories.ETagged<NewsReport>(found, "etag");
+            });
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.TryReplace(It.IsAny<NewsReport>(), It.IsAny<string>()))
+            .ReturnsAsync((NewsReport report, string _) =>
+            {
+                _reports.RemoveAll(x => x.Id == report.Id);
+                _reports.Add(report);
+                _savedReports.Add(report);
+                return true;
+            });
         _mocker.GetMock<ITvShowEpisodeRepository>()
             .Setup(r => r.GetByTvShowId(It.IsAny<Guid>()))
             .Returns((Guid id) => ToAsync(_tvEpisodes.Where(x => x.TvShowId == id)));
@@ -187,7 +210,7 @@ public class CatalogueParentRoutingRules
         var url = YouTubeUrl();
         OwnerIs(url, null, new EpisodeUrlOwnerIds(YouTubeChannelId: channelId));
         var expected = new SubmitResult(SubmitResultState.Created, SubmitResultState.None,
-            ContentKind: SubmitClassification.NewsReport, PlayableId: Guid.NewGuid());
+            ContentKind: SubmitClassification.NewsReport, PlayableId: _fixture.CreateGuid());
         _mocker.GetMock<ICatalogueParentSubmitter>()
             .Setup(s => s.Submit(It.IsAny<CatalogueParentMatch>(), url, It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
             .ReturnsAsync(expected);
@@ -213,7 +236,7 @@ public class CatalogueParentRoutingRules
         var url = YouTubeUrl();
         OwnerIs(url, null, new EpisodeUrlOwnerIds(YouTubeChannelId: channelId));
         var expected = new SubmitResult(SubmitResultState.Created, SubmitResultState.None,
-            ContentKind: SubmitClassification.NewsReport, PlayableId: Guid.NewGuid());
+            ContentKind: SubmitClassification.NewsReport, PlayableId: _fixture.CreateGuid());
         _mocker.GetMock<ICatalogueParentSubmitter>()
             .Setup(s => s.Submit(It.IsAny<CatalogueParentMatch>(), url, It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
             .ReturnsAsync(expected);
@@ -240,7 +263,7 @@ public class CatalogueParentRoutingRules
         var url = YouTubeUrl();
         OwnerIs(url, null, new EpisodeUrlOwnerIds(YouTubeChannelId: channelId));
         var expected = new SubmitResult(SubmitResultState.Created, SubmitResultState.None,
-            ContentKind: SubmitClassification.NewsReport, PlayableId: Guid.NewGuid());
+            ContentKind: SubmitClassification.NewsReport, PlayableId: _fixture.CreateGuid());
         _mocker.GetMock<ICatalogueParentSubmitter>()
             .Setup(s => s.Submit(It.IsAny<CatalogueParentMatch>(), url, It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
             .ReturnsAsync(expected);
@@ -569,11 +592,42 @@ public class CatalogueParentRoutingRules
 
         // Act
         await sut.Submit(YouTubeUrl(), new IndexingContext(), new SubmitOptions(organisation.Id, true));
-        var missing = () => sut.Submit(YouTubeUrl(), new IndexingContext(), new SubmitOptions(Guid.NewGuid(), true));
+        var missing = () => sut.Submit(YouTubeUrl(), new IndexingContext(), new SubmitOptions(_fixture.CreateGuid(), true));
 
         // Assert
         VerifyRoutedTo(organisation.Id, Times.Once());
         await missing.Should().ThrowAsync<SubmitPodcastNotFoundException>();
+    }
+
+    [Fact(DisplayName =
+        "A removed news organisation also blocks submits to its live news shows (whether routed by channel, targeted " +
+        "by id, or targeted as ParentKind NewsShow), returning PodcastRemoved and storing nothing (#1644).")]
+    public async Task live_news_show_under_removed_organisation_returns_podcast_removed()
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var organisation = AddOrganisation();
+        organisation.Removed = true;
+        var show = AddNewsShow(organisation, i => i.YouTubeChannelId = channelId);
+        var url = YouTubeUrl();
+        OwnerIs(url, null, new EpisodeUrlOwnerIds(YouTubeChannelId: channelId));
+        var sut = _mocker.CreateInstance<UrlSubmitter>();
+
+        // Act
+        var byRoute = await sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true));
+        var byPodcastId = await sut.Submit(url, new IndexingContext(), new SubmitOptions(show.Id, true));
+        var byExplicitTarget = await sut.Submit(url, new IndexingContext(), new SubmitOptions(null, true,
+            Parent: new CatalogueParentTarget(CatalogueParentKind.NewsShow, show.Id, show.Name)));
+
+        // Assert
+        byRoute.PodcastResult.Should().Be(SubmitResultState.PodcastRemoved);
+        byRoute.ContentKind.Should().Be(SubmitClassification.NewsReport);
+        byPodcastId.PodcastResult.Should().Be(SubmitResultState.PodcastRemoved);
+        byPodcastId.ContentKind.Should().Be(SubmitClassification.NewsReport);
+        byExplicitTarget.PodcastResult.Should().Be(SubmitResultState.PodcastRemoved);
+        byExplicitTarget.ContentKind.Should().Be(SubmitClassification.NewsReport);
+        VerifyRoutedTo(show.Id, Times.Never());
+        VerifyNoPodcastPipeline();
     }
 
     [Fact(DisplayName =
@@ -1776,6 +1830,129 @@ public class CatalogueParentRoutingRules
 
         // Assert
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Could not check*");
+    }
+
+    [Theory(DisplayName =
+        "The parent submitter saves a NewsReport carrying the show's id, name, and owning organisation (with " +
+        "ParentRemoved combining show and organisation removal), and sets CatalogueSearchSource.SeriesName to the " +
+        "owning organisation's name so immediate search matches the pull indexer (#1644).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task parent_submitter_saves_news_show_report_with_org_series_name_and_removal(bool organisationRemoved)
+    {
+        // Arrange
+        var organisation = AddOrganisation(i => i.YouTubeChannelId = _fixture.CreateYouTubeChannelId());
+        organisation.Removed = organisationRemoved;
+        var show = AddNewsShow(organisation, i => i.YouTubeChannelId = _fixture.CreateYouTubeChannelId());
+        show.SearchTerms = _fixture.Create<string>();
+        var (sut, episode, url) = ArrangeSubmitter();
+
+        // Act
+        var result = await sut.Submit(
+            CatalogueParentMatch.For(show, organisationRemoved),
+            url,
+            new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        result.ContentKind.Should().Be(SubmitClassification.NewsReport);
+        result.PlayableId.Should().Be(episode.Id);
+        result.CatalogueSearchSource!.Kind.Should().Be(CatalogueParentKind.NewsShow);
+        result.CatalogueSearchSource.SeriesName.Should().Be(organisation.Name);
+        result.CatalogueSearchSource.Parent.Id.Should().Be(show.Id);
+        var saved = _reports.Should().ContainSingle().Subject;
+        saved.NewsOrganisationId.Should().Be(organisation.Id);
+        saved.NewsOrganisationName.Should().Be(organisation.Name);
+        saved.NewsShowId.Should().Be(show.Id);
+        saved.NewsShowName.Should().Be(show.Name);
+        saved.PublisherSearchTerms.Should().Be(show.SearchTerms);
+        saved.ParentRemoved.Should().Be(organisationRemoved);
+    }
+
+    [Fact(DisplayName =
+        "The parent submitter under a news show loads only that show's reports (not the organisation desk's or " +
+        "another show's), so a desk report never hides a show submit and a matching show report enriches cleanly (#1644).")]
+    public async Task parent_submitter_news_show_scopes_known_playables_to_that_show()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = AddNewsShow(organisation);
+        var otherShow = AddNewsShow(organisation);
+        var deskUrl = YouTubeUrl();
+        StoreReport(organisation, deskUrl);
+        var otherShowReport = StoreReport(organisation, YouTubeUrl());
+        otherShowReport.SetNewsShowProperties(otherShow);
+        var showReport = StoreReport(organisation, YouTubeUrl());
+        showReport.SetNewsShowProperties(show);
+        var spotifyUrl = new Uri($"https://open.spotify.com/episode/{_fixture.CreateSpotifyId()}");
+        var merged = CatalogueParentKnownEpisodes.ToEpisode(showReport, new Podcast { Id = show.Id });
+        merged.Services![ServiceKeys.Spotify] = new ServiceLink { Url = spotifyUrl };
+        ProcessorReturns(new SubmitResult(SubmitResultState.Enriched, SubmitResultState.None, Episode: merged));
+        var sut = _mocker.CreateInstance<CatalogueParentSubmitter>();
+
+        // Act
+        var result = await sut.Submit(
+            CatalogueParentMatch.For(show),
+            spotifyUrl,
+            new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        result.EpisodeResult.Should().Be(SubmitResultState.Enriched);
+        result.PlayableId.Should().Be(showReport.Id);
+        result.CatalogueSearchSource!.SeriesName.Should().Be(organisation.Name);
+        _mocker.GetMock<IUrlCategoriser>().Verify(c => c.Categorise(
+                It.Is<Podcast>(p => p.Id == show.Id),
+                It.Is<IReadOnlyList<Episode>>(known => known.Count == 1 && known[0].Id == showReport.Id),
+                spotifyUrl, It.IsAny<IndexingContext>(), true, It.IsAny<NonPodcastServiceItemMetaData?>(),
+                It.IsAny<bool>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When discovery targets an existing news report under a news show (TargetNewsReportId), the parent submitter " +
+        "resolves the report under the show's NewsOrganisationId, attaches the link, and uses the owning organisation's " +
+        "name as CatalogueSearchSource.SeriesName (#1644).")]
+    public async Task parent_submitter_news_show_attaches_to_targeted_report_and_uses_org_series_name()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = AddNewsShow(organisation);
+        var existing = StoreReport(organisation, YouTubeUrl());
+        existing.SetNewsShowProperties(show);
+        var spotifyUrl = new Uri($"https://open.spotify.com/episode/{_fixture.CreateSpotifyId()}");
+        var episode = _fixture.CreateEpisode(e =>
+        {
+            e.Services = new Dictionary<string, ServiceLink> { [ServiceKeys.Spotify] = new() { Url = spotifyUrl } };
+        });
+        _mocker.GetMock<IUrlCategoriser>()
+            .Setup(c => c.Categorise(
+                It.IsAny<Podcast>(), It.IsAny<IReadOnlyList<Episode>>(), spotifyUrl, It.IsAny<IndexingContext>(),
+                It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()))
+            .ReturnsAsync(new CategorisedItem(
+                null, null, null,
+                new CategorisedSpotifyItem(
+                    _fixture.CreateSpotifyId(), _fixture.CreateSpotifyId(), show.Name, _fixture.Create<string>(),
+                    organisation.Name, _fixture.CreateTitle(), _fixture.Create<string>(),
+                    DomainTestFixture.UtcDaysAgo(1), _fixture.CreateDuration(), spotifyUrl, false, null),
+                null, null, null, Service.Spotify));
+        var sut = _mocker.CreateInstance<CatalogueParentSubmitter>();
+
+        // Act
+        var result = await sut.Submit(
+            CatalogueParentMatch.For(show),
+            spotifyUrl,
+            new IndexingContext(),
+            new SubmitOptions(null, true, TargetNewsReportId: existing.Id));
+
+        // Assert
+        result.EpisodeResult.Should().Be(SubmitResultState.Enriched);
+        result.PlayableId.Should().Be(existing.Id);
+        result.CatalogueSearchSource!.Kind.Should().Be(CatalogueParentKind.NewsShow);
+        result.CatalogueSearchSource.SeriesName.Should().Be(organisation.Name);
+        existing.Services![ServiceKeys.Spotify].Url.Should().Be(spotifyUrl);
+        _savedReports.Should().ContainSingle().Which.Id.Should().Be(existing.Id);
     }
 
     private static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)

@@ -36,6 +36,7 @@ public class EpisodeResultsEnricher(
     IPodcastRepository podcastRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     ITvShowRepository tvShowRepository,
+    INewsShowRepository newsShowRepository,
     IYouTubePlaylistMembership youTubePlaylistMembership,
     IYouTubeServiceWrapper youTubeService,
     ILogger<EpisodeResultsEnricher> logger
@@ -275,12 +276,39 @@ public class EpisodeResultsEnricher(
         var organisations = await newsOrganisationRepository
             .GetAllBy(NewsOrganisationCosmosFilters.HasIndexingOrAdditionalYouTubeChannels()).ToArrayAsync();
         var shows = await tvShowRepository.GetAllBy(x => x.Indexing != null).ToArrayAsync();
+        var newsShowStream = newsShowRepository
+            .GetAllBy(NewsShowCosmosFilters.HasIndexingOrAdditionalYouTubeChannels());
+        var newsShows = newsShowStream is null ? [] : await newsShowStream.ToArrayAsync();
+
+        var orgRemovedById = organisations.ToDictionary(x => x.Id, x => x.IsRemoved());
+        var missingOrgIds = newsShows
+            .Select(x => x.NewsOrganisationId)
+            .Where(id => !orgRemovedById.ContainsKey(id))
+            .Distinct()
+            .ToArray();
+        if (missingOrgIds.Length > 0)
+        {
+            var extraOrgStream = newsOrganisationRepository.GetAllBy(x => missingOrgIds.Contains(x.Id));
+            if (extraOrgStream is not null)
+            {
+                await foreach (var org in extraOrgStream)
+                {
+                    orgRemovedById[org.Id] = org.IsRemoved();
+                }
+            }
+        }
+
         return
         [
             .. organisations.Select(x => new CatalogueOwner(
                 x.Id, x.Indexing ?? new CatalogueIndexingSource(), CatalogueParentYouTubeChannels.Of(x), x.IsRemoved())),
             .. shows.Select(x => new CatalogueOwner(
-                x.Id, x.Indexing!, CatalogueParentYouTubeChannels.Of(x), x.IsRemoved()))
+                x.Id, x.Indexing!, CatalogueParentYouTubeChannels.Of(x), x.IsRemoved())),
+            .. newsShows.Select(x => new CatalogueOwner(
+                x.Id,
+                x.Indexing ?? new CatalogueIndexingSource(),
+                CatalogueParentYouTubeChannels.Of(x),
+                x.IsRemoved() || orgRemovedById.GetValueOrDefault(x.NewsOrganisationId)))
         ];
     }
 

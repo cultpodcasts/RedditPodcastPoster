@@ -528,8 +528,9 @@ public class CatalogueParentIndexingRules
     }
 
     [Fact(DisplayName =
-        "Catalogue parent indexing: a news show whose owning organisation is removed is skipped, because its reports " +
-        "stay unindexed until the organisation is restored (#1644).")]
+        "Catalogue parent indexing: an on-demand index of a news show whose owning organisation is removed is refused " +
+        "as NotIndexable (Removed) and saves nothing, because its reports stay suppressed until the organisation is " +
+        "restored (#1644).")]
     public async Task news_show_under_removed_organisation_is_skipped()
     {
         // Arrange
@@ -541,10 +542,12 @@ public class CatalogueParentIndexingRules
 
         // Act
         var result = await Sut.IndexParent(show, Context());
+        var hourlySuccess = await Sut.UpdateParents([show.Id], Context());
 
         // Assert
-        result.Status.Should().Be(CatalogueParentIndexStatus.Indexed);
-        result.Changed.Should().BeEmpty();
+        result.Status.Should().Be(CatalogueParentIndexStatus.NotIndexable);
+        result.NotIndexableReason.Should().Be(CatalogueParentNotIndexableReason.Removed);
+        hourlySuccess.Should().BeTrue();
         _savedReports.Should().BeEmpty();
         _newsShowPatches.Should().BeEmpty();
     }

@@ -13,6 +13,7 @@ public class DiscoveryResultsService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ITvShowRepository tvShowRepository,
     INewsReportRepository newsReportRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
@@ -91,19 +92,56 @@ public class DiscoveryResultsService(
     }
 
     /// <summary>
-    /// Matched ids that are not podcasts: news organisations / TV shows (a migrated podcast keeps its id). Visible
-    /// items are the parent's reports / episodes that are not removed.
+    /// Matched ids that are not podcasts: news organisations, news shows, and TV shows (a migrated podcast keeps its id).
+    /// Visible items are the parent's reports / episodes that are not removed.
     /// </summary>
     private async Task AddCatalogueParentInfo(Guid[] ids, Dictionary<Guid, DiscoveryPodcastInfo> info,
         CancellationToken c)
     {
+        var orgRemovedById = new Dictionary<Guid, bool>();
         await foreach (var organisation in newsOrganisationRepository
                            .GetAllBy(x => Enumerable.Contains(ids, x.Id)).WithCancellation(c))
         {
+            var removed = organisation.IsRemoved();
+            orgRemovedById[organisation.Id] = removed;
             var reports = await newsReportRepository.GetByNewsOrganisationId(organisation.Id)
                 .CountAsync(x => !x.Removed, c);
-            info[organisation.Id] = new DiscoveryPodcastInfo(organisation.Name, !organisation.IsRemoved(), reports,
+            info[organisation.Id] = new DiscoveryPodcastInfo(organisation.Name, !removed, reports,
                 nameof(CatalogueParentKind.NewsOrganisation));
+        }
+
+        var newsShowStream = newsShowRepository.GetAllBy(x => Enumerable.Contains(ids, x.Id));
+        if (newsShowStream is not null)
+        {
+            var matchedShows = await newsShowStream.ToListAsync(c);
+            var missingOrgIds = matchedShows
+                .Select(s => s.NewsOrganisationId)
+                .Where(orgId => !orgRemovedById.ContainsKey(orgId))
+                .Distinct()
+                .ToArray();
+            if (missingOrgIds.Length > 0)
+            {
+                var orgStream = newsOrganisationRepository.GetAllBy(x => Enumerable.Contains(missingOrgIds, x.Id));
+                if (orgStream is not null)
+                {
+                    await foreach (var org in orgStream.WithCancellation(c))
+                    {
+                        orgRemovedById[org.Id] = org.IsRemoved();
+                    }
+                }
+            }
+
+            foreach (var show in matchedShows)
+            {
+                var reportsStream = newsReportRepository.GetByNewsOrganisationId(
+                    show.NewsOrganisationId,
+                    report => report.NewsShowId == show.Id);
+                var reports = reportsStream is null ? 0 : await reportsStream.CountAsync(x => !x.Removed, c);
+                var orgRemoved = orgRemovedById.GetValueOrDefault(show.NewsOrganisationId);
+                var isVisible = !show.IsRemoved() && !orgRemoved;
+                info[show.Id] = new DiscoveryPodcastInfo(show.Name, isVisible, reports,
+                    nameof(CatalogueParentKind.NewsShow));
+            }
         }
 
         await foreach (var show in tvShowRepository
@@ -114,7 +152,8 @@ public class DiscoveryResultsService(
                 nameof(CatalogueParentKind.TvShow));
         }
 
-        logger.LogInformation("{Method} obtained matching news organisations / TV shows.", nameof(GetPodcastInfo));
+        logger.LogInformation("{Method} obtained matching news organisations / news shows / TV shows.",
+            nameof(GetPodcastInfo));
     }
 
     public async Task<IReadOnlyList<DiscoveryResultsDocument>> GetDocuments(IEnumerable<Guid> documentIds)

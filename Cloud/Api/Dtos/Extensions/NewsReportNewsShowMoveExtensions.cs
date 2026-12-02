@@ -9,6 +9,10 @@ public static class NewsReportNewsShowMoveExtensions
         Guid targetNewsShowId) =>
         new(targetNewsShowId, request?.ReportIds is { } ids ? ids : []);
 
+    public static NewsReportNewsShowMoveCommand ToClearCommand(
+        this NewsReportNewsShowMoveRequest? request) =>
+        new(null, request?.ReportIds is { } ids ? ids : []);
+
     public static NewsReportNewsShowMoveResponse ToDto(this NewsReportNewsShowMoveResult result) =>
         new()
         {

@@ -1,6 +1,7 @@
 using Api.Configuration;
 using Api.Dtos.Extensions;
 using Api.Factories;
+using Api.Handlers.Catalogue;
 using Api.Handlers.News;
 using Api.Models;
 using Azure.Diagnostics;
@@ -15,6 +16,7 @@ public class NewsShowController(
     IPostNewsShowCreateHandler postNewsShowCreateHandler,
     IGetNewsShowHandler getNewsShowHandler,
     IPostNewsShowHandler postNewsShowHandler,
+    ICatalogueIndexHandler catalogueIndexHandler,
     IPostNewsReportNewsShowMoveHandler postNewsReportNewsShowMoveHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsShowController> logger,
@@ -70,6 +72,27 @@ public class NewsShowController(
             ct);
 
     /// <summary>
+    /// Index now, like <c>NewsOrganisationIndex</c>: curate only. The identifier is the guid or the (unique) name.
+    /// Runs the hourly indexer's pass for this one news show and pushes what it saved to search.
+    /// </summary>
+    [Function("NewsShowIndex")]
+    public Task<HttpResponseData> Index(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/index/{newsShowIdentifier}")]
+        HttpRequestData req,
+        string newsShowIdentifier,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate"], newsShowIdentifier, catalogueIndexHandler.HandleNewsShow, Unauthorised, ct);
+
+    /// <summary>Index when the name contains <c>/</c> (App Service %2F decode; see NewsShowGetSlash).</summary>
+    [Function("NewsShowIndexSlash")]
+    public Task<HttpResponseData> IndexSlash(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/index/{*newsShowIdentifier}")]
+        HttpRequestData req,
+        string newsShowIdentifier,
+        CancellationToken ct) =>
+        Index(req, newsShowIdentifier, ct);
+
+    /// <summary>
     /// Moves news reports onto this news show, keeping their ids (#1644): curate, like the other report moves.
     /// Body: <c>reportIds</c> (1-500). Reports already in the show's organisation are a field patch; reports from
     /// another organisation move organisations first, then attach to the show.
@@ -85,6 +108,24 @@ public class NewsShowController(
             req,
             ["curate"],
             request.ToCommand(newsShowId),
+            postNewsReportNewsShowMoveHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>
+    /// Clears the news show on news reports (moves them back to the desk, keeping their ids and restoring
+    /// the owning organisation's projection, #1644): curate.
+    /// </summary>
+    [Function("NewsShowReportsClear")]
+    public Task<HttpResponseData> ClearReports(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/reports/clear")]
+        HttpRequestData req,
+        [FromBody] Dtos.NewsReportNewsShowMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            request.ToClearCommand(),
             postNewsReportNewsShowMoveHandler.Handle,
             Unauthorised,
             ct);

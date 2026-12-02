@@ -12,12 +12,14 @@ public sealed record CatalogueParentMatch
         CatalogueParentKind kind,
         Publisher parent,
         CatalogueIndexingSource? indexing,
-        CatalogueParentYouTubeChannels youTubeChannels)
+        CatalogueParentYouTubeChannels youTubeChannels,
+        bool owningOrganisationRemoved = false)
     {
         Kind = kind;
         Parent = parent;
         Indexing = indexing;
         YouTubeChannels = youTubeChannels;
+        OwningOrganisationRemoved = owningOrganisationRemoved;
     }
 
     public CatalogueParentKind Kind { get; }
@@ -32,6 +34,12 @@ public sealed record CatalogueParentMatch
     /// </summary>
     public CatalogueParentYouTubeChannels YouTubeChannels { get; }
 
+    /// <summary>True when a <see cref="NewsShow"/>'s owning <see cref="NewsOrganisation"/> is removed (#1644).</summary>
+    public bool OwningOrganisationRemoved { get; }
+
+    /// <summary>True when this parent or its owning <see cref="NewsOrganisation"/> is removed (#1644).</summary>
+    public bool IsRemoved => Parent.IsRemoved() || OwningOrganisationRemoved;
+
     /// <summary><see cref="SubmitClassification.NewsReport"/> or <see cref="SubmitClassification.TvShowEpisode"/>.</summary>
     public string ContentKind => Kind is CatalogueParentKind.NewsOrganisation or CatalogueParentKind.NewsShow
         ? SubmitClassification.NewsReport
@@ -41,8 +49,9 @@ public sealed record CatalogueParentMatch
         new(CatalogueParentKind.NewsOrganisation, organisation, organisation.Indexing,
             CatalogueParentYouTubeChannels.Of(organisation));
 
-    public static CatalogueParentMatch For(NewsShow show) =>
-        new(CatalogueParentKind.NewsShow, show, show.Indexing, CatalogueParentYouTubeChannels.Of(show));
+    public static CatalogueParentMatch For(NewsShow show, bool owningOrganisationRemoved = false) =>
+        new(CatalogueParentKind.NewsShow, show, show.Indexing, CatalogueParentYouTubeChannels.Of(show),
+            owningOrganisationRemoved);
 
     public static CatalogueParentMatch For(TvShow show) =>
         new(CatalogueParentKind.TvShow, show, show.Indexing, CatalogueParentYouTubeChannels.Of(show));

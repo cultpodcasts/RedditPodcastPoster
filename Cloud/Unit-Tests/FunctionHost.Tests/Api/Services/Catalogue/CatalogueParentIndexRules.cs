@@ -28,6 +28,7 @@ public class CatalogueParentIndexRules
     private readonly SearchCleanupMock _search = new();
     private readonly List<TvShow> _shows = [];
     private readonly List<NewsOrganisation> _organisations = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<EpisodeSearchRecord> _uploaded = [];
     private readonly List<(Publisher Parent, IndexingContext Context)> _indexed = [];
     private CatalogueParentIndexResult _indexResult = new(CatalogueParentIndexStatus.Indexed);
@@ -49,6 +50,13 @@ public class CatalogueParentIndexRules
         organisations.Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
             .Returns((Expression<Func<NewsOrganisation, bool>> predicate) =>
                 _organisations.Where(predicate.Compile()).ToAsyncEnumerable());
+
+        var newsShows = _mocker.GetMock<INewsShowRepository>();
+        newsShows.Setup(x => x.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.SingleOrDefault(x => x.Id == id));
+        newsShows.Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> predicate) =>
+                _newsShows.Where(predicate.Compile()).ToAsyncEnumerable());
 
         _mocker.GetMock<ICatalogueParentsUpdater>()
             .Setup(x => x.IndexParent(It.IsAny<Publisher>(), It.IsAny<IndexingContext>()))
@@ -84,6 +92,26 @@ public class CatalogueParentIndexRules
     {
         var report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Length = _fixture.CreateDuration() };
         report.SetNewsOrganisationProperties(organisation);
+        return report;
+    }
+
+    private NewsShow SeedNewsShow(NewsOrganisation organisation, string? name = null)
+    {
+        var show = new NewsShow(name ?? _fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        _newsShows.Add(show);
+        return show;
+    }
+
+    private NewsReport ReportUnder(NewsOrganisation organisation, NewsShow show)
+    {
+        var report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Length = _fixture.CreateDuration() };
+        report.SetNewsOrganisationProperties(organisation);
+        report.SetNewsShowProperties(show, organisation.Removed);
         return report;
     }
 
@@ -300,5 +328,41 @@ public class CatalogueParentIndexRules
 
         // Assert
         result.Status.Should().Be(CatalogueIndexStatus.Failed);
+    }
+
+    [Fact(DisplayName =
+        "A curator indexes a NewsShow by name or id: the show is indexed, saved reports upload under the owning " +
+        "organisation's seriesName, an ambiguous show name is Conflict, and NotIndexable(Removed) passes through (#1644).")]
+    public async Task index_news_show_indexes_pushes_to_search_and_maps_refusals()
+    {
+        // Arrange
+        var organisation = SeedOrganisation();
+        var show = SeedNewsShow(organisation);
+        var dupOne = SeedNewsShow(organisation, show.Name + " Dup");
+        var dupTwo = SeedNewsShow(organisation, dupOne.Name);
+        var report = ReportUnder(organisation, show);
+        _indexResult = new CatalogueParentIndexResult(CatalogueParentIndexStatus.Indexed, [report]);
+
+        // Act
+        var byName = await Sut.IndexNewsShow(show.Name.ToLowerInvariant(), CancellationToken.None);
+        var ambiguous = await Sut.IndexNewsShow(dupOne.Name, CancellationToken.None);
+        _indexResult = new CatalogueParentIndexResult(
+            CatalogueParentIndexStatus.NotIndexable,
+            NotIndexableReason: CatalogueParentNotIndexableReason.Removed);
+        var removed = await Sut.IndexNewsShow(show.Id.ToString(), CancellationToken.None);
+
+        // Assert
+        byName.Status.Should().Be(CatalogueIndexStatus.Ok);
+        byName.IndexedIds.Should().Equal(report.Id);
+        _indexed.Should().HaveCount(2);
+        _indexed[0].Parent.Should().BeSameAs(show);
+        _indexed[1].Parent.Should().BeSameAs(show);
+        _uploaded.Should().ContainSingle().Which.SeriesName.Should().Be(organisation.Name);
+
+        ambiguous.Status.Should().Be(CatalogueIndexStatus.Conflict);
+        ambiguous.AmbiguousIds.Should().BeEquivalentTo([dupOne.Id, dupTwo.Id]);
+
+        removed.Status.Should().Be(CatalogueIndexStatus.NotIndexable);
+        removed.NotIndexableReason.Should().Be(CatalogueParentNotIndexableReason.Removed);
     }
 }

@@ -3,10 +3,13 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.News;
+using Api.Services.YouTube;
 using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
@@ -34,8 +37,15 @@ public class TvShowNewsShowMoveServiceRules
     private readonly List<Guid> _deletedShows = [];
     private readonly List<Film> _films = [];
     private readonly List<IReadOnlyList<EpisodeSearchRecord>> _uploads = [];
+    private readonly List<IReadOnlyList<Guid>> _deletedSearchBatches = [];
     private bool _searchUploadSucceeds = true;
+    private bool _searchDeleteSucceeds = true;
     private readonly List<Guid> _shortLinkDeletes = [];
+    private readonly InMemoryParentIndexingLockStore _locks = new();
+    private ServiceIdConflict? _serviceIdConflict;
+    private ChannelWideYouTubeClaimConflict? _channelWideConflict;
+    private IReadOnlySet<Guid>? _lastServiceIdsExcluded;
+    private IReadOnlySet<Guid>? _lastChannelWideExcluded;
 
     public TvShowNewsShowMoveServiceRules()
     {
@@ -74,6 +84,10 @@ public class TvShowNewsShowMoveServiceRules
         newsShows
             .Setup(r => r.GetNewsShow(It.IsAny<Guid>()))
             .ReturnsAsync((Guid id) => _newsShows.SingleOrDefault(show => show.Id == id));
+        newsShows
+            .Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
+            .Returns((Guid organisationId) => _newsShows
+                .Where(show => show.NewsOrganisationId == organisationId).ToAsyncEnumerable());
         newsShows
             .Setup(r => r.Save(It.IsAny<NewsShow>()))
             .Callback<NewsShow>(show =>
@@ -132,7 +146,11 @@ public class TvShowNewsShowMoveServiceRules
                 {
                     Id = _fixture.CreateGuid(),
                     NewsOrganisationId = command.NewsOrganisationId,
-                    NewsOrganisationName = organisation.Name
+                    NewsOrganisationName = organisation.Name,
+                    Removed = command.Removed,
+                    IndexRemoved = command.IndexRemoved,
+                    KnownTerms = command.KnownTerms?.ToArray(),
+                    MigratedFromTvShowId = command.MigratedFromTvShowId
                 };
                 _newsShows.Add(show);
                 return new NewsShowCreateResult(
@@ -143,15 +161,56 @@ public class TvShowNewsShowMoveServiceRules
                     NewsOrganisationName: organisation.Name);
             });
 
+        _mocker.GetMock<IServiceIdsUniqueness>()
+            .Setup(u => u.FindConflict(
+                It.IsAny<Guid>(),
+                It.IsAny<NewsShowChangeRequest>(),
+                It.IsAny<IReadOnlySet<Guid>>()))
+            .ReturnsAsync((Guid _, NewsShowChangeRequest _, IReadOnlySet<Guid>? excluded) =>
+            {
+                _lastServiceIdsExcluded = excluded;
+                return _serviceIdConflict;
+            });
+
+        _mocker.GetMock<IChannelWideYouTubeClaimGuard>()
+            .Setup(g => g.Check(
+                It.IsAny<Guid>(),
+                It.IsAny<ChannelWideYouTubeClaimKind>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<bool>(),
+                It.IsAny<IReadOnlySet<Guid>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((
+                Guid _,
+                ChannelWideYouTubeClaimKind _,
+                string? _,
+                string? _,
+                bool _,
+                IReadOnlySet<Guid>? excluded,
+                CancellationToken _) =>
+            {
+                _lastChannelWideExcluded = excluded;
+                return _channelWideConflict;
+            });
+
         _mocker.GetMock<IPlayableSearchDocumentSwap>()
             .Setup(s => s.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()))
             .Callback<IReadOnlyList<EpisodeSearchRecord>, CancellationToken>((documents, _) => _uploads.Add(documents))
             .ReturnsAsync(() => _searchUploadSucceeds);
+        _mocker.GetMock<IPlayableSearchDocumentSwap>()
+            .Setup(s => s.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyList<Guid>, CancellationToken>((ids, _) => _deletedSearchBatches.Add(ids))
+            .ReturnsAsync(() => _searchDeleteSucceeds);
 
         _mocker.GetMock<IShortnerService>()
             .Setup(s => s.Delete(It.IsAny<PodcastEpisode>()))
             .Callback<PodcastEpisode>(target => _shortLinkDeletes.Add(target.Episode.Id))
             .ReturnsAsync(() => new DeleteResult(true));
+        _mocker.Use<IParentIndexingLockStore>(_locks);
+        _mocker.GetMock<TimeProvider>()
+            .Setup(t => t.GetUtcNow())
+            .Returns(new DateTimeOffset(DomainTestFixture.UtcToday, TimeSpan.Zero));
         _mocker.GetMock<ILogger<TvShowNewsShowMoveService>>();
     }
 
@@ -233,7 +292,7 @@ public class TvShowNewsShowMoveServiceRules
         {
             IndexAllEpisodes = true
         };
-        show.LatestReleased = DateTime.UtcNow.AddDays(-2);
+        show.LatestReleased = DomainTestFixture.UtcDaysAgo(2);
         var organisation = CreateOrganisation();
         SeedEpisode(show);
 
@@ -409,6 +468,177 @@ public class TvShowNewsShowMoveServiceRules
         result.Status.Should().Be(TvShowNewsShowMoveStatus.Accepted);
         result.MovedReportIds.Should().BeEmpty();
         _newsShows.Should().ContainSingle();
+        _shows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When the source TV show indexing lease is held, migrating refuses with a retryable Conflict and creates or " +
+        "deletes nothing (#1644).")]
+    public async Task busy_tv_show_lease_is_retryable_conflict()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+        await _locks.TryAcquire(
+            show.Id,
+            DomainTestFixture.UtcToday,
+            TimeSpan.FromMinutes(5),
+            TvShowNewsShowMoveService.LockSource);
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Conflict);
+        result.Retryable.Should().BeTrue();
+        _newsShows.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+        _shows.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "A TV show that still holds trailers is refused with Conflict before creating a NewsShow or writing any " +
+        "reports (#1644).")]
+    public async Task tv_show_with_trailers_refuses_with_conflict()
+    {
+        // Arrange
+        var show = SeedShow(s => s.Trailers =
+        [
+            new TvShowTrailer
+            {
+                Id = _fixture.CreateGuid(),
+                Title = _fixture.CreateTitle(),
+                Url = new Uri($"https://www.youtube.com/watch?v={_fixture.CreateYouTubeId()}")
+            }
+        ]);
+        var organisation = CreateOrganisation();
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Conflict);
+        _newsShows.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+        _shows.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "When the TV show's indexing conflicts with another parent on service IDs or channel-wide YouTube claims, " +
+        "the migration refuses with Conflict before CreateAsync; the source TV show (and an interrupted move " +
+        "NewsShow) are excluded so the show never conflicts with itself (#1644).")]
+    public async Task indexing_conflicts_refuse_before_create_and_exclude_self_and_resumed_show()
+    {
+        // Arrange
+        var show = SeedShow(s => s.Indexing = new CatalogueIndexingSource
+        {
+            YouTubeChannelId = _fixture.CreateYouTubeChannelId()
+        });
+        var organisation = CreateOrganisation();
+        var resumedShow = new NewsShow(show.Name)
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            MigratedFromTvShowId = show.Id
+        };
+        _newsShows.Add(resumedShow);
+        _serviceIdConflict = new ServiceIdConflict("youTubeChannelId", "Already owned", [_fixture.CreateGuid()]);
+
+        // Act
+        var idBlocked = await Move(show.Id, organisation.Id);
+        _serviceIdConflict = null;
+        _channelWideConflict = new ChannelWideYouTubeClaimConflict(
+            show.Indexing!.YouTubeChannelId!, [_fixture.CreateGuid()]);
+        var claimBlocked = await Move(show.Id, organisation.Id);
+
+        // Assert
+        idBlocked.Status.Should().Be(TvShowNewsShowMoveStatus.Conflict);
+        _lastServiceIdsExcluded.Should().Contain([show.Id, resumedShow.Id]);
+        claimBlocked.Status.Should().Be(TvShowNewsShowMoveStatus.Conflict);
+        _lastChannelWideExcluded.Should().Contain([show.Id, resumedShow.Id]);
+        _mocker.GetMock<INewsShowService>().Verify(
+            s => s.CreateAsync(It.IsAny<NewsShowCreateCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Migrating a Removed TV show preserves Removed, IndexRemoved, and KnownTerms on the NewsShow and reports " +
+        "(ParentRemoved=true), deletes excluded/removed reports from search instead of uploading them, and keeps TV " +
+        "rows when search DeleteAsync fails (#1644).")]
+    public async Task removed_tv_show_preserves_flags_deletes_from_search_and_keeps_tv_rows_on_delete_failure()
+    {
+        // Arrange
+        var show = SeedShow(s =>
+        {
+            s.Removed = true;
+            s.IndexRemoved = true;
+            s.KnownTerms = ["alpha", "beta"];
+        });
+        var organisation = CreateOrganisation();
+        var episode = SeedEpisode(show);
+        _searchDeleteSucceeds = false;
+
+        // Act (first attempt fails on DeleteAsync)
+        var failed = await Move(show.Id, organisation.Id);
+
+        // Assert
+        failed.Status.Should().Be(TvShowNewsShowMoveStatus.Failed);
+        _tvEpisodes.Should().ContainSingle();
+        _shows.Should().ContainSingle();
+        var newsShow = _newsShows.Should().ContainSingle().Subject;
+        newsShow.Removed.Should().BeTrue();
+        newsShow.IndexRemoved.Should().BeTrue();
+        newsShow.KnownTerms.Should().Equal("alpha", "beta");
+        newsShow.MigratedFromTvShowId.Should().Be(show.Id);
+        var savedReport = _reports.Should().ContainSingle().Subject;
+        savedReport.ParentRemoved.Should().BeTrue();
+        _uploads.Should().BeEmpty();
+        _deletedSearchBatches.Should().ContainSingle().Which.Should().Equal(episode.Id);
+
+        // Act (retry after DeleteAsync succeeds)
+        _searchDeleteSucceeds = true;
+        var resumed = await Move(show.Id, organisation.Id);
+
+        // Assert
+        resumed.Status.Should().Be(TvShowNewsShowMoveStatus.Accepted);
+        _tvEpisodes.Should().BeEmpty();
+        _shows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Re-sending after a post-CreateAsync crash (with zero episodes, or before any reports were written) resumes " +
+        "via MigratedFromTvShowId, backfills only unset fields without overwriting edited show indexing, and " +
+        "re-projects any existing report (#1644).")]
+    public async Task interrupted_move_resumes_when_empty_or_pre_report_and_does_not_overwrite_show_indexing()
+    {
+        // Arrange
+        var show = SeedShow(s =>
+        {
+            s.Indexing = new CatalogueIndexingSource { YouTubeChannelId = _fixture.CreateYouTubeChannelId() };
+            s.LatestReleased = DomainTestFixture.UtcDaysAgo(3);
+        });
+        var organisation = CreateOrganisation();
+        var customisedIndexing = new CatalogueIndexingSource { YouTubeChannelId = _fixture.CreateYouTubeChannelId() };
+        var existingNewsShow = new NewsShow(show.Name)
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            MigratedFromTvShowId = show.Id,
+            Indexing = customisedIndexing
+        };
+        _newsShows.Add(existingNewsShow);
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Accepted);
+        result.NewsShowId.Should().Be(existingNewsShow.Id);
+        existingNewsShow.Indexing.Should().BeSameAs(customisedIndexing);
+        existingNewsShow.LatestReleased.Should().Be(show.LatestReleased);
         _shows.Should().BeEmpty();
     }
 }

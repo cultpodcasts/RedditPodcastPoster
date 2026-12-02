@@ -1,9 +1,13 @@
+using System.Collections.Concurrent;
 using Api.Models;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EntitySearchIndexer;
+using RedditPodcastPoster.EntitySearchIndexer.Extensions;
+using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Persistence.Abstractions;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Updaters;
-using RedditPodcastPoster.UrlShortening.Services;
 
 namespace Api.Services.News;
 
@@ -12,13 +16,14 @@ namespace Api.Services.News;
 /// Cosmos partition is its news organisation, so:
 /// <list type="number">
 /// <item>Reports already in the show's organisation are a field patch (<c>newsShowId</c> /
-/// <c>newsShowName</c>): re-project and save in place. Search documents do not carry the show (slice 4), so no
-/// search swap is needed and short links keep resolving.</item>
+/// <c>newsShowName</c>): re-project and save in place (and sync search if removal eligibility or
+/// <c>publisherSearchTerms</c> changed).</item>
 /// <item>Reports from another organisation move organisations first, via
 /// <see cref="INewsReportOrganisationMoveService"/> (which saves into the target partition, swaps search, deletes
 /// the source rows and drops short links), then carry the show's fields on the target copy.</item>
 /// </list>
-/// Clearing the show (no target) only patches the show fields, in each report's own organisation.
+/// Clearing the show (no target) clears the show pair and re-applies each report's owning
+/// <see cref="NewsOrganisation"/> projection, syncing search when eligibility or search terms changed.
 /// The whole request holds the parent indexing leases on the target organisation and show, so an indexer pass
 /// cannot write a report after it was read. If the show or its organisation is being indexed the request is
 /// refused (409, nothing written). Re-sending resumes: a report already carrying the target show is reported as
@@ -31,7 +36,7 @@ public class NewsReportNewsShowMoveService(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IFilmRepository filmRepository,
     INewsReportOrganisationMoveService organisationMoveService,
-    IShortnerService shortnerService,
+    IPlayableSearchDocumentSwap searchSwap,
     IParentIndexingLockStore indexingLockStore,
     TimeProvider timeProvider,
     ILogger<NewsReportNewsShowMoveService> logger) : INewsReportNewsShowMoveService
@@ -53,12 +58,10 @@ public class NewsReportNewsShowMoveService(
         try
         {
             var requestedIds = command.ReportIds.Distinct().ToList();
-            var reports = await FindReports(requestedIds, cancellationToken);
-            var others = await FindOtherPlayables(requestedIds, cancellationToken);
 
             if (command.TargetNewsShowId is null)
             {
-                return await ClearShow(requestedIds, reports, others, cancellationToken);
+                return await ClearShow(requestedIds, cancellationToken);
             }
 
             var show = await newsShowRepository.GetNewsShow(command.TargetNewsShowId.Value);
@@ -89,6 +92,51 @@ public class NewsReportNewsShowMoveService(
                     Error: "A removed news organisation cannot take reports");
             }
 
+            await using var showLease = await TryLease(show.Id);
+            if (showLease is null)
+            {
+                return Busy(show.Id, show);
+            }
+
+            await using var orgLease = await TryLease(show.NewsOrganisationId);
+            if (orgLease is null)
+            {
+                return Busy(show.Id, show);
+            }
+
+            // Re-read and classify under both leases before any cross-org writes so concurrent indexer passes or
+            // edits cannot slip in between validation and persistence.
+            show = await newsShowRepository.GetNewsShow(command.TargetNewsShowId.Value);
+            if (show is null)
+            {
+                return new NewsReportNewsShowMoveResult(
+                    NewsReportNewsShowMoveStatus.NotFound, Error: "News show not found");
+            }
+
+            if (show.Removed == true)
+            {
+                return new NewsReportNewsShowMoveResult(
+                    NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
+                    Error: "A removed news show cannot take reports");
+            }
+
+            targetOrg = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
+            if (targetOrg is null)
+            {
+                return new NewsReportNewsShowMoveResult(
+                    NewsReportNewsShowMoveStatus.NotFound, Error: "News show organisation not found");
+            }
+
+            if (targetOrg.Removed == true)
+            {
+                return new NewsReportNewsShowMoveResult(
+                    NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
+                    Error: "A removed news organisation cannot take reports");
+            }
+
+            var reports = await FindReports(requestedIds, cancellationToken);
+            var others = await FindOtherPlayables(requestedIds, cancellationToken);
+
             var (notFound, conflicts, alreadyMoved, sameOrg, crossOrg) =
                 Classify(requestedIds, reports, others, show);
 
@@ -114,20 +162,43 @@ public class NewsReportNewsShowMoveService(
                     conflicts,
                     Error: notFound.Count > 0
                         ? "Some report ids are not news reports. Nothing was moved"
-                        : "Some report ids are a TV episode, a film, or a YouTube video the target show already has as another report. Nothing was moved");
+                        : "Some report ids are a TV episode, a film, or share a YouTube video with another report in the target show or batch. Nothing was moved");
             }
 
-            // Cross-organisation reports: move organisations first (that service leases the two organisations, swaps
-            // search, deletes the source rows and drops short links). No show is attached yet.
+            // Cross-organisation reports: move organisations first (target org lease is already held here; that
+            // service leases the source organisation, swaps search, deletes source rows and drops short links).
             var movedAcross = new List<Guid>();
             foreach (var group in crossOrg.GroupBy(report => report.NewsOrganisationId))
             {
                 var move = await organisationMoveService.MoveAsync(
                     new NewsReportOrganisationMoveCommand(
-                        group.Key, show.NewsOrganisationId, group.Select(report => report.Id).ToList(), false),
+                        group.Key,
+                        show.NewsOrganisationId,
+                        group.Select(report => report.Id).ToList(),
+                        false,
+                        TargetLeaseHeld: true),
                     cancellationToken);
                 if (move.Status != NewsReportOrganisationMoveStatus.Accepted)
                 {
+                    if (movedAcross.Count == 0 && move.Status == NewsReportOrganisationMoveStatus.Conflict)
+                    {
+                        logger.LogWarning(
+                            "{method}: Organisation move for news show '{showId}' was refused with conflict (retryable={retryable}). Nothing written.",
+                            nameof(MoveAsync), show.Id, move.Retryable);
+                        return new NewsReportNewsShowMoveResult(
+                            NewsReportNewsShowMoveStatus.Conflict,
+                            show.Id,
+                            show.Name.Trim(),
+                            [],
+                            alreadyMoved,
+                            move.NotFoundReportIds,
+                            move.ConflictReportIds,
+                            Error: move.Error ?? "One of the news organisations is being indexed. Nothing was moved; retry in a few minutes")
+                        {
+                            Retryable = move.Retryable
+                        };
+                    }
+
                     logger.LogError(
                         "{method}: Organisation move of {count} report(s) from news organisation '{sourceId}' to '{targetId}' failed. Re-send to resume.",
                         nameof(MoveAsync), group.Count(), group.Key, show.NewsOrganisationId);
@@ -139,43 +210,81 @@ public class NewsReportNewsShowMoveService(
                 movedAcross.AddRange(move.MovedReportIds ?? []);
             }
 
-            await using var showLease = await TryLease(show.Id);
-            if (showLease is null)
+            var toAttach = new List<NewsReport>();
+            var searchSyncCandidates = new List<(NewsReport Report, bool WasExcluded, string? PreviousSearchTerms)>();
+            foreach (var candidate in sameOrg)
             {
-                return Busy(show.Id, show);
+                var liveSameOrg = crossOrg.Count > 0
+                    ? await newsReportRepository.GetNewsReport(show.NewsOrganisationId, candidate.Id)
+                    : candidate;
+                if (liveSameOrg is null)
+                {
+                    logger.LogError(
+                        "{method}: Same-organisation news report '{reportId}' disappeared before attaching to news show '{showId}'.",
+                        nameof(MoveAsync), candidate.Id, show.Id);
+                    return new NewsReportNewsShowMoveResult(
+                        NewsReportNewsShowMoveStatus.Failed, show.Id, show.Name.Trim(), movedAcross, alreadyMoved,
+                        Error: "A news report changed concurrently before attaching to the show; re-send to resume");
+                }
+
+                if (liveSameOrg.NewsShowId == show.Id)
+                {
+                    alreadyMoved.Add(liveSameOrg.Id);
+                    continue;
+                }
+
+                var wasExcluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(liveSameOrg);
+                var previousSearchTerms = liveSameOrg.PublisherSearchTerms;
+                toAttach.Add(liveSameOrg);
+                searchSyncCandidates.Add((liveSameOrg, wasExcluded, previousSearchTerms));
             }
 
-            await using var orgLease = await TryLease(show.NewsOrganisationId);
-            if (orgLease is null)
-            {
-                return Busy(show.Id, show);
-            }
-
-            var toAttach = new List<(NewsReport Report, bool CrossOrg)>(
-                sameOrg.Select(report => (Report: report, CrossOrg: false)));
             foreach (var id in movedAcross)
             {
                 var targetCopy = await newsReportRepository.GetNewsReport(show.NewsOrganisationId, id);
                 if (targetCopy is not null)
                 {
-                    toAttach.Add((targetCopy, true));
+                    var wasExcluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(
+                        targetOrg, null, targetCopy);
+                    var previousSearchTerms = targetCopy.PublisherSearchTerms;
+                    toAttach.Add(targetCopy);
+                    searchSyncCandidates.Add((targetCopy, wasExcluded, previousSearchTerms));
                 }
             }
 
-            var moved = new List<Guid>();
-            foreach (var (report, crossOrgMove) in toAttach)
+            var targetOrgRemoved = targetOrg.IsRemoved();
+            foreach (var report in toAttach)
             {
-                report.SetNewsShowProperties(show);
-                await newsReportRepository.Save(report);
-                moved.Add(report.Id);
-                if (crossOrgMove)
-                {
-                    // The organisation move already dropped the short link; the id stayed the same, so nothing to do.
-                    await NewsReportMoveSource.DeleteShortLink(shortnerService, logger, report);
-                }
+                report.SetNewsShowProperties(show, targetOrgRemoved);
             }
 
-            await RaiseLatestReleased(show, toAttach.Select(x => x.Report));
+            await SaveReports(toAttach);
+            var moved = toAttach.Select(report => report.Id).ToList();
+
+            // Same-org reports rescued from a removed show (or whose search terms changed) need search refreshed;
+            // cross-org reports already had SwapSearch run by organisationMoveService.
+            var searchChanged = searchSyncCandidates
+                .Where(item =>
+                {
+                    var nowExcluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(
+                        targetOrg, show, item.Report);
+                    return item.WasExcluded != nowExcluded ||
+                           (!nowExcluded && !string.Equals(
+                               item.PreviousSearchTerms, item.Report.PublisherSearchTerms, StringComparison.Ordinal));
+                })
+                .Select(item => item.Report)
+                .ToList();
+            if (searchChanged.Count > 0 && !await SwapSearch(_ => targetOrg, _ => show, searchChanged, cancellationToken))
+            {
+                logger.LogError(
+                    "{method}: Search sync failed after attaching {count} report(s) to news show '{showId}'.",
+                    nameof(MoveAsync), searchChanged.Count, show.Id);
+                return new NewsReportNewsShowMoveResult(
+                    NewsReportNewsShowMoveStatus.Failed, show.Id, show.Name.Trim(), moved, alreadyMoved,
+                    Error: "Reports attached to the show, but search sync failed; re-send or re-index search");
+            }
+
+            await RaiseLatestReleased(show, toAttach);
 
             logger.LogInformation(
                 "Moved {count} news report(s) to news show '{showName}' ('{showId}'), {alreadyMoved} already there.",
@@ -194,10 +303,11 @@ public class NewsReportNewsShowMoveService(
 
     private async Task<NewsReportNewsShowMoveResult> ClearShow(
         IReadOnlyList<Guid> requestedIds,
-        IReadOnlyDictionary<Guid, List<NewsReport>> reports,
-        HashSet<Guid> others,
         CancellationToken cancellationToken)
     {
+        var reports = await FindReports(requestedIds, cancellationToken);
+        var others = await FindOtherPlayables(requestedIds, cancellationToken);
+
         var notFound = new List<Guid>();
         var conflicts = new List<Guid>();
         var toClear = new List<NewsReport>();
@@ -236,12 +346,25 @@ public class NewsReportNewsShowMoveService(
                     ? "Some report ids are not news reports. Nothing was moved"
                     : "Some report ids are a TV episode or a film. Nothing was moved");
         }
+
+        if (toClear.Count == 0)
+        {
+            return new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.Accepted, MovedReportIds: [], AlreadyMovedReportIds: alreadyMoved);
+        }
+
         var leasesByOrg = new List<IAsyncDisposable>();
         try
         {
-            foreach (var orgId in toClear.Select(report => report.NewsOrganisationId).Distinct())
+            var leaseTargets = toClear
+                .SelectMany(report => report.NewsShowId is { } showId
+                    ? new[] { report.NewsOrganisationId, showId }
+                    : [report.NewsOrganisationId])
+                .Distinct()
+                .OrderBy(id => id);
+            foreach (var parentId in leaseTargets)
             {
-                var lease = await TryLease(orgId);
+                var lease = await TryLease(parentId);
                 if (lease is null)
                 {
                     foreach (var held in leasesByOrg)
@@ -271,12 +394,87 @@ public class NewsReportNewsShowMoveService(
         }
 
         await using var coordinator = new ReleaseLeases(leasesByOrg);
-        var moved = new List<Guid>();
-        foreach (var report in toClear)
+
+        // Re-read reports and owning organisations under the leases before any write.
+        var recheckNotFound = new List<Guid>();
+        var liveToClear = new List<NewsReport>();
+        foreach (var item in toClear)
         {
+            var live = await newsReportRepository.GetNewsReport(item.NewsOrganisationId, item.Id);
+            if (live is null)
+            {
+                recheckNotFound.Add(item.Id);
+            }
+            else if (live.NewsShowId is null)
+            {
+                alreadyMoved.Add(live.Id);
+            }
+            else
+            {
+                liveToClear.Add(live);
+            }
+        }
+
+        if (recheckNotFound.Count > 0)
+        {
+            return new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.NotFound,
+                AlreadyMovedReportIds: alreadyMoved,
+                NotFoundReportIds: recheckNotFound,
+                Error: "Some report ids are no longer news reports. Nothing was moved");
+        }
+
+        if (liveToClear.Count == 0)
+        {
+            return new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.Accepted, MovedReportIds: [], AlreadyMovedReportIds: alreadyMoved);
+        }
+
+        var orgsById = new Dictionary<Guid, NewsOrganisation>();
+        foreach (var orgId in liveToClear.Select(report => report.NewsOrganisationId).Distinct())
+        {
+            var org = await newsOrganisationRepository.GetNewsOrganisation(orgId);
+            if (org is null)
+            {
+                return new NewsReportNewsShowMoveResult(
+                    NewsReportNewsShowMoveStatus.NotFound,
+                    AlreadyMovedReportIds: alreadyMoved,
+                    Error: $"News organisation '{orgId}' not found. Nothing was moved");
+            }
+
+            orgsById[orgId] = org;
+        }
+
+        var syncNeeded = new List<NewsReport>();
+        foreach (var report in liveToClear)
+        {
+            var org = orgsById[report.NewsOrganisationId];
+            var wasExcluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(report);
+            var previousSearchTerms = report.PublisherSearchTerms;
             report.SetNewsShowProperties(null);
-            await newsReportRepository.Save(report);
-            moved.Add(report.Id);
+            report.SetNewsOrganisationProperties(org);
+            var nowExcluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(org, report);
+            if (wasExcluded != nowExcluded ||
+                (!nowExcluded && !string.Equals(
+                    previousSearchTerms, report.PublisherSearchTerms, StringComparison.Ordinal)))
+            {
+                syncNeeded.Add(report);
+            }
+        }
+
+        await SaveReports(liveToClear);
+        var moved = liveToClear.Select(report => report.Id).ToList();
+
+        if (syncNeeded.Count > 0 && !await SwapSearch(report => orgsById[report.NewsOrganisationId], _ => null, syncNeeded, cancellationToken))
+        {
+            logger.LogError(
+                "{method}: Search sync failed clearing the news show on {count} report(s).",
+                nameof(ClearShow), syncNeeded.Count);
+            return new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.Failed,
+                MovedReportIds: moved,
+                AlreadyMovedReportIds: alreadyMoved,
+                Error: "Reports were cleared to the desk, but search sync failed; re-send or re-index search");
         }
 
         logger.LogInformation("Cleared the news show of {count} news report(s); {alreadyMoved} already had none.", moved.Count, alreadyMoved.Count);
@@ -339,14 +537,22 @@ public class NewsReportNewsShowMoveService(
         IReadOnlyList<NewsReport> toMove,
         CancellationToken cancellationToken)
     {
+        var duplicateInBatch = toMove
+            .Where(report => !string.IsNullOrWhiteSpace(report.YouTubeId))
+            .GroupBy(report => report.YouTubeId!, StringComparer.Ordinal)
+            .Where(group => group.Count() > 1)
+            .SelectMany(group => group.Select(report => report.Id))
+            .ToHashSet();
+
         var videoIds = toMove
             .Select(report => report.YouTubeId)
             .OfType<string>()
-            .Distinct()
+            .Where(videoId => !string.IsNullOrWhiteSpace(videoId))
+            .Distinct(StringComparer.Ordinal)
             .ToList();
         if (videoIds.Count == 0)
         {
-            return [];
+            return [.. duplicateInBatch];
         }
 
         var inShow = new List<(string YouTubeId, Guid Id)>();
@@ -367,10 +573,46 @@ public class NewsReportNewsShowMoveService(
         }
 
         return toMove
-            .Where(report => report.YouTubeId is { } videoId &&
-                             inShow.Any(existing => existing.YouTubeId == videoId && existing.Id != report.Id))
+            .Where(report =>
+                duplicateInBatch.Contains(report.Id) ||
+                (report.YouTubeId is { } videoId &&
+                 inShow.Any(existing => existing.YouTubeId == videoId && existing.Id != report.Id)))
+            .Select(report => report.Id)
+            .Distinct()
+            .ToList();
+    }
+
+    private async Task SaveReports(IReadOnlyList<NewsReport> reports)
+    {
+        if (reports.Count == 0)
+        {
+            return;
+        }
+
+        await Parallel.ForEachAsync(
+            reports,
+            new ParallelOptions { MaxDegreeOfParallelism = CatalogueBulkWrite.Parallelism },
+            async (report, _) => await CatalogueBulkWrite.RetryThrottled(() => newsReportRepository.Save(report)));
+    }
+
+    private async Task<bool> SwapSearch(
+        Func<NewsReport, NewsOrganisation> organisationFor,
+        Func<NewsReport, NewsShow?> showFor,
+        IReadOnlyList<NewsReport> reports,
+        CancellationToken cancellationToken)
+    {
+        var excluded = reports
+            .Where(report => CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(
+                organisationFor(report), showFor(report), report))
             .Select(report => report.Id)
             .ToList();
+        var documents = reports
+            .Where(report => !excluded.Contains(report.Id))
+            .Select(CataloguePlayableSearchDocument.For)
+            .ToList();
+        var uploaded = documents.Count == 0 || await searchSwap.UploadAsync(documents, cancellationToken);
+        var deleted = excluded.Count == 0 || await searchSwap.DeleteAsync(excluded, cancellationToken);
+        return uploaded && deleted;
     }
 
     private async Task<Dictionary<Guid, List<NewsReport>>> FindReports(

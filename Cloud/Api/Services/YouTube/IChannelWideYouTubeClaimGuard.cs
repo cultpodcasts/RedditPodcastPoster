@@ -45,6 +45,16 @@ public interface IChannelWideYouTubeClaimGuard
         string? projectedPlaylistId,
         bool projectedRemoved,
         CancellationToken cancellationToken = default);
+
+    Task<ChannelWideYouTubeClaimConflict?> Check(
+        Guid entityId,
+        ChannelWideYouTubeClaimKind kind,
+        string? projectedChannelId,
+        string? projectedPlaylistId,
+        bool projectedRemoved,
+        IReadOnlySet<Guid> excludedEntityIds,
+        CancellationToken cancellationToken = default) =>
+        Check(entityId, kind, projectedChannelId, projectedPlaylistId, projectedRemoved, cancellationToken);
 }
 
 /// <summary>Post-apply YouTube channel / playlist / removed projection for the claim guard.</summary>

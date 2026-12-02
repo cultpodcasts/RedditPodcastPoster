@@ -119,11 +119,11 @@ public sealed class NewsReport : Playable, ICatalogueYouTubeItem
     /// one set of parent-projection fields (<c>parentRemoved</c>, <c>publisherSearchTerms</c>,
     /// <c>publisherLanguage</c>), so the show — the nearest ancestor — stands in for the organisation for those
     /// fields (mirrors <see cref="SetNewsOrganisationProperties"/>); either ancestor's removal hides the report,
-    /// and the organisation cascade restores its own values when it runs. A null show clears the show pair only
-    /// (move to desk); the organisation fields stay as they are.
+    /// so pass <paramref name="organisationRemoved"/> when the owning <see cref="NewsOrganisation"/>'s state is known.
+    /// A null show clears the show pair only (move to desk); the organisation fields stay as they are.
     /// First flag = projection fields; second = parent <c>_ts</c> / metadata version only.
     /// </summary>
-    public (bool Updated, bool UpdatedMetadata) SetNewsShowProperties(NewsShow? show)
+    public (bool Updated, bool UpdatedMetadata) SetNewsShowProperties(NewsShow? show, bool? organisationRemoved = null)
     {
         var updated = false;
         var showId = show?.Id;
@@ -142,9 +142,10 @@ public sealed class NewsReport : Playable, ICatalogueYouTubeItem
 
         if (show is not null)
         {
-            if (ParentRemoved != show.Removed)
+            var effectiveRemoved = EffectiveParentRemoved(organisationRemoved, show.Removed);
+            if (ParentRemoved != effectiveRemoved)
             {
-                ParentRemoved = show.Removed;
+                ParentRemoved = effectiveRemoved;
                 updated = true;
             }
 
@@ -172,4 +173,69 @@ public sealed class NewsReport : Playable, ICatalogueYouTubeItem
 
         return (updated, updatedMetadata);
     }
+
+    /// <summary>
+    /// Cascade update from an owning <see cref="NewsOrganisation"/> (#1644). Desk reports (<paramref name="show"/>
+    /// is null and <see cref="NewsShowId"/> is null) take the organisation's full projection; show reports keep
+    /// the show's <c>PublisherSearchTerms</c>, <c>PublisherLanguage</c>, and <c>ParentMetadataVersion</c> while
+    /// combining <c>organisation.Removed</c> and <c>show.Removed</c> into <c>ParentRemoved</c>.
+    /// </summary>
+    public (bool Updated, bool UpdatedMetadata) SyncOrganisationCascade(
+        NewsOrganisation organisation,
+        NewsShow? show)
+    {
+        if (show is not null)
+        {
+            var updated = false;
+            if (NewsOrganisationId != organisation.Id)
+            {
+                NewsOrganisationId = organisation.Id;
+                updated = true;
+            }
+
+            var orgName = organisation.Name.Trim();
+            if (NewsOrganisationName != orgName)
+            {
+                NewsOrganisationName = orgName;
+                updated = true;
+            }
+
+            var (showUpdated, updatedMetadata) = SetNewsShowProperties(show, organisation.Removed);
+            return (updated || showUpdated, updatedMetadata);
+        }
+
+        if (NewsShowId is not null)
+        {
+            // Orphaned show report whose show document was missing: refresh org identity and force ParentRemoved=true
+            // if the organisation is removed, without overwriting show-owned search terms, language, or un-removing.
+            var updated = false;
+            if (NewsOrganisationId != organisation.Id)
+            {
+                NewsOrganisationId = organisation.Id;
+                updated = true;
+            }
+
+            var orgName = organisation.Name.Trim();
+            if (NewsOrganisationName != orgName)
+            {
+                NewsOrganisationName = orgName;
+                updated = true;
+            }
+
+            if (organisation.Removed == true && ParentRemoved != true)
+            {
+                ParentRemoved = true;
+                updated = true;
+            }
+
+            return (updated, false);
+        }
+
+        return SetNewsOrganisationProperties(organisation);
+    }
+
+    private static bool? EffectiveParentRemoved(bool? organisationRemoved, bool? showRemoved) =>
+        (organisationRemoved == true || showRemoved == true)
+            ? true
+            : showRemoved ?? organisationRemoved;
 }

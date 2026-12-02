@@ -37,6 +37,7 @@ public class DiscoveryCatalogueParentRules
     private readonly List<Guid> _indexedEpisodeIds = [];
     private readonly List<EpisodeSearchRecord> _uploaded = [];
     private readonly List<NewsOrganisation> _organisations = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<TvShow> _shows = [];
     private readonly List<NewsReport> _reports = [];
     private readonly List<TvShowEpisode> _tvEpisodes = [];
@@ -70,12 +71,20 @@ public class DiscoveryCatalogueParentRules
         _mocker.GetMock<INewsOrganisationRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
             .Returns((Expression<Func<NewsOrganisation, bool>> p) => ToAsync(_organisations.Where(p.Compile())));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> p) => ToAsync(_newsShows.Where(p.Compile())));
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
             .Returns((Expression<Func<TvShow, bool>> p) => ToAsync(_shows.Where(p.Compile())));
         _mocker.GetMock<INewsReportRepository>()
             .Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
             .Returns((Guid id) => ToAsync(_reports.Where(x => x.NewsOrganisationId == id)));
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.GetByNewsOrganisationId(
+                It.IsAny<Guid>(), It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .Returns((Guid id, Expression<Func<NewsReport, bool>> filter) =>
+                ToAsync(_reports.Where(x => x.NewsOrganisationId == id).Where(filter.Compile())));
         _mocker.GetMock<ITvShowEpisodeRepository>()
             .Setup(r => r.GetByTvShowId(It.IsAny<Guid>()))
             .Returns((Guid id) => ToAsync(_tvEpisodes.Where(x => x.TvShowId == id)));
@@ -198,6 +207,49 @@ public class DiscoveryCatalogueParentRules
 
         // Assert
         info[show.Id].Should().Be(new DiscoveryPodcastInfo(show.Name, false, 1, nameof(CatalogueParentKind.TvShow)));
+    }
+
+    [Theory(DisplayName =
+        "A matched id that is a NewsShow describes the show name, kind NewsShow, report count scoped strictly to " +
+        "that show, and visibility combining show removal and owning organisation removal (#1644).")]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task matched_news_show_is_described_with_show_scoped_count_and_org_removal(
+        bool showRemoved, bool orgRemoved, bool expectedVisible)
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.CreateTitle()) { Removed = orgRemoved };
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            Removed = showRemoved
+        };
+        var otherShow = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        _organisations.Add(organisation);
+        _newsShows.AddRange([show, otherShow]);
+        _reports.Add(new NewsReport(_fixture.CreateTitle()) { NewsOrganisationId = organisation.Id, NewsShowId = show.Id });
+        _reports.Add(new NewsReport(_fixture.CreateTitle()) { NewsOrganisationId = organisation.Id, NewsShowId = show.Id, Removed = true });
+        _reports.Add(new NewsReport(_fixture.CreateTitle()) { NewsOrganisationId = organisation.Id });
+        _reports.Add(new NewsReport(_fixture.CreateTitle()) { NewsOrganisationId = organisation.Id, NewsShowId = otherShow.Id });
+        var result = new DiscoveryResult { MatchingPodcastIds = [show.Id] };
+        var sut = _mocker.CreateInstance<DiscoveryResultsService>();
+
+        // Act
+        var info = await sut.GetPodcastInfo([result], CancellationToken.None);
+
+        // Assert
+        info.Should().ContainKey(show.Id);
+        info[show.Id].Should().Be(new DiscoveryPodcastInfo(
+            show.Name,
+            expectedVisible,
+            1,
+            nameof(CatalogueParentKind.NewsShow)));
     }
 
     private static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)

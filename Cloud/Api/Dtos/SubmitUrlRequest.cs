@@ -11,7 +11,7 @@ public class SubmitUrlRequest
     public string? PodcastName { get; set; }
 
     /// <summary>
-    /// <c>NewsOrganisation</c> or <c>TvShow</c> (case-insensitive): file the URL under that parent by
+    /// <c>NewsOrganisation</c>, <c>TvShow</c>, or <c>NewsShow</c> (case-insensitive): file the URL under that parent by
     /// <see cref="ParentId"/> and never create a podcast. Not allowed together with the podcast fields.
     /// </summary>
     public string? ParentKind { get; set; }

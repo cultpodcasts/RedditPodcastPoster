@@ -35,6 +35,7 @@ public class CataloguePlayableSearchSync(
     IShortnerService shortnerService,
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ILogger<CataloguePlayableSearchSync> logger)
 {
     public async Task<EntitySearchIndexerResponse?> AfterSave(
@@ -45,7 +46,6 @@ public class CataloguePlayableSearchSync(
         bool youTubeAlternatesCleared = false)
     {
         var organisation = await newsOrganisationRepository.GetNewsOrganisation(report.NewsOrganisationId);
-        bool excluded;
         if (organisation is null)
         {
             // Fail-open to denorm so orphans still push when ParentRemoved says eligible; warn so a
@@ -53,12 +53,21 @@ public class CataloguePlayableSearchSync(
             logger.LogWarning(
                 "CataloguePlayableSearchSyncParentMiss: GetNewsOrganisation returned null for {OrganisationId} on report {ReportId}; falling back to denormalised ParentRemoved eligibility.",
                 report.NewsOrganisationId, report.Id);
-            excluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(report);
         }
-        else
+
+        NewsShow? show = null;
+        if (report.NewsShowId is { } showId)
         {
-            excluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, report);
+            show = await newsShowRepository.GetNewsShow(showId);
+            if (show is null)
+            {
+                logger.LogWarning(
+                    "CataloguePlayableSearchSyncParentMiss: GetNewsShow returned null for {NewsShowId} on report {ReportId}; falling back to organisation and denormalised ParentRemoved eligibility.",
+                    showId, report.Id);
+            }
         }
+
+        var excluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, show, report);
 
         return await AfterSave(
             report.Id,
@@ -177,10 +186,22 @@ public class CataloguePlayableSearchSync(
 
         try
         {
-            var excluded = changed.Where(x => ShouldExcludeAfterIndex(parent, x))
+            NewsOrganisation? newsShowOrganisation = null;
+            if (parent is NewsShow newsShow)
+            {
+                newsShowOrganisation = await newsOrganisationRepository.GetNewsOrganisation(newsShow.NewsOrganisationId);
+                if (newsShowOrganisation is null)
+                {
+                    logger.LogWarning(
+                        "CataloguePlayableSearchSyncParentMiss: GetNewsOrganisation returned null for {OrganisationId} on news show {NewsShowId} after index.",
+                        newsShow.NewsOrganisationId, newsShow.Id);
+                }
+            }
+
+            var excluded = changed.Where(x => ShouldExcludeAfterIndex(parent, x, newsShowOrganisation))
                 .Select(x => x.Id)
                 .ToList();
-            var documents = changed.Where(x => !ShouldExcludeAfterIndex(parent, x))
+            var documents = changed.Where(x => !ShouldExcludeAfterIndex(parent, x, newsShowOrganisation))
                 .Select(ToSearchDocument)
                 .ToList();
             var succeeded = true;
@@ -213,13 +234,18 @@ public class CataloguePlayableSearchSync(
         }
     }
 
-    private static bool ShouldExcludeAfterIndex(Publisher parent, Playable playable) =>
+    private static bool ShouldExcludeAfterIndex(
+        Publisher parent,
+        Playable playable,
+        NewsOrganisation? newsShowOrganisation) =>
         (parent, playable) switch
         {
             (TvShow show, TvShowEpisode episode) =>
                 CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(show, episode),
             (NewsOrganisation organisation, NewsReport report) =>
                 CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, report),
+            (NewsShow show, NewsReport report) =>
+                CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(newsShowOrganisation, show, report),
             _ => CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(playable)
         };
 

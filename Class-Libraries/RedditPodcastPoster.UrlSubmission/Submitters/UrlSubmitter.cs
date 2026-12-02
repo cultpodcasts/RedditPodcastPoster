@@ -134,9 +134,9 @@ public class UrlSubmitter(
 
             if (parent != null)
             {
-                if (parent.Parent.IsRemoved())
+                if (parent.IsRemoved)
                 {
-                    logger.LogWarning("{Kind} with id '{ParentId}' is removed.", parent.Kind, parent.Parent.Id);
+                    logger.LogWarning("{Kind} with id '{ParentId}' (or its owning organisation) is removed.", parent.Kind, parent.Parent.Id);
                     return new SubmitResult(
                         episodeResult,
                         SubmitResultState.PodcastRemoved,
@@ -294,9 +294,9 @@ public class UrlSubmitter(
                 url, target.Kind, target.Id, target.Name, parent.Parent.Name);
         }
 
-        if (parent.Parent.IsRemoved())
+        if (parent.IsRemoved)
         {
-            logger.LogWarning("{Kind} with id '{ParentId}' is removed.", parent.Kind, parent.Parent.Id);
+            logger.LogWarning("{Kind} with id '{ParentId}' (or its owning organisation) is removed.", parent.Kind, parent.Parent.Id);
             return new SubmitResult(SubmitResultState.None, SubmitResultState.PodcastRemoved,
                 ContentKind: parent.ContentKind);
         }

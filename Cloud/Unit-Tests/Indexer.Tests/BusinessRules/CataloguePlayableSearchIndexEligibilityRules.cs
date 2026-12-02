@@ -184,4 +184,93 @@ public class CataloguePlayableSearchIndexEligibilityRules
         // Assert
         exclude.Should().BeTrue();
     }
+
+    [Fact(DisplayName =
+        "Search eligibility (news show): when the NewsShow is Removed, exclude its reports from Azure Search " +
+        "even when the owning NewsOrganisation is live and ParentRemoved still lags false (#1644).")]
+    public void excludes_news_report_when_show_removed_and_denorm_lags()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Removed = false };
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            Removed = true
+        };
+        var report = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            Removed = false,
+            ParentRemoved = false
+        };
+        report.SetNewsOrganisationProperties(organisation);
+        report.SetNewsShowProperties(show, organisation.Removed);
+        report.ParentRemoved = false;
+
+        // Act
+        var exclude = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, show, report);
+
+        // Assert
+        exclude.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Search eligibility (news show): when the owning NewsOrganisation is Removed, exclude a live NewsShow's " +
+        "reports from Azure Search even when ParentRemoved still lags false (#1644).")]
+    public void excludes_news_show_report_when_organisation_removed_and_denorm_lags()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Removed = true };
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            Removed = false
+        };
+        var report = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            Removed = false,
+            ParentRemoved = false
+        };
+        report.SetNewsOrganisationProperties(organisation);
+        report.SetNewsShowProperties(show, organisationRemoved: false);
+        report.ParentRemoved = false;
+
+        // Act
+        var exclude = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, show, report);
+
+        // Assert
+        exclude.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Search eligibility (news show): when the NewsOrganisation, NewsShow, and NewsReport are all active and " +
+        "ParentRemoved is not true, keep the report eligible for Azure Search upload (#1644).")]
+    public void includes_active_news_show_report()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Removed = false };
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            Removed = false
+        };
+        var report = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            Removed = false,
+            ParentRemoved = false
+        };
+        report.SetNewsOrganisationProperties(organisation);
+        report.SetNewsShowProperties(show, organisation.Removed);
+
+        // Act
+        var exclude = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, show, report);
+
+        // Assert
+        exclude.Should().BeFalse();
+    }
 }

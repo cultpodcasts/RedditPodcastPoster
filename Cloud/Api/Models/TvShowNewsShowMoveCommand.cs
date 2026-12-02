@@ -43,4 +43,7 @@ public record TvShowNewsShowMoveResult(
     Guid? NewsShowId = null,
     string? NewsShowName = null,
     IReadOnlyList<Guid>? MovedReportIds = null,
-    string? Error = null);
+    string? Error = null)
+{
+    public bool Retryable { get; init; }
+}

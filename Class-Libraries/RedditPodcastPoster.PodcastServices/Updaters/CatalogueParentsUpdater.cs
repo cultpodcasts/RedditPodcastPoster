@@ -327,6 +327,20 @@ public class CatalogueParentsUpdater(
                 NotIndexableReason: CatalogueParentNotIndexableReason.Removed);
         }
 
+        if (parent is NewsShow show)
+        {
+            var owningOrganisation = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
+            if (owningOrganisation is null || owningOrganisation.IsRemoved())
+            {
+                logger.LogWarning(
+                    "On-demand index: catalogue parent kind='{Kind}' id='{ParentId}' name='{ParentName}' owning organisation '{OrgId}' is removed or missing.",
+                    kind, parent.Id, parent.Name, show.NewsOrganisationId);
+                return new CatalogueParentIndexResult(
+                    CatalogueParentIndexStatus.NotIndexable,
+                    NotIndexableReason: CatalogueParentNotIndexableReason.Removed);
+            }
+        }
+
         var enrichOnly = !IsIndexable(parent);
         if (enrichOnly && !HasAudioCatalogueId(parent))
         {
@@ -442,6 +456,18 @@ public class CatalogueParentsUpdater(
                     "Catalogue parent indexing: kind='{Kind}' parent-id='{ParentId}' parent-name='{ParentName}' was {Reason} after the indexing lease was taken; skipping.",
                     kind, parent.Id, parent.Name, deleted ? "deleted" : "removed");
                 return deleted ? ParentIndexRun.ParentDeleted() : ParentIndexRun.ParentRemoved();
+            }
+
+            if (live is NewsShow liveShow)
+            {
+                var owningOrganisation = await newsOrganisationRepository.GetNewsOrganisation(liveShow.NewsOrganisationId);
+                if (owningOrganisation is null || owningOrganisation.IsRemoved())
+                {
+                    logger.LogWarning(
+                        "Catalogue parent indexing: kind='{Kind}' parent-id='{ParentId}' parent-name='{ParentName}' owning organisation '{OrgId}' was removed or missing after the indexing lease was taken; skipping.",
+                        kind, live.Id, live.Name, liveShow.NewsOrganisationId);
+                    return ParentIndexRun.ParentRemoved();
+                }
             }
 
             if (await SourcePodcastStillExists(kind, live))
@@ -817,7 +843,7 @@ public class CatalogueParentsUpdater(
                         PlayableCosmosFilters.MissingAudioLinkReleasedInHalfOpenRange<NewsReport>(
                             since, before, lookUpSpotify, lookUpApple)))
                 .ToListAsync(cancellationToken).AsTask(),
-            episode => CatalogueParentKindMapper.ToNewsReport(episode, show),
+            episode => CatalogueParentKindMapper.ToNewsReport(episode, show, organisation.Removed),
             enrichOnly ? [] : AdditionalYouTubeChannelSources(show),
             context,
             enrichOnly,
@@ -1691,7 +1717,7 @@ public class CatalogueParentsUpdater(
     /// predicate (the filter's parameter is re-bound to the outer one). Used so a show pass loads only its own
     /// reports out of the shared organisation partition.
     /// </summary>
-    private static Expression<Func<NewsReport, bool>> WithNewsShow(
+    internal static Expression<Func<NewsReport, bool>> WithNewsShow(
         Guid showId, Expression<Func<NewsReport, bool>> filter)
     {
         var parameter = Expression.Parameter(typeof(NewsReport), "report");

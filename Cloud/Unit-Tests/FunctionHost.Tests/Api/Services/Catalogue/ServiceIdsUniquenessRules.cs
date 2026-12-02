@@ -37,6 +37,7 @@ public class ServiceIdsUniquenessRules
     private readonly List<Podcast> _podcasts = [];
     private NewsOrganisation? _savedOrganisation;
     private TvShow? _savedShow;
+    private NewsShow? _savedNewsShow;
 
     public ServiceIdsUniquenessRules()
     {
@@ -67,6 +68,17 @@ public class ServiceIdsUniquenessRules
             .Returns(Task.CompletedTask);
         _mocker.GetMock<ITvShowRepository>()
             .SetupSaveViaReplace(s => _savedShow = s);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.SingleOrDefault(s => s.Id == id));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.Save(It.IsAny<NewsShow>()))
+            .Callback<NewsShow>(s => _savedNewsShow = s)
+            .Returns(Task.CompletedTask);
+        _mocker.Use<IParentIndexingLockStore>(
+            new RedditPodcastPoster.Episodes.TestSupport.Fakes.InMemoryParentIndexingLockStore());
+        _mocker.Use<TimeProvider>(TimeProvider.System);
+        _mocker.Use(NullLogger<NewsShowService>.Instance);
         _mocker.GetMock<INewsReportRepository>()
             .Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
             .Returns(() => _organisations.Count == 0
@@ -307,5 +319,54 @@ public class ServiceIdsUniquenessRules
         // Assert
         result.Status.Should().Be(NewsOrganisationUpdateStatus.Failed);
         _savedOrganisation!.IsRemoved().Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "PATCH news show rejects duplicate YouTubeChannelId, AdditionalYouTubeChannels, SpotifyId, and AppleId " +
+        "held by another NewsShow, NewsOrganisation, TvShow, or Podcast, while allowing its own id (#1644).")]
+    public async Task patch_news_show_rejects_duplicate_service_ids_and_allows_own()
+    {
+        // Arrange
+        var ownChannel = _fixture.CreateYouTubeChannelId();
+        var org = AddOrganisation(new CatalogueIndexingSource { YouTubeChannelId = _fixture.CreateYouTubeChannelId() });
+        var otherShow = AddNewsShow(new CatalogueIndexingSource { SpotifyId = _fixture.CreateSpotifyId() });
+        var tvShow = AddShow(new CatalogueIndexingSource { AppleId = _fixture.CreateAppleId() });
+        var podcast = AddPodcast(p => p.YouTubeChannelId = _fixture.CreateYouTubeChannelId());
+        var targetShow = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = org.Id,
+            NewsOrganisationName = org.Name,
+            Indexing = new CatalogueIndexingSource { YouTubeChannelId = ownChannel }
+        };
+        _newsShows.Add(targetShow);
+        var sut = _mocker.CreateInstance<NewsShowService>();
+
+        // Act
+        var ytConflict = await sut.UpdateAsync(new NewsShowChangeRequestWrapper(targetShow.Id,
+            new NewsShowChangeRequest { YouTubeChannelId = org.Indexing!.YouTubeChannelId }), CancellationToken.None);
+        var extraConflict = await sut.UpdateAsync(new NewsShowChangeRequestWrapper(targetShow.Id,
+            new NewsShowChangeRequest
+            {
+                AdditionalYouTubeChannels = [new AdditionalYouTubeChannelChange(podcast.YouTubeChannelId)]
+            }), CancellationToken.None);
+        var spotifyConflict = await sut.UpdateAsync(new NewsShowChangeRequestWrapper(targetShow.Id,
+            new NewsShowChangeRequest { SpotifyId = otherShow.Indexing!.SpotifyId }), CancellationToken.None);
+        var appleConflict = await sut.UpdateAsync(new NewsShowChangeRequestWrapper(targetShow.Id,
+            new NewsShowChangeRequest { AppleId = tvShow.Indexing!.AppleId }), CancellationToken.None);
+        var ownAllowed = await sut.UpdateAsync(new NewsShowChangeRequestWrapper(targetShow.Id,
+            new NewsShowChangeRequest { YouTubeChannelId = ownChannel }), CancellationToken.None);
+
+        // Assert
+        ytConflict.Status.Should().Be(NewsShowUpdateStatus.Conflict);
+        ytConflict.ConflictingIds.Should().Equal(org.Id);
+        extraConflict.Status.Should().Be(NewsShowUpdateStatus.Conflict);
+        extraConflict.ConflictingIds.Should().Equal(podcast.Id);
+        spotifyConflict.Status.Should().Be(NewsShowUpdateStatus.Conflict);
+        spotifyConflict.ConflictingIds.Should().Equal(otherShow.Id);
+        appleConflict.Status.Should().Be(NewsShowUpdateStatus.Conflict);
+        appleConflict.ConflictingIds.Should().Equal(tvShow.Id);
+        ownAllowed.Status.Should().Be(NewsShowUpdateStatus.Accepted);
+        _savedNewsShow.Should().BeSameAs(targetShow);
     }
 }

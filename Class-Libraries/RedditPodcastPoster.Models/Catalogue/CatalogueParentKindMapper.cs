@@ -172,7 +172,7 @@ public static class CatalogueParentKindMapper
     /// denormalised pair. The owning organisation comes from <paramref name="show"/> so a report always has
     /// both <c>newsOrganisationId</c> (from the show) and <c>newsShowId</c>.
     /// </summary>
-    public static NewsReport ToNewsReport(Episode episode, NewsShow show)
+    public static NewsReport ToNewsReport(Episode episode, NewsShow show, bool? organisationRemoved = null)
     {
         ArgumentNullException.ThrowIfNull(episode);
         ArgumentNullException.ThrowIfNull(show);
@@ -184,7 +184,7 @@ public static class CatalogueParentKindMapper
         playable.YouTubeId = EpisodeServicePresence.CatalogueYouTubeIdForCreate(episode);
         playable.NewsOrganisationId = show.NewsOrganisationId;
         playable.NewsOrganisationName = (show.NewsOrganisationName ?? string.Empty).Trim();
-        playable.SetNewsShowProperties(show);
+        playable.SetNewsShowProperties(show, organisationRemoved);
         playable.ModelType = ModelType.NewsReport;
         return playable;
     }
@@ -194,7 +194,7 @@ public static class CatalogueParentKindMapper
     /// episode, the owning organisation (from the show) and the show's denormalised fields set. A TV episode
     /// has Services only, so its compact YouTube id is copied as is.
     /// </summary>
-    public static NewsReport ToNewsReport(TvShowEpisode episode, NewsShow show)
+    public static NewsReport ToNewsReport(TvShowEpisode episode, NewsShow show, bool? organisationRemoved = null)
     {
         ArgumentNullException.ThrowIfNull(episode);
         ArgumentNullException.ThrowIfNull(show);
@@ -206,7 +206,7 @@ public static class CatalogueParentKindMapper
         playable.YouTubeId = episode.YouTubeId;
         playable.NewsOrganisationId = show.NewsOrganisationId;
         playable.NewsOrganisationName = (show.NewsOrganisationName ?? string.Empty).Trim();
-        playable.SetNewsShowProperties(show);
+        playable.SetNewsShowProperties(show, organisationRemoved);
         playable.ModelType = ModelType.NewsReport;
         return playable;
     }

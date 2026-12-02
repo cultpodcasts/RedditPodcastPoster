@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
@@ -77,7 +78,7 @@ public class CatalogueParentLookup(
         }
 
         var newsShow = await newsShows.GetNewsShow(id);
-        return newsShow == null ? null : CatalogueParentMatch.For(newsShow);
+        return newsShow == null ? null : await MatchNewsShow(newsShow);
     }
 
     public async Task<CatalogueParentMatch?> FindById(CatalogueParentKind kind, Guid id)
@@ -91,7 +92,7 @@ public class CatalogueParentLookup(
         if (kind == CatalogueParentKind.NewsShow)
         {
             var newsShow = await newsShows.GetNewsShow(id);
-            return newsShow == null ? null : CatalogueParentMatch.For(newsShow);
+            return newsShow == null ? null : await MatchNewsShow(newsShow);
         }
 
         var show = await tvShows.GetTvShow(id);
@@ -108,9 +109,10 @@ public class CatalogueParentLookup(
         var organisations = await PublisherNameAttachLookup.FindByName(newsOrganisations, name);
         var shows = await PublisherNameAttachLookup.FindByName(tvShows, name);
         var newsShowsByName = await PublisherNameAttachLookup.FindByName(newsShows, name);
+        var matchedNewsShows = await MatchNewsShows(newsShowsByName);
         var matches = organisations.Select(CatalogueParentMatch.For)
             .Concat(shows.Select(CatalogueParentMatch.For))
-            .Concat(newsShowsByName.Select(CatalogueParentMatch.For))
+            .Concat(matchedNewsShows)
             .ToList();
         return Single(matches, name.Trim());
     }
@@ -138,17 +140,12 @@ public class CatalogueParentLookup(
         if (!string.IsNullOrWhiteSpace(ids.YouTubeChannelId))
         {
             var channelId = ids.YouTubeChannelId;
-            matches.AddRange((await newsOrganisations
-                    .GetAllBy(NewsOrganisationCosmosFilters.HoldsYouTubeChannel(channelId))
-                    .ToListAsync())
+            matches.AddRange((await SafeList(newsOrganisations.GetAllBy(NewsOrganisationCosmosFilters.HoldsYouTubeChannel(channelId))))
                 .Select(CatalogueParentMatch.For));
-            matches.AddRange((await tvShows
-                    .GetAllBy(x => x.Indexing != null && x.Indexing.YouTubeChannelId == channelId).ToListAsync())
+            matches.AddRange((await SafeList(tvShows.GetAllBy(x => x.Indexing != null && x.Indexing.YouTubeChannelId == channelId)))
                 .Select(CatalogueParentMatch.For));
-            matches.AddRange((await newsShows
-                    .GetAllBy(NewsShowCosmosFilters.HoldsYouTubeChannel(channelId))
-                    .ToListAsync())
-                .Select(CatalogueParentMatch.For));
+            var channelNewsShows = await SafeList(newsShows.GetAllBy(NewsShowCosmosFilters.HoldsYouTubeChannel(channelId)));
+            matches.AddRange(await MatchNewsShows(channelNewsShows));
             if (matches.Count > 1)
             {
                 matches = await ResolveYouTubeChannelTie(matches, channelId, url, indexingContext);
@@ -162,28 +159,22 @@ public class CatalogueParentLookup(
         if (!string.IsNullOrWhiteSpace(ids.SpotifyShowId))
         {
             var spotifyId = ids.SpotifyShowId;
-            matches.AddRange((await newsOrganisations
-                    .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotifyId).ToListAsync())
+            matches.AddRange((await SafeList(newsOrganisations.GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotifyId)))
                 .Select(CatalogueParentMatch.For));
-            matches.AddRange((await tvShows
-                    .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotifyId).ToListAsync())
+            matches.AddRange((await SafeList(tvShows.GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotifyId)))
                 .Select(CatalogueParentMatch.For));
-            matches.AddRange((await newsShows
-                    .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotifyId).ToListAsync())
-                .Select(CatalogueParentMatch.For));
+            var spotifyNewsShows = await SafeList(newsShows.GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotifyId));
+            matches.AddRange(await MatchNewsShows(spotifyNewsShows));
             return Single(matches, spotifyId);
         }
 
         var appleId = ids.ApplePodcastId!.Value;
-        matches.AddRange((await newsOrganisations
-                .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId).ToListAsync())
+        matches.AddRange((await SafeList(newsOrganisations.GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId)))
             .Select(CatalogueParentMatch.For));
-        matches.AddRange((await tvShows
-                .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId).ToListAsync())
+        matches.AddRange((await SafeList(tvShows.GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId)))
             .Select(CatalogueParentMatch.For));
-        matches.AddRange((await newsShows
-                .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId).ToListAsync())
-            .Select(CatalogueParentMatch.For));
+        var appleNewsShows = await SafeList(newsShows.GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == appleId));
+        matches.AddRange(await MatchNewsShows(appleNewsShows));
         return Single(matches, appleId.ToString());
     }
 
@@ -311,7 +302,7 @@ public class CatalogueParentLookup(
             return owner;
         }
 
-        if (byName == null || byName.Parent.Id == owner.Parent.Id || byName.Parent.IsRemoved())
+        if (byName == null || byName.Parent.Id == owner.Parent.Id || byName.IsRemoved)
         {
             return owner;
         }
@@ -334,13 +325,57 @@ public class CatalogueParentLookup(
         var organisations = await PublisherNameAttachLookup.FindByName(newsOrganisations, title);
         var shows = await PublisherNameAttachLookup.FindByName(tvShows, title);
         var newsShowsByTitle = await PublisherNameAttachLookup.FindByName(newsShows, title);
+        var matchedNewsShows = await MatchNewsShows(newsShowsByTitle);
         var matches = organisations.Select(CatalogueParentMatch.For)
             .Concat(shows.Select(CatalogueParentMatch.For))
-            .Concat(newsShowsByTitle.Select(CatalogueParentMatch.For))
-            .Where(x => !x.Parent.IsRemoved() && x.YouTubeChannels.All().Count == 0)
+            .Concat(matchedNewsShows)
+            .Where(x => !x.IsRemoved && x.YouTubeChannels.All().Count == 0)
             .ToList();
         return Single(matches, title);
     }
+
+    private async Task<CatalogueParentMatch> MatchNewsShow(NewsShow show) =>
+        CatalogueParentMatch.For(show, await IsOwningOrganisationRemoved(show.NewsOrganisationId));
+
+    private async Task<IReadOnlyList<CatalogueParentMatch>> MatchNewsShows(
+        IReadOnlyList<NewsShow> shows)
+    {
+        if (shows.Count == 0)
+        {
+            return [];
+        }
+
+        var removedByOrgId = new Dictionary<Guid, bool>();
+        var orgIds = shows.Select(s => s.NewsOrganisationId).Distinct().ToList();
+        var stream = newsOrganisations.GetAllBy(x => orgIds.Contains(x.Id));
+        if (stream is not null)
+        {
+            await foreach (var org in stream)
+            {
+                removedByOrgId[org.Id] = org.IsRemoved();
+            }
+        }
+
+        var matches = new List<CatalogueParentMatch>(shows.Count);
+        foreach (var show in shows)
+        {
+            if (!removedByOrgId.TryGetValue(show.NewsOrganisationId, out var removed))
+            {
+                removed = await IsOwningOrganisationRemoved(show.NewsOrganisationId);
+                removedByOrgId[show.NewsOrganisationId] = removed;
+            }
+
+            matches.Add(CatalogueParentMatch.For(show, removed));
+        }
+
+        return matches;
+    }
+
+    private async Task<bool> IsOwningOrganisationRemoved(Guid newsOrganisationId) =>
+        (await newsOrganisations.GetNewsOrganisation(newsOrganisationId))?.IsRemoved() == true;
+
+    private static async Task<IReadOnlyList<T>> SafeList<T>(IAsyncEnumerable<T>? stream) =>
+        stream is null ? [] : await stream.ToListAsync();
 
     private CatalogueParentMatch? Single(IReadOnlyList<CatalogueParentMatch> matches, string key)
     {

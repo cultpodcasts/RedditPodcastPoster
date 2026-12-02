@@ -537,4 +537,42 @@ public class ChannelWideYouTubeClaimRules
         _savedPodcast!.Language.Should().Be(language);
         _savedPodcast.YouTubeChannelId.Should().Be(channelId);
     }
+
+    [Fact(DisplayName =
+        "PATCH news show adding a channel-wide additionalYouTubeChannels entry on a channel claimed channel-wide by " +
+        "a TV show is refused with channelWideYouTubeConflict, whereas adding an additional channel shared only with " +
+        "a playlist-scoped podcast is Accepted (#1644).")]
+    public async Task news_show_additional_channel_wide_refused_and_playlist_scoped_podcast_allowed()
+    {
+        // Arrange
+        var claimedChannel = _fixture.CreateYouTubeChannelId();
+        var sharedPlaylistChannel = _fixture.CreateYouTubeChannelId();
+        var playlistId = _fixture.CreateYouTubePlaylistId();
+        var tvShow = AddShow(new CatalogueIndexingSource { YouTubeChannelId = claimedChannel });
+        AddPodcast(p =>
+        {
+            p.YouTubeChannelId = sharedPlaylistChannel;
+            p.YouTubePlaylistId = playlistId;
+        });
+        var newsShow = AddNewsShow();
+
+        // Act
+        var refused = await PatchNewsShow(newsShow, new NewsShowChangeRequest
+        {
+            AdditionalYouTubeChannels = [new AdditionalYouTubeChannelChange(claimedChannel)]
+        });
+        var accepted = await PatchNewsShow(newsShow, new NewsShowChangeRequest
+        {
+            AdditionalYouTubeChannels = [new AdditionalYouTubeChannelChange(sharedPlaylistChannel)]
+        });
+
+        // Assert
+        refused.Status.Should().Be(NewsShowUpdateStatus.BadRequest);
+        refused.Code.Should().Be(ChannelWideYouTubeClaimConflict.Code);
+        refused.Message.Should().Contain(tvShow.Id.ToString());
+        accepted.Status.Should().Be(NewsShowUpdateStatus.Accepted);
+        _savedNewsShow.Should().BeSameAs(newsShow);
+        _savedNewsShow!.AdditionalYouTubeChannels.Should().ContainSingle()
+            .Which.YouTubeChannelId.Should().Be(sharedPlaylistChannel);
+    }
 }

@@ -27,6 +27,7 @@ public class CataloguePlayableSearchSyncRules
     private readonly List<EpisodeSearchRecord> _uploaded = [];
     private readonly List<PodcastEpisode> _shortLinkDeletes = [];
     private readonly Dictionary<Guid, NewsOrganisation> _organisations = new();
+    private readonly Dictionary<Guid, NewsShow> _newsShows = new();
     private readonly Dictionary<Guid, TvShow> _shows = new();
     private bool _uploadSucceeds = true;
 
@@ -45,6 +46,9 @@ public class CataloguePlayableSearchSyncRules
         _mocker.GetMock<INewsOrganisationRepository>()
             .Setup(r => r.GetNewsOrganisation(It.IsAny<Guid>()))
             .ReturnsAsync((Guid id) => _organisations.GetValueOrDefault(id));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.GetValueOrDefault(id));
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetTvShow(It.IsAny<Guid>()))
             .ReturnsAsync((Guid id) => _shows.GetValueOrDefault(id));
@@ -70,6 +74,39 @@ public class CataloguePlayableSearchSyncRules
         customise?.Invoke(report);
         _organisations[organisation.Id] = organisation;
         return report;
+    }
+
+    private (NewsOrganisation Organisation, NewsShow Show, NewsReport Report) CreateShowReport(
+        Action<NewsReport>? customise = null,
+        bool organisationRemoved = false,
+        bool showRemoved = false)
+    {
+        var organisation = new NewsOrganisation(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            SearchTerms = _fixture.CreateTitle(),
+            Removed = organisationRemoved
+        };
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            SearchTerms = _fixture.CreateTitle(),
+            Removed = showRemoved
+        };
+        var report = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            Length = _fixture.CreateDuration(),
+            SearchTerms = _fixture.CreateTitle()
+        };
+        report.SetNewsOrganisationProperties(organisation);
+        report.SetNewsShowProperties(show, organisation.Removed);
+        customise?.Invoke(report);
+        _organisations[organisation.Id] = organisation;
+        _newsShows[show.Id] = show;
+        return (organisation, show, report);
     }
 
     private TvShowEpisode CreateEpisode(Action<TvShowEpisode>? customise = null, bool showRemoved = false)
@@ -437,5 +474,88 @@ public class CataloguePlayableSearchSyncRules
         // Assert
         var document = _uploaded.Should().ContainSingle().Subject;
         document.YouTubeAlternates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when a news show is Removed while its owning organisation is live and the report's " +
+        "ParentRemoved still lags false, AfterSave deletes the search document instead of pushing it (#1644).")]
+    public async Task edit_under_live_removed_news_show_with_lagging_denorm_deletes_search_document()
+    {
+        // Arrange
+        var (_, _, report) = CreateShowReport(showRemoved: true);
+        report.ParentRemoved = false;
+
+        // Act
+        await Sut.AfterSave(report, ShortLinkTarget(report), removedByChange: false, CancellationToken.None);
+
+        // Assert
+        _search.DeletedKeys.Should().Equal(report.Id.ToString());
+        _uploaded.Should().BeEmpty();
+        _shortLinkDeletes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when AfterSave cannot load the live NewsShow for a report carrying NewsShowId, " +
+        "eligibility falls back to the owning organisation and ParentRemoved and logs CataloguePlayableSearchSyncParentMiss (#1644).")]
+    public async Task edit_with_null_news_show_lookup_fails_open_and_logs_parent_miss()
+    {
+        // Arrange
+        var (_, show, report) = CreateShowReport();
+        report.ParentRemoved = false;
+        _newsShows.Clear();
+
+        // Act
+        var response = await Sut.AfterSave(report, ShortLinkTarget(report), removedByChange: false, CancellationToken.None);
+
+        // Assert
+        response!.IndexerState.Should().Be(IndexerState.Executed);
+        _uploaded.Should().ContainSingle().Which.Id.Should().Be(report.Id.ToString());
+        _search.DeletedKeys.Should().BeEmpty();
+        VerifyParentMissLogged(
+            "CataloguePlayableSearchSyncParentMiss",
+            show.Id.ToString(),
+            report.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: after an on-demand index of a NewsShow, eligible reports upload under the owning " +
+        "organisation's seriesName while removed reports delete from search; when the owning organisation is Removed, " +
+        "every report deletes from search even if ParentRemoved lags false (#1644).")]
+    public async Task after_index_news_show_enforces_removed_show_and_removed_organisation()
+    {
+        // Arrange
+        var (org, show, kept) = CreateShowReport();
+        var removedReport = new NewsReport(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            Length = _fixture.CreateDuration(),
+            Removed = true
+        };
+        removedReport.SetNewsOrganisationProperties(org);
+        removedReport.SetNewsShowProperties(show, org.Removed);
+
+        // Act
+        var liveOrgResponse = await Sut.AfterIndex(show, [kept, removedReport], CancellationToken.None);
+
+        // Assert
+        liveOrgResponse.IndexerState.Should().Be(IndexerState.Executed);
+        _uploaded.Should().ContainSingle();
+        _uploaded[0].Id.Should().Be(kept.Id.ToString());
+        _uploaded[0].SeriesName.Should().Be(org.Name);
+        _search.DeletedKeys.Should().Equal(removedReport.Id.ToString());
+
+        // Arrange (owning org removed while show/report ParentRemoved lags false)
+        _uploaded.Clear();
+        _search.DeleteBatches.Clear();
+        org.Removed = true;
+        kept.ParentRemoved = false;
+
+        // Act
+        var removedOrgResponse = await Sut.AfterIndex(show, [kept], CancellationToken.None);
+
+        // Assert
+        removedOrgResponse.IndexerState.Should().Be(IndexerState.Executed);
+        _uploaded.Should().BeEmpty();
+        _search.DeletedKeys.Should().Equal(kept.Id.ToString());
     }
 }

@@ -185,7 +185,8 @@ public class CatalogueParentSubmitter(
         Playable playable = parent.Parent switch
         {
             NewsOrganisation organisation => CatalogueParentKindMapper.ToNewsReport(episode, organisation),
-            NewsShow newsShow => CatalogueParentKindMapper.ToNewsReport(episode, newsShow),
+            NewsShow newsShow => CatalogueParentKindMapper.ToNewsReport(
+                episode, newsShow, parent.OwningOrganisationRemoved),
             TvShow show => CatalogueParentKindMapper.ToTvShowEpisode(episode, show),
             _ => throw new InvalidOperationException($"Unsupported catalogue parent '{parent.Parent.GetType().Name}'.")
         };
@@ -212,7 +213,7 @@ public class CatalogueParentSubmitter(
             processed.SubmitEpisodeDetails,
             ContentKind: parent.ContentKind,
             PlayableId: playable.Id,
-            CatalogueSearchSource: new CatalogueSearchSource(transient, episode, parent.Kind));
+            CatalogueSearchSource: BuildSearchSource(parent, transient, episode));
     }
 
     /// <summary>
@@ -264,7 +265,7 @@ public class CatalogueParentSubmitter(
             processed.SubmitEpisodeDetails,
             ContentKind: parent.ContentKind,
             PlayableId: existing.Id,
-            CatalogueSearchSource: new CatalogueSearchSource(transient, merged, parent.Kind));
+            CatalogueSearchSource: BuildSearchSource(parent, transient, merged));
     }
 
     /// <summary>Same rule as <c>CategorisedItemProcessor</c> for a podcast: flag on, not ignored / removed, in the week window.</summary>
@@ -343,8 +344,19 @@ public class CatalogueParentSubmitter(
             SubmitResultState.None,
             ContentKind: parent.ContentKind,
             PlayableId: report.Id,
-            CatalogueSearchSource: new CatalogueSearchSource(transient, CatalogueParentKnownEpisodes.ToEpisode(report, transient), parent.Kind));
+            CatalogueSearchSource: BuildSearchSource(
+                parent, transient, CatalogueParentKnownEpisodes.ToEpisode(report, transient)));
     }
+
+    private static CatalogueSearchSource BuildSearchSource(
+        CatalogueParentMatch parent,
+        Podcast transient,
+        Episode episode) =>
+        new(
+            transient,
+            episode,
+            parent.Kind,
+            parent.Parent is NewsShow newsShow ? newsShow.NewsOrganisationName : null);
 
     private static void MergePlatformServices(ICatalogueYouTubeItem item, CategorisedItem categorisedItem)
     {

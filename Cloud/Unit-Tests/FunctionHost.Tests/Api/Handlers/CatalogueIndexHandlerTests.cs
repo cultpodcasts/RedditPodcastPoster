@@ -30,6 +30,8 @@ public class CatalogueIndexHandlerTests
             .ReturnsAsync(() => _result);
         service.Setup(s => s.IndexNewsOrganisation(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _result);
+        service.Setup(s => s.IndexNewsShow(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _result);
         _ctx = _mocker.GetMock<IHandlerContext>();
     }
 
@@ -37,15 +39,19 @@ public class CatalogueIndexHandlerTests
     {
         var sut = _mocker.CreateInstance<CatalogueIndexHandler>();
         var identifier = _fixture.CreateTitle();
-        return kind == "tv"
-            ? sut.HandleTvShow(_ctx.Object, identifier, CancellationToken.None)
-            : sut.HandleNewsOrganisation(_ctx.Object, identifier, CancellationToken.None);
+        return kind switch
+        {
+            "tv" => sut.HandleTvShow(_ctx.Object, identifier, CancellationToken.None),
+            "newsshow" => sut.HandleNewsShow(_ctx.Object, identifier, CancellationToken.None),
+            _ => sut.HandleNewsOrganisation(_ctx.Object, identifier, CancellationToken.None)
+        };
     }
 
     [Theory(DisplayName =
         "A successful index returns 200 with the indexed item ids and the search state, like the podcast index.")]
     [InlineData("tv")]
     [InlineData("news")]
+    [InlineData("newsshow")]
     public async Task ok_returns_ids_and_search_state(string kind)
     {
         // Arrange

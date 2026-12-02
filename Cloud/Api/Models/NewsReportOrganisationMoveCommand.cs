@@ -19,7 +19,8 @@ public record NewsReportOrganisationMoveCommand(
     Guid SourceNewsOrganisationId,
     Guid TargetNewsOrganisationId,
     IReadOnlyList<Guid>? ReportIds,
-    bool MoveYouTubeChannels);
+    bool MoveYouTubeChannels,
+    bool TargetLeaseHeld = false);
 
 public static class NewsReportOrganisationMoveLimits
 {

@@ -18,18 +18,28 @@ public class NewsShowCosmosFilterTranslationRules : IDisposable
 {
     private readonly DomainTestFixture _fixture = new();
 
-    private readonly CosmosClient _client = new(
-        "https://synthetic.documents.example:443/",
-        Convert.ToBase64String(Guid.NewGuid().ToByteArray()),
-        new CosmosClientOptions
-        {
-            UseSystemTextJsonSerializerWithOptions = new JsonSerializerOptionsProvider().GetJsonSerializerOptions()
-        });
+    private readonly CosmosClient _client;
+
+    public NewsShowCosmosFilterTranslationRules()
+    {
+        _client = new CosmosClient(
+            "https://synthetic.documents.example:443/",
+            Convert.ToBase64String(_fixture.CreateGuid().ToByteArray()),
+            new CosmosClientOptions
+            {
+                UseSystemTextJsonSerializerWithOptions = new JsonSerializerOptionsProvider().GetJsonSerializerOptions()
+            });
+    }
 
     public void Dispose() => _client.Dispose();
 
     private QueryDefinition ToCosmosQuery(Expression<Func<NewsShow, bool>> filter) =>
         _client.GetContainer("db", "catalogue").GetItemLinqQueryable<NewsShow>()
+            .Where(filter)
+            .ToQueryDefinition();
+
+    private QueryDefinition ToNewsReportCosmosQuery(Expression<Func<NewsReport, bool>> filter) =>
+        _client.GetContainer("db", "catalogue").GetItemLinqQueryable<NewsReport>()
             .Where(filter)
             .ToQueryDefinition();
 
@@ -106,5 +116,23 @@ public class NewsShowCosmosFilterTranslationRules : IDisposable
         sql.Should().Contain("root[\"additionalYouTubeChannels\"]");
         sql.Should().NotContain("AdditionalYouTubeChannels");
         sql.Should().NotContain("Indexing");
+    }
+
+    [Fact(DisplayName =
+        "When news reports are filtered by newsShowId inside an organisation partition (show submit, discovery " +
+        "counts, and interrupted TV-to-NewsShow resume), then the Cosmos SQL filters on the stored camelCase " +
+        "newsShowId, because a wrong translation would miss show reports in production (#1644).")]
+    public void report_news_show_id_selector_translates_to_camel_case()
+    {
+        // Arrange
+        var showId = _fixture.CreateGuid();
+
+        // Act
+        var sql = ToNewsReportCosmosQuery(report => report.NewsShowId == showId).QueryText;
+
+        // Assert
+        sql.Should().Contain("root[\"newsShowId\"]");
+        sql.Should().Contain(showId.ToString());
+        sql.Should().NotContain("NewsShowId");
     }
 }

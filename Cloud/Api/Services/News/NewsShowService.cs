@@ -121,7 +121,11 @@ public class NewsShowService(
                 NewsOrganisationName = organisation.Name,
                 Description = request.Description?.Trim() ?? string.Empty,
                 Language = string.IsNullOrWhiteSpace(request.Language) ? null : request.Language.Trim(),
-                SearchTerms = string.IsNullOrWhiteSpace(request.SearchTerms) ? string.Empty : request.SearchTerms.Trim()
+                SearchTerms = string.IsNullOrWhiteSpace(request.SearchTerms) ? string.Empty : request.SearchTerms.Trim(),
+                Removed = request.Removed,
+                IndexRemoved = request.IndexRemoved,
+                KnownTerms = request.KnownTerms?.ToArray(),
+                MigratedFromTvShowId = request.MigratedFromTvShowId
             };
             if (!string.IsNullOrWhiteSpace(request.Publisher))
             {
@@ -392,14 +396,14 @@ public class NewsShowService(
             }
 
             // Reports carry the show's search terms, language and removed (publisherSearchTerms / publisherLanguage /
-            // parentRemoved). Removal cascades like an organisation removal; see ParentChangeCascade (#1644, replacing
-            // the interim news-show-has-reports refusal).
+            // parentRemoved), while respecting owning NewsOrganisation.Removed (#1644).
+            var organisation = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
             var cascade = await ParentChangeCascade.Run(
                 newsReportRepository.GetByNewsOrganisationId(
                     show.NewsOrganisationId, report => report.NewsShowId == show.Id),
-                report => report.SetNewsShowProperties(show).Updated,
+                report => report.SetNewsShowProperties(show, organisation?.Removed).Updated,
                 newsReportRepository.Save,
-                request.Change.Removed == true,
+                show.IsRemoved() || organisation?.IsRemoved() == true,
                 show.Name,
                 searchIndexCleanup,
                 logger,

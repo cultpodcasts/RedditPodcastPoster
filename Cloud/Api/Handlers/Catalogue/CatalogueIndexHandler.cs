@@ -29,6 +29,10 @@ public class CatalogueIndexHandler(
         IHandlerContext ctx, string identifier, CancellationToken c) =>
         await Respond(ctx, await indexService.IndexNewsOrganisation(identifier, c), "news organisation", c);
 
+    public async Task<HttpResponseData> HandleNewsShow(
+        IHandlerContext ctx, string identifier, CancellationToken c) =>
+        await Respond(ctx, await indexService.IndexNewsShow(identifier, c), "news show", c);
+
     private async Task<HttpResponseData> Respond(
         IHandlerContext ctx, CatalogueIndexResult result, string kind, CancellationToken c)
     {

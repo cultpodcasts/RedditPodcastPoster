@@ -119,8 +119,8 @@ public class NewsReportOrganisationMoveService(
                 return Busy(source.Id, target);
             }
 
-            await using var targetLease = await TryLease(target.Id);
-            if (targetLease is null)
+            await using var targetLease = command.TargetLeaseHeld ? null : await TryLease(target.Id);
+            if (!command.TargetLeaseHeld && targetLease is null)
             {
                 return Busy(source.Id, target);
             }
@@ -158,13 +158,14 @@ public class NewsReportOrganisationMoveService(
                 var reports = plan.ToMove;
                 foreach (var report in reports)
                 {
-                    report.SetNewsOrganisationProperties(target);
                     // A report keeps its show only inside its own organisation: moving organisations orphans the
-                    // show fields, so clear them (never leave a show id from the old organisation, #1644).
+                    // show fields, so clear them before applying the target organisation's projection (#1644).
                     if (report.NewsShowId is not null)
                     {
                         report.SetNewsShowProperties(null);
                     }
+
+                    report.SetNewsOrganisationProperties(target);
                 }
 
                 await SaveReports(reports);

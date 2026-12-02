@@ -5,8 +5,8 @@ using Moq;
 using Moq.AutoMock;
 using Api.Models;
 using Api.Services.News;
-using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
+using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
@@ -14,7 +14,7 @@ using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
-using RedditPodcastPoster.UrlShortening.Services;
+using RedditPodcastPoster.Search.Models;
 using Xunit;
 
 namespace FunctionHost.Tests.Api.Services.News;
@@ -30,7 +30,10 @@ public class NewsReportNewsShowMoveServiceRules
     private readonly List<NewsShow> _newsShows = [];
     private readonly List<Film> _films = [];
     private readonly List<(Guid NewsShowId, DateTime LatestReleased)> _raises = [];
-    private readonly List<Guid> _shortLinkDeletes = [];
+    private readonly List<EpisodeSearchRecord> _uploaded = [];
+    private readonly List<Guid> _deletedSearchIds = [];
+    private bool _searchUploadSucceeds = true;
+    private bool _searchDeleteSucceeds = true;
     private readonly InMemoryParentIndexingLockStore _locks = new();
     private readonly List<Guid> _organisationMovedIds = [];
 
@@ -66,7 +69,13 @@ public class NewsReportNewsShowMoveServiceRules
                 item => item.NewsOrganisationId == organisationId && item.Id == reportId));
         reports
             .Setup(r => r.Save(It.IsAny<NewsReport>()))
-            .Callback<NewsReport>(report => _savedReports.Add(report))
+            .Callback<NewsReport>(report =>
+            {
+                lock (_savedReports)
+                {
+                    _savedReports.Add(report);
+                }
+            })
             .Returns(Task.CompletedTask);
 
         _mocker.GetMock<ITvShowEpisodeRepository>()
@@ -103,12 +112,18 @@ public class NewsReportNewsShowMoveServiceRules
                     MovedReportIds: moved);
             });
 
-        _mocker.GetMock<IShortnerService>()
-            .Setup(s => s.Delete(It.IsAny<PodcastEpisode>()))
-            .Callback<PodcastEpisode>(target => _shortLinkDeletes.Add(target.Episode.Id))
-            .ReturnsAsync(() => new DeleteResult(true));
+        _mocker.GetMock<IPlayableSearchDocumentSwap>()
+            .Setup(s => s.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyList<EpisodeSearchRecord>, CancellationToken>((docs, _) => _uploaded.AddRange(docs))
+            .ReturnsAsync(() => _searchUploadSucceeds);
+        _mocker.GetMock<IPlayableSearchDocumentSwap>()
+            .Setup(s => s.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyList<Guid>, CancellationToken>((ids, _) => _deletedSearchIds.AddRange(ids))
+            .ReturnsAsync(() => _searchDeleteSucceeds);
         _mocker.Use<IParentIndexingLockStore>(_locks);
-        _mocker.Use<TimeProvider>(TimeProvider.System);
+        _mocker.GetMock<TimeProvider>()
+            .Setup(t => t.GetUtcNow())
+            .Returns(new DateTimeOffset(DomainTestFixture.UtcToday, TimeSpan.Zero));
         _mocker.GetMock<ILogger<NewsReportNewsShowMoveService>>();
     }
 
@@ -293,7 +308,7 @@ public class NewsReportNewsShowMoveServiceRules
         var organisation = CreateOrganisation();
         var show = SeedShow(organisation);
         var report = SeedReport(organisation);
-        var held = await _locks.TryAcquire(show.Id, DateTime.UtcNow, TimeSpan.FromMinutes(5),
+        var held = await _locks.TryAcquire(show.Id, DomainTestFixture.UtcToday, TimeSpan.FromMinutes(5),
             NewsReportNewsShowMoveService.LockSource);
         held.Should().NotBeNull();
 
@@ -343,6 +358,147 @@ public class NewsReportNewsShowMoveServiceRules
         // Assert
         unknown.Status.Should().Be(NewsReportNewsShowMoveStatus.NotFound);
         removedResult.Status.Should().Be(NewsReportNewsShowMoveStatus.BadRequest);
+        _savedReports.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When either the target show lease or the target organisation lease is held, a cross-organisation move returns " +
+        "a retryable Conflict before invoking INewsReportOrganisationMoveService (#1644).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task busy_lock_refuses_cross_org_move_before_organisation_move(bool lockOrganisation)
+    {
+        // Arrange
+        var target = CreateOrganisation();
+        var show = SeedShow(target);
+        var source = CreateOrganisation();
+        var report = SeedReport(source);
+        await _locks.TryAcquire(
+            lockOrganisation ? target.Id : show.Id,
+            DomainTestFixture.UtcToday,
+            TimeSpan.FromMinutes(5),
+            NewsReportNewsShowMoveService.LockSource);
+
+        // Act
+        var result = await Move(show.Id, [report.Id]);
+
+        // Assert
+        result.Status.Should().Be(NewsReportNewsShowMoveStatus.Conflict);
+        result.Retryable.Should().BeTrue();
+        _mocker.GetMock<INewsReportOrganisationMoveService>().Verify(
+            s => s.MoveAsync(It.IsAny<NewsReportOrganisationMoveCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the first cross-organisation group fails with a retryable Conflict (source org busy), MoveAsync returns " +
+        "a retryable Conflict instead of Failed (#1644).")]
+    public async Task cross_org_transient_conflict_surfaces_retryable_conflict()
+    {
+        // Arrange
+        var target = CreateOrganisation();
+        var show = SeedShow(target);
+        var source = CreateOrganisation();
+        var report = SeedReport(source);
+        _mocker.GetMock<INewsReportOrganisationMoveService>()
+            .Setup(s => s.MoveAsync(It.IsAny<NewsReportOrganisationMoveCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NewsReportOrganisationMoveResult(
+                NewsReportOrganisationMoveStatus.Conflict,
+                source.Id,
+                target.Id,
+                Error: "busy")
+            {
+                Retryable = true
+            });
+
+        // Act
+        var result = await Move(show.Id, [report.Id]);
+
+        // Assert
+        result.Status.Should().Be(NewsReportNewsShowMoveStatus.Conflict);
+        result.Retryable.Should().BeTrue();
+        _savedReports.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When two reports in the same move request share a YouTubeId, the batch is refused as Conflict naming both " +
+        "reports and nothing is saved (#1644).")]
+    public async Task same_batch_duplicate_youtube_ids_are_conflict()
+    {
+        // Arrange
+        var organisation = CreateOrganisation();
+        var show = SeedShow(organisation);
+        var sharedVideoId = _fixture.CreateYouTubeId();
+        var first = SeedReport(organisation, r => r.YouTubeId = sharedVideoId);
+        var second = SeedReport(organisation, r => r.YouTubeId = sharedVideoId);
+
+        // Act
+        var result = await Move(show.Id, [first.Id, second.Id]);
+
+        // Assert
+        result.Status.Should().Be(NewsReportNewsShowMoveStatus.Conflict);
+        result.ConflictReportIds.Should().BeEquivalentTo([first.Id, second.Id]);
+        _savedReports.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Clearing a report from a removed NewsShow onto an active NewsOrganisation restores the organisation's " +
+        "ParentRemoved=false, PublisherSearchTerms, PublisherLanguage, and ParentMetadataVersion, clears show fields, " +
+        "and pushes the report back to search (#1644).")]
+    public async Task clear_show_from_removed_show_restores_org_projection_and_uploads_to_search()
+    {
+        // Arrange
+        var org = CreateOrganisation(o =>
+        {
+            o.Removed = false;
+            o.SearchTerms = "org terms";
+            o.Language = "en";
+            o.Timestamp = 7;
+        });
+        var removedShow = SeedShow(org, s =>
+        {
+            s.Removed = true;
+            s.SearchTerms = "removed show terms";
+            s.Language = "es";
+            s.Timestamp = 12;
+        });
+        var report = SeedReport(org, r => r.SetNewsShowProperties(removedShow, org.Removed));
+        report.ParentRemoved.Should().BeTrue();
+
+        // Act
+        var result = await Move(null, [report.Id]);
+
+        // Assert
+        result.Status.Should().Be(NewsReportNewsShowMoveStatus.Accepted);
+        report.NewsShowId.Should().BeNull();
+        report.NewsShowName.Should().BeNull();
+        report.ParentRemoved.Should().BeFalse();
+        report.PublisherSearchTerms.Should().Be("org terms");
+        report.PublisherLanguage.Should().Be("en");
+        report.ParentMetadataVersion.Should().Be(7);
+        _uploaded.Should().ContainSingle().Which.Id.Should().Be(report.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "Clearing a report whose current NewsShow indexing lease is held refuses as a retryable Conflict and writes nothing (#1644).")]
+    public async Task clear_show_while_show_lease_held_is_retryable_conflict()
+    {
+        // Arrange
+        var org = CreateOrganisation();
+        var show = SeedShow(org);
+        var report = SeedReport(org, r => r.SetNewsShowProperties(show));
+        await _locks.TryAcquire(
+            show.Id,
+            DomainTestFixture.UtcToday,
+            TimeSpan.FromMinutes(5),
+            NewsReportNewsShowMoveService.LockSource);
+
+        // Act
+        var result = await Move(null, [report.Id]);
+
+        // Assert
+        result.Status.Should().Be(NewsReportNewsShowMoveStatus.Conflict);
+        result.Retryable.Should().BeTrue();
         _savedReports.Should().BeEmpty();
     }
 }

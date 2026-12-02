@@ -39,6 +39,12 @@ public sealed record ServiceIdConflict(string Field, string Value, IReadOnlyList
 public interface IServiceIdsUniqueness
 {
     Task<ServiceIdConflict?> FindConflict(Guid parentId, ServiceIdsChange change);
+
+    Task<ServiceIdConflict?> FindConflict(
+        Guid parentId,
+        ServiceIdsChange change,
+        IReadOnlySet<Guid> excludedOwnerIds) =>
+        FindConflict(parentId, change);
 }
 
 public class ServiceIdsUniqueness(
@@ -48,11 +54,17 @@ public class ServiceIdsUniqueness(
     IPodcastRepository podcastRepository,
     ILogger<ServiceIdsUniqueness> logger) : IServiceIdsUniqueness
 {
-    public async Task<ServiceIdConflict?> FindConflict(Guid parentId, ServiceIdsChange change)
+    public Task<ServiceIdConflict?> FindConflict(Guid parentId, ServiceIdsChange change) =>
+        FindConflict(parentId, change, new HashSet<Guid>());
+
+    public async Task<ServiceIdConflict?> FindConflict(
+        Guid parentId,
+        ServiceIdsChange change,
+        IReadOnlySet<Guid> excludedOwnerIds)
     {
         var channelId = change.YouTubeChannelId?.Trim();
         if (!string.IsNullOrEmpty(channelId) &&
-            await FindYouTubeChannelConflict(parentId, "youTubeChannelId", channelId) is { } channelConflict)
+            await FindYouTubeChannelConflict(parentId, "youTubeChannelId", channelId, excludedOwnerIds) is { } channelConflict)
         {
             return channelConflict;
         }
@@ -75,7 +87,7 @@ public class ServiceIdsUniqueness(
             foreach (var additionalChannel in AdditionalYouTubeChannelsCore.Projected(
                          additionalChannels, additionalChannelIds, _ => null, null))
             {
-                if (await FindYouTubeChannelConflict(parentId, field, additionalChannel.YouTubeChannelId) is
+                if (await FindYouTubeChannelConflict(parentId, field, additionalChannel.YouTubeChannelId, excludedOwnerIds) is
                     { } additionalConflict)
                 {
                     return additionalConflict;
@@ -89,8 +101,11 @@ public class ServiceIdsUniqueness(
             var owners = await ParentOwners(
                 x => x.Id != parentId && x.Indexing != null && x.Indexing.SpotifyId == spotifyId,
                 x => x.Id != parentId && x.Indexing != null && x.Indexing.SpotifyId == spotifyId,
-                x => x.Id != parentId && x.Indexing != null && x.Indexing.SpotifyId == spotifyId);
-            owners.AddRange((await Podcasts(x => x.SpotifyId == spotifyId)).Select(p => p.Id));
+                x => x.Id != parentId && x.Indexing != null && x.Indexing.SpotifyId == spotifyId,
+                excludedOwnerIds);
+            owners.AddRange((await Podcasts(x => x.SpotifyId == spotifyId))
+                .Where(p => !excludedOwnerIds.Contains(p.Id))
+                .Select(p => p.Id));
             if (owners.Count > 0)
             {
                 return new ServiceIdConflict("spotifyId", spotifyId, owners);
@@ -102,8 +117,11 @@ public class ServiceIdsUniqueness(
             var owners = await ParentOwners(
                 x => x.Id != parentId && x.Indexing != null && x.Indexing.AppleId == appleId,
                 x => x.Id != parentId && x.Indexing != null && x.Indexing.AppleId == appleId,
-                x => x.Id != parentId && x.Indexing != null && x.Indexing.AppleId == appleId);
-            owners.AddRange((await Podcasts(x => x.AppleId == appleId)).Select(p => p.Id));
+                x => x.Id != parentId && x.Indexing != null && x.Indexing.AppleId == appleId,
+                excludedOwnerIds);
+            owners.AddRange((await Podcasts(x => x.AppleId == appleId))
+                .Where(p => !excludedOwnerIds.Contains(p.Id))
+                .Select(p => p.Id));
             if (owners.Count > 0)
             {
                 return new ServiceIdConflict("appleId", appleId.ToString(), owners);
@@ -113,15 +131,22 @@ public class ServiceIdsUniqueness(
         return null;
     }
 
-    private async Task<ServiceIdConflict?> FindYouTubeChannelConflict(Guid parentId, string field, string channelId)
+    private async Task<ServiceIdConflict?> FindYouTubeChannelConflict(
+        Guid parentId,
+        string field,
+        string channelId,
+        IReadOnlySet<Guid> excludedOwnerIds)
     {
         // A news organisation or news show holds a channel as its main channel or as one of its own additional
         // channels; a TV show only ever holds its main channel.
         var owners = await ParentOwners(
             NewsOrganisationCosmosFilters.OtherHoldsYouTubeChannel(parentId, channelId),
             x => x.Id != parentId && x.Indexing != null && x.Indexing.YouTubeChannelId == channelId,
-            NewsShowCosmosFilters.OtherHoldsYouTubeChannel(parentId, channelId));
-        var podcasts = await Podcasts(PodcastCosmosFilters.HoldsYouTubeChannel(channelId));
+            NewsShowCosmosFilters.OtherHoldsYouTubeChannel(parentId, channelId),
+            excludedOwnerIds);
+        var podcasts = (await Podcasts(PodcastCosmosFilters.HoldsYouTubeChannel(channelId)))
+            .Where(p => !excludedOwnerIds.Contains(p.Id))
+            .ToList();
         owners.AddRange(podcasts
             .Where(p => CatalogueParentYouTubeChannels.Of(p).ClaimsChannelWide(channelId))
             .Select(p => p.Id));
@@ -144,22 +169,32 @@ public class ServiceIdsUniqueness(
     private async Task<List<Guid>> ParentOwners(
         Expression<Func<NewsOrganisation, bool>> organisationMatch,
         Expression<Func<TvShow, bool>> showMatch,
-        Expression<Func<NewsShow, bool>> newsShowMatch)
+        Expression<Func<NewsShow, bool>> newsShowMatch,
+        IReadOnlySet<Guid> excludedOwnerIds)
     {
         var ids = new List<Guid>();
         await foreach (var id in newsOrganisationRepository.GetAllBy(organisationMatch, x => x.Id))
         {
-            ids.Add(id);
+            if (!excludedOwnerIds.Contains(id))
+            {
+                ids.Add(id);
+            }
         }
 
         await foreach (var id in tvShowRepository.GetAllBy(showMatch, x => x.Id))
         {
-            ids.Add(id);
+            if (!excludedOwnerIds.Contains(id))
+            {
+                ids.Add(id);
+            }
         }
 
         await foreach (var id in newsShowRepository.GetAllBy(newsShowMatch, x => x.Id))
         {
-            ids.Add(id);
+            if (!excludedOwnerIds.Contains(id))
+            {
+                ids.Add(id);
+            }
         }
 
         return ids;

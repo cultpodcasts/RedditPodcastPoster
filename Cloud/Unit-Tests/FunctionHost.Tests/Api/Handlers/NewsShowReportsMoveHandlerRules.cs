@@ -1,8 +1,10 @@
 using Api.Dtos;
+using Api.Dtos.Extensions;
 using Api.Handlers;
 using Api.Handlers.News;
 using Api.Models;
 using Api.Services.News;
+using FluentAssertions;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -99,5 +101,35 @@ public class NewsShowReportsMoveHandlerRules
         _ctx.Verify(x => x.BadRequest(It.IsAny<ApiErrorResponse>(), It.IsAny<CancellationToken>()), Times.Once);
         _ctx.Verify(x => x.InternalError(
             It.IsAny<NewsReportNewsShowMoveResponse>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "The clear-show DTO mapping produces a command with TargetNewsShowId = null and passes it through " +
+        "PostNewsReportNewsShowMoveHandler to MoveAsync (#1644).")]
+    public async Task clear_show_dto_and_handler_forward_null_target_show_id()
+    {
+        // Arrange
+        var reportId = _fixture.CreateGuid();
+        var request = new NewsReportNewsShowMoveRequest { ReportIds = [reportId] };
+        NewsReportNewsShowMoveCommand? captured = null;
+        _mocker.GetMock<INewsReportNewsShowMoveService>()
+            .Setup(s => s.MoveAsync(It.IsAny<NewsReportNewsShowMoveCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<NewsReportNewsShowMoveCommand, CancellationToken>((cmd, _) => captured = cmd)
+            .ReturnsAsync(new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.Accepted, MovedReportIds: [reportId]));
+        var sut = _mocker.CreateInstance<PostNewsReportNewsShowMoveHandler>();
+
+        // Act
+        var command = request.ToClearCommand();
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+
+        // Assert
+        captured.Should().NotBeNull();
+        captured!.TargetNewsShowId.Should().BeNull();
+        captured.ReportIds.Should().Equal(reportId);
+        _ctx.Verify(x => x.Accepted(
+            It.Is<NewsReportNewsShowMoveResponse>(r =>
+                r.TargetNewsShowId == null && r.MovedReportIds.Single() == reportId),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 }

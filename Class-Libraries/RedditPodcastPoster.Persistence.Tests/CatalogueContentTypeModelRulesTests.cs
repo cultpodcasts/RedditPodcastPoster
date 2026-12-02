@@ -1072,6 +1072,96 @@ public class CatalogueContentTypeModelRulesTests
         report.ParentRemoved.Should().BeTrue();
     }
 
+    [Theory(DisplayName =
+        "NewsReport.SetNewsShowProperties: ParentRemoved combines owning organisation and show removal " +
+        "(removed if either ancestor is removed), so cascading or projecting a live show never unhides a report " +
+        "under a removed organisation (#1644).")]
+    [InlineData(null, null, null)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, null, true)]
+    [InlineData(false, true, true)]
+    [InlineData(null, true, true)]
+    [InlineData(true, true, true)]
+    public void NewsReport_SetNewsShowProperties_combines_organisation_and_show_removal(
+        bool? organisationRemoved, bool? showRemoved, bool? expectedParentRemoved)
+    {
+        // Arrange
+        var show = new NewsShow(_domain.CreateTitle())
+        {
+            Id = _domain.CreateGuid(),
+            NewsOrganisationId = _domain.CreateGuid(),
+            Removed = showRemoved
+        };
+        var report = new NewsReport(_domain.CreateTitle()) { Id = _domain.CreateGuid() };
+
+        // Act
+        report.SetNewsShowProperties(show, organisationRemoved);
+
+        // Assert
+        report.ParentRemoved.Should().Be(expectedParentRemoved);
+    }
+
+    [Fact(DisplayName =
+        "NewsReport.SyncOrganisationCascade: on a report carrying a NewsShow, the cascade updates the " +
+        "organisation name and computes ParentRemoved from both ancestors, while leaving the show's own search " +
+        "terms, language, and metadata version intact; on a desk report (show null) it applies the organisation's " +
+        "full projection (#1644).")]
+    public void NewsReport_SyncOrganisationCascade_preserves_show_projection_and_combines_removal()
+    {
+        // Arrange
+        var orgSearchTerms = _fixture.Create<string>();
+        var showSearchTerms = _fixture.Create<string>();
+        var orgLanguage = "es";
+        var showLanguage = "fr";
+        var orgTimestamp = _fixture.Create<long>();
+        var showTimestamp = orgTimestamp + 100;
+        var organisation = new NewsOrganisation(_domain.CreateTitle())
+        {
+            Id = _domain.CreateGuid(),
+            SearchTerms = orgSearchTerms,
+            Language = orgLanguage,
+            Removed = false,
+            Timestamp = orgTimestamp
+        };
+        var removedShow = new NewsShow(_domain.CreateTitle())
+        {
+            Id = _domain.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            SearchTerms = showSearchTerms,
+            Language = showLanguage,
+            Removed = true,
+            Timestamp = showTimestamp
+        };
+        var showReport = new NewsReport(_domain.CreateTitle()) { Id = _domain.CreateGuid() };
+        showReport.SetNewsOrganisationProperties(organisation);
+        showReport.SetNewsShowProperties(removedShow, organisation.Removed);
+
+        var renamedOrganisationName = _domain.CreateTitle();
+        organisation.Name = $" {renamedOrganisationName} ";
+        var deskReport = new NewsReport(_domain.CreateTitle()) { Id = _domain.CreateGuid() };
+        deskReport.SetNewsOrganisationProperties(organisation);
+        deskReport.ParentRemoved = true;
+
+        // Act
+        var (showUpdated, _) = showReport.SyncOrganisationCascade(organisation, removedShow);
+        var (deskUpdated, _) = deskReport.SyncOrganisationCascade(organisation, null);
+
+        // Assert
+        showUpdated.Should().BeTrue();
+        showReport.NewsOrganisationName.Should().Be(renamedOrganisationName);
+        showReport.ParentRemoved.Should().BeTrue();
+        showReport.PublisherSearchTerms.Should().Be(showSearchTerms);
+        showReport.PublisherLanguage.Should().Be(showLanguage);
+        showReport.ParentMetadataVersion.Should().Be(showTimestamp);
+
+        deskUpdated.Should().BeTrue();
+        deskReport.ParentRemoved.Should().BeFalse();
+        deskReport.PublisherSearchTerms.Should().Be(orgSearchTerms);
+        deskReport.PublisherLanguage.Should().Be(orgLanguage);
+        deskReport.ParentMetadataVersion.Should().Be(orgTimestamp);
+    }
+
     [Fact(DisplayName =
         "INTEGRITY PublisherSearchTerms JSON: Episode, TvShowEpisode, and NewsReport all serialize " +
         "Playable publisherSearchTerms/publisherLanguage only; never podcast*, tvShow*, newsOrganisation*, " +

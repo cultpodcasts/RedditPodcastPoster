@@ -30,6 +30,7 @@ public class DiscoveryChannelBanRules
     private readonly List<DiscoveryResultsDocument> _documents = [];
     private readonly List<Podcast> _podcasts = [];
     private readonly List<NewsOrganisation> _organisations = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<Podcast> _savedPodcasts = [];
     private readonly List<PodcastChangeRequestWrapper> _updates = [];
 
@@ -52,6 +53,10 @@ public class DiscoveryChannelBanRules
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
             .Returns((Expression<Func<NewsOrganisation, bool>> predicate) =>
                 ToAsync(_organisations.Where(predicate.Compile())));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> predicate) =>
+                ToAsync(_newsShows.Where(predicate.Compile())));
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<RedditPodcastPoster.Models.TvShows.TvShow, bool>>>()))
             .Returns(ToAsync(Array.Empty<RedditPodcastPoster.Models.TvShows.TvShow>()));
@@ -232,6 +237,64 @@ public class DiscoveryChannelBanRules
             ShowName = _fixture.CreateTitle(),
             YouTubeChannelId = channelId
         };
+        _documents.Add(Document([result]));
+        var sut = _mocker.CreateInstance<DiscoveryChannelBanService>();
+
+        // Act
+        var outcome = await sut.BanAsync(result.Id, CancellationToken.None);
+
+        // Assert
+        outcome.Status.Should().Be(DiscoveryChannelBanStatus.Conflict);
+        _savedPodcasts.Should().BeEmpty();
+        _updates.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "Banning a channel or show already owned by a NewsShow (via main YouTube channel, additional YouTube " +
+        "channel, SpotifyId, or AppleId) is a conflict and creates no removed podcast (#1644).")]
+    [InlineData("main-yt")]
+    [InlineData("additional-yt")]
+    [InlineData("spotify")]
+    [InlineData("apple")]
+    public async Task news_show_owner_is_a_conflict(string matchMode)
+    {
+        // Arrange
+        var channelId = _fixture.CreateYouTubeChannelId();
+        var spotifyId = _fixture.CreateSpotifyId();
+        var appleId = _fixture.CreateAppleId();
+        var organisation = new NewsOrganisation(_fixture.CreateTitle());
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            Indexing = new CatalogueIndexingSource()
+        };
+        var result = new DiscoveryResult
+        {
+            Id = _fixture.CreateGuid(),
+            ShowName = _fixture.CreateTitle()
+        };
+        switch (matchMode)
+        {
+            case "main-yt":
+                show.Indexing.YouTubeChannelId = channelId;
+                result.YouTubeChannelId = channelId;
+                break;
+            case "additional-yt":
+                show.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(channelId)];
+                result.YouTubeChannelId = channelId;
+                break;
+            case "spotify":
+                show.Indexing.SpotifyId = spotifyId;
+                result.SpotifyId = spotifyId;
+                break;
+            case "apple":
+                show.Indexing.AppleId = appleId;
+                result.AppleId = appleId;
+                break;
+        }
+
+        _newsShows.Add(show);
         _documents.Add(Document([result]));
         var sut = _mocker.CreateInstance<DiscoveryChannelBanService>();
 

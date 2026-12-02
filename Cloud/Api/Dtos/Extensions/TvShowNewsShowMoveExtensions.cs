@@ -16,6 +16,7 @@ public static class TvShowNewsShowMoveExtensions
             NewsShowId = result.NewsShowId,
             NewsShowName = result.NewsShowName,
             MovedReportIds = [.. result.MovedReportIds ?? []],
-            Error = result.Error
+            Error = result.Error,
+            Retryable = result.Retryable ? true : null
         };
 }

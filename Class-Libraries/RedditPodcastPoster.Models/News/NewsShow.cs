@@ -47,6 +47,15 @@ public sealed class NewsShow : Publisher, IHasYouTubeIndexingSettings
     public string? NewsOrganisationName { get; set; }
 
     /// <summary>
+    /// Optional source TV show id recorded when migrated via TV show to news show (#1644), so an interrupted
+    /// migration resumes deterministically even when the TV show had zero episodes or crashed before saving reports.
+    /// </summary>
+    [JsonPropertyName("migratedFromTvShowId")]
+    [JsonPropertyOrder(4)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? MigratedFromTvShowId { get; set; }
+
+    /// <summary>
     /// Episode-discovery settings kept from the migrated podcast (JSON <c>indexing</c>). When
     /// <see cref="CatalogueIndexingSource.IsAutoIndexed"/>, the hourly indexer finds new playables.
     /// Omitted when unset.

@@ -15,12 +15,22 @@ public class ChannelWideYouTubeClaimGuard(
     INewsShowRepository newsShowRepository,
     ILogger<ChannelWideYouTubeClaimGuard> logger) : IChannelWideYouTubeClaimGuard
 {
+    public Task<ChannelWideYouTubeClaimConflict?> Check(
+        Guid entityId,
+        ChannelWideYouTubeClaimKind kind,
+        string? projectedChannelId,
+        string? projectedPlaylistId,
+        bool projectedRemoved,
+        CancellationToken cancellationToken = default) =>
+        Check(entityId, kind, projectedChannelId, projectedPlaylistId, projectedRemoved, new HashSet<Guid>(), cancellationToken);
+
     public async Task<ChannelWideYouTubeClaimConflict?> Check(
         Guid entityId,
         ChannelWideYouTubeClaimKind kind,
         string? projectedChannelId,
         string? projectedPlaylistId,
         bool projectedRemoved,
+        IReadOnlySet<Guid> excludedEntityIds,
         CancellationToken cancellationToken = default)
     {
         if (projectedRemoved)
@@ -45,7 +55,8 @@ public class ChannelWideYouTubeClaimGuard(
         await foreach (var podcast in podcastRepository.GetAllBy(podcastMatch)
                            .WithCancellation(cancellationToken))
         {
-            if (podcast.IsRemoved() ||
+            if (excludedEntityIds.Contains(podcast.Id) ||
+                podcast.IsRemoved() ||
                 !CatalogueParentYouTubeChannels.Of(podcast).ClaimsChannelWide(channelId))
             {
                 continue;
@@ -62,7 +73,8 @@ public class ChannelWideYouTubeClaimGuard(
             {
                 // An additional channel (#1370) is channel-wide unless its own playlist scopes it; the main playlist
                 // never scopes it.
-                if (organisation.IsRemoved() ||
+                if (excludedEntityIds.Contains(organisation.Id) ||
+                    organisation.IsRemoved() ||
                     !CatalogueParentYouTubeChannels.Of(organisation).ClaimsChannelWide(channelId))
                 {
                     continue;
@@ -78,7 +90,9 @@ public class ChannelWideYouTubeClaimGuard(
                 x.Id != entityId && x.Indexing != null && x.Indexing.YouTubeChannelId == channelId;
             await foreach (var show in tvShowRepository.GetAllBy(match).WithCancellation(cancellationToken))
             {
-                if (show.IsRemoved() || !string.IsNullOrWhiteSpace(show.Indexing?.YouTubePlaylistId))
+                if (excludedEntityIds.Contains(show.Id) ||
+                    show.IsRemoved() ||
+                    !string.IsNullOrWhiteSpace(show.Indexing?.YouTubePlaylistId))
                 {
                     continue;
                 }
@@ -94,7 +108,8 @@ public class ChannelWideYouTubeClaimGuard(
             {
                 // An additional channel (#1616) is channel-wide unless its own playlist scopes it; the main playlist
                 // never scopes it.
-                if (show.IsRemoved() ||
+                if (excludedEntityIds.Contains(show.Id) ||
+                    show.IsRemoved() ||
                     !CatalogueParentYouTubeChannels.Of(show).ClaimsChannelWide(channelId))
                 {
                     continue;
