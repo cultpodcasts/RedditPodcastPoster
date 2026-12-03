@@ -23,6 +23,7 @@ public class PublicDatabasePublisher(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     INewsReportRepository newsReportRepository,
+    INewsShowRepository newsShowRepository,
     IFilmRepository filmRepository,
     ILogger<PublicDatabasePublisher> logger
 )
@@ -96,7 +97,7 @@ public class PublicDatabasePublisher(
 
         var (plan, candidates) = await CreateProgress().StartAsync(async ctx =>
         {
-            var catalogue = await ReadCatalogueAsync(ctx.AddTask("Read catalogue", maxValue: 4));
+            var catalogue = await ReadCatalogueAsync(ctx.AddTask("Read catalogue", maxValue: 5));
 
             var fileKeyCheck = ctx.AddTask("File-key check: all kinds", maxValue: 1);
             PublicFileKeyGuard.EnsureValid(catalogue.Items);
@@ -261,10 +262,12 @@ public class PublicDatabasePublisher(
         progress.Increment(1);
         var organisations = await newsOrganisationRepository.GetAll().ToListAsync();
         progress.Increment(1);
+        var newsShows = await newsShowRepository.GetAll().ToListAsync();
+        progress.Increment(1);
         var films = await filmRepository.GetAll().ToListAsync();
         progress.Increment(1);
         progress.StopTask();
-        return new Catalogue(podcasts, shows, organisations, films);
+        return new Catalogue(podcasts, shows, organisations, newsShows, films);
     }
 
     /// <summary>
@@ -276,9 +279,10 @@ public class PublicDatabasePublisher(
         var livePodcasts = catalogue.Podcasts.Where(p => !(p.Removed ?? false)).ToList();
         var liveShows = catalogue.TvShows.Where(s => !(s.Removed ?? false)).ToList();
         var liveOrganisations = catalogue.NewsOrganisations.Where(o => !(o.Removed ?? false)).ToList();
+        var liveNewsShows = catalogue.NewsShows.Where(catalogue.IsLive).ToList();
         var liveFilms = catalogue.Films.Where(f => !(f.Removed ?? false)).ToList();
 
-        var parents = livePodcasts.Count + liveShows.Count + liveOrganisations.Count;
+        var parents = livePodcasts.Count + liveShows.Count + liveOrganisations.Count + liveNewsShows.Count;
         var progress = ctx.AddTask("Count episodes and reports", maxValue: Math.Max(parents, 1));
         if (parents == 0)
         {
@@ -294,6 +298,11 @@ public class PublicDatabasePublisher(
         await CountEachAsync(liveOrganisations, o => newsReportRepository.Count(o.Id), o =>
             candidates.Add(Candidate.For(
                 o.Id, o.FileKey, PublicKind.NewsOrganisation, previous => BuildNewsOrganisationAsync(o, previous))), progress);
+        await CountEachAsync(liveNewsShows, async s =>
+            await newsReportRepository.GetByNewsOrganisationId(s.NewsOrganisationId, r => r.NewsShowId == s.Id)
+                .CountAsync(), s =>
+            candidates.Add(Candidate.For(
+                s.Id, s.FileKey, PublicKind.NewsShow, previous => BuildNewsShowAsync(s, previous))), progress);
         foreach (var film in liveFilms)
         {
             candidates.Add(Candidate.For(
@@ -385,19 +394,45 @@ public class PublicDatabasePublisher(
         return PublicCatalogueMapper.ToPublic(organisation, reports, previous);
     }
 
+    private async Task<PublicNewsShow> BuildNewsShowAsync(NewsShow show, BaselineReleaseText previous)
+    {
+        var reports = await newsReportRepository.GetByNewsOrganisationId(show.NewsOrganisationId,
+                r => r.NewsShowId == show.Id && !r.Removed)
+            .ToListAsync();
+        // A removed organisation (or show) cascades parentRemoved onto its reports without setting removed on them.
+        // Filtered after the read: parentRemoved is absent on most documents, which a Cosmos `!= true` would drop.
+        return PublicCatalogueMapper.ToPublic(show, reports.Where(r => r.ParentRemoved != true).ToList(), previous);
+    }
+
     /// <summary>Everything in Cosmos, read once, whether or not it is live.</summary>
     private sealed record Catalogue(
         IReadOnlyList<Podcast> Podcasts,
         IReadOnlyList<TvShow> TvShows,
         IReadOnlyList<NewsOrganisation> NewsOrganisations,
+        IReadOnlyList<NewsShow> NewsShows,
         IReadOnlyList<Film> Films)
     {
-        public IReadOnlyList<CatalogueItem> Items { get; } =
+        private HashSet<Guid> LiveOrganisationIds { get; } =
+            [.. NewsOrganisations.Where(o => !(o.Removed ?? false)).Select(o => o.Id)];
+
+        /// <summary>
+        /// A news show is live when it is not removed and its organisation is live. Removing an organisation
+        /// cascades <c>parentRemoved</c> onto its reports but does not set <c>removed</c> on its shows, so the show's
+        /// own flag alone would leave its file published after the organisation's file is gone.
+        /// </summary>
+        public bool IsLive(NewsShow show) =>
+            !(show.Removed ?? false) && LiveOrganisationIds.Contains(show.NewsOrganisationId);
+
+        private IReadOnlyList<CatalogueItem>? _items;
+
+        /// <summary>Built on first use (it asks <see cref="IsLive"/>, which a field initialiser cannot call).</summary>
+        public IReadOnlyList<CatalogueItem> Items => _items ??=
         [
             .. Podcasts.Select(p => new CatalogueItem(p.Id, p.FileKey, PublicKind.Podcast, p.Removed ?? false, p.Name)),
             .. TvShows.Select(s => new CatalogueItem(s.Id, s.FileKey, PublicKind.TvShow, s.Removed ?? false, s.Name)),
             .. NewsOrganisations.Select(o =>
                 new CatalogueItem(o.Id, o.FileKey, PublicKind.NewsOrganisation, o.Removed ?? false, o.Name)),
+            .. NewsShows.Select(s => new CatalogueItem(s.Id, s.FileKey, PublicKind.NewsShow, !IsLive(s), s.Name)),
             .. Films.Select(f => new CatalogueItem(f.Id, f.FileKey, PublicKind.Film, f.Removed ?? false, f.Name))
         ];
     }

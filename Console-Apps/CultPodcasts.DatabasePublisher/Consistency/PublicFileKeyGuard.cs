@@ -39,7 +39,7 @@ public static class PublicFileKeyGuard
             else if (PublicKindExtensions.UsesReservedPrefix(item.FileKey))
             {
                 problems.Add(
-                    $"{Describe(item)} has file-key '{item.FileKey}' which starts with a prefix reserved for other kinds ('{FileKeyFactory.FilmPrefix}', '{FileKeyFactory.TvShowPrefix}', '{FileKeyFactory.NewsOrganisationPrefix}').");
+                    $"{Describe(item)} has file-key '{item.FileKey}' which starts with a prefix reserved for other kinds ('{FileKeyFactory.FilmPrefix}', '{FileKeyFactory.TvShowPrefix}', '{FileKeyFactory.NewsOrganisationPrefix}', '{FileKeyFactory.NewsShowPrefix}').");
             }
         }
 

@@ -48,6 +48,18 @@ public sealed class SocialPostRemovalTarget
     public static SocialPostRemovalTarget For(NewsReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
+        if (report.NewsShowId is { } showId)
+        {
+            // #1616: a show report is posted under its show (flat /news/{show-slug}/{shortId}, show parent line),
+            // so the text fallback must fingerprint the show name, not the desk organisation's.
+            var show = new NewsShow(report.NewsShowName ?? string.Empty)
+            {
+                Id = showId,
+                NewsOrganisationId = report.NewsOrganisationId
+            };
+            return new SocialPostRemovalTarget(CatalogueParentKindMapper.ToPostProjection(report, show));
+        }
+
         var organisation = new NewsOrganisation(report.NewsOrganisationName ?? string.Empty)
         {
             Id = report.NewsOrganisationId

@@ -18,6 +18,7 @@ public class CataloguePlayableSocialPosts(
     ITvShowRepository tvShowRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     INewsReportRepository newsReportRepository,
     IFilmRepository filmRepository,
     IPodcastEpisodeFilter podcastEpisodeFilter,
@@ -99,20 +100,7 @@ public class CataloguePlayableSocialPosts(
             items.AddRange(episodes.Select(e => CatalogueParentKindMapper.ToPostProjection(e, tvShow)));
         }
 
-        var organisations = await newsOrganisationRepository
-            .GetAllBy(x => (!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) &&
-                           x.LatestReleased.IsDefined() && x.LatestReleased != null &&
-                           x.LatestReleased >= since)
-            .ToArrayAsync();
-        foreach (var organisation in organisations)
-        {
-            var reports = await newsReportRepository
-                .GetByNewsOrganisationId(
-                    organisation.Id,
-                    PlayableCosmosFilters.ReleasedOnOrAfter<NewsReport>(since))
-                .ToArrayAsync();
-            items.AddRange(reports.Select(r => CatalogueParentKindMapper.ToPostProjection(r, organisation)));
-        }
+        var (organisations, shows) = await AddNewsCandidates(items, since);
 
         // A film has no releaseCosmosFallback: a document written before releaseSort existed only has
         // release, and its ReleaseSort is rebuilt from that on read. Fetch those too and let the
@@ -124,9 +112,80 @@ public class CataloguePlayableSocialPosts(
         items.AddRange(films.Select(CatalogueParentKindMapper.ToPostProjection));
 
         logger.LogInformation(
-            "Catalogue social-post candidates since '{Since:O}': tv-shows {TvShows}, news-organisations {Organisations}, films {Films}, items {Items}.",
-            since, tvShows.Length, organisations.Length, films.Length, items.Count);
+            "Catalogue social-post candidates since '{Since:O}': tv-shows {TvShows}, news-organisations {Organisations}, news-shows {NewsShows}, films {Films}, items {Items}.",
+            since, tvShows.Length, organisations, shows, films.Length, items.Count);
         return items;
+    }
+
+    /// <summary>
+    /// News candidates (#1616 slice 4). A report under a <see cref="NewsShow"/> is posted as the show's (flat
+    /// <c>/news/{show-slug}/{shortId}</c>, the show's handles, hashtags, title regex and removed state); a desk
+    /// report is posted as the organisation's. Every report is stored in its organisation's partition, so each
+    /// organisation is read once. An organisation is read when it, or one of its shows, was released since the
+    /// cut-off: <c>IndexNewsShow</c> raises the show's <c>LatestReleased</c> and the organisation's can lag behind it.
+    /// A removed organisation or show contributes nothing.
+    /// </summary>
+    private async Task<(int Organisations, int Shows)> AddNewsCandidates(List<PodcastEpisode> items, DateTime since)
+    {
+        var recentOrganisations = await newsOrganisationRepository
+            .GetAllBy(x => (!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) &&
+                           x.LatestReleased.IsDefined() && x.LatestReleased != null &&
+                           x.LatestReleased >= since)
+            .ToArrayAsync();
+        var recentShows = await newsShowRepository
+            .GetAllBy(x => (!x.Removed.IsDefined() || x.Removed == null || x.Removed == false) &&
+                           x.LatestReleased.IsDefined() && x.LatestReleased != null &&
+                           x.LatestReleased >= since)
+            .ToArrayAsync();
+
+        var organisations = recentOrganisations.ToDictionary(x => x.Id);
+        foreach (var organisationId in recentShows.Select(x => x.NewsOrganisationId).Distinct()
+                     .Where(id => !organisations.ContainsKey(id)))
+        {
+            var organisation = await newsOrganisationRepository.GetNewsOrganisation(organisationId);
+            if (organisation is not null && !organisation.IsRemoved())
+            {
+                organisations[organisationId] = organisation;
+            }
+        }
+
+        var shows = recentShows.ToDictionary(x => x.Id);
+        foreach (var organisation in organisations.Values)
+        {
+            var reports = await newsReportRepository
+                .GetByNewsOrganisationId(
+                    organisation.Id,
+                    PlayableCosmosFilters.ReleasedOnOrAfter<NewsReport>(since))
+                .ToArrayAsync();
+            foreach (var report in reports)
+            {
+                if (report.NewsShowId is not { } showId)
+                {
+                    items.Add(CatalogueParentKindMapper.ToPostProjection(report, organisation));
+                    continue;
+                }
+
+                if (!shows.TryGetValue(showId, out var show))
+                {
+                    // Same fallback as CataloguePlayableResolver: the report's denormalised show when the row is gone.
+                    show = await newsShowRepository.GetNewsShow(showId)
+                           ?? new NewsShow(report.NewsShowName?.Trim() ?? string.Empty)
+                           {
+                               Id = showId,
+                               NewsOrganisationId = report.NewsOrganisationId,
+                               Removed = report.ParentRemoved
+                           };
+                    shows[showId] = show;
+                }
+
+                if (!show.IsRemoved())
+                {
+                    items.Add(CatalogueParentKindMapper.ToPostProjection(report, show));
+                }
+            }
+        }
+
+        return (organisations.Count, recentShows.Length);
     }
 
     /// <summary>
@@ -183,8 +242,7 @@ public class CataloguePlayableSocialPosts(
             }
             case nameof(ContentKind.NewsReport):
             {
-                var stored = await newsReportRepository.GetNewsReport(item.Podcast.Id, item.Episode.Id)
-                             ?? throw NotFound(item);
+                var stored = await FindNewsReport(item) ?? throw NotFound(item);
                 setPlayable(stored);
                 await newsReportRepository.Save(stored);
                 break;
@@ -209,6 +267,33 @@ public class CataloguePlayableSocialPosts(
                     $"'{item.ContentKind}' is not a catalogue playable kind; podcast episodes are saved through the episode repository.",
                     nameof(item));
         }
+    }
+
+    /// <summary>
+    /// The stored report for a news post projection. <c>Podcast.Id</c> is the organisation id for a desk report,
+    /// which is the partition key. A report under a show is projected under the show (<c>Podcast.Id</c> = show id), so
+    /// the desk point read misses: resolve the show's organisation, then fall back to an id-only lookup so a report
+    /// whose show row is gone still records its post (the post is already live, so a miss here would double-post).
+    /// </summary>
+    private async Task<NewsReport?> FindNewsReport(PodcastEpisode item)
+    {
+        var report = await newsReportRepository.GetNewsReport(item.Podcast.Id, item.Episode.Id);
+        if (report is not null)
+        {
+            return report;
+        }
+
+        var show = await newsShowRepository.GetNewsShow(item.Podcast.Id);
+        if (show is not null)
+        {
+            report = await newsReportRepository.GetNewsReport(show.NewsOrganisationId, item.Episode.Id);
+            if (report is not null)
+            {
+                return report;
+            }
+        }
+
+        return await newsReportRepository.GetBy(x => x.Id == item.Episode.Id);
     }
 
     private static InvalidOperationException NotFound(PodcastEpisode item) =>

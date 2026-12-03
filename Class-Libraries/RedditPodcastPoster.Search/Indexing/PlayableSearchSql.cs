@@ -18,7 +18,9 @@ public static class PlayableSearchSql
         string ContentKind,
         string TitleExpression,
         string? SeriesNameExpression,
-        bool IncludeSeries);
+        bool IncludeSeries,
+        string? NewsShowIdExpression = null,
+        string? NewsShowNameExpression = null);
 
     /// <summary>
     /// Replacement columns for the rebuilt index. <c>title</c> replaces
@@ -138,10 +140,22 @@ public static class PlayableSearchSql
             ArgumentException.ThrowIfNullOrWhiteSpace(projection.SeriesNameExpression);
         }
 
+        if ((projection.NewsShowIdExpression is null) != (projection.NewsShowNameExpression is null))
+        {
+            // One column without the other would silently drop both and remove the show filter from the pull index.
+            throw new ArgumentException(
+                "NewsShowIdExpression and NewsShowNameExpression must be set together or both left null.",
+                nameof(projection));
+        }
+
         var truncated = DescriptionTruncator.CosmosSql($"{documentAlias}.description");
         var seriesNameSelect = projection.IncludeSeries
             ? $"{projection.SeriesNameExpression} as seriesName,"
             : string.Empty;
+        var newsShowSelect =
+            projection.NewsShowIdExpression is not null && projection.NewsShowNameExpression is not null
+                ? $"{projection.NewsShowIdExpression} as newsShowId, {projection.NewsShowNameExpression} as newsShowName,"
+                : string.Empty;
         var release = SearchIndexCosmosSql.ReleaseSort(documentAlias);
         // RPP #1430: a TV episode's identity image (c.image, the TMDB still) when no service has an image.
         var image =
@@ -156,6 +170,7 @@ public static class PlayableSearchSql
                 '{projection.ContentKind}' as contentKind,
                 {projection.TitleExpression} as title,
                 {seriesNameSelect}
+                {newsShowSelect}
                 {truncated} as description,
                 {release} as release,
                 IIF(ENDSWITH({documentAlias}.duration, ".0000000"), SUBSTRING({documentAlias}.duration, 0, LENGTH({documentAlias}.duration) - 8), {documentAlias}.duration) as duration,

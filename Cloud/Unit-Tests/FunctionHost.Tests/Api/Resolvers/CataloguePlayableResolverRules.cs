@@ -21,6 +21,7 @@ public class CataloguePlayableResolverRules
     private readonly AutoMocker _mocker = new();
     private NewsReport? _report;
     private NewsOrganisation? _organisation;
+    private NewsShow? _newsShow;
     private TvShowEpisode? _tvEpisode;
     private TvShow? _show;
     private Film? _film;
@@ -33,6 +34,9 @@ public class CataloguePlayableResolverRules
         _mocker.GetMock<INewsOrganisationRepository>()
             .Setup(r => r.GetNewsOrganisation(It.IsAny<Guid>()))
             .ReturnsAsync(() => _organisation);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync(() => _newsShow);
         _mocker.GetMock<ITvShowEpisodeRepository>()
             .Setup(r => r.GetBy(It.IsAny<Expression<Func<TvShowEpisode, bool>>>()))
             .ReturnsAsync(() => _tvEpisode);
@@ -72,6 +76,52 @@ public class CataloguePlayableResolverRules
         resolution.Projection.Episode.Id.Should().Be(_report.Id);
         resolution.Projection.Episode.Title.Should().Be(_report.Title);
         resolution.Projection.Podcast.Name.Should().Be(_organisation.Name);
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when a news report sits under a show, then it resolves under the show (flat /news/{show}/{shortId}), because #1616 makes the show the playable's parent and the organisation keeps only the desk route.")]
+    public async Task resolves_show_report_with_show_parent_and_slug()
+    {
+        // Arrange
+        _organisation = new NewsOrganisation(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _newsShow = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _report.SetNewsOrganisationProperties(_organisation);
+        _report.SetNewsShowProperties(_newsShow);
+
+        // Act
+        var resolution = await Resolve(_report.Id);
+
+        // Assert
+        resolution.Should().NotBeNull();
+        resolution!.ContentKind.Should().Be(ContentKind.NewsReport);
+        resolution.ParentId.Should().Be(_newsShow.Id);
+        resolution.ParentName.Should().Be(_newsShow.Name);
+        resolution.Slug.Should().Be(_newsShow.Name);
+        resolution.Removed.Should().BeFalse();
+        resolution.Projection.Podcast.Name.Should().Be(_newsShow.Name);
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when a show report's show document is missing, then it still resolves under the show from the denormalised show pair, because the item must not vanish over a missing parent read.")]
+    public async Task resolves_show_report_from_denormalised_show_when_parent_missing()
+    {
+        // Arrange
+        _organisation = new NewsOrganisation(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var showName = _fixture.CreateTitle();
+        var show = new NewsShow(showName) { Id = _fixture.CreateGuid() };
+        _report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _report.SetNewsOrganisationProperties(_organisation);
+        _report.SetNewsShowProperties(show);
+        _newsShow = null;
+
+        // Act
+        var resolution = await Resolve(_report.Id);
+
+        // Assert
+        resolution!.ParentId.Should().Be(show.Id);
+        resolution.Slug.Should().Be(showName);
+        resolution.Removed.Should().BeFalse();
     }
 
     [Fact(DisplayName =

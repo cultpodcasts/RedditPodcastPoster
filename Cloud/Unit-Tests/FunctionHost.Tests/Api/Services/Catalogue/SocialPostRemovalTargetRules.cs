@@ -123,6 +123,30 @@ public class SocialPostRemovalTargetRules
     }
 
     [Fact(DisplayName =
+        "A news report under a show is targeted with the show's parent line and the flat show site link, not the desk organisation's, because #1616 posts a show report under its show and the text fallback must match what the post said.")]
+    public void show_report_targets_the_show_parent_line_and_link()
+    {
+        // Arrange
+        var organisationName = _fixture.CreateTitle();
+        var showName = _fixture.CreateTitleNotContainedIn(organisationName);
+        var releaseUtc = DomainTestFixture.UtcDateDaysAgo(3);
+        var length = _fixture.CreateDuration();
+        var report = CreateReport(
+            organisationName, CatalogueRelease.FromDate(DateOnly.FromDateTime(releaseUtc)), length);
+        report.SetNewsShowProperties(new NewsShow(showName) { Id = _fixture.CreateGuid() });
+        var title = _fixture.CreateTitle();
+
+        // Act
+        var target = SocialPostRemovalTarget.For(report);
+
+        // Assert
+        target.Matches($"\"{title}\"\n{showName}\n{Date(releaseUtc)} {Length(length)}\n").Should().BeTrue();
+        target.Matches($"\"{title}\"\n{organisationName}\n{Date(releaseUtc)} {Length(length)}\n").Should().BeFalse();
+        CataloguePlayableSiteLink.For(target.Projection).AbsolutePath
+            .Should().StartWith("/news/" + Uri.EscapeDataString(showName) + "/");
+    }
+
+    [Fact(DisplayName =
         "A film matches its post by the film's site link, and another film from the same year does not, because film posts have no parent line and the title is re-cased.")]
     public void film_matches_on_site_link()
     {
