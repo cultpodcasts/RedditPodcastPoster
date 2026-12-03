@@ -58,6 +58,8 @@ public static class CataloguePlayableSearchDocument
             .ToEpisodeSearchRecord(includeUnifiedPlayableFields: true);
         record.ContentKind = SearchContentKind.NewsReport;
         record.SeriesName = report.NewsOrganisationName?.Trim() ?? string.Empty;
+        // A desk report leaves these null, which the merge push omits: an Azure document that still carries a show
+        // from before the report left it is cleared by the pull indexer (explicit null in PlayableSearchSources).
         record.NewsShowId = report.NewsShowId is { } showId ? showId.ToString() : null;
         record.NewsShowName = report.NewsShowName?.Trim();
         record.PublisherSearchTerms = report.PublisherSearchTerms ?? string.Empty;

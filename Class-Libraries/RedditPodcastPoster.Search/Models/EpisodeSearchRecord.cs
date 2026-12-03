@@ -32,7 +32,9 @@ public class EpisodeSearchRecord
     /// Branded news show under <see cref="SeriesName"/> (RPP #1616, slice #1647). Null for every non-news kind and
     /// for desk reports, so only show reports carry it. Filterable so the show hub can query
     /// <c>newsShowId eq '&lt;show id&gt;'</c>; facetable for show filter chips. Null is omitted from the upload, so
-    /// the field is added (like <see cref="Trailers"/>) with <c>CreateSearchIndex --update-existing</c> first.
+    /// the field is added (like <see cref="Trailers"/>) with <c>CreateSearchIndex --update-existing --all-playables</c>
+    /// first. Because a merge push cannot clear a field it omits, a report that leaves its show is cleared by the
+    /// pull indexer, which projects an explicit null for both show fields (<c>PlayableSearchSources</c>).
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [SimpleField(IsFilterable = true, IsFacetable = true, IsSortable = false)]

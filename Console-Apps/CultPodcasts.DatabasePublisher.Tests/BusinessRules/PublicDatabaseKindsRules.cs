@@ -482,6 +482,76 @@ public sealed class PublicDatabaseKindsRules : IDisposable
             .And.Contain("Podcast").And.Contain("TvShow");
         _scenario.Files.Should().BeEmpty();
     }
+    [Fact(DisplayName =
+        "Public database: when a news organisation is removed, then none of its shows is published even though " +
+        "the shows themselves are not flagged removed, because removing an organisation cascades parentRemoved " +
+        "onto its reports and leaves the show documents alone (#1616 slice 4).")]
+    public async Task removed_organisation_does_not_publish_its_shows()
+    {
+        // Arrange
+        var liveOrganisation = _scenario.GivenNewsOrganisation();
+        var liveShow = _scenario.GivenNewsShow(liveOrganisation);
+        _scenario.GivenNewsReport(liveOrganisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(liveShow));
+        var removedOrganisation = _scenario.GivenNewsOrganisation(o => o.Removed = true);
+        var removedOrganisationShow = _scenario.GivenNewsShow(removedOrganisation);
+        _scenario.GivenNewsReport(removedOrganisation, releasedDaysAgo: 1, r =>
+            r.SetNewsShowProperties(removedOrganisationShow, organisationRemoved: true));
+
+        // Act
+        await _scenario.PublishFirstTime();
+
+        // Assert
+        removedOrganisationShow.Removed.Should().NotBe(true);
+        _scenario.Files.Keys.Should().BeEquivalentTo(liveOrganisation.FileKey, liveShow.FileKey);
+    }
+
+    [Fact(DisplayName =
+        "Public database: when a news organisation that was published with a show is now removed, then the " +
+        "organisation file and the show file are both deleted as removals and the run succeeds, because a show " +
+        "file must not outlive its organisation's file (#1616 slice 4).")]
+    public async Task removing_an_organisation_deletes_its_published_show_file()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation(o => o.Removed = true);
+        var show = _scenario.GivenNewsShow(organisation);
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r =>
+            r.SetNewsShowProperties(show, organisationRemoved: true));
+        _scenario.GivenExistingFile(organisation.FileKey, organisation.Id);
+        _scenario.GivenExistingFile(show.FileKey, show.Id);
+
+        // Act
+        var report = await _scenario.Publish();
+
+        // Assert
+        report.Applied.Should().BeTrue();
+        report.Plan.Deletions.Select(d => d.FileKey).Should().BeEquivalentTo(organisation.FileKey, show.FileKey);
+        report.Plan.Deletions.Should().OnlyContain(d => d.Reason == RemovalReason.Removed);
+        _scenario.Files.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Public database: when a show's report is flagged parentRemoved, then the show file leaves it out while a " +
+        "report with no parentRemoved flag stays, because parentRemoved hides a report without setting removed on it.")]
+    public async Task show_file_leaves_out_parent_removed_reports()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var show = _scenario.GivenNewsShow(organisation);
+        var kept = _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(show));
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 2, r =>
+        {
+            r.SetNewsShowProperties(show);
+            r.ParentRemoved = true;
+        });
+
+        // Act
+        await _scenario.PublishFirstTime();
+
+        // Assert
+        ReadFile(show.FileKey)["reports"]!.AsArray().Select(r => r!["id"]!.GetValue<Guid>())
+            .Should().Equal(kept.Id);
+    }
+
     private JsonObject ReadFile(string fileKey) => JsonNode.Parse(_scenario.Files[fileKey])!.AsObject();
 
     private static IEnumerable<string> PropertyNames(JsonObject node) => node.Select(p => p.Key);

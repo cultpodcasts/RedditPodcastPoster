@@ -31,9 +31,19 @@ internal static class PlayableSearchSources
         [
             Build(SearchContentKind.TvShowEpisode, settings.TvShowEpisodesContainer, indexName, "c.title", "c.tvShowName", includeSeries: true),
             Build(SearchContentKind.NewsReport, settings.NewsReportsContainer, indexName, "c.title", "c.newsOrganisationName", includeSeries: true,
-                newsShowIdExpression: "c.newsShowId", newsShowNameExpression: "c.newsShowName")
+                newsShowIdExpression: NullWhenUndefined("c.newsShowId"),
+                newsShowNameExpression: NullWhenUndefined("c.newsShowName"))
         ];
     }
+
+    /// <summary>
+    /// A show field that Cosmos omits once a report leaves its show (move to desk / another organisation removes
+    /// <c>newsShowId</c> and <c>newsShowName</c>) projects as an explicit JSON null, so the indexer's merge clears the
+    /// value an earlier run wrote to the Azure document. A bare <c>c.newsShowId</c> is simply absent from the query
+    /// output for such a report and would leave the stale show in the index (D1 clears through its push document).
+    /// </summary>
+    private static string NullWhenUndefined(string property) =>
+        $"IIF(IS_DEFINED({property}) AND IS_STRING({property}), {property}, null)";
 
     /// <summary>Names of the Film data source and indexer that earlier versions created (no longer scheduled).</summary>
     internal static (string DataSourceName, string IndexerName) RetiredFilm(string indexName)
