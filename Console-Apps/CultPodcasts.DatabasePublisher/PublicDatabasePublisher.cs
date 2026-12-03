@@ -302,7 +302,8 @@ public class PublicDatabasePublisher(
             await newsReportRepository.GetByNewsOrganisationId(s.NewsOrganisationId, r => r.NewsShowId == s.Id)
                 .CountAsync(), s =>
             candidates.Add(Candidate.For(
-                s.Id, s.FileKey, PublicKind.NewsShow, previous => BuildNewsShowAsync(s, previous))), progress);
+                s.Id, s.FileKey, PublicKind.NewsShow, previous => BuildNewsShowAsync(s, previous, catalogue.OrganisationName(s.NewsOrganisationId)))),
+            progress);
         foreach (var film in liveFilms)
         {
             candidates.Add(Candidate.For(
@@ -394,14 +395,16 @@ public class PublicDatabasePublisher(
         return PublicCatalogueMapper.ToPublic(organisation, reports, previous);
     }
 
-    private async Task<PublicNewsShow> BuildNewsShowAsync(NewsShow show, BaselineReleaseText previous)
+    private async Task<PublicNewsShow> BuildNewsShowAsync(
+        NewsShow show, BaselineReleaseText previous, string? liveOrganisationName)
     {
         var reports = await newsReportRepository.GetByNewsOrganisationId(show.NewsOrganisationId,
                 r => r.NewsShowId == show.Id && !r.Removed)
             .ToListAsync();
         // A removed organisation (or show) cascades parentRemoved onto its reports without setting removed on them.
         // Filtered after the read: parentRemoved is absent on most documents, which a Cosmos `!= true` would drop.
-        return PublicCatalogueMapper.ToPublic(show, reports.Where(r => r.ParentRemoved != true).ToList(), previous);
+        return PublicCatalogueMapper.ToPublic(
+            show, reports.Where(r => r.ParentRemoved != true).ToList(), previous, liveOrganisationName);
     }
 
     /// <summary>Everything in Cosmos, read once, whether or not it is live.</summary>
@@ -414,6 +417,15 @@ public class PublicDatabasePublisher(
     {
         private HashSet<Guid> LiveOrganisationIds { get; } =
             [.. NewsOrganisations.Where(o => !(o.Removed ?? false)).Select(o => o.Id)];
+
+        private Dictionary<Guid, string> OrganisationNames { get; } =
+            NewsOrganisations.GroupBy(o => o.Id).ToDictionary(g => g.Key, g => g.First().Name);
+
+        /// <summary>
+        /// The organisation's own name, so a show file carries it even when the show's denormalised
+        /// <c>newsOrganisationName</c> is stale (#1650).
+        /// </summary>
+        public string? OrganisationName(Guid organisationId) => OrganisationNames.GetValueOrDefault(organisationId);
 
         /// <summary>
         /// A news show is live when it is not removed and its organisation is live. Removing an organisation

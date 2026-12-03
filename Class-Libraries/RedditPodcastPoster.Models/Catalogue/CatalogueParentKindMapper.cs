@@ -170,9 +170,12 @@ public static class CatalogueParentKindMapper
     /// <summary>
     /// A report created under a news show (#1616): same playable copy as for an organisation, then the show's
     /// denormalised pair. The owning organisation comes from <paramref name="show"/> so a report always has
-    /// both <c>newsOrganisationId</c> (from the show) and <c>newsShowId</c>.
+    /// both <c>newsOrganisationId</c> (from the show) and <c>newsShowId</c>. <paramref name="organisationName"/> is the
+    /// live organisation's name when the caller holds it; it wins over the show's denormalised copy, which a
+    /// rename may not have reached (#1650).
     /// </summary>
-    public static NewsReport ToNewsReport(Episode episode, NewsShow show, bool? organisationRemoved = null)
+    public static NewsReport ToNewsReport(
+        Episode episode, NewsShow show, bool? organisationRemoved = null, string? organisationName = null)
     {
         ArgumentNullException.ThrowIfNull(episode);
         ArgumentNullException.ThrowIfNull(show);
@@ -183,7 +186,9 @@ public static class CatalogueParentKindMapper
         CopyPlayable(episode, playable);
         playable.YouTubeId = EpisodeServicePresence.CatalogueYouTubeIdForCreate(episode);
         playable.NewsOrganisationId = show.NewsOrganisationId;
-        playable.NewsOrganisationName = (show.NewsOrganisationName ?? string.Empty).Trim();
+        var outlet = new[] { organisationName, show.NewsOrganisationName }
+            .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+        playable.NewsOrganisationName = (outlet ?? string.Empty).Trim();
         playable.SetNewsShowProperties(show, organisationRemoved);
         playable.ModelType = ModelType.NewsReport;
         return playable;
