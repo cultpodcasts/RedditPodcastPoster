@@ -364,8 +364,8 @@ public class CatalogueSocialPostRules
     }
 
     [Fact(DisplayName =
-        "When a news report sits under a show, then the site link uses the show name as the slug (flat /news/{show}/{shortId}), because #1616 makes the show the playable's parent and the organisation route is for desk reports only.")]
-    public void site_link_uses_show_name_for_show_reports()
+        "When a news report sits under a show, then the site link is nested under its outlet, /news/{outlet}/{show}/{shortId}, because #1652 makes the organisation the first segment and the flat /news/{show}/{shortId} is never generated.")]
+    public void site_link_nests_show_reports_under_their_outlet()
     {
         // Arrange
         var (organisation, report) = CreateNewsReport();
@@ -378,9 +378,61 @@ public class CatalogueSocialPostRules
 
         // Assert
         link.AbsoluteUri.Should().Be("https://cultpodcasts.com" +
-                                    CatalogueShortId.PlayablePath(showName, report.Id, "NewsReport"));
-        link.AbsolutePath.Should().StartWith("/news/" + Uri.EscapeDataString(showName) + "/");
-        link.AbsoluteUri.Should().NotContain(Uri.EscapeDataString(organisation.Name));
+                                    CatalogueShortId.NewsShowReportPath(organisation.Name, showName, report.Id));
+        link.AbsolutePath.Should().StartWith(
+            "/news/" + Uri.EscapeDataString(organisation.Name) + "/" + Uri.EscapeDataString(showName) + "/");
+        link.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(4);
+    }
+
+    [Fact(DisplayName =
+        "When a desk news report has no show, then the site link stays /news/{outlet}/{shortId}, because #1652 nests only reports under a show.")]
+    public void site_link_keeps_desk_reports_under_the_outlet_only()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+
+        // Act
+        var link = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(report, organisation));
+
+        // Assert
+        link.AbsoluteUri.Should().Be("https://cultpodcasts.com" +
+                                    CatalogueShortId.PlayablePath(organisation.Name, report.Id, "NewsReport"));
+        link.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(3);
+    }
+
+    [Fact(DisplayName =
+        "When the live organisation name is passed for a show report, then the nested link uses it rather than the report's denormalised name, because a rename may not have reached the report yet.")]
+    public void site_link_prefers_the_live_organisation_name_for_show_reports()
+    {
+        // Arrange
+        var (_, report) = CreateNewsReport();
+        var show = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        report.SetNewsShowProperties(show);
+        var liveOrganisationName = _fixture.CreateTitle();
+
+        // Act
+        var link = CataloguePlayableSiteLink.For(
+            CatalogueParentKindMapper.ToPostProjection(report, show, liveOrganisationName));
+
+        // Assert
+        link.AbsolutePath.Should().StartWith("/news/" + Uri.EscapeDataString(liveOrganisationName) + "/");
+    }
+
+    [Fact(DisplayName =
+        "When a show report has no organisation name anywhere, then building its site link throws, because the flat /news/{show}/{shortId} must never be emitted as a fallback.")]
+    public void site_link_refuses_a_show_report_with_no_outlet()
+    {
+        // Arrange
+        var (_, report) = CreateNewsReport();
+        var show = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        report.SetNewsShowProperties(show);
+        report.NewsOrganisationName = null;
+
+        // Act
+        var act = () => CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(report, show));
+
+        // Assert
+        act.Should().Throw<InvalidOperationException>();
     }
 
     [Fact(DisplayName =
@@ -1173,7 +1225,7 @@ public class CatalogueSocialPostRules
     // ---- news show reports (#1616 slice 4) -----------------------------------------------------
 
     [Fact(DisplayName =
-        "When a show's report is a tweet candidate, then it is projected under the show once, with the show's handles and the flat /news/{show}/{id} link, because #1616 posts a show report as the show's and not as the desk organisation's, even when both the organisation and the show were released recently.")]
+        "When a show's report is a tweet candidate, then it is projected under the show once, with the show's handles and the nested /news/{outlet}/{show}/{id} link, because #1616 posts a show report as the show's and not as the desk organisation's, and #1652 nests it under its outlet even after the candidate filter rewraps the pair, even when both the organisation and the show were released recently.")]
     public async Task show_report_candidate_is_projected_under_the_show_once()
     {
         // Arrange
@@ -1192,8 +1244,8 @@ public class CatalogueSocialPostRules
         item.Podcast.TwitterHandle.Should().Be(show.TwitterHandle);
         item.Podcast.BlueskyHandle.Should().Be(show.BlueskyHandle);
         CataloguePlayableSiteLink.For(item).AbsolutePath
-            .Should().StartWith("/news/" + Uri.EscapeDataString(show.Name) + "/")
-            .And.NotContain(Uri.EscapeDataString(organisation.Name));
+            .Should().StartWith(
+                "/news/" + Uri.EscapeDataString(organisation.Name) + "/" + Uri.EscapeDataString(show.Name) + "/");
     }
 
     [Fact(DisplayName =

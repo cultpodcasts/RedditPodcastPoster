@@ -22,6 +22,7 @@ using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Search.Models;
+using RedditPodcastPoster.UrlShortening.Extensions;
 using Xunit;
 using SearchDocument = Azure.Search.Documents.Models.SearchDocument;
 
@@ -260,6 +261,38 @@ public class CatalogueRenameRules
         showReport.PublisherLanguage.Should().Be(show.Language);
         _saveOrder.Should().Equal("children:2", "redirect", "parent");
         _merges.Single().Keys.Should().BeEquivalentTo([showReport.Id.ToString(), deskReport.Id.ToString()]);
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news organisation moves its show reports' nested site link to the new outlet, /news/{newOutlet}/{show}/{id}, and patches seriesName (the outlet segment of the search card path) on the show report's search document, keeping the show segment, because #1652 nests a show under its outlet and the outlet name is the organisation's.")]
+    public async Task news_organisation_rename_moves_show_report_links_to_the_new_outlet()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        _newsShows.Add(show);
+        var showReport = AddReport(organisation);
+        showReport.SetNewsShowProperties(show, organisation.Removed);
+        var linkBefore = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(showReport, show));
+
+        // Act
+        var result = await Service.RenameNewsOrganisation(
+            new CatalogueRenameCommand(organisation.Id.ToString(), NewName), CancellationToken.None);
+        var linkAfter = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(showReport, show));
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        linkBefore.AbsolutePath.Should().StartWith("/news/" + Uri.EscapeDataString(OldName) + "/");
+        linkAfter.AbsolutePath.Should().Be(
+            CatalogueShortId.NewsShowReportPath(NewName, show.Name, showReport.Id));
+        _merges.Single().Field.Should().Be("seriesName");
+        _merges.Single().Value.Should().Be(NewName);
+        _merges.Single().Keys.Should().Equal(showReport.Id.ToString());
     }
 
     [Fact(DisplayName =

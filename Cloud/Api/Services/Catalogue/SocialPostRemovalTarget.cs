@@ -50,7 +50,7 @@ public sealed class SocialPostRemovalTarget
         ArgumentNullException.ThrowIfNull(report);
         if (report.NewsShowId is { } showId)
         {
-            // #1616: a show report is posted under its show (flat /news/{show-slug}/{shortId}, show parent line),
+            // #1616: a show report is posted under its show (nested /news/{outlet}/{show}/{shortId} since #1652, show parent line),
             // so the text fallback must fingerprint the show name, not the desk organisation's.
             var show = new NewsShow(report.NewsShowName ?? string.Empty)
             {

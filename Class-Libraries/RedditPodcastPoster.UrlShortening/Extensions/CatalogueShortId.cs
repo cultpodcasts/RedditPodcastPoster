@@ -61,6 +61,18 @@ public static class CatalogueShortId
     }
 
     /// <summary>
+    /// A news report under a <c>NewsShow</c> (RPP #1652): <c>/news/{outlet}/{show}/{n-short-id}</c>. The owning
+    /// organisation is always the first segment, so the flat <c>/news/{show}/{id}</c> is never built. A desk
+    /// report (no show) stays <see cref="PlayablePath(string, Guid, ContentKind)"/>, <c>/news/{outlet}/{id}</c>.
+    /// </summary>
+    public static string NewsShowReportPath(string outlet, string show, Guid id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(outlet);
+        ArgumentException.ThrowIfNullOrWhiteSpace(show);
+        return $"/news/{EncodePlayableSlug(outlet.Trim())}/{EncodePlayableSlug(show.Trim())}/{Encode(id, ContentKind.NewsReport)}";
+    }
+
+    /// <summary>
     /// The TV show page path, <c>/tv/{name}</c> (the site's <c>tv/:slug</c> route). A TV show is addressed by name only,
     /// so there is no short id; the slug is encoded like <see cref="PlayablePath(string, Guid, ContentKind)"/>.
     /// </summary>

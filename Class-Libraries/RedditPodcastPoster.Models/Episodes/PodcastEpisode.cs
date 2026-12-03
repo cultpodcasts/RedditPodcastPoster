@@ -15,6 +15,14 @@ public record PodcastEpisode(Podcast Podcast, Episode Episode)
     /// <summary>Null for a podcast episode; otherwise <c>TvShowEpisode</c>, <c>NewsReport</c> or <c>Film</c>.</summary>
     public string? ContentKind { get; init; }
 
+    /// <summary>
+    /// Set only on the projection of a <c>NewsReport</c> under a <c>NewsShow</c> (RPP #1652): the owning news
+    /// organisation's name, the outlet segment of the nested site path <c>/news/{outlet}/{show}/{id}</c>
+    /// (<see cref="Podcast"/> is then the show). Null for a desk report, a podcast episode, TV episode or film.
+    /// The catalogue social-post filter rewraps pairs, so it must restore this alongside <see cref="ContentKind"/>.
+    /// </summary>
+    public string? NewsOrganisationName { get; init; }
+
     public bool IsCataloguePlayable => ContentKind is
         nameof(ContentKinds.ContentKind.TvShowEpisode) or
         nameof(ContentKinds.ContentKind.NewsReport) or

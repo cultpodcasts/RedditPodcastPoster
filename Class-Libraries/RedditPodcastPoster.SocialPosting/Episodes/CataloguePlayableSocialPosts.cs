@@ -119,7 +119,7 @@ public class CataloguePlayableSocialPosts(
 
     /// <summary>
     /// News candidates (#1616 slice 4). A report under a <see cref="NewsShow"/> is posted as the show's (flat
-    /// <c>/news/{show-slug}/{shortId}</c>, the show's handles, hashtags, title regex and removed state); a desk
+    /// <c>/news/{outlet}/{show}/{shortId}</c> since #1652, the show's handles, hashtags, title regex and removed state); a desk
     /// report is posted as the organisation's. Every report is stored in its organisation's partition, so each
     /// organisation is read once. An organisation is read when it, or one of its shows, was released since the
     /// cut-off: <c>IndexNewsShow</c> raises the show's <c>LatestReleased</c> and the organisation's can lag behind it.
@@ -180,7 +180,7 @@ public class CataloguePlayableSocialPosts(
 
                 if (!show.IsRemoved())
                 {
-                    items.Add(CatalogueParentKindMapper.ToPostProjection(report, show));
+                    items.Add(CatalogueParentKindMapper.ToPostProjection(report, show, organisation.Name));
                 }
             }
         }
@@ -202,7 +202,7 @@ public class CataloguePlayableSocialPosts(
             return [];
         }
 
-        var contentKindByEpisodeId = candidates.ToDictionary(x => x.Episode.Id, x => x.ContentKind);
+        var candidateByEpisodeId = candidates.ToDictionary(x => x.Episode.Id);
         var ready = new List<PodcastEpisode>();
         foreach (var group in candidates.GroupBy(x => x.Podcast.Id))
         {
@@ -210,13 +210,18 @@ public class CataloguePlayableSocialPosts(
             var filtered = await filter(podcast, group.Select(x => x.Episode), numberOfDays);
             foreach (var item in filtered)
             {
-                if (!contentKindByEpisodeId.TryGetValue(item.Episode.Id, out var contentKind))
+                if (!candidateByEpisodeId.TryGetValue(item.Episode.Id, out var candidate))
                 {
                     throw new InvalidOperationException(
                         $"Catalogue filter returned episode '{item.Episode.Id}' with no ContentKind among the candidates; Update requires ContentKind.");
                 }
 
-                ready.Add(item with { ContentKind = contentKind });
+                // The filter rewraps pairs: restore the kind and the nested-link outlet of a show report (#1652).
+                ready.Add(item with
+                {
+                    ContentKind = candidate.ContentKind,
+                    NewsOrganisationName = candidate.NewsOrganisationName
+                });
             }
         }
 
