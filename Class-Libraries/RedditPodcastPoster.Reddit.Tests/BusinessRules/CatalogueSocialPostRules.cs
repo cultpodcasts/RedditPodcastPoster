@@ -312,6 +312,26 @@ public class CatalogueSocialPostRules
     }
 
     [Fact(DisplayName =
+        "When a news report sits under a show, then the site link uses the show name as the slug (flat /news/{show}/{shortId}), because #1616 makes the show the playable's parent and the organisation route is for desk reports only.")]
+    public void site_link_uses_show_name_for_show_reports()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        var showName = _fixture.CreateTitle();
+        var show = new NewsShow(showName) { Id = _fixture.CreateGuid() };
+        report.SetNewsShowProperties(show);
+
+        // Act
+        var link = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(report, show));
+
+        // Assert
+        link.AbsoluteUri.Should().Be("https://cultpodcasts.com" +
+                                    CatalogueShortId.PlayablePath(showName, report.Id, "NewsReport"));
+        link.AbsolutePath.Should().StartWith("/news/" + Uri.EscapeDataString(showName) + "/");
+        link.AbsoluteUri.Should().NotContain(Uri.EscapeDataString(organisation.Name));
+    }
+
+    [Fact(DisplayName =
         "When a site link is asked for a podcast episode, then it throws, because podcast posts keep the KV short link.")]
     public void site_link_rejects_podcast_episodes()
     {

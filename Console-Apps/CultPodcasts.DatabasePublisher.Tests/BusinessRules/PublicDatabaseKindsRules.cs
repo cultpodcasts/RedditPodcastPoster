@@ -189,6 +189,39 @@ public sealed class PublicDatabaseKindsRules : IDisposable
     }
 
     [Fact(DisplayName =
+        "Public database: when a news show has live and removed reports, then it is published as " +
+        "newsshow-{slug}.json with the show's name, its owning organisation id and name, and only the live reports " +
+        "that carry the show id, newest first, because the show hub renders from one file and desk reports stay " +
+        "on the organisation file only (#1616 slice 4).")]
+    public async Task news_show_is_published_with_its_live_reports_newest_first()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var show = _scenario.GivenNewsShow(organisation);
+        var older = _scenario.GivenNewsReport(organisation, releasedDaysAgo: 9, r => r.SetNewsShowProperties(show));
+        var newer = _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(show));
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 4, r =>
+        {
+            r.SetNewsShowProperties(show);
+            r.Removed = true;
+        });
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 2);
+
+        // Act
+        await _scenario.PublishFirstTime();
+
+        // Assert
+        var file = ReadFile(show.FileKey);
+        show.FileKey.Should().StartWith(FileKeyFactory.NewsShowPrefix);
+        PropertyNames(file).Should().Equal("id", "name", "newsOrganisationId", "newsOrganisationName", "reports");
+        file["id"]!.GetValue<Guid>().Should().Be(show.Id);
+        file["name"]!.GetValue<string>().Should().Be(show.Name);
+        file["newsOrganisationId"]!.GetValue<Guid>().Should().Be(organisation.Id);
+        file["newsOrganisationName"]!.GetValue<string>().Should().Be(organisation.Name);
+        file["reports"]!.AsArray().Select(r => r!["id"]!.GetValue<Guid>()).Should().Equal(newer.Id, older.Id);
+    }
+
+    [Fact(DisplayName =
         "Public database: when a film is live, then it is published as film-{slug}.json holding the film itself " +
         "(no episodes), because a film has no parent and its file key is the reserved film- prefix plus its title.")]
     public async Task film_is_published_as_a_standalone_file()

@@ -72,6 +72,32 @@ public static class PublicCatalogueMapper
                 .ToList()
         };
 
+    public static PublicNewsShow ToPublic(
+        NewsShow show,
+        IEnumerable<NewsReport> reports,
+        BaselineReleaseText? previous = null) =>
+        new(show.Id)
+        {
+            FileKey = show.FileKey,
+            Name = show.Name,
+            NewsOrganisationId = show.NewsOrganisationId,
+            NewsOrganisationName = NullIfBlank(show.NewsOrganisationName),
+            Reports = NewestFirst(reports)
+                .Select(r => new PublicNewsReport
+                {
+                    Id = r.Id,
+                    Title = r.Title,
+                    Description = NullIfBlank(r.Description),
+                    Release = (previous ?? BaselineReleaseText.None).Choose(r.Id, PublicRelease.Format(r.Release)),
+                    Length = r.Length,
+                    Explicit = r.Explicit,
+                    Subjects = NullIfEmpty(r.Subjects),
+                    Urls = ToUrls(r.Services),
+                    AdditionalYouTube = ToPublicYouTube(r.AdditionalYouTube)
+                })
+                .ToList()
+        };
+
     public static PublicFilm ToPublic(Film film) =>
         new(film.Id)
         {

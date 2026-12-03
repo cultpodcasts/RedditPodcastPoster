@@ -8,7 +8,9 @@ namespace RedditPodcastPoster.UrlShortening.Extensions;
 /// so posts link straight to the kind route the website serves
 /// (<c>/tv/:slug/:query</c>, <c>/news/:slug/:query</c>, <c>/film/:slug/:query</c>).
 /// Slug matches the website <c>cataloguePlayableLink</c>: the film's own name for Film,
-/// the parent name for TV and news.
+/// the parent name for TV and news. A news report projected under its <see cref="Models.News.NewsShow"/> (the
+/// resolver does this whenever <c>NewsReport.NewsShowId</c> is set) links to the flat
+/// <c>/news/{show-slug}/{query}</c>, never the desk organisation slug.
 /// </summary>
 public static class CataloguePlayableSiteLink
 {

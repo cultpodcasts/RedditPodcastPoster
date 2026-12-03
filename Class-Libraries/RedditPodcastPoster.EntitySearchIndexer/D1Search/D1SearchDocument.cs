@@ -15,6 +15,10 @@ public sealed class D1SearchDocument
     [JsonPropertyName("contentKind")] public string? ContentKind { get; init; }
     [JsonPropertyName("title")] public string? Title { get; init; }
     [JsonPropertyName("seriesName")] public string? SeriesName { get; init; }
+    /// <summary>Show-hub filter: <c>newsShowId eq '&lt;show id&gt;'</c>. Null for non-news kinds and desk reports.</summary>
+    [JsonPropertyName("newsShowId")] public string? NewsShowId { get; init; }
+    /// <summary>Denormalised show name (searchable). Null for non-news kinds and desk reports.</summary>
+    [JsonPropertyName("newsShowName")] public string? NewsShowName { get; init; }
     [JsonPropertyName("description")] public string? Description { get; init; }
 
     /// <summary>ISO-8601 with a zone; the Worker stores it as UTC.</summary>

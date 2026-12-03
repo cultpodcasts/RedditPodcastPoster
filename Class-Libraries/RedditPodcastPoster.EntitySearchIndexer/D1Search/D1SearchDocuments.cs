@@ -58,6 +58,8 @@ public static class D1SearchDocuments
             ContentKind = record.ContentKind,
             Title = record.Title ?? record.EpisodeTitle,
             SeriesName = record.SeriesName ?? record.PodcastName,
+            NewsShowId = record.NewsShowId,
+            NewsShowName = record.NewsShowName,
             Description = fullDescription?.Trim() ?? string.Empty,
             Release = record.Release,
             Duration = record.Duration,

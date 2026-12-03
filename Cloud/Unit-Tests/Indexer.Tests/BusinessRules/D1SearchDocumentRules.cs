@@ -18,7 +18,7 @@ public class D1SearchDocumentRules
     // The Api's searchIndexDocSchema keys (workers/search/src/admin-docs.ts): any other key is a 400.
     private static readonly HashSet<string> WorkerKeys =
     [
-        "id", "contentKind", "title", "seriesName", "description", "release", "duration", "spotifyId", "appleId",
+        "id", "contentKind", "title", "seriesName", "newsShowId", "newsShowName", "description", "release", "duration", "spotifyId", "appleId",
         "podcastAppleId", "youtubeId", "bbc", "internetArchive", "svc", "subjects", "image", "trailers", "youTubeAlternates",
         "alternativeTitles", "imdbId", "tmdbId", "tvdbId", "seriesImdbId", "seriesTmdbId", "seriesTvdbId", "lang",
         "guests", "publisherSearchTerms", "episodeSearchTerms", "modifiedAt"
@@ -149,6 +149,34 @@ public class D1SearchDocumentRules
         newsDocument.ContentKind.Should().Be(SearchContentKind.NewsReport);
         newsDocument.SeriesName.Should().Be(organisation);
         newsDocument.Description.Should().Be(description);
+    }
+
+    [Fact(DisplayName =
+        "A D1 news-report document for a show report carries newsShowId and newsShowName while seriesName stays the " +
+        "organisation, because the show hub filters on newsShowId and the org hub must keep finding every brand. A desk " +
+        "report carries neither.")]
+    public void news_show_document_carries_show_id_and_name_with_org_series_name()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var show = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        report.SetNewsOrganisationProperties(organisation);
+        report.SetNewsShowProperties(show);
+        var desk = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        desk.SetNewsOrganisationProperties(organisation);
+
+        // Act
+        var document = D1SearchDocuments.For(report);
+        var deskDocument = D1SearchDocuments.For(desk);
+
+        // Assert
+        document.ContentKind.Should().Be(SearchContentKind.NewsReport);
+        document.SeriesName.Should().Be(organisation.Name.Trim());
+        document.NewsShowId.Should().Be(show.Id.ToString());
+        document.NewsShowName.Should().Be(show.Name.Trim());
+        deskDocument.NewsShowId.Should().BeNull();
+        deskDocument.NewsShowName.Should().BeNull();
     }
 
     [Fact(DisplayName =

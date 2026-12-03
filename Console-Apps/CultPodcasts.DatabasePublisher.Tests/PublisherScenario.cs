@@ -57,6 +57,8 @@ internal sealed class PublisherScenario : IDisposable
 
         _mocker.Setup<INewsOrganisationRepository, IAsyncEnumerable<NewsOrganisation>>(r => r.GetAll())
             .Returns(() => NewsOrganisations.ToAsyncEnumerable());
+        _mocker.Setup<INewsShowRepository, IAsyncEnumerable<NewsShow>>(r => r.GetAll())
+            .Returns(() => NewsShows.ToAsyncEnumerable());
         _mocker.Setup<INewsReportRepository, Task<int>>(r => r.Count(It.IsAny<Guid>()))
             .ReturnsAsync((Guid organisationId) => NewsReports.Count(r => r.NewsOrganisationId == organisationId));
         _mocker.Setup<INewsReportRepository, IAsyncEnumerable<NewsReport>>(
@@ -103,6 +105,7 @@ internal sealed class PublisherScenario : IDisposable
     public List<TvShow> TvShows { get; } = [];
     public List<TvShowEpisode> TvShowEpisodes { get; } = [];
     public List<NewsOrganisation> NewsOrganisations { get; } = [];
+    public List<NewsShow> NewsShows { get; } = [];
     public List<NewsReport> NewsReports { get; } = [];
     public List<Film> Films { get; } = [];
 
@@ -165,6 +168,21 @@ internal sealed class PublisherScenario : IDisposable
         customize?.Invoke(organisation);
         NewsOrganisations.Add(organisation);
         return organisation;
+    }
+
+    /// <summary>The news show a podcast becomes when it is transferred under an organisation.</summary>
+    public NewsShow GivenNewsShow(
+        NewsOrganisation organisation,
+        Action<NewsShow>? customize = null)
+    {
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        customize?.Invoke(show);
+        NewsShows.Add(show);
+        return show;
     }
 
     public NewsReport GivenNewsReport(

@@ -172,6 +172,35 @@ public class PlayableSearchSqlRules
     }
 
     [Fact(DisplayName =
+        "Sibling search SQL projects newsShowId and newsShowName for news reports so the pull indexer writes the show " +
+        "hub filter, and omits both for TV episodes because only news reports can sit under a show (#1616 slice 4).")]
+    public void sibling_sql_projects_show_fields_for_news_only()
+    {
+        // Arrange
+        var keys = StreamingServiceCatalog.SearchEncodedKeys;
+        var images = StreamingServiceCatalog.ImageCoalesceOrder;
+
+        // Act
+        var news = PlayableSearchSql.SiblingQuery(
+            new PlayableSearchSql.SiblingProjection(
+                SearchContentKind.NewsReport, "c.title", "c.newsOrganisationName", IncludeSeries: true,
+                NewsShowIdExpression: "c.newsShowId", NewsShowNameExpression: "c.newsShowName"),
+            keys,
+            images);
+        var tv = PlayableSearchSql.SiblingQuery(
+            new PlayableSearchSql.SiblingProjection(
+                SearchContentKind.TvShowEpisode, "c.title", "c.tvShowName", IncludeSeries: true),
+            keys,
+            images);
+
+        // Assert
+        news.Should().Contain("c.newsShowId as newsShowId");
+        news.Should().Contain("c.newsShowName as newsShowName");
+        tv.Should().NotContain("newsShowId");
+        tv.Should().NotContain("newsShowName");
+    }
+
+    [Fact(DisplayName =
         "The Spotify id expression only accepts open.spotify.com/episode URLs and cuts any query string, " +
         "so a show URL, a share link's ?si= suffix or a missing service never becomes a wrong spotifyId.")]
     public void spotify_id_expression_is_scoped_to_episode_urls()

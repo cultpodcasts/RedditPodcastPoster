@@ -20,6 +20,7 @@ namespace Api.Resolvers;
 public class CataloguePlayableResolver(
     INewsReportRepository newsReportRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     ITvShowRepository tvShowRepository,
     IFilmRepository filmRepository) : ICataloguePlayableResolver
@@ -89,6 +90,31 @@ public class CataloguePlayableResolver(
                                Id = report.NewsOrganisationId,
                                Removed = report.ParentRemoved
                            };
+
+        // #1616 slice 4: a report under a show resolves under the show (flat /news/{show-slug}/{id}), not the
+        // desk organisation. The show document is authoritative for the slug/parent; the report's denormalised
+        // pair is the fallback when the show row is missing.
+        if (report.NewsShowId is { } showId)
+        {
+            var show = await newsShowRepository.GetNewsShow(showId)
+                       ?? new NewsShow(report.NewsShowName?.Trim() ?? string.Empty)
+                       {
+                           Id = showId,
+                           NewsOrganisationId = report.NewsOrganisationId,
+                           Removed = report.ParentRemoved
+                       };
+            var showName = show.Name.Trim();
+            var showParentRemoved = report.ParentRemoved == true || show.IsRemoved() || organisation.IsRemoved();
+            return new CataloguePlayableResolution(
+                ContentKind.NewsReport,
+                CatalogueParentKindMapper.ToPostProjection(report, show),
+                show.Id,
+                showName,
+                showName,
+                report.IsRemoved() || showParentRemoved,
+                showParentRemoved);
+        }
+
         var name = organisation.Name.Trim();
         var parentRemoved = report.ParentRemoved == true || organisation.IsRemoved();
         return new CataloguePlayableResolution(

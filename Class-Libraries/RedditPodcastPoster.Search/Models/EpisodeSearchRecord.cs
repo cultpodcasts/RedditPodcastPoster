@@ -28,6 +28,25 @@ public class EpisodeSearchRecord
         IsSortable = false)]
     public string? SeriesName { get; set; }
 
+    /// <summary>
+    /// Branded news show under <see cref="SeriesName"/> (RPP #1616, slice #1647). Null for every non-news kind and
+    /// for desk reports, so only show reports carry it. Filterable so the show hub can query
+    /// <c>newsShowId eq '&lt;show id&gt;'</c>; facetable for show filter chips. Null is omitted from the upload, so
+    /// the field is added (like <see cref="Trailers"/>) with <c>CreateSearchIndex --update-existing</c> first.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsFilterable = true, IsFacetable = true, IsSortable = false)]
+    public string? NewsShowId { get; set; }
+
+    /// <summary>
+    /// Denormalised show name for the show hub and search display. Searchable and retrievable, not filterable.
+    /// Null is omitted, like <see cref="NewsShowId"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SearchableField(AnalyzerName = LexicalAnalyzerName.Values.EnLucene, IsFilterable = false, IsFacetable = false,
+        IsSortable = false)]
+    public string? NewsShowName { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [SearchableField(AnalyzerName = LexicalAnalyzerName.Values.EnLucene, IsFilterable = false, IsSortable = false,
         IsFacetable = false)]

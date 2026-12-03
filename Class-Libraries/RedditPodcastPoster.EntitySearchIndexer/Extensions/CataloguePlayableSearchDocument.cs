@@ -58,6 +58,8 @@ public static class CataloguePlayableSearchDocument
             .ToEpisodeSearchRecord(includeUnifiedPlayableFields: true);
         record.ContentKind = SearchContentKind.NewsReport;
         record.SeriesName = report.NewsOrganisationName?.Trim() ?? string.Empty;
+        record.NewsShowId = report.NewsShowId is { } showId ? showId.ToString() : null;
+        record.NewsShowName = report.NewsShowName?.Trim();
         record.PublisherSearchTerms = report.PublisherSearchTerms ?? string.Empty;
         PreferCatalogueYouTubeId(record, report.YouTubeId);
         record.YouTubeAlternates = YouTubeAlternateSearchToken.For(report);

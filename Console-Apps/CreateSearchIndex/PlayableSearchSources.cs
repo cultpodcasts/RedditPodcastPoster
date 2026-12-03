@@ -30,7 +30,8 @@ internal static class PlayableSearchSources
         return
         [
             Build(SearchContentKind.TvShowEpisode, settings.TvShowEpisodesContainer, indexName, "c.title", "c.tvShowName", includeSeries: true),
-            Build(SearchContentKind.NewsReport, settings.NewsReportsContainer, indexName, "c.title", "c.newsOrganisationName", includeSeries: true)
+            Build(SearchContentKind.NewsReport, settings.NewsReportsContainer, indexName, "c.title", "c.newsOrganisationName", includeSeries: true,
+                newsShowIdExpression: "c.newsShowId", newsShowNameExpression: "c.newsShowName")
         ];
     }
 
@@ -47,11 +48,14 @@ internal static class PlayableSearchSources
         string indexName,
         string titleExpr,
         string seriesNameExpr,
-        bool includeSeries)
+        bool includeSeries,
+        string? newsShowIdExpression = null,
+        string? newsShowNameExpression = null)
     {
         var slug = contentKind.ToLowerInvariant();
         var query = PlayableSearchSql.SiblingQuery(
-            new PlayableSearchSql.SiblingProjection(contentKind, titleExpr, seriesNameExpr, includeSeries),
+            new PlayableSearchSql.SiblingProjection(contentKind, titleExpr, seriesNameExpr, includeSeries,
+                newsShowIdExpression, newsShowNameExpression),
             StreamingServiceCatalog.SearchEncodedKeys,
             StreamingServiceCatalog.ImageCoalesceOrder);
         return new Source(
