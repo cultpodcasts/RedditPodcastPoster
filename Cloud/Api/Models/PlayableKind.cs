@@ -12,10 +12,11 @@ namespace Api.Models;
 /// <param name="ContentKind">Domain playable kind (<see cref="ContentKind"/>).</param>
 /// <param name="ParentId">Podcast, news organisation/show or TV show id; null for a film.</param>
 /// <param name="ParentName">Podcast, news organisation/show or TV show name; null for a film.</param>
-/// <param name="Slug">Route segment: the parent name (news show reports use the show name, giving the flat
-/// <c>/news/{show-slug}/{id}</c>; desk reports use the organisation name), or a film's own name.</param>
+/// <param name="Slug">Route segment: the parent name (a news show report uses the show name, desk reports use the
+/// organisation name), or a film's own name.</param>
 /// <param name="Path">Site path with the kind's short id (<see cref="CatalogueShortId.PlayablePath"/>),
-/// e.g. <c>/news/{slug}/{shortId}</c>.</param>
+/// e.g. <c>/news/{slug}/{shortId}</c>; a news report under a show is nested under its outlet,
+/// <c>/news/{outlet}/{show}/{shortId}</c> (RPP #1652).</param>
 public sealed record PlayableKind(
     ContentKind ContentKind,
     Guid? ParentId,
@@ -42,10 +43,23 @@ public sealed record PlayableKind(
             resolution.ParentId,
             resolution.ParentName,
             resolution.Slug,
-            CatalogueShortId.PlayablePath(
-                resolution.Slug,
-                resolution.Projection.Episode.Id,
-                resolution.ContentKind),
+            PathFor(resolution),
             resolution.IdentityImage,
             resolution.AlternativeTitles);
+
+    /// <summary>
+    /// A news report under a show is nested under its outlet, <c>/news/{outlet}/{show}/{shortId}</c> (RPP #1652;
+    /// the projection carries the outlet). Every other kind keeps <see cref="CatalogueShortId.PlayablePath"/>.
+    /// </summary>
+    private static string PathFor(CataloguePlayableResolution resolution)
+    {
+        var id = resolution.Projection.Episode.Id;
+        if (resolution.ContentKind == ContentKind.NewsReport &&
+            resolution.Projection.NewsOrganisationName is { } outlet)
+        {
+            return CatalogueShortId.NewsShowReportPath(outlet, resolution.Slug, id);
+        }
+
+        return CatalogueShortId.PlayablePath(resolution.Slug, id, resolution.ContentKind);
+    }
 }

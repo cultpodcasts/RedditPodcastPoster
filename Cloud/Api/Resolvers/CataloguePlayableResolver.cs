@@ -91,9 +91,10 @@ public class CataloguePlayableResolver(
                                Removed = report.ParentRemoved
                            };
 
-        // #1616 slice 4: a report under a show resolves under the show (flat /news/{show-slug}/{id}), not the
-        // desk organisation. The show document is authoritative for the slug/parent; the report's denormalised
-        // pair is the fallback when the show row is missing.
+        // #1616 slice 4: a report under a show resolves under the show, not the desk organisation. #1652: its site
+        // path is nested under the owning outlet, /news/{outlet}/{show}/{id}, so the projection carries the
+        // organisation name (the organisation document is authoritative). The show document is authoritative for
+        // the slug/parent; the report's denormalised pair is the fallback when the show row is missing.
         if (report.NewsShowId is { } showId)
         {
             var show = await newsShowRepository.GetNewsShow(showId)
@@ -107,7 +108,7 @@ public class CataloguePlayableResolver(
             var showParentRemoved = report.ParentRemoved == true || show.IsRemoved() || organisation.IsRemoved();
             return new CataloguePlayableResolution(
                 ContentKind.NewsReport,
-                CatalogueParentKindMapper.ToPostProjection(report, show),
+                CatalogueParentKindMapper.ToPostProjection(report, show, organisation.Name),
                 show.Id,
                 showName,
                 showName,

@@ -4,8 +4,10 @@ using System.Linq.Expressions;
 using FluentAssertions;
 using Moq;
 using Moq.AutoMock;
+using Api.Models;
 using Api.Resolvers;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.UrlShortening.Extensions;
 using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
@@ -79,7 +81,7 @@ public class CataloguePlayableResolverRules
     }
 
     [Fact(DisplayName =
-        "Plain English rule: when a news report sits under a show, then it resolves under the show (flat /news/{show}/{shortId}), because #1616 makes the show the playable's parent and the organisation keeps only the desk route.")]
+        "Plain English rule: when a news report sits under a show, then it resolves under the show and its API path is nested under the outlet (/news/{outlet}/{show}/{shortId}), because #1616 makes the show the playable's parent and #1652 nests it under the organisation; a desk report keeps /news/{outlet}/{shortId}.")]
     public async Task resolves_show_report_with_show_parent_and_slug()
     {
         // Arrange
@@ -100,6 +102,48 @@ public class CataloguePlayableResolverRules
         resolution.Slug.Should().Be(_newsShow.Name);
         resolution.Removed.Should().BeFalse();
         resolution.Projection.Podcast.Name.Should().Be(_newsShow.Name);
+        resolution.Projection.NewsOrganisationName.Should().Be(_organisation.Name);
+        PlayableKind.For(resolution).Path.Should().Be(
+            CatalogueShortId.NewsShowReportPath(_organisation.Name, _newsShow.Name, _report.Id));
+        PlayableKind.For(resolution).Slug.Should().Be(_newsShow.Name);
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when a desk news report has no show, then its API path is /news/{outlet}/{shortId}, because only reports under a show nest a second segment (#1652).")]
+    public async Task desk_report_path_stays_under_the_outlet_only()
+    {
+        // Arrange
+        _organisation = new NewsOrganisation(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _report.SetNewsOrganisationProperties(_organisation);
+
+        // Act
+        var resolution = await Resolve(_report.Id);
+
+        // Assert
+        resolution!.Projection.NewsOrganisationName.Should().BeNull();
+        PlayableKind.For(resolution).Path.Should().Be(
+            CatalogueShortId.PlayablePath(_organisation.Name, _report.Id, ContentKind.NewsReport));
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when the organisation was renamed and the show report still carries the old denormalised outlet name, then the API path uses the live organisation name, because the organisation document is authoritative (#1652).")]
+    public async Task show_report_path_uses_the_live_organisation_name()
+    {
+        // Arrange
+        _organisation = new NewsOrganisation(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _newsShow = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        _report.SetNewsOrganisationProperties(_organisation);
+        _report.SetNewsShowProperties(_newsShow);
+        _organisation.Name = _fixture.CreateTitleNotContainedIn(_report.NewsOrganisationName!);
+
+        // Act
+        var resolution = await Resolve(_report.Id);
+
+        // Assert
+        PlayableKind.For(resolution!).Path.Should().Be(
+            CatalogueShortId.NewsShowReportPath(_organisation.Name, _newsShow.Name, _report.Id));
     }
 
     [Fact(DisplayName =

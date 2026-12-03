@@ -123,7 +123,7 @@ public class SocialPostRemovalTargetRules
     }
 
     [Fact(DisplayName =
-        "A news report under a show is targeted with the show's parent line and the flat show site link, not the desk organisation's, because #1616 posts a show report under its show and the text fallback must match what the post said.")]
+        "A news report under a show is targeted with the show's parent line and the nested /news/{outlet}/{show}/{id} site link, not the desk organisation's parent line, because #1616 posts a show report under its show, #1652 nests its link under the outlet, and the text fallback must match what the post said.")]
     public void show_report_targets_the_show_parent_line_and_link()
     {
         // Arrange
@@ -143,7 +143,8 @@ public class SocialPostRemovalTargetRules
         target.Matches($"\"{title}\"\n{showName}\n{Date(releaseUtc)} {Length(length)}\n").Should().BeTrue();
         target.Matches($"\"{title}\"\n{organisationName}\n{Date(releaseUtc)} {Length(length)}\n").Should().BeFalse();
         CataloguePlayableSiteLink.For(target.Projection).AbsolutePath
-            .Should().StartWith("/news/" + Uri.EscapeDataString(showName) + "/");
+            .Should().StartWith(
+                "/news/" + Uri.EscapeDataString(organisationName) + "/" + Uri.EscapeDataString(showName) + "/");
     }
 
     [Fact(DisplayName =

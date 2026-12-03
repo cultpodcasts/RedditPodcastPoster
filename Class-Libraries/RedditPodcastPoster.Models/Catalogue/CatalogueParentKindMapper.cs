@@ -216,15 +216,25 @@ public static class CatalogueParentKindMapper
     /// Never save the projection; posted state is written back to the TV episode.
     /// </summary>
     public static PodcastEpisode ToPostProjection(TvShowEpisode playable, TvShow tvShow) =>
-        ToPostProjection(playable, tvShow, nameof(ContentKinds.ContentKind.TvShowEpisode));
+        ProjectParent(playable, tvShow, nameof(ContentKinds.ContentKind.TvShowEpisode));
 
     /// <summary>Read-only social-post projection of a news report: the organisation stands in for the podcast.</summary>
     public static PodcastEpisode ToPostProjection(NewsReport playable, NewsOrganisation organisation) =>
-        ToPostProjection(playable, organisation, nameof(ContentKinds.ContentKind.NewsReport));
+        ProjectParent(playable, organisation, nameof(ContentKinds.ContentKind.NewsReport));
 
-    /// <summary>Read-only social-post projection of a news report under a show: the show stands in for the podcast.</summary>
-    public static PodcastEpisode ToPostProjection(NewsReport playable, NewsShow show) =>
-        ToPostProjection(playable, show, nameof(ContentKinds.ContentKind.NewsReport));
+    /// <summary>
+    /// Read-only social-post projection of a news report under a show: the show stands in for the podcast, and
+    /// <see cref="PodcastEpisode.NewsOrganisationName"/> carries the owning outlet for the nested site path
+    /// <c>/news/{outlet}/{show}/{id}</c> (RPP #1652). <paramref name="organisationName"/> is the live organisation's
+    /// name when the caller has loaded it; otherwise the report's, then the show's, denormalised outlet name.
+    /// </summary>
+    public static PodcastEpisode ToPostProjection(NewsReport playable, NewsShow show, string? organisationName = null)
+    {
+        var projection = ProjectParent(playable, show, nameof(ContentKinds.ContentKind.NewsReport));
+        var outlet = new[] { organisationName, playable.NewsOrganisationName, show.NewsOrganisationName }
+            .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+        return projection with { NewsOrganisationName = outlet?.Trim() ?? string.Empty };
+    }
 
     /// <summary>
     /// Read-only social-post projection of a film. A film has no parent, so the film's own
@@ -264,7 +274,7 @@ public static class CatalogueParentKindMapper
         return new PodcastEpisode(podcast, episode) { ContentKind = nameof(ContentKinds.ContentKind.Film) };
     }
 
-    private static PodcastEpisode ToPostProjection(Playable playable, Publisher parent, string contentKind)
+    private static PodcastEpisode ProjectParent(Playable playable, Publisher parent, string contentKind)
     {
         ArgumentNullException.ThrowIfNull(playable);
         ArgumentNullException.ThrowIfNull(parent);
