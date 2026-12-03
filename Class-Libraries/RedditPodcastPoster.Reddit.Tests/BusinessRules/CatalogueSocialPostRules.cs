@@ -332,6 +332,30 @@ public class CatalogueSocialPostRules
     }
 
     [Fact(DisplayName =
+        "When a news report sits under a show, then its short id is still the news-prefixed one (kind NewsReport, " +
+        "not the unprefixed podcast id and not a new kind), because #1616 adds a parent level, not a content kind, " +
+        "and existing news short links must keep decoding.")]
+    public void show_report_short_id_keeps_the_news_prefix()
+    {
+        // Arrange
+        var (_, report) = CreateNewsReport();
+        var show = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        report.SetNewsShowProperties(show);
+
+        // Act
+        var link = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(report, show));
+        var shortId = link.AbsolutePath.Split('/').Last();
+        var decoded = CatalogueShortId.TryDecode(shortId, out var decodedId, out var decodedKind);
+
+        // Assert
+        shortId.Should().Be(CatalogueShortId.Encode(report.Id, CatalogueShortId.NewsReport));
+        shortId.Should().NotBe(CatalogueShortId.Encode(report.Id, "Episode"));
+        decoded.Should().BeTrue();
+        decodedId.Should().Be(report.Id);
+        decodedKind.Should().Be(CatalogueShortId.NewsReport);
+    }
+
+    [Fact(DisplayName =
         "When a site link is asked for a podcast episode, then it throws, because podcast posts keep the KV short link.")]
     public void site_link_rejects_podcast_episodes()
     {

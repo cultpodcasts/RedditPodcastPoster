@@ -43,6 +43,7 @@ public class CatalogueRenameRules
 
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<NewsReport> _reports = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<TvShow> _shows = [];
     private readonly List<TvShowEpisode> _episodes = [];
     private readonly List<Film> _films = [];
@@ -99,6 +100,10 @@ public class CatalogueRenameRules
         reports.Setup(r => r.Save(It.IsAny<IEnumerable<NewsReport>>()))
             .Callback<IEnumerable<NewsReport>>(batch => _saveOrder.Add($"children:{batch.Count()}"))
             .Returns(Task.CompletedTask);
+
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
+            .Returns((Guid id) => _newsShows.Where(x => x.NewsOrganisationId == id).ToAsyncEnumerable());
 
         var shows = _mocker.GetMock<ITvShowRepository>();
         shows.Setup(r => r.GetTvShow(It.IsAny<Guid>()))
@@ -217,6 +222,44 @@ public class CatalogueRenameRules
         _merges[0].Field.Should().Be("seriesName");
         _merges[0].Value.Should().Be(NewName);
         _merges[0].Keys.Should().BeEquivalentTo([live.Id.ToString(), removed.Id.ToString()]);
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news organisation re-projects its show reports too: the new organisation name is copied onto the " +
+        "show report and the report is saved in the same cascade batch (children before parent, the write that bumps " +
+        "_ts for the D1 pull), while the report keeps its show pair and the show's own search terms and language, " +
+        "because a show report's parent projection belongs to the show (#1616 slice 4).")]
+    public async Task news_organisation_rename_reprojects_and_saves_show_reports()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            SearchTerms = _fixture.CreateTitle(),
+            Language = _fixture.CreateTitle()
+        };
+        _newsShows.Add(show);
+        var showReport = AddReport(organisation);
+        showReport.SetNewsShowProperties(show, organisation.Removed);
+        var deskReport = AddReport(organisation);
+
+        // Act
+        var result = await Service.RenameNewsOrganisation(
+            new CatalogueRenameCommand(organisation.Id.ToString(), NewName), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        showReport.NewsOrganisationName.Should().Be(NewName);
+        deskReport.NewsOrganisationName.Should().Be(NewName);
+        showReport.NewsShowId.Should().Be(show.Id);
+        showReport.NewsShowName.Should().Be(show.Name);
+        showReport.PublisherSearchTerms.Should().Be(show.SearchTerms);
+        showReport.PublisherLanguage.Should().Be(show.Language);
+        _saveOrder.Should().Equal("children:2", "redirect", "parent");
+        _merges.Single().Keys.Should().BeEquivalentTo([showReport.Id.ToString(), deskReport.Id.ToString()]);
     }
 
     [Fact(DisplayName =

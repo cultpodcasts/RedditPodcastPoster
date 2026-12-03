@@ -140,6 +140,14 @@ public static class PlayableSearchSql
             ArgumentException.ThrowIfNullOrWhiteSpace(projection.SeriesNameExpression);
         }
 
+        if ((projection.NewsShowIdExpression is null) != (projection.NewsShowNameExpression is null))
+        {
+            // One column without the other would silently drop both and remove the show filter from the pull index.
+            throw new ArgumentException(
+                "NewsShowIdExpression and NewsShowNameExpression must be set together or both left null.",
+                nameof(projection));
+        }
+
         var truncated = DescriptionTruncator.CosmosSql($"{documentAlias}.description");
         var seriesNameSelect = projection.IncludeSeries
             ? $"{projection.SeriesNameExpression} as seriesName,"

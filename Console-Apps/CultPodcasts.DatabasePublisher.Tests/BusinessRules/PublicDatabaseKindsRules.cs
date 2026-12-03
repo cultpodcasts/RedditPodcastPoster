@@ -222,6 +222,114 @@ public sealed class PublicDatabaseKindsRules : IDisposable
     }
 
     [Fact(DisplayName =
+        "Public database: when a news organisation has show reports and a desk report, then its organisation file " +
+        "still lists every live report (show reports and the desk report, newest first) alongside the show file, " +
+        "because the organisation file is the hub for shows plus desk and must not be deduped against show files " +
+        "(#1616 slice 4).")]
+    public async Task news_organisation_file_still_holds_show_reports_alongside_the_desk_report()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var show = _scenario.GivenNewsShow(organisation);
+        var showOlder = _scenario.GivenNewsReport(organisation, releasedDaysAgo: 9, r => r.SetNewsShowProperties(show));
+        var showNewer = _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(show));
+        var desk = _scenario.GivenNewsReport(organisation, releasedDaysAgo: 2);
+
+        // Act
+        await _scenario.PublishFirstTime();
+
+        // Assert
+        var organisationReportIds = ReadFile(organisation.FileKey)["reports"]!.AsArray()
+            .Select(r => r!["id"]!.GetValue<Guid>());
+        organisationReportIds.Should().Equal(showNewer.Id, desk.Id, showOlder.Id);
+        var showReportIds = ReadFile(show.FileKey)["reports"]!.AsArray().Select(r => r!["id"]!.GetValue<Guid>());
+        showReportIds.Should().Equal(showNewer.Id, showOlder.Id);
+    }
+
+    [Fact(DisplayName =
+        "Public database: when a news show's file key does not start with the newsshow- prefix, then the run fails " +
+        "naming the required prefix and writes nothing, because the prefix is how the flat folder tells a show file " +
+        "from an organisation file.")]
+    public async Task news_show_file_key_must_carry_the_newsshow_prefix()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var show = _scenario.GivenNewsShow(organisation, s => s.FileKey = FileKeyFactory.GetFileKey(s.Name));
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(show));
+
+        // Act
+        var run = () => _scenario.PublishFirstTime();
+
+        // Assert
+        (await run.Should().ThrowAsync<PublicDatabaseConsistencyException>())
+            .WithMessage($"*{show.FileKey}*must start with the reserved prefix '{FileKeyFactory.NewsShowPrefix}'*");
+        _scenario.Files.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Public database: when a podcast's file key uses the newsshow- prefix, then the run fails saying the prefix " +
+        "is reserved for other kinds (the message lists newsshow-), because podcasts must not collide with the " +
+        "show namespace.")]
+    public async Task podcast_file_key_must_not_use_the_newsshow_prefix()
+    {
+        // Arrange
+        var podcast = _scenario.GivenPodcast(p => p.FileKey = FileKeyFactory.NewsShowPrefix + FileKeyFactory.GetFileKey(p.Name));
+        _scenario.GivenEpisode(podcast, releasedDaysAgo: 1);
+
+        // Act
+        var run = () => _scenario.PublishFirstTime();
+
+        // Assert
+        (await run.Should().ThrowAsync<PublicDatabaseConsistencyException>())
+            .WithMessage($"*{podcast.FileKey}*prefix reserved for other kinds*'{FileKeyFactory.NewsShowPrefix}'*");
+        _scenario.Files.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Public database: when two news shows share a file key, then the run fails " +
+        "naming the key and both shows and writes nothing, because the second newsshow- file would overwrite the " +
+        "first.")]
+    public async Task news_show_file_key_collisions_fail_before_anything_is_written()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var first = _scenario.GivenNewsShow(organisation);
+        var second = _scenario.GivenNewsShow(organisation, s => s.FileKey = first.FileKey);
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(first));
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 2, r => r.SetNewsShowProperties(second));
+
+        // Act
+        var run = () => _scenario.PublishFirstTime();
+
+        // Assert
+        var message = (await run.Should().ThrowAsync<PublicDatabaseConsistencyException>()).Which.Message;
+        message.Should().Contain("used by more than one item")
+            .And.Contain($"'{first.Name}' (id {first.Id})")
+            .And.Contain($"'{second.Name}' (id {second.Id})");
+        _scenario.Files.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Public kind: a newsshow- key is a news show (not a news organisation), its required prefix is newsshow-, " +
+        "and it counts as reserved, because news- and newsshow- must stay distinguishable in one flat folder.")]
+    public void newsshow_prefix_maps_to_the_news_show_kind()
+    {
+        // Arrange
+        var showKey = FileKeyFactory.NewsShowPrefix + FileKeyFactory.GetFileKey(_fixture.CreateTitle());
+        var organisationKey = FileKeyFactory.NewsOrganisationPrefix + FileKeyFactory.GetFileKey(_fixture.CreateTitle());
+
+        // Act
+        var showKind = PublicKindExtensions.FromFileKey(showKey);
+        var organisationKind = PublicKindExtensions.FromFileKey(organisationKey);
+
+        // Assert
+        showKind.Should().Be(PublicKind.NewsShow);
+        organisationKind.Should().Be(PublicKind.NewsOrganisation);
+        PublicKind.NewsShow.RequiredPrefix().Should().Be(FileKeyFactory.NewsShowPrefix);
+        PublicKindExtensions.UsesReservedPrefix(showKey).Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
         "Public database: when a film is live, then it is published as film-{slug}.json holding the film itself " +
         "(no episodes), because a film has no parent and its file key is the reserved film- prefix plus its title.")]
     public async Task film_is_published_as_a_standalone_file()

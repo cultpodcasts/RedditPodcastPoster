@@ -6,6 +6,7 @@ using RedditPodcastPoster.CloudflareRedirect.Services;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Films;
+using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -36,6 +37,7 @@ namespace Api.Services.Catalogue;
 public class CatalogueRenameService(
     INewsOrganisationRepository newsOrganisationRepository,
     INewsReportRepository newsReportRepository,
+    INewsShowRepository newsShowRepository,
     ITvShowRepository tvShowRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IFilmRepository filmRepository,
@@ -52,15 +54,32 @@ public class CatalogueRenameService(
             newsOrganisationRepository,
             newsOrganisationRepository.GetNewsOrganisation,
             command,
-            async (organisation, ct) => (await ParentChangeCascade.Run(
-                newsReportRepository.GetByNewsOrganisationId(organisation.Id),
-                report => report.SetNewsOrganisationProperties(organisation).Updated,
-                newsReportRepository.Save,
-                parentRemovedRequested: false,
-                organisation.Name,
-                searchIndexCleanup,
-                logger,
-                ct)).ChildIds,
+            async (organisation, ct) =>
+            {
+                // A show report keeps the show's search terms, language and removed flag (#1644); only the
+                // organisation name/id are refreshed. Re-projecting it with the desk-report rule would overwrite them.
+                var showsById = new Dictionary<Guid, NewsShow>();
+                var showsStream = newsShowRepository.GetByNewsOrganisationId(organisation.Id);
+                if (showsStream is not null)
+                {
+                    await foreach (var show in showsStream.WithCancellation(ct))
+                    {
+                        showsById[show.Id] = show;
+                    }
+                }
+
+                return (await ParentChangeCascade.Run(
+                    newsReportRepository.GetByNewsOrganisationId(organisation.Id),
+                    report => report.SyncOrganisationCascade(
+                        organisation,
+                        report.NewsShowId is { } showId ? showsById.GetValueOrDefault(showId) : null).Updated,
+                    newsReportRepository.Save,
+                    parentRemovedRequested: false,
+                    organisation.Name,
+                    searchIndexCleanup,
+                    logger,
+                    ct)).ChildIds;
+            },
             newsOrganisationRepository.Save,
             PlayableSearchRename.SeriesNameField,
             c);

@@ -200,6 +200,29 @@ public class PlayableSearchSqlRules
         tv.Should().NotContain("newsShowName");
     }
 
+    [Theory(DisplayName =
+        "Sibling search SQL throws when exactly one of the news-show id and name expressions is set, because " +
+        "projecting a half pair would silently drop both columns and remove the show filter from the pull index.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void sibling_sql_rejects_a_half_set_show_pair(bool onlyIdSet)
+    {
+        // Arrange
+        var projection = new PlayableSearchSql.SiblingProjection(
+            SearchContentKind.NewsReport, "c.title", "c.newsOrganisationName", IncludeSeries: true,
+            NewsShowIdExpression: onlyIdSet ? "c.newsShowId" : null,
+            NewsShowNameExpression: onlyIdSet ? null : "c.newsShowName");
+
+        // Act
+        var build = () => PlayableSearchSql.SiblingQuery(
+            projection,
+            StreamingServiceCatalog.SearchEncodedKeys,
+            StreamingServiceCatalog.ImageCoalesceOrder);
+
+        // Assert
+        build.Should().Throw<ArgumentException>().WithMessage("*NewsShowIdExpression*NewsShowNameExpression*");
+    }
+
     [Fact(DisplayName =
         "The Spotify id expression only accepts open.spotify.com/episode URLs and cuts any query string, " +
         "so a show URL, a share link's ?si= suffix or a missing service never becomes a wrong spotifyId.")]
