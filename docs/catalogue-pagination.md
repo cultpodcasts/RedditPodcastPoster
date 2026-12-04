@@ -97,6 +97,22 @@ the Cloudflare Api Worker. Direct backlog confirms without a preview (`{}` or om
 such as when the preview timed out and the admin chose "index anyway") still fall back to discovering for themselves
 unchanged.
 
+**Scoped confirm enrichment (#1661):** the backlog confirm's `ReleasedSince` is the Unix epoch, so every stored episode of
+the back catalogue is "in window". Enriching all of them (plus the new episodes) before the single `episodeRepository.Save`
+could outlive the 150 s on-demand budget (or Cloudflare's ~100 s proxy timeout), and a budget cut saves nothing, so a retry
+would make no progress. Every backlog confirm — with a live hand-off **or** the direct walk fallback — therefore enriches and
+elimination-filters only the episodes the pass **added or merged** (`MergeResult.AddedEpisodes` plus
+`MergeResult.MergedEpisodes[].Existing`, de-duplicated and still inside the indexing scope;
+`IndexingContext.ScopesEnrichmentToAddedAndMerged` = `UseBacklogPreviewHandoff || PreviewedEpisodes != null`, applied in
+`PodcastUpdater.DiscoverAndMerge`). The stored back catalogue stays in the enrichment *context* (platform-id collision
+scope, known ids) and in the lookup-miss scope (miss rows are not pruned); only the enrichment/filter *targets* narrow.
+Unrelated stored episodes missing a YouTube/audio link are left for the hourly indexer (its normal in-window set,
+unchanged) and the Enrich CLI. Per-lookup caps and cooperative `ThrowIfCancellationRequested` checks are unchanged: a confirm cut
+by the budget still saves nothing, keeps the hand-off, and the retry (same previewed set, merged against what is stored
+now) saves each episode once. The hourly indexer, hub Index and Index CLI never set the backlog policy and keep their full
+in-window enrichment set. Rules: `PodcastServices.Tests/BusinessRules/Indexing/PodcastUpdaterBacklogEnrichmentScopeRules.cs`,
+`IndexerBacklogPreviewHandoffRules.cs`, `FunctionHost.Tests/Api/Services/CuratorIndexingContextRules.cs`.
+
 *Optional request body contract (`POST podcast/index/{name}/backlog`):* the body is optional and the controller reads it
 itself (`IndexPodcastBacklogRequestReader`), **after** authorisation and **without** `[FromBody]`. The Isolated worker's
 `[FromBody]` conversion throws when `Content-Type` is absent and on an empty body, and `FunctionInputBindingBadRequestMiddleware`
@@ -134,7 +150,7 @@ sequenceDiagram
         Admin->>Api: POST podcast/index/{name}/backlog { requirePreview: true }
         Api->>Store: TryGet(podcastId, nowUtc)
         Store-->>Api: live snapshot
-        Api->>Updater: Update(podcast, PreviewedEpisodes) [no walk]
+        Api->>Updater: Update(podcast, PreviewedEpisodes) [no walk; enrich added + merged only]
         Api->>Store: Delete(podcastId, attemptId) [If-Match ETag]
         Api-->>Admin: 200 { indexedEpisodes, usedPreview: true, message }
     else Confirm after expiry (POST .../backlog { requirePreview: true })

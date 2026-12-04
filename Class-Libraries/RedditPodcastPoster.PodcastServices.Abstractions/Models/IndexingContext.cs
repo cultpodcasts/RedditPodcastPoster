@@ -60,6 +60,16 @@ public record IndexingContext(
     /// </summary>
     public IReadOnlyList<Episode>? PreviewedEpisodes { get; init; }
 
+    /// <summary>
+    /// True for the on-demand backlog index (#1661): the confirm, with or without a live hand-off. Its
+    /// <see cref="ReleasedSince"/> is the Unix epoch, so the whole stored back catalogue is "in window"; enrichment and
+    /// elimination filtering are therefore scoped to the episodes the pass added or merged instead of re-enriching
+    /// every stored episode inside the synchronous on-demand budget. Never true for the hourly indexer, the hub Index
+    /// or the Index CLI, which keep their normal enrichment set. The stored back catalogue stays in the enrichment
+    /// context (collision / known-id scope); only the enrichment targets narrow.
+    /// </summary>
+    public bool ScopesEnrichmentToAddedAndMerged => UseBacklogPreviewHandoff || PreviewedEpisodes is not null;
+
     public override string ToString()
     {
         var releasedSince = ReleasedSince.HasValue

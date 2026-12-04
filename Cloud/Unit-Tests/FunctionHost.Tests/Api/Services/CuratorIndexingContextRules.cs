@@ -79,4 +79,22 @@ public class CuratorIndexingContextRules
         hub.RequireBacklogPreviewHandoff.Should().BeFalse();
         CuratorIndexingContext.CreateBacklog(requirePreview: true).RequireBacklogPreviewHandoff.Should().BeTrue();
     }
+
+    [Fact(DisplayName =
+        "Only the backlog index context scopes enrichment to added and merged episodes, because the hub Index keeps its two-day window and the whole stored back catalogue is in window only for the epoch-floored backlog confirm (#1661).")]
+    public void only_the_backlog_context_scopes_enrichment_to_added_and_merged_episodes()
+    {
+        // Arrange
+        var options = new IndexerOptions { ReleasedDaysAgo = 2 };
+
+        // Act
+        var backlog = CuratorIndexingContext.CreateBacklog();
+        var backlogConfirm = CuratorIndexingContext.CreateBacklog(requirePreview: true);
+        var hub = CuratorIndexingContext.Create(options);
+
+        // Assert
+        backlog.ScopesEnrichmentToAddedAndMerged.Should().BeTrue();
+        backlogConfirm.ScopesEnrichmentToAddedAndMerged.Should().BeTrue();
+        hub.ScopesEnrichmentToAddedAndMerged.Should().BeFalse();
+    }
 }
