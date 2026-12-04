@@ -70,6 +70,12 @@ public class PodcastUpdater(
         ServiceKeys.Apple
     ];
 
+    /// <summary>
+    /// Stable log prefix when a backlog confirm indexes the preview's episodes instead of discovering (#1656 / #1655).
+    /// App Insights keys off it.
+    /// </summary>
+    public const string PreviewHandoffUsedMessagePrefix = "IndexerPreviewHandoffUsed";
+
     private const string SaveEpisodesStage = "save-episodes";
     private const string SavePodcastStage = "save-podcast";
 
@@ -459,7 +465,15 @@ public class PodcastUpdater(
         var removedIds = filterResult.FilteredEpisodes.Select(x => x.Episode.Id).ToHashSet();
         var wouldAdd = added.Where(x => !removedIds.Contains(x.Id)).ToList();
 
-        return new IndexPreviewResult(wouldAdd.Count, wouldAdd.Count(x => x.Ignored));
+        // The filter marks what it eliminates as removed, in place. Hand the confirm those episodes as discovered (the
+        // filter only touches episodes that were not already removed), so its own pass applies the terms and saves
+        // them as removed exactly as a full Update would.
+        foreach (var filtered in filterResult.FilteredEpisodes)
+        {
+            filtered.Episode.Removed = false;
+        }
+
+        return new IndexPreviewResult(wouldAdd.Count, wouldAdd.Count(x => x.Ignored), added.ToList());
     }
 
     private static (DateTime ReleasedSince, DateTime RepositoryReleasedSince) ReleaseWindow(
@@ -513,12 +527,33 @@ public class PodcastUpdater(
             .GetByPodcastId(podcast.Id, EpisodeCosmosFilters.ReleasedOnOrAfter(repositoryReleasedSince))
             .ToListAsync(cancellationToken);
 
-        PodcastRunScope.Current.ReportStage("discover-episodes", $"stored-in-window={releaseScopedEpisodes.Count}");
-        var newEpisodes = await episodeProvider.GetEpisodes(podcast, releaseScopedEpisodes, indexingContext);
-        cancellationToken.ThrowIfCancellationRequested();
-        var additionalDiscovery = await DiscoverAdditionalYouTubeChannels(
-            podcast, releaseScopedEpisodes, newEpisodes, indexingContext, cancellationToken);
-        newEpisodes = additionalDiscovery.Episodes;
+        IList<Episode> newEpisodes;
+        AdditionalYouTubeChannelsDiscovery additionalDiscovery;
+        if (indexingContext.PreviewedEpisodes is { } previewed)
+        {
+            // Backlog confirm (#1656 / #1655): the preview already walked the catalogue and found these. Merge exactly
+            // that set; the merge below still matches each against what is stored now, so an episode the hourly
+            // indexer saved since the preview is merged, not duplicated. Episodes published after the preview are not
+            // here by design: the next hourly run discovers them.
+            PodcastRunScope.Current.ReportStage(
+                "previewed-episodes", $"stored-in-window={releaseScopedEpisodes.Count} previewed={previewed.Count}");
+            logger.LogInformation(
+                "{Prefix} podcast-id='{PodcastId}' podcast-name='{PodcastName}' previewed-episodes='{PreviewedEpisodes}' stored-in-window='{StoredInWindow}'; discovery walk skipped.",
+                PreviewHandoffUsedMessagePrefix, podcast.Id, podcast.Name, previewed.Count,
+                releaseScopedEpisodes.Count);
+            newEpisodes = previewed.ToList();
+            additionalDiscovery = new AdditionalYouTubeChannelsDiscovery(newEpisodes, false);
+        }
+        else
+        {
+            PodcastRunScope.Current.ReportStage("discover-episodes", $"stored-in-window={releaseScopedEpisodes.Count}");
+            newEpisodes = await episodeProvider.GetEpisodes(podcast, releaseScopedEpisodes, indexingContext);
+            cancellationToken.ThrowIfCancellationRequested();
+            additionalDiscovery = await DiscoverAdditionalYouTubeChannels(
+                podcast, releaseScopedEpisodes, newEpisodes, indexingContext, cancellationToken);
+            newEpisodes = additionalDiscovery.Episodes;
+        }
+
         // Explicit podcast MinimumDuration always applies. Bypass only skips the global posting-criteria floor.
         var bypassGlobalShortCheck = podcast.BypassShortEpisodeChecking == true;
         var enforceMinimumDuration = podcast.MinimumDuration.HasValue || !bypassGlobalShortCheck;

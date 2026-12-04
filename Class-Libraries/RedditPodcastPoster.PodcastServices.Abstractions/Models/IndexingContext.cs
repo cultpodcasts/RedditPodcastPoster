@@ -1,4 +1,5 @@
 using RedditPodcastPoster.Episodes.Matching.Candidates;
+using RedditPodcastPoster.Models.Episodes;
 
 namespace RedditPodcastPoster.PodcastServices.Abstractions.Models;
 
@@ -37,6 +38,20 @@ public record IndexingContext(
     /// </summary>
     public bool UseYouTubeIndexingHints { get; init; }
 
+    /// <summary>
+    /// Set only by the Api's podcast backlog index and preview (#1656 / #1655). A preview keeps the episodes it found
+    /// for the confirm that follows; the confirm indexes that set instead of walking the catalogue again. Without a
+    /// live hand-off the confirm discovers for itself, as every other index does.
+    /// </summary>
+    public bool UseBacklogPreviewHandoff { get; init; }
+
+    /// <summary>
+    /// The episodes a backlog preview found (discovered, short-episode floor applied, not yet stored). When set, a full
+    /// <c>Update</c> merges and saves exactly these instead of discovering. The indexer fills it from the preview
+    /// hand-off for one run; it is run input, not policy, and is never set for hourly indexing.
+    /// </summary>
+    public IReadOnlyList<Episode>? PreviewedEpisodes { get; init; }
+
     public override string ToString()
     {
         var releasedSince = ReleasedSince.HasValue
@@ -51,7 +66,9 @@ public record IndexingContext(
         var skipShortEpisodes = $"skip-short-episodes: '{SkipShortEpisodes}'";
         var lookupFlow = $"lookup-flow: '{LookupFlow}'";
         var useYouTubeIndexingHints = $"use-youtube-indexing-hints: '{UseYouTubeIndexingHints}'";
+        var previewHandoff =
+            $"backlog-preview-handoff: '{UseBacklogPreviewHandoff}', previewed-episodes: '{PreviewedEpisodes?.Count.ToString() ?? "none"}'";
         return
-            $"{nameof(IndexingContext)} Indexing with options {string.Join(", ", releasedSince, indexSpotify, bypassSpotify, bypassYouTube, bypassExpensiveSpotify, bypassExpensiveYouTube, skipPodcastDiscovery, skipShortEpisodes, lookupFlow, useYouTubeIndexingHints)}.";
+            $"{nameof(IndexingContext)} Indexing with options {string.Join(", ", releasedSince, indexSpotify, bypassSpotify, bypassYouTube, bypassExpensiveSpotify, bypassExpensiveYouTube, skipPodcastDiscovery, skipShortEpisodes, lookupFlow, useYouTubeIndexingHints, previewHandoff)}.";
     }
 }

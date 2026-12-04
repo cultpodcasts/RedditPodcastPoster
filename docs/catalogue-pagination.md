@@ -71,6 +71,24 @@ it saves nothing and takes no lease). `PodcastUpdater.Preview` runs the same `Di
 `{ newEpisodeCount, ignoredEpisodeCount }`; it runs inside the on-demand budget and a long walk answers 504 TimedOut.
 The count is an estimate: enrichment (which can still drop or alter an episode) is not run.
 
+**Preview hand-off (#1656):** the confirm used to repeat the preview's catalogue walk, which on a large back
+catalogue outlived the 150 s on-demand budget (the curator saw only "An error occured indexing podcast"). The
+preview now keeps the episodes it discovered in `LookUps` (`IndexPreviewHandoff` header + `IndexPreviewHandoffChunk`
+documents, keyed by podcast, Cosmos `ttl` 30 minutes, written header-last), and `IndexBacklogAsync` indexes that set
+through `IndexingContext.PreviewedEpisodes` with no second walk. The previewed set still goes through the same
+merge, ignore-all/elimination, short-episode, catalogue-owned-drop, enrich and save steps, so an episode stored
+since the preview is merged, not duplicated.
+
+*Freshness contract:* episodes published between the count and the confirm are intentionally not picked up; the
+hourly run catches them. The preview response says so (`previewExpiresUtc`, `message`) and the confirm response says
+`usedPreview` with the same note. With no live hand-off (direct POST, expired, read failure, save failure) the confirm
+discovers for itself as before. A confirm that completes discards the hand-off; a confirm cut by the budget keeps it,
+so the retry stays inside the lifetime. A budget/cancel 504 on the confirm answers a message that says some episodes
+may already be saved and to run the preview again then confirm. Top-up of later episodes is #1655.
+
+The confirm no longer persists what the walk learns (expensive-query flags, YouTube indexing hints, additional-channel
+flags, show episode counts); the hourly Indexer learns them.
+
 ### Episode lookup planner (single-episode FindEpisode, Spotify + Apple)
 
 A single-episode lookup is planned by size and flow, and both platforms run the SAME plan through the shared
@@ -679,6 +697,9 @@ pass `null` today. It is **not** the cross-service early-stop pattern; date-scop
 | `Apple pagination circuit-breaker tripped:` | Error | `ApplePodcastService` via `AppleCataloguePagination` |
 | `Catalogue episode lookup:` | Info | `CatalogueLookupExecutor` (one line per single-episode lookup) |
 | `Catalogue request timeout guard fired:` | Warning | `CatalogueRequestGuard` (Spotify + Apple, 10 s) |
+| `IndexerPreviewHandoffUsed` | Info | `PodcastUpdater` (confirm indexed the previewed episodes, no walk) |
+| `IndexerPreviewHandoffMissing` | Warning | `Indexer` (confirm found no live hand-off and discovered for itself) |
+| `IndexerPreviewHandoffSaveFailed` | Warning | `Indexer` (preview could not keep its episodes; count still answered) |
 
 KQL: [indexing-app-insights-queries.md](indexing-app-insights-queries.md) (§11 for the episode lookup lines).
 

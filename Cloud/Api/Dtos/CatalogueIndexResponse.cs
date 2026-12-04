@@ -45,6 +45,20 @@ public class CatalogueIndexRejection
     public const string TimedOutMessage =
         "Indexing ran out of time; anything it saved will reach search on the next pull-indexer run. Try again later.";
 
+    /// <summary>
+    /// The 504 message of a podcast backlog index (confirm). It states what the cut means for the data and the way
+    /// forward: some episodes may be saved already; a fresh preview followed by a confirm reuses the counted episodes
+    /// and does not repeat the catalogue walk that ran out of time (#1656).
+    /// </summary>
+    public const string BacklogTimedOutMessage =
+        "The backlog index ran out of time, so some of the episodes may already be saved. " +
+        "Run the preview again, then confirm within 30 minutes: the confirm saves the episodes the preview found " +
+        "and does not walk the catalogue a second time.";
+
+    /// <summary>The 504 message of a podcast backlog preview: its catalogue walk ran out of time and nothing was saved.</summary>
+    public const string BacklogPreviewTimedOutMessage =
+        "Counting the backlog ran out of time while walking the catalogue, so nothing was counted or saved. Try again later.";
+
     public const string RemovedMessage = "It is removed, so it is not indexed.";
 
     public const string NotAutoIndexedMessage =

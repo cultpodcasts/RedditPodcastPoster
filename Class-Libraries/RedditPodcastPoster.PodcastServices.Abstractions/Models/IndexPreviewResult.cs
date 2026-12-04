@@ -1,3 +1,5 @@
+using RedditPodcastPoster.Models.Episodes;
+
 namespace RedditPodcastPoster.PodcastServices.Abstractions.Models;
 
 /// <summary>
@@ -9,4 +11,12 @@ namespace RedditPodcastPoster.PodcastServices.Abstractions.Models;
 /// dropped by the short-episode floor, and not removed by elimination terms.
 /// </param>
 /// <param name="IgnoredEpisodeCount">The subset of <paramref name="NewEpisodeCount"/> that would be saved as ignored.</param>
-public record IndexPreviewResult(int NewEpisodeCount, int IgnoredEpisodeCount);
+/// <param name="Episodes">
+/// Every episode the pass would add, before elimination terms are applied (episodes they remove are still saved, as
+/// removed). The confirm indexes this set instead of discovering again (#1656 / #1655). Null when a caller has no set to
+/// hand over.
+/// </param>
+public record IndexPreviewResult(
+    int NewEpisodeCount,
+    int IgnoredEpisodeCount,
+    IReadOnlyList<Episode>? Episodes = null);
