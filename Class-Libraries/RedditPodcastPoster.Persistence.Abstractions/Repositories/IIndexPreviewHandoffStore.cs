@@ -30,15 +30,20 @@ public interface IIndexPreviewHandoffStore
         DateTime nowUtc,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Removes the hand-off of <paramref name="podcastId"/>. A missing hand-off is not an error.</summary>
-    Task Delete(Guid podcastId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Removes the hand-off of <paramref name="podcastId"/> only when it still belongs to
+    /// <paramref name="expectedAttemptId"/>. A missing or superseded hand-off is not an error.
+    /// </summary>
+    Task Delete(Guid podcastId, Guid expectedAttemptId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>A live hand-off: the episodes the preview found and when it was taken and expires.</summary>
 public sealed record IndexPreviewHandoffSnapshot(
     Guid PodcastId,
+    Guid AttemptId,
     DateTime CreatedUtc,
     DateTime ExpiresUtc,
     int NewEpisodeCount,
     int IgnoredEpisodeCount,
-    IReadOnlyList<Episode> Episodes);
+    IReadOnlyList<Episode> Episodes,
+    string? ETag = null);

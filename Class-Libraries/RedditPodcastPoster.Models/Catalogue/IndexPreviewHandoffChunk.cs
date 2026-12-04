@@ -8,10 +8,11 @@ namespace RedditPodcastPoster.Models.Catalogue;
 /// One slice of the episodes a backlog-index preview found (see <see cref="IndexPreviewHandoff"/>). A slice is capped
 /// well under the Cosmos document size limit, so a large catalogue spans several chunks. Its id is
 /// <see cref="IndexPreviewHandoff.ChunkIdFor"/>; <see cref="AttemptId"/> must match the header's, so a chunk left by an
-/// earlier preview is never read as part of a newer one.
+/// earlier preview is never read as part of a newer one. Deliberately does not implement <see cref="IFileKeyed"/>
+/// (ephemeral operational state).
 /// </summary>
 [CosmosSelector(ModelType.IndexPreviewHandoffChunk)]
-public sealed class IndexPreviewHandoffChunk : CosmosSelector, IFileKeyed
+public sealed class IndexPreviewHandoffChunk : CosmosSelector
 {
     /// <summary>Serialized-size budget of one chunk's episodes (UTF-8 bytes); the Cosmos document limit is 2 MB.</summary>
     public const int MaxChunkBytes = 256 * 1024;
@@ -40,8 +41,4 @@ public sealed class IndexPreviewHandoffChunk : CosmosSelector, IFileKeyed
     [JsonPropertyName("ttl")]
     [JsonPropertyOrder(14)]
     public int? TimeToLiveSeconds { get; set; } = IndexPreviewHandoff.LifetimeSeconds;
-
-    [JsonPropertyName("fileKey")]
-    [JsonPropertyOrder(1000)]
-    public string FileKey => nameof(IndexPreviewHandoffChunk);
 }

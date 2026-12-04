@@ -66,7 +66,7 @@ The same on-demand HTTP budget still applies — a long walk may return 504 Time
 **Backlog index is admin only, with a dry-run count (#1433):** `POST podcast/index/{name}/backlog` requires the
 `admin` permission (curate is rejected with 401), because a full walk spends provider quota and writes the whole back
 catalogue. Before running it, the website asks `GET podcast/index/{name}/backlog/preview` (also admin only, a query:
-it saves nothing and takes no lease). `PodcastUpdater.Preview` runs the same `DiscoverAndMerge` pass as `Update`
+it saves nothing to the catalogue — it keeps a 30-minute preview hand-off in `LookUps` — and takes no lease). `PodcastUpdater.Preview` runs the same `DiscoverAndMerge` pass as `Update`
 (short-episode floor, catalogue-owned URL drop, ignore-all, elimination terms) and answers
 `{ newEpisodeCount, ignoredEpisodeCount }`; it runs inside the on-demand budget and a long walk answers 504 TimedOut.
 The count is an estimate: enrichment (which can still drop or alter an episode) is not run.
@@ -75,16 +75,19 @@ The count is an estimate: enrichment (which can still drop or alter an episode) 
 catalogue outlived the 150 s on-demand budget (the curator saw only "An error occured indexing podcast"). The
 preview now keeps the episodes it discovered in `LookUps` (`IndexPreviewHandoff` header + `IndexPreviewHandoffChunk`
 documents, keyed by podcast, Cosmos `ttl` 30 minutes, written header-last), and `IndexBacklogAsync` indexes that set
-through `IndexingContext.PreviewedEpisodes` with no second walk. The previewed set still goes through the same
-merge, ignore-all/elimination, short-episode, catalogue-owned-drop, enrich and save steps, so an episode stored
-since the preview is merged, not duplicated.
+through `IndexingContext.PreviewedEpisodes` with no second walk (scoping enrichment and elimination filtering to the
+episodes touched by the hand-off, while keeping cross-episode ID context and lookup-miss scope over the full window).
+The previewed set still goes through the same merge, ignore-all/elimination, short-episode, catalogue-owned-drop, enrich
+and save steps (including cross-platform `MergedEpisodes` candidates), so an episode stored since the preview is merged,
+not duplicated.
 
 *Freshness contract:* episodes published between the count and the confirm are intentionally not picked up; the
 hourly run catches them. The preview response says so (`previewExpiresUtc`, `message`) and the confirm response says
 `usedPreview` with the same note. With no live hand-off (direct POST, expired, read failure, save failure) the confirm
-discovers for itself as before. A confirm that completes discards the hand-off; a confirm cut by the budget keeps it,
-so the retry stays inside the lifetime. A budget/cancel 504 on the confirm answers a message that says some episodes
-may already be saved and to run the preview again then confirm. Top-up of later episodes is #1655.
+discovers for itself as before. A confirm that completes discards the hand-off (scoped by `AttemptId` and header/chunk
+ETag); a confirm cut by the budget keeps it, so the retry stays inside the lifetime. A budget/cancel 504 on the confirm
+answers a message that says some episodes may already be saved (and will reach search on the next pull-indexer run), to
+retry confirm within 30 minutes with a kept preview, or to run a fresh preview then confirm. Top-up of later episodes is #1655.
 
 The confirm no longer persists what the walk learns (expensive-query flags, YouTube indexing hints, additional-channel
 flags, show episode counts); the hourly Indexer learns them.
@@ -697,7 +700,7 @@ pass `null` today. It is **not** the cross-service early-stop pattern; date-scop
 | `Apple pagination circuit-breaker tripped:` | Error | `ApplePodcastService` via `AppleCataloguePagination` |
 | `Catalogue episode lookup:` | Info | `CatalogueLookupExecutor` (one line per single-episode lookup) |
 | `Catalogue request timeout guard fired:` | Warning | `CatalogueRequestGuard` (Spotify + Apple, 10 s) |
-| `IndexerPreviewHandoffUsed` | Info | `PodcastUpdater` (confirm indexed the previewed episodes, no walk) |
+| `IndexerPreviewHandoffUsed` | Warning | `PodcastUpdater` (confirm indexed the previewed episodes, no walk) |
 | `IndexerPreviewHandoffMissing` | Warning | `Indexer` (confirm found no live hand-off and discovered for itself) |
 | `IndexerPreviewHandoffSaveFailed` | Warning | `Indexer` (preview could not keep its episodes; count still answered) |
 

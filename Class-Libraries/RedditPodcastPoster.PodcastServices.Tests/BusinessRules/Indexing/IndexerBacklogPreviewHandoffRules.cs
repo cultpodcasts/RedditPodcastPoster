@@ -139,6 +139,33 @@ public class IndexerBacklogPreviewHandoffRules
     }
 
     [Fact(DisplayName =
+        "A backlog preview whose hand-off save stalls past the best-effort timeout cancels the write, still answers its count, and does not turn the preview into a 504.")]
+    public async Task preview_still_counts_when_saving_the_handoff_times_out()
+    {
+        // Arrange
+        var saveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _handoffs.OnSave = async ct =>
+        {
+            saveStarted.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        };
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var previewTask = sut.Preview(_podcast.Name, BacklogContext);
+        await saveStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        _time.Advance(Indexer.HandoffBestEffortTimeout);
+        var response = await previewTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.Performed);
+        response.NewEpisodeCount.Should().Be(1);
+        response.HandoffExpiresUtc.Should().BeNull();
+        _logger.Entries.Should().Contain(entry =>
+            entry.Message.StartsWith(Indexer.PreviewHandoffSaveFailedMessagePrefix));
+    }
+
+    [Fact(DisplayName =
         "A backlog confirm that finds a live preview hands exactly those episodes to the update, answers that it used the preview, and discards the hand-off, because one preview feeds one confirm and the walk is skipped.")]
     public async Task confirm_with_a_live_preview_saves_its_episodes_and_uses_the_preview_once()
     {
@@ -155,6 +182,84 @@ public class IndexerBacklogPreviewHandoffRules
         _updateContext!.PreviewedEpisodes.Should().NotBeNull();
         _updateContext.PreviewedEpisodes!.Select(x => x.Id).Should().Equal(_previewed.Id);
         _handoffs.Contains(_podcast.Id).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm only discards the preview attempt it actually used, leaving a newer preview saved while the confirm was running intact.")]
+    public async Task confirm_does_not_discard_a_newer_preview_saved_while_it_was_running()
+    {
+        // Arrange
+        await _handoffs.Save(_podcast.Id, [_previewed], 1, 0, _time.GetUtcNow().UtcDateTime);
+        var newer = _fixture.CreateSpotifyCatalogueEpisode(b => b.WithDuration(_fixture.CreateDuration()));
+        _update = async () =>
+        {
+            await _handoffs.Save(_podcast.Id, [newer], 1, 0, _time.GetUtcNow().UtcDateTime.AddSeconds(1));
+            return Result();
+        };
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var response = await sut.Index(_podcast.Id, BacklogContext).WaitAsync(TimeSpan.FromSeconds(10));
+        var remaining = await _handoffs.TryGet(_podcast.Id, _time.GetUtcNow().UtcDateTime.AddSeconds(2));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.Performed);
+        remaining.Should().NotBeNull();
+        remaining!.Episodes.Select(x => x.Id).Should().Equal(newer.Id);
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm whose hand-off discard stalls past the best-effort timeout cancels the delete and still answers Performed, because the index itself already succeeded.")]
+    public async Task confirm_still_succeeds_when_discarding_the_handoff_times_out()
+    {
+        // Arrange
+        await _handoffs.Save(_podcast.Id, [_previewed], 1, 0, _time.GetUtcNow().UtcDateTime);
+        var deleteStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _handoffs.OnDelete = async ct =>
+        {
+            deleteStarted.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        };
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var run = sut.Index(_podcast.Id, BacklogContext);
+        await deleteStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        _time.Advance(Indexer.HandoffBestEffortTimeout);
+        var response = await run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.Performed);
+        response.UsedPreviewHandoff.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm whose hand-off read hits the on-demand budget cancels the read and returns TimedOut, because reading chunks must honour budgetCts.")]
+    public async Task confirm_returns_timed_out_when_budget_expires_while_reading_handoff()
+    {
+        // Arrange
+        await _handoffs.Save(_podcast.Id, [_previewed], 1, 0, _time.GetUtcNow().UtcDateTime);
+        var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _handoffs.OnTryGet = async ct =>
+        {
+            readStarted.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+        };
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var run = sut.Index(_podcast.Id, BacklogContext);
+        await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        _time.Advance(_budget.OnDemandBudget);
+        var response = await run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.TimedOut);
+        response.UsedPreviewHandoff.Should().BeFalse();
+        _logger.Entries.Should().Contain(entry =>
+            entry.Message.StartsWith(Indexer.BudgetExceededMessagePrefix));
+        _logger.Entries.Should().NotContain(entry =>
+            entry.Message.StartsWith(Indexer.PreviewHandoffMissingMessagePrefix));
     }
 
     [Fact(DisplayName =
@@ -176,7 +281,7 @@ public class IndexerBacklogPreviewHandoffRules
     }
 
     [Fact(DisplayName =
-        "A backlog confirm run after the preview's hand-off expired discovers for itself and leaves nothing behind, because an old snapshot must not be mistaken for the catalogue's current state.")]
+        "A backlog confirm run after the preview's hand-off expired discovers for itself, because an old snapshot must not be mistaken for the catalogue's current state.")]
     public async Task confirm_after_the_preview_expired_discovers()
     {
         // Arrange

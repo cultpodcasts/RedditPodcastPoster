@@ -212,7 +212,7 @@ public class IndexPodcastHandlerTests
     }
 
     [Fact(DisplayName =
-        "A timed-out backlog confirm is a 504 { reason: TimedOut } whose message says some episodes may be saved and to preview again then confirm, because the bare generic error left the curator with nothing to act on (#1656).")]
+        "A timed-out backlog confirm is a 504 { reason: TimedOut } whose message says some episodes may be saved, notes pull-indexer search sync, and explains retrying confirm or re-previewing within the lifetime (#1656).")]
     public async Task backlog_confirm_timed_out_is_504_with_an_actionable_message()
     {
         // Arrange
@@ -231,6 +231,7 @@ public class IndexPodcastHandlerTests
         _ctx.Verify(x => x.InternalError(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
         CatalogueIndexRejection.BacklogTimedOutMessage.Should().Contain("preview");
         CatalogueIndexRejection.BacklogTimedOutMessage.Should().Contain("some of the episodes may already be saved");
+        CatalogueIndexRejection.BacklogTimedOutMessage.Should().Contain("pull-indexer run");
     }
 
     [Fact(DisplayName =

@@ -92,6 +92,7 @@ public class PodcastUpdater(
         var knownSpotifyExpensiveQuery = podcast.HasExpensiveSpotifyEpisodesQuery();
         var knownYouTubeIndexingHints = podcast.YouTubeIndexingHints?.Copy();
         IList<Episode> episodes;
+        IList<Episode> fullScopeEpisodes;
         // Discovery branch: Apple/Spotify enrichment membership frozen from the merge read before MergeInPlace.
         IList<Episode>? episodesWithAssignedPlatformIds = null;
         EpisodeMergeResult mergeResult;
@@ -120,6 +121,7 @@ public class PodcastUpdater(
                 cancellationToken);
             episodesWithAssignedPlatformIds = discovered.EpisodesWithAssignedPlatformIds;
             episodes = discovered.Episodes;
+            fullScopeEpisodes = discovered.FullScopeEpisodes;
             mergeResult = discovered.MergeResult;
             additionalYouTubeChannelFlagsChanged = discovered.AdditionalYouTubeChannelFlagsChanged;
         }
@@ -139,6 +141,7 @@ public class PodcastUpdater(
                      string.IsNullOrWhiteSpace(EpisodeServicePresence.YouTubeEpisodeId(episode))) ||
                     (podcast.AppleId.HasValue && EpisodeServicePresence.AppleEpisodeId(episode) is null)
                 ).ToList();
+            fullScopeEpisodes = episodes;
             mergeResult = EpisodeMergeResult.Empty;
         }
 
@@ -171,7 +174,7 @@ public class PodcastUpdater(
         }
 
         var enrichmentEpisodeContext =
-            BuildEnrichmentEpisodeContext(episodes, episodesWithAssignedPlatformIds);
+            BuildEnrichmentEpisodeContext(fullScopeEpisodes, episodesWithAssignedPlatformIds);
 
         PodcastRunScope.Current.ReportStage("enrich", $"episodes={episodes.Count}");
         var enrichmentResult = await podcastServicesEpisodeEnricher.EnrichEpisodes(
@@ -329,7 +332,7 @@ public class PodcastUpdater(
         var showEpisodeCountsChanged = ApplyObservedShowEpisodeCounts(podcast);
         // Index miss memory (#1558): apply recorded/cleared misses onto EpisodeLookupMisses (separate Cosmos write).
         await PersistLookupMisses(
-            podcast.Id, episodes.Select(x => x.Id), hadMissDocument, cancellationToken);
+            podcast.Id, fullScopeEpisodes.Select(x => x.Id), hadMissDocument, cancellationToken);
 
         // The YouTube handler refreshes the hints after a full walk or uploads check; a bypassed pass still saves them.
         // A pass where an episode failed to merge keeps the previous hints, so the next pass offers that episode again
@@ -441,6 +444,7 @@ public class PodcastUpdater(
             cancellationToken);
 
         var added = discovered.MergeResult.AddedEpisodes;
+        var merged = discovered.MergeResult.MergedEpisodes.Select(x => x.NewDetails).ToList();
         if (podcast.HasIgnoreAllEpisodes())
         {
             foreach (var episode in added)
@@ -464,16 +468,20 @@ public class PodcastUpdater(
         var filterResult = podcastFilter.Filter(podcast, added, eliminationTerms.Terms);
         var removedIds = filterResult.FilteredEpisodes.Select(x => x.Episode.Id).ToHashSet();
         var wouldAdd = added.Where(x => !removedIds.Contains(x.Id)).ToList();
+        var newEpisodeCount = wouldAdd.Count;
+        var ignoredEpisodeCount = wouldAdd.Count(x => x.Ignored);
 
-        // The filter marks what it eliminates as removed, in place. Hand the confirm those episodes as discovered (the
-        // filter only touches episodes that were not already removed), so its own pass applies the terms and saves
-        // them as removed exactly as a full Update would.
-        foreach (var filtered in filterResult.FilteredEpisodes)
+        // Clear preview-only and in-place flags (IgnoreAllEpisodes, IndexRemoved, short-episode check, and
+        // elimination filter) on every handed-off episode, and include cross-platform merge candidates so confirm
+        // evaluates current podcast settings and reproduces both additions and cross-platform merges cleanly.
+        var handoffEpisodes = added.Concat(merged).ToList();
+        foreach (var episode in handoffEpisodes)
         {
-            filtered.Episode.Removed = false;
+            episode.Ignored = false;
+            episode.Removed = false;
         }
 
-        return new IndexPreviewResult(wouldAdd.Count, wouldAdd.Count(x => x.Ignored), added.ToList());
+        return new IndexPreviewResult(newEpisodeCount, ignoredEpisodeCount, handoffEpisodes);
     }
 
     private static (DateTime ReleasedSince, DateTime RepositoryReleasedSince) ReleaseWindow(
@@ -500,6 +508,7 @@ public class PodcastUpdater(
 
     private sealed record DiscoveredAndMerged(
         IList<Episode> Episodes,
+        IList<Episode> FullScopeEpisodes,
         IList<Episode> EpisodesWithAssignedPlatformIds,
         EpisodeMergeResult MergeResult,
         bool AdditionalYouTubeChannelFlagsChanged);
@@ -537,7 +546,7 @@ public class PodcastUpdater(
             // here by design: the next hourly run discovers them.
             PodcastRunScope.Current.ReportStage(
                 "previewed-episodes", $"stored-in-window={releaseScopedEpisodes.Count} previewed={previewed.Count}");
-            logger.LogInformation(
+            logger.LogWarning(
                 "{Prefix} podcast-id='{PodcastId}' podcast-name='{PodcastName}' previewed-episodes='{PreviewedEpisodes}' stored-in-window='{StoredInWindow}'; discovery walk skipped.",
                 PreviewHandoffUsedMessagePrefix, podcast.Id, podcast.Name, previewed.Count,
                 releaseScopedEpisodes.Count);
@@ -604,12 +613,24 @@ public class PodcastUpdater(
         // objects (fill-missing Apple/Spotify/YouTube). New adds live only on mergeResult until saved.
         // Include them before enrichment and elimination filtering so new episodes are not evaluated
         // only on a later index pass.
-        var episodes = mergeEpisodes
+        var fullScopeEpisodes = mergeEpisodes
             .Concat(mergeResult.AddedEpisodes)
             .Where(x => EpisodeInIndexingScope(x, podcast, youTubePublishingDelay, releasedSince))
             .ToList();
+
+        // On a preview-backed backlog confirm (#1656), scope enrichment and elimination filtering to the episodes
+        // touched by the hand-off so confirm does not re-enrich the entire stored back catalogue.
+        var episodes = indexingContext.PreviewedEpisodes is null
+            ? fullScopeEpisodes
+            : mergeResult.AddedEpisodes
+                .Concat(mergeResult.MergedEpisodes.Select(x => x.Existing))
+                .Where(x => EpisodeInIndexingScope(x, podcast, youTubePublishingDelay, releasedSince))
+                .DistinctBy(x => x.Id)
+                .ToList();
+
         return new DiscoveredAndMerged(
-            episodes, episodesWithAssignedPlatformIds, mergeResult, additionalDiscovery.FlagsChanged);
+            episodes, fullScopeEpisodes, episodesWithAssignedPlatformIds, mergeResult,
+            additionalDiscovery.FlagsChanged);
     }
 
     /// <summary>

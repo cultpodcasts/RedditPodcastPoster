@@ -3,8 +3,8 @@ using System.Text.Json.Serialization;
 namespace Api.Dtos;
 
 /// <summary>
-/// Query read model for <c>GET podcast/index/{name}/backlog/preview</c>: what a backlog Index would add, counted without
-/// saving anything (cultpodcasts/RedditPodcastPoster#1433).
+/// Query read model for <c>GET podcast/index/{name}/backlog/preview</c>: what a backlog Index would add, counted;
+/// saves nothing to the catalogue (keeps a 30-minute preview hand-off in LookUps, cultpodcasts/RedditPodcastPoster#1433 / #1656).
 /// </summary>
 public class IndexPodcastBacklogPreviewResponse
 {

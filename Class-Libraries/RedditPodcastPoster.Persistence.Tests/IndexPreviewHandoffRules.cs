@@ -24,8 +24,11 @@ public class IndexPreviewHandoffRules
     private readonly DomainTestFixture _fixture = new();
     private readonly JsonSerializerOptionsProvider _optionsProvider = new();
     private readonly Dictionary<string, object> _documents = new();
+    private readonly Dictionary<string, string> _etags = new();
     private readonly List<string> _writeOrder = [];
     private readonly Mock<Container> _container = new();
+    private Action<IndexPreviewHandoff>? _afterHeaderUpsert;
+    private Action<string>? _beforeChunkDelete;
 
     public IndexPreviewHandoffRules()
     {
@@ -35,18 +38,33 @@ public class IndexPreviewHandoffRules
             .Setup(c => c.DeleteItemAsync<object>(
                 It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
                 It.IsAny<CancellationToken>()))
-            .Returns((string id, PartitionKey _, ItemRequestOptions? _, CancellationToken _) =>
+            .Returns((string id, PartitionKey _, ItemRequestOptions? options, CancellationToken _) =>
             {
-                if (!_documents.Remove(id))
+                if (id.Length > 0)
                 {
-                    throw NotFound();
+                    _beforeChunkDelete?.Invoke(id);
                 }
 
+                if (!_documents.ContainsKey(id))
+                {
+                    throw CosmosStatus(HttpStatusCode.NotFound);
+                }
+
+                if (options?.IfMatchEtag != null &&
+                    _etags.TryGetValue(id, out var currentEtag) &&
+                    options.IfMatchEtag != currentEtag)
+                {
+                    throw CosmosStatus(HttpStatusCode.PreconditionFailed);
+                }
+
+                _documents.Remove(id);
+                _etags.Remove(id);
                 return Task.FromResult(Mock.Of<ItemResponse<object>>());
             });
     }
 
-    private static CosmosException NotFound() => new("synthetic", HttpStatusCode.NotFound, 0, string.Empty, 0);
+    private static CosmosException CosmosStatus(HttpStatusCode status) =>
+        new("synthetic", status, 0, string.Empty, 0);
 
     private void ArrangeContainer<T>() where T : CosmosSelector
     {
@@ -56,9 +74,17 @@ public class IndexPreviewHandoffRules
                 It.IsAny<CancellationToken>()))
             .Returns((T item, PartitionKey? _, ItemRequestOptions? _, CancellationToken _) =>
             {
-                _documents[item.Id.ToString()] = item;
+                var id = item.Id.ToString();
+                var etag = _fixture.CreateGuid().ToString("N");
+                _documents[id] = item;
+                _etags[id] = etag;
                 _writeOrder.Add(typeof(T).Name);
-                return Task.FromResult(Mock.Of<ItemResponse<T>>(r => r.Resource == item));
+                if (item is IndexPreviewHandoff header)
+                {
+                    _afterHeaderUpsert?.Invoke(header);
+                }
+
+                return Task.FromResult(Mock.Of<ItemResponse<T>>(r => r.Resource == item && r.ETag == etag));
             });
         _container
             .Setup(c => c.ReadItemAsync<T>(
@@ -66,12 +92,13 @@ public class IndexPreviewHandoffRules
                 It.IsAny<CancellationToken>()))
             .Returns((string id, PartitionKey _, ItemRequestOptions? _, CancellationToken _) =>
                 _documents.TryGetValue(id, out var item) && item is T typed
-                    ? Task.FromResult(Mock.Of<ItemResponse<T>>(r => r.Resource == typed))
-                    : throw NotFound());
+                    ? Task.FromResult(Mock.Of<ItemResponse<T>>(r =>
+                        r.Resource == typed && r.ETag == _etags.GetValueOrDefault(id)))
+                    : throw CosmosStatus(HttpStatusCode.NotFound));
     }
 
-    private IndexPreviewHandoffStore CreateStore() =>
-        new(_container.Object, _optionsProvider, NullLogger<IndexPreviewHandoffStore>.Instance);
+    private IndexPreviewHandoffStore CreateStore(int maxChunkBytes = IndexPreviewHandoffChunk.MaxChunkBytes) =>
+        new(_container.Object, _optionsProvider, NullLogger<IndexPreviewHandoffStore>.Instance, maxChunkBytes);
 
     private List<Episode> CreateEpisodes(int count) =>
         Enumerable.Range(0, count)
@@ -101,7 +128,23 @@ public class IndexPreviewHandoffRules
     }
 
     [Fact(DisplayName =
-        "The header and a chunk write ttl (not timeToLiveSeconds) with the hand-off lifetime and carry their own model-type discriminators, because Cosmos only expires an item on the property named ttl and the selector reads type.")]
+        "ChunkIdFor rejects negative indices and int.MaxValue, because -1 would collide with the header id and int.MaxValue overflows.")]
+    public void chunk_id_for_rejects_out_of_range_indices()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+
+        // Act
+        var negative = () => IndexPreviewHandoff.ChunkIdFor(podcastId, -1);
+        var max = () => IndexPreviewHandoff.ChunkIdFor(podcastId, int.MaxValue);
+
+        // Assert
+        negative.Should().Throw<ArgumentOutOfRangeException>();
+        max.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Fact(DisplayName =
+        "The header and a chunk write ttl (not timeToLiveSeconds) with the hand-off lifetime, carry their own model-type discriminators, and omit fileKey, because Cosmos only expires an item on ttl, the selector reads type, and ephemeral operational state is not IFileKeyed.")]
     public void documents_write_ttl_and_their_discriminators()
     {
         // Arrange
@@ -117,6 +160,8 @@ public class IndexPreviewHandoffRules
         storedHeader["ttl"]!.GetValue<int>().Should().Be(IndexPreviewHandoff.LifetimeSeconds);
         storedChunk["ttl"]!.GetValue<int>().Should().Be(IndexPreviewHandoff.LifetimeSeconds);
         storedHeader.ContainsKey("timeToLiveSeconds").Should().BeFalse();
+        storedHeader.ContainsKey("fileKey").Should().BeFalse();
+        storedChunk.ContainsKey("fileKey").Should().BeFalse();
         storedHeader["type"]!.GetValue<string>().Should().Be(nameof(ModelType.IndexPreviewHandoff));
         storedChunk["type"]!.GetValue<string>().Should().Be(nameof(ModelType.IndexPreviewHandoffChunk));
     }
@@ -171,7 +216,7 @@ public class IndexPreviewHandoffRules
     }
 
     [Fact(DisplayName =
-        "Saving then reading a hand-off returns the same episodes in the same order with the counts and expiry, and writes every chunk before the header, because a header that exists must describe a complete set.")]
+        "Saving then reading a hand-off returns the same episodes in the same order with the counts, attempt id and expiry, and writes every chunk before the header, because a header that exists must describe a complete set.")]
     public async Task saved_handoff_reads_back_complete_and_writes_the_header_last()
     {
         // Arrange
@@ -187,12 +232,125 @@ public class IndexPreviewHandoffRules
         // Assert
         expires.Should().Be(now.AddSeconds(IndexPreviewHandoff.LifetimeSeconds));
         read.Should().NotBeNull();
-        read!.Episodes.Select(x => x.Id).Should().Equal(episodes.Select(x => x.Id));
+        read!.AttemptId.Should().NotBeEmpty();
+        read.Episodes.Select(x => x.Id).Should().Equal(episodes.Select(x => x.Id));
         read.NewEpisodeCount.Should().Be(3);
         read.IgnoredEpisodeCount.Should().Be(1);
         read.ExpiresUtc.Should().Be(expires);
         _writeOrder.Last().Should().Be(nameof(IndexPreviewHandoff));
         _writeOrder.Take(_writeOrder.Count - 1).Should().OnlyContain(x => x == nameof(IndexPreviewHandoffChunk));
+    }
+
+    [Fact(DisplayName =
+        "A multi-chunk hand-off writes every chunk before the header and reads back all episodes in order, because a large catalogue spans multiple chunk documents.")]
+    public async Task multi_chunk_handoff_round_trips_and_writes_header_last()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = DomainTestFixture.UtcToday;
+        var options = _optionsProvider.GetJsonSerializerOptions();
+        var episodes = CreateEpisodes(5);
+        var maxEpisodeBytes = episodes.Max(x => JsonSerializer.SerializeToUtf8Bytes(x, options).Length);
+        var sut = CreateStore(maxChunkBytes: maxEpisodeBytes * 2);
+
+        // Act
+        await sut.Save(podcastId, episodes, 5, 0, now);
+        var read = await sut.TryGet(podcastId, now.AddMinutes(1));
+
+        // Assert
+        var header = (IndexPreviewHandoff) _documents[IndexPreviewHandoff.IdFor(podcastId).ToString()];
+        header.ChunkCount.Should().BeGreaterThan(1);
+        read.Should().NotBeNull();
+        read!.Episodes.Select(x => x.Id).Should().Equal(episodes.Select(x => x.Id));
+        _writeOrder.Last().Should().Be(nameof(IndexPreviewHandoff));
+        _writeOrder.Take(_writeOrder.Count - 1).Should().OnlyContain(x => x == nameof(IndexPreviewHandoffChunk));
+    }
+
+    [Fact(DisplayName =
+        "Replacing a multi-chunk hand-off with a smaller one removes the unreferenced tail chunks and reads back only the latest episodes, because stale chunks should not accumulate.")]
+    public async Task shrinking_replacement_deletes_unreferenced_tail_chunks()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = DomainTestFixture.UtcToday;
+        var options = _optionsProvider.GetJsonSerializerOptions();
+        var many = CreateEpisodes(5);
+        var maxEpisodeBytes = many.Max(x => JsonSerializer.SerializeToUtf8Bytes(x, options).Length);
+        var sut = CreateStore(maxChunkBytes: maxEpisodeBytes * 2);
+        await sut.Save(podcastId, many, 5, 0, now);
+        var previousChunkCount = ((IndexPreviewHandoff) _documents[IndexPreviewHandoff.IdFor(podcastId).ToString()]).ChunkCount;
+        var single = CreateEpisodes(1);
+
+        // Act
+        await sut.Save(podcastId, single, 1, 0, now.AddMinutes(1));
+        var read = await sut.TryGet(podcastId, now.AddMinutes(2));
+
+        // Assert
+        previousChunkCount.Should().BeGreaterThan(1);
+        read!.Episodes.Select(x => x.Id).Should().Equal(single.Select(x => x.Id));
+        _documents.ContainsKey(IndexPreviewHandoff.ChunkIdFor(podcastId, 0).ToString()).Should().BeTrue();
+        for (var i = 1; i < previousChunkCount; i++)
+        {
+            _documents.ContainsKey(IndexPreviewHandoff.ChunkIdFor(podcastId, i).ToString()).Should().BeFalse();
+        }
+    }
+
+    [Fact(DisplayName =
+        "When a concurrent larger preview overwrites the hand-off and tail chunks before a shrinking save cleans up, the shrinking save leaves the newer preview's chunks intact.")]
+    public async Task shrinking_save_does_not_delete_a_concurrent_larger_previews_chunks()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = DomainTestFixture.UtcToday;
+        var options = _optionsProvider.GetJsonSerializerOptions();
+        var initial = CreateEpisodes(5);
+        var maxEpisodeBytes = initial.Max(x => JsonSerializer.SerializeToUtf8Bytes(x, options).Length);
+        var sut = CreateStore(maxChunkBytes: maxEpisodeBytes * 2);
+        await sut.Save(podcastId, initial, 5, 0, now);
+
+        var smaller = CreateEpisodes(1);
+        var newerAttemptId = _fixture.CreateGuid();
+        _afterHeaderUpsert = _ =>
+        {
+            _afterHeaderUpsert = null;
+            // Concurrent larger preview writes chunk 0..2 and header before the shrinking save cleans up tail chunks.
+            for (var index = 0; index < 3; index++)
+            {
+                var chunkId = IndexPreviewHandoff.ChunkIdFor(podcastId, index);
+                _documents[chunkId.ToString()] = new IndexPreviewHandoffChunk
+                {
+                    Id = chunkId,
+                    PodcastId = podcastId,
+                    AttemptId = newerAttemptId,
+                    Index = index,
+                    Episodes = CreateEpisodes(1)
+                };
+                _etags[chunkId.ToString()] = _fixture.CreateGuid().ToString("N");
+            }
+
+            var headerId = IndexPreviewHandoff.IdFor(podcastId);
+            _documents[headerId.ToString()] = new IndexPreviewHandoff
+            {
+                Id = headerId,
+                PodcastId = podcastId,
+                AttemptId = newerAttemptId,
+                CreatedUtc = now.AddMinutes(2),
+                ExpiresUtc = now.AddMinutes(2).AddSeconds(IndexPreviewHandoff.LifetimeSeconds),
+                NewEpisodeCount = 3,
+                EpisodeCount = 3,
+                ChunkCount = 3
+            };
+            _etags[headerId.ToString()] = _fixture.CreateGuid().ToString("N");
+        };
+
+        // Act
+        await sut.Save(podcastId, smaller, 1, 0, now.AddMinutes(1));
+        var read = await sut.TryGet(podcastId, now.AddMinutes(2));
+
+        // Assert
+        read.Should().NotBeNull();
+        read!.AttemptId.Should().Be(newerAttemptId);
+        read.Episodes.Should().HaveCount(3);
     }
 
     [Fact(DisplayName =
@@ -250,6 +408,67 @@ public class IndexPreviewHandoffRules
     }
 
     [Fact(DisplayName =
+        "Reading a hand-off whose assembled episode count does not match the header answers nothing, because partial or extra episodes must never be indexed silently.")]
+    public async Task handoff_with_episode_count_mismatch_reads_as_absent()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = DomainTestFixture.UtcToday;
+        var sut = CreateStore();
+        await sut.Save(podcastId, CreateEpisodes(2), 2, 0, now);
+        var header = (IndexPreviewHandoff) _documents[IndexPreviewHandoff.IdFor(podcastId).ToString()];
+        header.EpisodeCount += 1;
+
+        // Act
+        var read = await sut.TryGet(podcastId, now.AddMinutes(1));
+
+        // Assert
+        read.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "Reading a hand-off with corrupted header or chunk metadata answers nothing without throwing, because a malformed LookUps document falls back cleanly to discovery.")]
+    [InlineData("negative-episode-count")]
+    [InlineData("negative-chunk-count")]
+    [InlineData("header-podcast-mismatch")]
+    [InlineData("chunk-podcast-mismatch")]
+    [InlineData("chunk-index-mismatch")]
+    public async Task handoff_with_invalid_metadata_reads_as_absent(string corruption)
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = DomainTestFixture.UtcToday;
+        var sut = CreateStore();
+        await sut.Save(podcastId, CreateEpisodes(2), 2, 0, now);
+        var header = (IndexPreviewHandoff) _documents[IndexPreviewHandoff.IdFor(podcastId).ToString()];
+        var chunk = (IndexPreviewHandoffChunk) _documents[IndexPreviewHandoff.ChunkIdFor(podcastId, 0).ToString()];
+        switch (corruption)
+        {
+            case "negative-episode-count":
+                header.EpisodeCount = -1;
+                break;
+            case "negative-chunk-count":
+                header.ChunkCount = -1;
+                break;
+            case "header-podcast-mismatch":
+                header.PodcastId = _fixture.CreateGuid();
+                break;
+            case "chunk-podcast-mismatch":
+                chunk.PodcastId = _fixture.CreateGuid();
+                break;
+            case "chunk-index-mismatch":
+                chunk.Index = 99;
+                break;
+        }
+
+        // Act
+        var read = await sut.TryGet(podcastId, now.AddMinutes(1));
+
+        // Assert
+        read.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
         "A newer preview replaces the earlier hand-off of the podcast, because there is one hand-off per podcast and the confirm must save what the latest count described.")]
     public async Task newer_preview_replaces_the_earlier_handoff()
     {
@@ -269,23 +488,89 @@ public class IndexPreviewHandoffRules
     }
 
     [Fact(DisplayName =
-        "Deleting a hand-off removes its header and chunks, and deleting one that does not exist is not an error, because a confirm discards what it used and a retry may find nothing.")]
-    public async Task delete_removes_the_handoff_and_tolerates_a_missing_one()
+        "Deleting a hand-off removes its header and all of its chunks across a multi-chunk hand-off, and deleting a missing one is not an error, because a confirm discards what it used and a retry may find nothing.")]
+    public async Task delete_removes_multi_chunk_handoff_and_tolerates_a_missing_one()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = DomainTestFixture.UtcToday;
+        var options = _optionsProvider.GetJsonSerializerOptions();
+        var episodes = CreateEpisodes(5);
+        var maxEpisodeBytes = episodes.Max(x => JsonSerializer.SerializeToUtf8Bytes(x, options).Length);
+        var sut = CreateStore(maxChunkBytes: maxEpisodeBytes * 2);
+        await sut.Save(podcastId, episodes, 5, 0, now);
+        var snapshot = (await sut.TryGet(podcastId, now.AddMinutes(1)))!;
+
+        // Act
+        await sut.Delete(podcastId, snapshot.AttemptId);
+        var deleteAgain = () => sut.Delete(podcastId, snapshot.AttemptId);
+
+        // Assert
+        _documents.Should().BeEmpty();
+        await deleteAgain.Should().NotThrowAsync();
+        (await sut.TryGet(podcastId, now.AddMinutes(1))).Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Deleting a hand-off with an older attempt id leaves a newer preview's live hand-off intact, because a completing confirm must never remove a preview saved after it started.")]
+    public async Task deleting_with_stale_attempt_id_leaves_newer_handoff_intact()
     {
         // Arrange
         var podcastId = _fixture.CreateGuid();
         var now = DomainTestFixture.UtcToday;
         var sut = CreateStore();
         await sut.Save(podcastId, CreateEpisodes(2), 2, 0, now);
+        var older = (await sut.TryGet(podcastId, now.AddMinutes(1)))!;
+        var newerEpisodes = CreateEpisodes(3);
+        await sut.Save(podcastId, newerEpisodes, 3, 0, now.AddMinutes(2));
 
         // Act
-        await sut.Delete(podcastId);
-        var deleteAgain = () => sut.Delete(podcastId);
+        await sut.Delete(podcastId, older.AttemptId);
+        var live = await sut.TryGet(podcastId, now.AddMinutes(3));
 
         // Assert
-        _documents.Should().BeEmpty();
-        await deleteAgain.Should().NotThrowAsync();
-        (await sut.TryGet(podcastId, now.AddMinutes(1))).Should().BeNull();
+        live.Should().NotBeNull();
+        live!.AttemptId.Should().NotBe(older.AttemptId);
+        live.Episodes.Select(x => x.Id).Should().Equal(newerEpisodes.Select(x => x.Id));
+    }
+
+    [Fact(DisplayName =
+        "When a newer preview replaces chunks right after an older delete removed the older header, the older delete leaves the newer preview's chunks intact via If-Match and attempt-id checks.")]
+    public async Task delete_does_not_remove_chunks_written_by_a_concurrent_newer_preview()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = DomainTestFixture.UtcToday;
+        var sut = CreateStore();
+        await sut.Save(podcastId, CreateEpisodes(2), 2, 0, now);
+        var snapshot = (await sut.TryGet(podcastId, now.AddMinutes(1)))!;
+        var headerId = IndexPreviewHandoff.IdFor(podcastId).ToString();
+        var chunk0Id = IndexPreviewHandoff.ChunkIdFor(podcastId, 0).ToString();
+        var concurrentAttemptId = _fixture.CreateGuid();
+        var newerEpisodes = CreateEpisodes(1);
+        _beforeChunkDelete = id =>
+        {
+            if (id == chunk0Id && !_documents.ContainsKey(headerId))
+            {
+                _beforeChunkDelete = null;
+                _documents[chunk0Id] = new IndexPreviewHandoffChunk
+                {
+                    Id = IndexPreviewHandoff.ChunkIdFor(podcastId, 0),
+                    PodcastId = podcastId,
+                    AttemptId = concurrentAttemptId,
+                    Index = 0,
+                    Episodes = newerEpisodes
+                };
+                _etags[chunk0Id] = _fixture.CreateGuid().ToString("N");
+            }
+        };
+
+        // Act
+        await sut.Delete(podcastId, snapshot.AttemptId);
+
+        // Assert
+        _documents.Should().ContainKey(chunk0Id);
+        ((IndexPreviewHandoffChunk) _documents[chunk0Id]).AttemptId.Should().Be(concurrentAttemptId);
     }
 
     [Fact(DisplayName =

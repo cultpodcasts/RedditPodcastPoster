@@ -65,6 +65,9 @@ public class Indexer(
     /// </summary>
     public static readonly TimeSpan IndexingLockHeartbeatInterval = TimeSpan.Zero;
 
+    /// <summary>Maximum time a best-effort preview hand-off save or delete may run before cancelling.</summary>
+    public static readonly TimeSpan HandoffBestEffortTimeout = TimeSpan.FromSeconds(10);
+
     private readonly PodcastUpdateBudgetOptions _budget = budgetOptions.Value ?? new PodcastUpdateBudgetOptions();
 
     public async Task<IndexResponse> Index(string podcastName, IndexingContext indexingContext)
@@ -256,7 +259,7 @@ public class Indexer(
                     var onDemandContext = indexingContext with { };
                     if (indexingContext.UseBacklogPreviewHandoff && !enrichOnly)
                     {
-                        previewHandoff = await TakePreviewHandoff(podcast);
+                        previewHandoff = await TakePreviewHandoff(podcast, budgetCts.Token);
                         if (previewHandoff != null)
                         {
                             onDemandContext = onDemandContext with { PreviewedEpisodes = previewHandoff.Episodes };
@@ -327,7 +330,7 @@ public class Indexer(
                     if (previewHandoff != null)
                     {
                         // One preview feeds one confirm. A later confirm walks (or follows a new preview).
-                        await DiscardPreviewHandoff(podcast);
+                        await DiscardPreviewHandoff(podcast, previewHandoff.AttemptId);
                     }
                 }
                 catch (Exception ex) when (budgetCts.IsCancellationRequested &&
@@ -364,8 +367,8 @@ public class Indexer(
 
     /// <summary>
     /// Keeps the episodes a backlog preview found so the confirm can save them without walking the catalogue again
-    /// (#1656 / #1655). Best effort: a failure here must not fail the count the curator asked for, so it is logged and
-    /// the confirm falls back to discovering for itself.
+    /// (#1656 / #1655). Best effort: a failure or slow write is bounded and logged, and never fails the count the
+    /// curator asked for; the confirm falls back to discovering for itself.
     /// </summary>
     private async Task<DateTime?> KeepForConfirm(Podcast podcast, IndexPreviewResult preview)
     {
@@ -374,6 +377,7 @@ public class Indexer(
             return null;
         }
 
+        using var timeoutCts = new CancellationTokenSource(HandoffBestEffortTimeout, timeProvider);
         try
         {
             return await previewHandoffStore.Save(
@@ -381,9 +385,10 @@ public class Indexer(
                 preview.Episodes,
                 preview.NewEpisodeCount,
                 preview.IgnoredEpisodeCount,
-                timeProvider.GetUtcNow().UtcDateTime);
+                timeProvider.GetUtcNow().UtcDateTime,
+                timeoutCts.Token);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             logger.LogWarning(
                 ex,
@@ -395,17 +400,26 @@ public class Indexer(
     }
 
     /// <summary>The live preview hand-off for <paramref name="podcast"/>, or null (logged) when the confirm must discover.</summary>
-    private async Task<IndexPreviewHandoffSnapshot?> TakePreviewHandoff(Podcast podcast)
+    private async Task<IndexPreviewHandoffSnapshot?> TakePreviewHandoff(
+        Podcast podcast,
+        CancellationToken cancellationToken)
     {
         try
         {
-            var handoff = await previewHandoffStore.TryGet(podcast.Id, timeProvider.GetUtcNow().UtcDateTime);
+            var handoff = await previewHandoffStore.TryGet(
+                podcast.Id,
+                timeProvider.GetUtcNow().UtcDateTime,
+                cancellationToken);
             if (handoff != null)
             {
                 return handoff;
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to read the preview hand-off of podcast '{PodcastName}' with id '{PodcastId}'.",
                 podcast.Name, podcast.Id);
@@ -418,13 +432,14 @@ public class Indexer(
         return null;
     }
 
-    private async Task DiscardPreviewHandoff(Podcast podcast)
+    private async Task DiscardPreviewHandoff(Podcast podcast, Guid expectedAttemptId)
     {
+        using var timeoutCts = new CancellationTokenSource(HandoffBestEffortTimeout, timeProvider);
         try
         {
-            await previewHandoffStore.Delete(podcast.Id);
+            await previewHandoffStore.Delete(podcast.Id, expectedAttemptId, timeoutCts.Token);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             // It expires on its own; the index outcome stands.
             logger.LogWarning(ex, "Failed to discard the preview hand-off of podcast '{PodcastName}' with id '{PodcastId}'.",

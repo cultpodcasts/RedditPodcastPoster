@@ -29,7 +29,7 @@ public class IndexPodcastHandler(
             CatalogueIndexRejection.BacklogTimedOutMessage,
             c);
 
-    /// <summary>Query: counts what a backlog Index would add. Changes nothing (CQRS).</summary>
+    /// <summary>Query: counts what a backlog Index would add. Saves nothing to the catalogue (keeps a 30-minute preview hand-off in LookUps).</summary>
     public async Task<HttpResponseData> HandleBacklogPreview(
         IHandlerContext ctx,
         string podcastName,

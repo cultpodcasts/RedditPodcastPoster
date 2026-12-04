@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Catalogue;
@@ -12,13 +13,38 @@ namespace RedditPodcastPoster.Persistence.Lookups;
 /// LookUps hand-off per podcast (header id = <see cref="IndexPreviewHandoff.IdFor"/>, partition = id; chunks at
 /// <see cref="IndexPreviewHandoff.ChunkIdFor"/>). A save writes the chunks first and the header last, so a header that
 /// exists describes a complete set; a read that finds a missing or foreign chunk treats the hand-off as absent. Every
-/// document carries a TTL, so an abandoned or superseded hand-off expires on its own.
+/// document carries a TTL, so an abandoned or superseded hand-off expires on its own. Deletions are scoped to the
+/// attempt id and checked with If-Match on the header and chunk etags so a stale caller never removes a newer
+/// preview's documents.
 /// </summary>
-public sealed class IndexPreviewHandoffStore(
-    Container lookUpsContainer,
-    IJsonSerializerOptionsProvider jsonSerializerOptionsProvider,
-    ILogger<IndexPreviewHandoffStore> logger) : IIndexPreviewHandoffStore
+public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
 {
+    private readonly Container _lookUpsContainer;
+    private readonly JsonSerializerOptions _jsonSerializerOptions;
+    private readonly ILogger<IndexPreviewHandoffStore> _logger;
+    private readonly int _maxChunkBytes;
+
+    public IndexPreviewHandoffStore(
+        Container lookUpsContainer,
+        IJsonSerializerOptionsProvider jsonSerializerOptionsProvider,
+        ILogger<IndexPreviewHandoffStore> logger)
+        : this(lookUpsContainer, jsonSerializerOptionsProvider, logger, IndexPreviewHandoffChunk.MaxChunkBytes)
+    {
+    }
+
+    internal IndexPreviewHandoffStore(
+        Container lookUpsContainer,
+        IJsonSerializerOptionsProvider jsonSerializerOptionsProvider,
+        ILogger<IndexPreviewHandoffStore> logger,
+        int maxChunkBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxChunkBytes, 0);
+        _lookUpsContainer = lookUpsContainer;
+        _jsonSerializerOptions = jsonSerializerOptionsProvider.GetJsonSerializerOptions();
+        _logger = logger;
+        _maxChunkBytes = maxChunkBytes;
+    }
+
     public async Task<DateTime> Save(
         Guid podcastId,
         IReadOnlyList<Episode> episodes,
@@ -28,9 +54,8 @@ public sealed class IndexPreviewHandoffStore(
         CancellationToken cancellationToken = default)
     {
         var attemptId = Guid.NewGuid();
-        var chunks = IndexPreviewHandoffChunker.Split(
-            episodes, jsonSerializerOptionsProvider.GetJsonSerializerOptions());
-        var previous = await ReadHeader(podcastId, cancellationToken);
+        var chunks = IndexPreviewHandoffChunker.Split(episodes, _jsonSerializerOptions, _maxChunkBytes);
+        var previous = await ReadHeaderResponse(podcastId, cancellationToken);
 
         for (var index = 0; index < chunks.Count; index++)
         {
@@ -42,7 +67,7 @@ public sealed class IndexPreviewHandoffStore(
                 Index = index,
                 Episodes = chunks[index].ToList()
             };
-            await lookUpsContainer.UpsertItemAsync(
+            await _lookUpsContainer.UpsertItemAsync(
                 chunk, new PartitionKey(chunk.Id.ToString()), cancellationToken: cancellationToken);
         }
 
@@ -58,17 +83,29 @@ public sealed class IndexPreviewHandoffStore(
             EpisodeCount = episodes.Count,
             ChunkCount = chunks.Count
         };
-        await lookUpsContainer.UpsertItemAsync(
+        await _lookUpsContainer.UpsertItemAsync(
             header, new PartitionKey(header.Id.ToString()), cancellationToken: cancellationToken);
 
         // A longer earlier hand-off leaves chunks beyond this one's; nothing reads them (the header bounds the
-        // count), and they expire with their TTL. Remove them now to keep LookUps tidy.
-        if (previous is not null && previous.ChunkCount > chunks.Count)
+        // count), and they expire with their TTL. Remove only chunks still owned by the superseded attempt while our
+        // header remains current, so a concurrent larger preview's chunks are never removed.
+        if (previous is not null &&
+            previous.Resource.PodcastId == podcastId &&
+            previous.Resource.ChunkCount > chunks.Count)
         {
-            await DeleteChunks(podcastId, chunks.Count, previous.ChunkCount, cancellationToken);
+            var currentHeader = await ReadHeaderResponse(podcastId, cancellationToken);
+            if (currentHeader?.Resource.AttemptId == attemptId)
+            {
+                await DeleteChunksIfOwned(
+                    podcastId,
+                    chunks.Count,
+                    previous.Resource.ChunkCount,
+                    previous.Resource.AttemptId,
+                    cancellationToken);
+            }
         }
 
-        logger.LogInformation(
+        _logger.LogInformation(
             "{method}: Kept {episodeCount} previewed episode(s) in {chunkCount} chunk(s) for podcast '{podcastId}' until {expiresUtc:O}.",
             nameof(Save), episodes.Count, chunks.Count, podcastId, header.ExpiresUtc);
         return header.ExpiresUtc;
@@ -79,15 +116,24 @@ public sealed class IndexPreviewHandoffStore(
         DateTime nowUtc,
         CancellationToken cancellationToken = default)
     {
-        var header = await ReadHeader(podcastId, cancellationToken);
-        if (header is null)
+        var headerResponse = await ReadHeaderResponse(podcastId, cancellationToken);
+        if (headerResponse is null)
         {
             return null;
         }
 
+        var header = headerResponse.Resource;
         if (header.ExpiresUtc <= nowUtc)
         {
             // Cosmos TTL removes it soon; do not serve it meanwhile.
+            return null;
+        }
+
+        if (header.PodcastId != podcastId || header.ChunkCount < 0 || header.EpisodeCount < 0)
+        {
+            _logger.LogWarning(
+                "{method}: Preview hand-off header of podcast '{podcastId}' is invalid (podcastId={headerPodcastId}, chunkCount={chunkCount}, episodeCount={episodeCount}); ignoring it.",
+                nameof(TryGet), podcastId, header.PodcastId, header.ChunkCount, header.EpisodeCount);
             return null;
         }
 
@@ -98,22 +144,30 @@ public sealed class IndexPreviewHandoffStore(
             IndexPreviewHandoffChunk chunk;
             try
             {
-                chunk = await lookUpsContainer.ReadItemAsync<IndexPreviewHandoffChunk>(
+                chunk = await _lookUpsContainer.ReadItemAsync<IndexPreviewHandoffChunk>(
                     chunkId.ToString(), new PartitionKey(chunkId.ToString()), cancellationToken: cancellationToken);
             }
             catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {
-                logger.LogWarning(
+                _logger.LogWarning(
                     "{method}: Preview hand-off of podcast '{podcastId}' is missing chunk {index}; ignoring it.",
                     nameof(TryGet), podcastId, index);
                 return null;
             }
 
-            if (chunk.AttemptId != header.AttemptId)
+            if (chunk.AttemptId != header.AttemptId ||
+                chunk.PodcastId != podcastId ||
+                chunk.Index != index ||
+                chunk.Episodes is null)
             {
-                logger.LogWarning(
-                    "{method}: Preview hand-off of podcast '{podcastId}' has chunk {index} from another preview; ignoring it.",
-                    nameof(TryGet), podcastId, index);
+                _logger.LogWarning(
+                    "{method}: Preview hand-off of podcast '{podcastId}' has mismatched chunk {index} (podcastId={chunkPodcastId}, chunkIndex={chunkIndex}, sameAttempt={sameAttempt}); ignoring it.",
+                    nameof(TryGet),
+                    podcastId,
+                    index,
+                    chunk.PodcastId,
+                    chunk.Index,
+                    chunk.AttemptId == header.AttemptId);
                 return null;
             }
 
@@ -122,7 +176,7 @@ public sealed class IndexPreviewHandoffStore(
 
         if (episodes.Count != header.EpisodeCount)
         {
-            logger.LogWarning(
+            _logger.LogWarning(
                 "{method}: Preview hand-off of podcast '{podcastId}' holds {actual} episode(s), expected {expected}; ignoring it.",
                 nameof(TryGet), podcastId, episodes.Count, header.EpisodeCount);
             return null;
@@ -130,60 +184,128 @@ public sealed class IndexPreviewHandoffStore(
 
         return new IndexPreviewHandoffSnapshot(
             podcastId,
+            header.AttemptId,
             header.CreatedUtc,
             header.ExpiresUtc,
             header.NewEpisodeCount,
             header.IgnoredEpisodeCount,
-            episodes);
+            episodes,
+            headerResponse.ETag);
     }
 
-    public async Task Delete(Guid podcastId, CancellationToken cancellationToken = default)
+    public async Task Delete(
+        Guid podcastId,
+        Guid expectedAttemptId,
+        CancellationToken cancellationToken = default)
     {
-        var header = await ReadHeader(podcastId, cancellationToken);
-        if (header is null)
+        var headerResponse = await ReadHeaderResponse(podcastId, cancellationToken);
+        if (headerResponse is null)
         {
             return;
         }
 
-        // Header first: once it is gone no reader finds a hand-off, whatever happens to the chunks.
-        var headerId = header.Id.ToString();
-        await DeleteQuietly(headerId, cancellationToken);
-        await DeleteChunks(podcastId, 0, header.ChunkCount, cancellationToken);
-    }
-
-    private async Task DeleteChunks(Guid podcastId, int from, int to, CancellationToken cancellationToken)
-    {
-        for (var index = from; index < to; index++)
+        var header = headerResponse.Resource;
+        if (header.AttemptId != expectedAttemptId)
         {
-            await DeleteQuietly(IndexPreviewHandoff.ChunkIdFor(podcastId, index).ToString(), cancellationToken);
+            _logger.LogInformation(
+                "{method}: Preview hand-off of podcast '{podcastId}' now belongs to attempt '{actualAttemptId}' (expected '{expectedAttemptId}'); leaving it intact.",
+                nameof(Delete), podcastId, header.AttemptId, expectedAttemptId);
+            return;
+        }
+
+        // Header first with If-Match on its ETag: if a newer preview replaced it meanwhile, abort and leave its chunks.
+        var headerId = header.Id.ToString();
+        if (!await DeleteHeaderIfMatch(headerId, headerResponse.ETag, cancellationToken))
+        {
+            return;
+        }
+
+        if (header.ChunkCount > 0)
+        {
+            await DeleteChunksIfOwned(podcastId, 0, header.ChunkCount, expectedAttemptId, cancellationToken);
         }
     }
 
-    private async Task DeleteQuietly(string id, CancellationToken cancellationToken)
+    private async Task<bool> DeleteHeaderIfMatch(string id, string? etag, CancellationToken cancellationToken)
     {
         try
         {
-            await lookUpsContainer.DeleteItemAsync<object>(
-                id, new PartitionKey(id), cancellationToken: cancellationToken);
+            await _lookUpsContainer.DeleteItemAsync<object>(
+                id,
+                new PartitionKey(id),
+                new ItemRequestOptions { IfMatchEtag = etag },
+                cancellationToken);
+            return true;
         }
-        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed)
         {
-            // Already gone (expired or deleted).
+            // Already gone or replaced by a newer preview attempt.
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // The TTL removes what a failed delete leaves.
-            logger.LogWarning(ex, "{method}: Failed to delete preview hand-off document '{id}'.", nameof(DeleteQuietly), id);
+            _logger.LogWarning(ex, "{method}: Failed to delete preview hand-off header '{id}'.", nameof(DeleteHeaderIfMatch), id);
+            return false;
         }
     }
 
-    private async Task<IndexPreviewHandoff?> ReadHeader(Guid podcastId, CancellationToken cancellationToken)
+    private async Task DeleteChunksIfOwned(
+        Guid podcastId,
+        int from,
+        int to,
+        Guid expectedAttemptId,
+        CancellationToken cancellationToken)
+    {
+        for (var index = from; index < to; index++)
+        {
+            await DeleteChunkIfOwned(podcastId, index, expectedAttemptId, cancellationToken);
+        }
+    }
+
+    private async Task DeleteChunkIfOwned(
+        Guid podcastId,
+        int index,
+        Guid expectedAttemptId,
+        CancellationToken cancellationToken)
+    {
+        var chunkId = IndexPreviewHandoff.ChunkIdFor(podcastId, index).ToString();
+        var partitionKey = new PartitionKey(chunkId);
+        try
+        {
+            var chunk = await _lookUpsContainer.ReadItemAsync<IndexPreviewHandoffChunk>(
+                chunkId, partitionKey, cancellationToken: cancellationToken);
+            if (chunk.Resource.AttemptId != expectedAttemptId)
+            {
+                return;
+            }
+
+            await _lookUpsContainer.DeleteItemAsync<object>(
+                chunkId,
+                partitionKey,
+                new ItemRequestOptions { IfMatchEtag = chunk.ETag },
+                cancellationToken);
+        }
+        catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed)
+        {
+            // Already gone, expired, or overwritten by a newer preview attempt.
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The TTL removes what a failed delete leaves.
+            _logger.LogWarning(ex, "{method}: Failed to delete preview hand-off chunk '{id}'.", nameof(DeleteChunkIfOwned), chunkId);
+        }
+    }
+
+    private async Task<ItemResponse<IndexPreviewHandoff>?> ReadHeaderResponse(
+        Guid podcastId,
+        CancellationToken cancellationToken)
     {
         var id = IndexPreviewHandoff.IdFor(podcastId).ToString();
         try
         {
-            return (await lookUpsContainer.ReadItemAsync<IndexPreviewHandoff>(
-                id, new PartitionKey(id), cancellationToken: cancellationToken)).Resource;
+            return await _lookUpsContainer.ReadItemAsync<IndexPreviewHandoff>(
+                id, new PartitionKey(id), cancellationToken: cancellationToken);
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {

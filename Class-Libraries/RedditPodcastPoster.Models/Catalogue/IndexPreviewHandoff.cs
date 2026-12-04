@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json.Serialization;
 using RedditPodcastPoster.Models.Cosmos;
 
@@ -6,9 +7,9 @@ namespace RedditPodcastPoster.Models.Catalogue;
 /// <summary>
 /// Cosmos LookUps header of a podcast backlog-index preview hand-off (cultpodcasts/RedditPodcastPoster#1656 /
 /// #1655). The preview (<c>GET podcast/index/{name}/backlog/preview</c>) walks the whole catalogue and finds exactly the
-/// episodes a backlog index would add. It keeps them here, per podcast, so the confirm (<c>POST .../backlog</c>) indexes
-/// that set without walking the catalogue a second time (the second walk is slower than the 150s on-demand budget on a
-/// large catalogue).
+/// episodes a backlog index would add (plus cross-platform merge candidates). It keeps them here, per podcast, so the
+/// confirm (<c>POST .../backlog</c>) indexes that set without walking the catalogue a second time (the second walk is
+/// slower than the 150s on-demand budget on a large catalogue).
 /// <para>
 /// <b>Freshness contract:</b> the hand-off is a snapshot taken when the preview ran. Episodes published after the
 /// preview are intentionally not part of the confirm run; the next hourly indexer run finds them. The hand-off expires
@@ -19,11 +20,13 @@ namespace RedditPodcastPoster.Models.Catalogue;
 /// The episodes live in <see cref="IndexPreviewHandoffChunk"/> documents (a catalogue can hold more than one Cosmos
 /// document allows); this header is written last, so a header that exists describes a complete set of chunks. Its id is
 /// <see cref="IdFor"/> of the podcast id (xor with <see cref="IdNamespace"/>), so it never collides with a document keyed
-/// by the podcast id itself. Both documents carry a Cosmos <c>ttl</c> (LookUps has container TTL enabled with defaultTtl -1).
+/// by the podcast id itself. Both documents carry a Cosmos <c>ttl</c> (LookUps has container TTL enabled with defaultTtl -1)
+/// and deliberately do not implement <see cref="IFileKeyed"/> (ephemeral operational state, matching
+/// <see cref="Social.XApiRateLimitState"/> and <see cref="Social.XOAuth2TokenState"/>).
 /// </para>
 /// </summary>
 [CosmosSelector(ModelType.IndexPreviewHandoff)]
-public sealed class IndexPreviewHandoff : CosmosSelector, IFileKeyed
+public sealed class IndexPreviewHandoff : CosmosSelector
 {
     /// <summary>Namespace xor'd with the podcast id to form this document's Cosmos id.</summary>
     public static readonly Guid IdNamespace = Guid.Parse("5d0c7a3e-2f14-4b8e-a6c9-71e3b0d49f25");
@@ -44,8 +47,12 @@ public sealed class IndexPreviewHandoff : CosmosSelector, IFileKeyed
     /// <summary>Id of chunk <paramref name="index"/> of the hand-off for <paramref name="podcastId"/>.</summary>
     public static Guid ChunkIdFor(Guid podcastId, int index)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfEqual(index, int.MaxValue);
+
         var bytes = IdFor(podcastId).ToByteArray();
-        var indexBytes = BitConverter.GetBytes(index + 1);
+        Span<byte> indexBytes = stackalloc byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32LittleEndian(indexBytes, index + 1);
         for (var i = 0; i < indexBytes.Length; i++)
         {
             bytes[bytes.Length - 1 - i] ^= indexBytes[i];
@@ -94,7 +101,7 @@ public sealed class IndexPreviewHandoff : CosmosSelector, IFileKeyed
     [JsonPropertyOrder(15)]
     public int IgnoredEpisodeCount { get; set; }
 
-    /// <summary>Episodes held across the chunks (the counted ones plus any that elimination terms will remove).</summary>
+    /// <summary>Episodes held across the chunks (newly added episodes plus any eliminated or cross-platform merged candidates).</summary>
     [JsonPropertyName("episodeCount")]
     [JsonPropertyOrder(16)]
     public int EpisodeCount { get; set; }
@@ -106,8 +113,4 @@ public sealed class IndexPreviewHandoff : CosmosSelector, IFileKeyed
     [JsonPropertyName("ttl")]
     [JsonPropertyOrder(18)]
     public int? TimeToLiveSeconds { get; set; } = LifetimeSeconds;
-
-    [JsonPropertyName("fileKey")]
-    [JsonPropertyOrder(1000)]
-    public string FileKey => nameof(IndexPreviewHandoff);
 }
