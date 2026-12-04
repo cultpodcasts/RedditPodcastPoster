@@ -455,6 +455,58 @@ public class IndexerBacklogPreviewHandoffRules
         _handoffs.Contains(_podcast.Id).Should().BeFalse();
     }
 
+    [Fact(DisplayName =
+        "A backlog confirm cut by the on-demand budget keeps the hand-off, and the retry within the window indexes the same previewed episodes with the preview, answers Performed and then discards it, because the scoped enrichment must stay retry-safe (#1661).")]
+    public async Task retry_after_a_budget_cut_converges_on_the_retained_handoff()
+    {
+        // Arrange
+        await _handoffs.Save(_podcast.Id, [_previewed], 1, 0, _time.GetUtcNow().UtcDateTime);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _update = async () =>
+        {
+            var token = PodcastRunScope.Current.CancellationToken;
+            started.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return Result();
+        };
+        var sut = _mocker.CreateInstance<Indexer>();
+        var cutRun = sut.Index(_podcast.Id, ConfirmPreviewContext);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        _time.Advance(_budget.OnDemandBudget);
+        var cut = await cutRun.WaitAsync(TimeSpan.FromSeconds(10));
+        _update = () => Task.FromResult(Result());
+
+        // Act
+        var retry = await sut.Index(_podcast.Id, ConfirmPreviewContext).WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        cut.IndexStatus.Should().Be(IndexStatus.TimedOut);
+        retry.IndexStatus.Should().Be(IndexStatus.Performed);
+        retry.UsedPreviewHandoff.Should().BeTrue();
+        _updateContext!.PreviewedEpisodes!.Select(x => x.Id).Should().Equal(_previewed.Id);
+        _handoffs.Contains(_podcast.Id).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm that requires a preview and finds none still returns PreviewExpired without saving any episode, because the scoped enrichment must not change the 409 previewExpired contract (#1661).")]
+    public async Task preview_expired_confirm_saves_no_episodes()
+    {
+        // Arrange
+        var episodes = new InMemoryEpisodeRepository();
+        _mocker.Use<IEpisodeRepository>(episodes);
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var response = await sut.Index(_podcast.Id, ConfirmPreviewContext).WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.PreviewExpired);
+        episodes.SavedEpisodes.Should().BeEmpty();
+        _mocker.GetMock<IPodcastUpdater>().Verify(
+            x => x.Update(It.IsAny<Podcast>(), It.IsAny<bool>(), It.IsAny<IndexingContext>()),
+            Times.Never);
+    }
+
     private IndexPodcastResult Result() =>
         new(
             _podcast,

@@ -618,9 +618,11 @@ public class PodcastUpdater(
             .Where(x => EpisodeInIndexingScope(x, podcast, youTubePublishingDelay, releasedSince))
             .ToList();
 
-        // On a preview-backed backlog confirm (#1656), scope enrichment and elimination filtering to the episodes
-        // touched by the hand-off so confirm does not re-enrich the entire stored back catalogue.
-        var episodes = indexingContext.PreviewedEpisodes is null
+        // On a backlog confirm (#1656 preview-backed, #1661 any backlog confirm incl. a direct walk), scope enrichment
+        // and elimination filtering to the episodes this pass added or merged so the confirm does not re-enrich the
+        // entire stored back catalogue (ReleasedSince = epoch puts all of it in window) inside the on-demand budget.
+        // Hourly / hub Index / Index CLI never set the backlog policy and keep the full in-window set.
+        var episodes = !indexingContext.ScopesEnrichmentToAddedAndMerged
             ? fullScopeEpisodes
             : mergeResult.AddedEpisodes
                 .Concat(mergeResult.MergedEpisodes.Select(x => x.Existing))
