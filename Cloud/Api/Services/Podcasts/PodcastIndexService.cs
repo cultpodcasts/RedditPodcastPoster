@@ -34,17 +34,21 @@ public class PodcastIndexService(
         }
     }
 
-    public async Task<PodcastIndexResult> IndexBacklogAsync(string podcastName, CancellationToken c)
+    public async Task<PodcastIndexResult> IndexBacklogAsync(
+        string podcastName,
+        CancellationToken c,
+        bool requirePreview = false)
     {
         try
         {
             logger.LogInformation(
-                "{method}: Index podcast '{podcastName}' (backlog).",
+                "{method}: Index podcast '{podcastName}' (backlog, requirePreview={requirePreview}).",
                 nameof(IndexBacklogAsync),
-                podcastName);
+                podcastName,
+                requirePreview);
             return await IndexPodcast(
                 c,
-                () => indexer.Index(podcastName, CuratorIndexingContext.CreateBacklog()));
+                () => indexer.Index(podcastName, CuratorIndexingContext.CreateBacklog(requirePreview)));
         }
         catch (Exception ex)
         {
@@ -99,6 +103,7 @@ public class PodcastIndexService(
                 IndexStatus.NotFound => PodcastIndexStatus.NotFound,
                 IndexStatus.Performed => PodcastIndexStatus.Ok,
                 IndexStatus.AlreadyRunning => PodcastIndexStatus.AlreadyRunning,
+                IndexStatus.PreviewExpired => PodcastIndexStatus.PreviewExpired,
                 IndexStatus.TimedOut => PodcastIndexStatus.TimedOut,
                 _ => PodcastIndexStatus.BadRequest
             };

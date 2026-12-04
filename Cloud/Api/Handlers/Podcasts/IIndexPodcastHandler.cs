@@ -1,3 +1,4 @@
+using Api.Models;
 using Microsoft.Azure.Functions.Worker.Http;
 
 namespace Api.Handlers.Podcasts;
@@ -11,7 +12,7 @@ public interface IIndexPodcastHandler
 
     Task<HttpResponseData> HandleBacklog(
         IHandlerContext ctx,
-        string podcastName,
+        PodcastBacklogIndexRequest request,
         CancellationToken c);
 
     Task<HttpResponseData> HandleBacklogPreview(

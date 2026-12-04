@@ -66,10 +66,93 @@ The same on-demand HTTP budget still applies — a long walk may return 504 Time
 **Backlog index is admin only, with a dry-run count (#1433):** `POST podcast/index/{name}/backlog` requires the
 `admin` permission (curate is rejected with 401), because a full walk spends provider quota and writes the whole back
 catalogue. Before running it, the website asks `GET podcast/index/{name}/backlog/preview` (also admin only, a query:
-it saves nothing and takes no lease). `PodcastUpdater.Preview` runs the same `DiscoverAndMerge` pass as `Update`
+it saves nothing to the catalogue — it keeps a 10-minute preview hand-off in the dedicated `IndexPreviewHandoffs`
+container — and takes no lease). `PodcastUpdater.Preview` runs the same `DiscoverAndMerge` pass as `Update`
 (short-episode floor, catalogue-owned URL drop, ignore-all, elimination terms) and answers
 `{ newEpisodeCount, ignoredEpisodeCount }`; it runs inside the on-demand budget and a long walk answers 504 TimedOut.
 The count is an estimate: enrichment (which can still drop or alter an episode) is not run.
+
+**Preview hand-off (#1656):** the confirm used to repeat the preview's catalogue walk, which on a large back
+catalogue outlived the 150 s on-demand budget (the curator saw only "An error occured indexing podcast"). The
+preview now keeps the episodes it discovered in the dedicated `IndexPreviewHandoffs` Cosmos container
+(`IndexPreviewHandoff` header + `IndexPreviewHandoffChunk` documents, partitioned on `/id`, `defaultTtl: -1`, per-item
+Cosmos `ttl` 600 s / 10 minutes, written header-last — intentionally excluded from `LookUps` and from
+`CosmosDbDownloader`/`CosmosDbUploader` because it is ephemeral operational state). `IndexBacklogAsync` indexes that
+set through `IndexingContext.PreviewedEpisodes` with no second walk (scoping enrichment and elimination filtering to
+the episodes touched by the hand-off, while keeping cross-episode ID context and lookup-miss scope over the full
+window). The previewed set still goes through the same merge, ignore-all/elimination, short-episode,
+catalogue-owned-drop, enrich and save steps (including cross-platform `MergedEpisodes` candidates), so an episode
+stored since the preview is merged, not duplicated.
+
+*Freshness & accept-after-expiry contract:* episodes published between the count and the confirm are intentionally not
+picked up; the hourly run catches them. The preview response says so (`previewExpiresUtc`, `message`) and the confirm
+response says `usedPreview` with the same note. Because Cosmos TTL deletion is eventual, `TryGet` also enforces
+`ExpiresUtc <= nowUtc` in app code. When the caller is confirming a preview (`POST podcast/index/{name}/backlog` with
+`{ "requirePreview": true }`) and the hand-off has expired, is missing, or is unreadable, the API does **not** run the
+slow full catalogue walk: it logs `IndexerPreviewHandoffExpired` (Warning) and returns HTTP **409 Conflict** with
+`CatalogueIndexRejection` (`{ "reason": "previewExpired", "message": "The preview expired (previews are kept for 10 minutes). Count the backlog again before indexing." }`).
+HTTP 409 + `CatalogueIndexRejection` matches the handler's existing command-rejection envelope (`409 indexingInProgress`,
+`504 TimedOut`), satisfies CQRS (a command outcome, never a resource read model), and is already forwarded verbatim by
+the Cloudflare Api Worker. Direct backlog confirms without a preview (`{}` or omitted body, `requirePreview: false`,
+such as when the preview timed out and the admin chose "index anyway") still fall back to discovering for themselves
+unchanged.
+
+*Optional request body contract (`POST podcast/index/{name}/backlog`):* the body is optional and the controller reads it
+itself (`IndexPodcastBacklogRequestReader`), **after** authorisation and **without** `[FromBody]`. The Isolated worker's
+`[FromBody]` conversion throws when `Content-Type` is absent and on an empty body, and `FunctionInputBindingBadRequestMiddleware`
+turns that into HTTP 400 before any controller code runs, so it would have rejected callers that send no body and would
+have answered 400 instead of 401 to unauthenticated callers. `Content-Type` is never consulted.
+
+| Body | Result |
+| --- | --- |
+| none, empty, or whitespace-only (any or no `Content-Type`) | `RequirePreview = false` |
+| JSON `null` or `{}` (any or no `Content-Type`) | `RequirePreview = false` |
+| `{ "requirePreview": false }` / `{ "requirePreview": true }` (property name case-insensitive; other properties ignored) | `RequirePreview` as sent |
+| malformed JSON; a JSON array, string, number or boolean; `requirePreview` that is not a JSON boolean (string, number, object, array) | HTTP **400** `{ "error": "Request body could not be read." }` (the same envelope as other input-binding failures); the handler is not called |
+| `{ "requirePreview": null }` | HTTP **400**, same envelope: `requirePreview` is the safety switch that stops a confirm running the slow full walk, so a null is ambiguous and is rejected rather than read as `false` |
+| unauthenticated or non-admin caller | HTTP **401** before the body is read |
+
+`POST podcast/index/{name}` (the curator hub Index) takes no body. A confirm that completes discards the hand-off (scoped by `AttemptId` and header/chunk ETag); a confirm cut
+by the budget keeps it, so the retry stays inside the lifetime. A budget/cancel 504 on the confirm answers a message
+that says some episodes may already be saved (and will reach search on the next pull-indexer run), to retry confirm
+within 10 minutes with a kept preview, or to run a fresh preview then confirm. Top-up of later episodes is #1655.
+
+```mermaid
+sequenceDiagram
+    participant Admin as Admin / UI
+    participant Api as Cloud/Api (Indexer)
+    participant Store as Cosmos IndexPreviewHandoffs<br/>(ttl = 600s / 10 min)
+    participant Updater as PodcastUpdater
+
+    Admin->>Api: GET podcast/index/{name}/backlog/preview
+    Api->>Updater: Preview(podcast, Backlog)
+    Updater-->>Api: previewed episodes + counts
+    Api->>Store: Save chunks then header (ttl: 600)
+    Api-->>Admin: 200 { newEpisodeCount, ignoredEpisodeCount, previewExpiresUtc, message }
+
+    alt Confirm within 10 min (POST .../backlog { requirePreview: true })
+        Admin->>Api: POST podcast/index/{name}/backlog { requirePreview: true }
+        Api->>Store: TryGet(podcastId, nowUtc)
+        Store-->>Api: live snapshot
+        Api->>Updater: Update(podcast, PreviewedEpisodes) [no walk]
+        Api->>Store: Delete(podcastId, attemptId) [If-Match ETag]
+        Api-->>Admin: 200 { indexedEpisodes, usedPreview: true, message }
+    else Confirm after expiry (POST .../backlog { requirePreview: true })
+        Admin->>Api: POST podcast/index/{name}/backlog { requirePreview: true }
+        Api->>Store: TryGet(podcastId, nowUtc)
+        Store-->>Api: null (expired / missing)
+        Api-->>Admin: 409 { reason: "previewExpired", message } (no walk)
+    else Direct backlog index (POST .../backlog {})
+        Admin->>Api: POST podcast/index/{name}/backlog {}
+        Api->>Store: TryGet(podcastId, nowUtc)
+        Store-->>Api: null
+        Api->>Updater: Update(podcast) [full catalogue walk]
+        Api-->>Admin: 200 { indexedEpisodes }
+    end
+```
+
+The confirm no longer persists what the walk learns (expensive-query flags, YouTube indexing hints, additional-channel
+flags, show episode counts); the hourly Indexer learns them.
 
 ### Episode lookup planner (single-episode FindEpisode, Spotify + Apple)
 
@@ -679,6 +762,10 @@ pass `null` today. It is **not** the cross-service early-stop pattern; date-scop
 | `Apple pagination circuit-breaker tripped:` | Error | `ApplePodcastService` via `AppleCataloguePagination` |
 | `Catalogue episode lookup:` | Info | `CatalogueLookupExecutor` (one line per single-episode lookup) |
 | `Catalogue request timeout guard fired:` | Warning | `CatalogueRequestGuard` (Spotify + Apple, 10 s) |
+| `IndexerPreviewHandoffUsed` | Warning | `PodcastUpdater` (confirm indexed the previewed episodes, no walk) |
+| `IndexerPreviewHandoffMissing` | Warning | `Indexer` (direct confirm found no live hand-off and discovered for itself) |
+| `IndexerPreviewHandoffExpired` | Warning | `Indexer` (confirm-of-preview found expired/missing hand-off; returned 409 `previewExpired`, no walk) |
+| `IndexerPreviewHandoffSaveFailed` | Warning | `Indexer` (preview could not keep its episodes; count still answered) |
 
 KQL: [indexing-app-insights-queries.md](indexing-app-insights-queries.md) (§11 for the episode lookup lines).
 

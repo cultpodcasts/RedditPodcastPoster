@@ -102,7 +102,8 @@ public class RemovedParentExclusionRules
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
             TitleCasingRulesContainer = "titlecasing",
             PushSubscriptionsContainer = "push",
-            EpisodeLookupMissesContainer = "episodelookupmisses"
+            EpisodeLookupMissesContainer = "episodelookupmisses",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         };
 
         // Act
@@ -137,7 +138,8 @@ public class RemovedParentExclusionRules
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
             TitleCasingRulesContainer = "titlecasing",
             PushSubscriptionsContainer = "push",
-            EpisodeLookupMissesContainer = "episodelookupmisses"
+            EpisodeLookupMissesContainer = "episodelookupmisses",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         };
 
         // Act
@@ -167,7 +169,8 @@ public class RemovedParentExclusionRules
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
             TitleCasingRulesContainer = "titlecasing",
             PushSubscriptionsContainer = "push",
-            EpisodeLookupMissesContainer = "episodelookupmisses"
+            EpisodeLookupMissesContainer = "episodelookupmisses",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         };
 
         // Act

@@ -17,15 +17,19 @@ public class IndexPodcastHandler(
         IHandlerContext ctx,
         string podcastName,
         CancellationToken c) =>
-        Respond(ctx, () => podcastIndexService.IndexAsync(podcastName, c), c);
+        Respond(ctx, () => podcastIndexService.IndexAsync(podcastName, c), CatalogueIndexRejection.TimedOutMessage, c);
 
     public Task<HttpResponseData> HandleBacklog(
         IHandlerContext ctx,
-        string podcastName,
+        PodcastBacklogIndexRequest request,
         CancellationToken c) =>
-        Respond(ctx, () => podcastIndexService.IndexBacklogAsync(podcastName, c), c);
+        Respond(
+            ctx,
+            () => podcastIndexService.IndexBacklogAsync(request.PodcastName, c, request.RequirePreview),
+            CatalogueIndexRejection.BacklogTimedOutMessage,
+            c);
 
-    /// <summary>Query: counts what a backlog Index would add. Changes nothing (CQRS).</summary>
+    /// <summary>Query: counts what a backlog Index would add. Saves nothing to the catalogue (keeps a 10-minute preview hand-off in IndexPreviewHandoffs).</summary>
     public async Task<HttpResponseData> HandleBacklogPreview(
         IHandlerContext ctx,
         string podcastName,
@@ -40,7 +44,11 @@ public class IndexPodcastHandler(
                 await ctx.Ok(new IndexPodcastBacklogPreviewResponse
                 {
                     NewEpisodeCount = result.Preview!.NewEpisodeCount,
-                    IgnoredEpisodeCount = result.Preview.IgnoredEpisodeCount
+                    IgnoredEpisodeCount = result.Preview.IgnoredEpisodeCount,
+                    PreviewExpiresUtc = result.Preview.HandoffExpiresUtc,
+                    Message = result.Preview.HandoffExpiresUtc.HasValue
+                        ? IndexPodcastBacklogPreviewResponse.FreshnessNote
+                        : null
                 }, c),
             PodcastIndexStatus.NotFound =>
                 await ctx.NotFound(new IndexPodcastResponse { IndexStatus = indexStatus }, c),
@@ -50,7 +58,7 @@ public class IndexPodcastHandler(
                 await ctx.Json(HttpStatusCode.GatewayTimeout, new CatalogueIndexRejection
                 {
                     Reason = CatalogueIndexRejection.TimedOut,
-                    Message = CatalogueIndexRejection.TimedOutMessage
+                    Message = CatalogueIndexRejection.BacklogPreviewTimedOutMessage
                 }, c),
             _ => await LogAndFail(ctx, c)
         };
@@ -59,6 +67,7 @@ public class IndexPodcastHandler(
     private async Task<HttpResponseData> Respond(
         IHandlerContext ctx,
         Func<Task<PodcastIndexResult>> index,
+        string timedOutMessage,
         CancellationToken c)
     {
         var result = await index();
@@ -77,11 +86,17 @@ public class IndexPodcastHandler(
                     Reason = CatalogueIndexRejection.IndexingInProgress,
                     Message = CatalogueIndexRejection.IndexingInProgressMessage
                 }, c),
+            PodcastIndexStatus.PreviewExpired =>
+                await ctx.Conflict(new CatalogueIndexRejection
+                {
+                    Reason = CatalogueIndexRejection.PreviewExpired,
+                    Message = CatalogueIndexRejection.PreviewExpiredMessage
+                }, c),
             PodcastIndexStatus.TimedOut =>
                 await ctx.Json(HttpStatusCode.GatewayTimeout, new CatalogueIndexRejection
                 {
                     Reason = CatalogueIndexRejection.TimedOut,
-                    Message = CatalogueIndexRejection.TimedOutMessage
+                    Message = timedOutMessage
                 }, c),
             PodcastIndexStatus.Failed =>
                 await ctx.InternalError(ApiErrorResponse.Failure("Unable to index podcast"), c),
