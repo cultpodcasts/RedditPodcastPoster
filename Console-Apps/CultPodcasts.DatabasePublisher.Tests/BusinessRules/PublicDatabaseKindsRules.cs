@@ -571,6 +571,78 @@ public sealed class PublicDatabaseKindsRules : IDisposable
             .Should().Equal(kept.Id);
     }
 
+    [Fact(DisplayName =
+        "Public database: when a live news show has no reports, then no file is published for it while a sibling " +
+        "show with a report is, because a show is a candidate only when its partition-scoped report count is above " +
+        "zero (#1649).")]
+    public async Task news_show_without_reports_is_not_published()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var withReport = _scenario.GivenNewsShow(organisation);
+        var withoutReport = _scenario.GivenNewsShow(organisation);
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(withReport));
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 2);
+
+        // Act
+        await _scenario.PublishFirstTime();
+
+        // Assert
+        _scenario.Files.Keys.Should().BeEquivalentTo(organisation.FileKey, withReport.FileKey);
+        _scenario.Files.Keys.Should().NotContain(withoutReport.FileKey);
+    }
+
+    [Fact(DisplayName =
+        "Public database: when a live news show's only reports are removed, then its file is still published with " +
+        "no reports, because the candidate rule counts removed rows as podcasts and organisations do and only the " +
+        "file content leaves removed reports out (#1649).")]
+    public async Task news_show_with_only_removed_reports_is_still_published()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var show = _scenario.GivenNewsShow(organisation);
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r =>
+        {
+            r.SetNewsShowProperties(show);
+            r.Removed = true;
+        });
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 2);
+
+        // Act
+        await _scenario.PublishFirstTime();
+
+        // Assert
+        _scenario.Files.Keys.Should().Contain(show.FileKey);
+        ReadFile(show.FileKey)["reports"]!.AsArray().Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Public database: when live news shows are checked for candidacy, then each is counted once by its own " +
+        "organisation and show id and a removed show is not counted, because the count is the only candidate query " +
+        "for a show and replaces enumerating its report documents (#1649).")]
+    public async Task news_show_candidacy_counts_each_live_show_once_by_organisation_and_show()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var first = _scenario.GivenNewsShow(organisation);
+        var second = _scenario.GivenNewsShow(organisation);
+        var removed = _scenario.GivenNewsShow(organisation, s => s.Removed = true);
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(first));
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 2, r => r.SetNewsShowProperties(second));
+
+        // Act
+        await _scenario.PublishFirstTime();
+
+        // Assert
+        _scenario.NewsShowCountCalls.Should().BeEquivalentTo(
+            new (Guid OrganisationId, Guid NewsShowId)[]
+            {
+                (organisation.Id, first.Id),
+                (organisation.Id, second.Id)
+            });
+        _scenario.NewsShowCountCalls.Should().NotContain(c => c.NewsShowId == removed.Id);
+    }
+
     private JsonObject ReadFile(string fileKey) => JsonNode.Parse(_scenario.Files[fileKey])!.AsObject();
 
     private static IEnumerable<string> PropertyNames(JsonObject node) => node.Select(p => p.Key);

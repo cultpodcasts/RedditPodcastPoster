@@ -93,6 +93,25 @@ public class NewsReportRepository(
                 newsOrganisationId));
     }
 
+    public Task<int> CountByNewsShowId(Guid newsOrganisationId, Guid newsShowId)
+    {
+        var iterator = container.GetItemQueryIterator<int>(
+            new QueryDefinition(
+                    "SELECT VALUE COUNT(1) FROM c WHERE c.newsOrganisationId = @orgId AND c.newsShowId = @newsShowId")
+                .WithParameter("@orgId", newsOrganisationId.ToString())
+                .WithParameter("@newsShowId", newsShowId.ToString()),
+            requestOptions: new QueryRequestOptions { PartitionKey = ToPartitionKey(newsOrganisationId) });
+
+        return CatalogueFeed.Count(
+            iterator,
+            ex => logger.LogError(
+                ex,
+                "{method}: error counting news reports by org-id '{OrgId}' and news-show-id '{NewsShowId}'.",
+                nameof(CountByNewsShowId),
+                newsOrganisationId,
+                newsShowId));
+    }
+
     public IAsyncEnumerable<NewsReport> GetByNewsOrganisationId(Guid newsOrganisationId)
     {
         var query = container
