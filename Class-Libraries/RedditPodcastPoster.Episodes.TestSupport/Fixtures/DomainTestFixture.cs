@@ -1,6 +1,7 @@
 using AutoFixture;
 using AutoFixture.Dsl;
 using RedditPodcastPoster.Episodes.Adapters.Inputs;
+using RedditPodcastPoster.Episodes.Matching;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 
@@ -341,6 +342,33 @@ public sealed class DomainTestFixture
     }
 
     throw new InvalidOperationException($"Could not generate a title not contained in '{text}'.");
+  }
+
+  /// <summary>
+  /// Random title that produces zero title evidence against <paramref name="text"/> in
+  /// <see cref="CatalogueMatchScorer"/> (neither equals-or-contains nor fuzzy-matches).
+  /// Use when a test asserts zero-title-evidence behaviour and <see cref="CreateTitleNotContainedIn"/>
+  /// could still trigger fuzzy matching on the small word list.
+  /// </summary>
+  public string CreateTitleWithNoCatalogueTitleEvidenceAgainst(string text)
+  {
+    var release = UtcDateDaysAgo(2);
+    var probe = new Episode { Title = text, ReleaseUtc = release };
+    var spotifyId = CreateSpotifyId();
+    for (var attempt = 0; attempt < 200; attempt++)
+    {
+      var candidate = CreateTitle();
+      if (EpisodeTitleMatch.EqualsOrContains(candidate, text) ||
+          EpisodeTitlePartMarkers.Conflict(text, candidate))
+        continue;
+      var item = new Episode { Title = candidate, ReleaseUtc = release };
+      EpisodeServicePresence.SetSpotifyIdentity(item, spotifyId);
+      if (CatalogueMatchScorer.Score(probe, item) == 0)
+        return candidate;
+    }
+
+    throw new InvalidOperationException(
+      $"Could not generate a title with zero catalogue title evidence against '{text}'.");
   }
 
   /// <summary>UTC time-of-day with non-midnight seconds (Apple/YouTube publish times).</summary>

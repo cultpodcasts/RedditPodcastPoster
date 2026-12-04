@@ -52,7 +52,14 @@ namespace RedditPodcastPoster.Episodes.Matching;
 /// <see cref="SelectBestMatch"/> prefers the row that earned that credit over closeness to the shifted probe.
 /// Title evidence (#1445): when the title scores zero and duration is out of band, only a shorter YouTube clip of
 /// longer audio (or a missing duration) whose non-boilerplate description matches may carry the match; in-band
-/// candidates keep the multi-criteria rules. Titles carrying
+/// candidates keep the multi-criteria rules, except that when <c>titlePoints == 0</c>, <c>descriptionPoints == 0</c>,
+/// and <c>releasePoints &lt; SameCalendarDayReleasePoints</c> (weak in-window release), curated guests, subjects, and
+/// description-extracted proper nouns are all withheld so weak-window zero-title/zero-description rows never reach
+/// <see cref="MatchThreshold"/> (withholding those tips rather than returning <c>0</c> preserves the 45/50
+/// duration-plus-weak-window score contract, #1657). In <see cref="SelectBestMatch"/>, when any non-conflicting
+/// candidate in the supplied candidate list has an identical normalised title (case-insensitive) — show-wide, not
+/// limited to release-window-admitted rows, so a shifted probe cannot let a zero-title row steal the match — a
+/// zero-title-evidence candidate cannot win (#1657). Titles carrying
 /// conflicting part or episode numbers (<see cref="EpisodeTitlePartMarkers"/>) score zero. Description and
 /// proper-noun overlap ignore the show's repeated boilerplate when the caller supplies a
 /// <see cref="CatalogueDescriptionBoilerplate"/>, and the description bridge only applies when the YouTube probe is
@@ -71,6 +78,7 @@ public static class CatalogueMatchScorer
     /// </summary>
     public const int NearExactDurationPoints = 5;
     public const int WeakInWindowReleasePoints = 15;
+    public const int ExactTitlePoints = 25;
     public const int FuzzyTitlePoints = 25;
     public const int SubstringTitlePoints = 20;
     public const int FuzzyDescriptionPoints = FuzzyTitlePoints;
@@ -203,14 +211,19 @@ public static class CatalogueMatchScorer
         score += releasePoints;
         score += titlePoints;
         score += descriptionPoints;
-        var sharedGuestNames = SharedCanonicalNames(probe.Guests, catalogueItem.Guests);
-        score += ScoreFromSharedNameCount(
-            sharedGuestNames.Count,
-            SingleSharedGuestPoints,
-            MultipleSharedGuestPoints);
-        // One tip per recognised name: shared guests are not also credited as shared subjects.
-        score += ScoreSubjects(probe.Subjects, catalogueItem.Subjects, subjectFilters, sharedGuestNames);
-        score += ScoreProperNouns(probe, catalogueItem, probeDescription, catalogueDescription, subjectFilters);
+        // Weak-window guard (#1657): without title or description evidence, an adjacent-day (weak in-window)
+        // release must not clear the threshold on shared proper nouns/subjects/guests alone.
+        if (titlePoints > 0 || descriptionPoints > 0 || releasePoints >= SameCalendarDayReleasePoints)
+        {
+            var sharedGuestNames = SharedCanonicalNames(probe.Guests, catalogueItem.Guests);
+            score += ScoreFromSharedNameCount(
+                sharedGuestNames.Count,
+                SingleSharedGuestPoints,
+                MultipleSharedGuestPoints);
+            // One tip per recognised name: shared guests are not also credited as shared subjects.
+            score += ScoreSubjects(probe.Subjects, catalogueItem.Subjects, subjectFilters, sharedGuestNames);
+            score += ScoreProperNouns(probe, catalogueItem, probeDescription, catalogueDescription, subjectFilters);
+        }
 
         // Bridge only for a YouTube clip of longer audio (or a missing duration): audio shorter than the video
         // and out of band is a different episode, not a segment of it (#1445).
@@ -250,6 +263,14 @@ public static class CatalogueMatchScorer
         return leftSet.Count(rightSet.Contains);
     }
 
+    /// <summary>
+    /// Selects the highest-scoring candidate at or above <see cref="MatchThreshold"/>.
+    /// When any non-conflicting candidate in <paramref name="candidates"/> has an identical normalised title
+    /// (case-insensitive) to <paramref name="probe"/> — checked across the whole candidate slice rather than
+    /// only release-window-admitted rows so a shifted probe cannot let a zero-title row steal the match —
+    /// candidates with zero title score are skipped (failing safe toward a miss on recurring-title shows, #1657).
+    /// On a score tie, an exact normalised title (case-insensitive) beats a fuzzy or substring title match (#1657).
+    /// </summary>
     public static Episode? SelectBestMatch(
         Episode probe,
         IEnumerable<Episode> candidates,
@@ -257,21 +278,36 @@ public static class CatalogueMatchScorer
         DateTime? youTubePublished = null,
         CatalogueDescriptionBoilerplate? boilerplate = null)
     {
+        var candidateList = candidates as IList<Episode> ?? candidates.ToList();
+        var probeNormalisedTitle = EpisodeTitleMatch.Normalise(probe.Title);
+        var hasIdenticalTitleCandidate = HasIdenticalTitleCandidate(probe, candidateList);
+
         Episode? best = null;
         var bestScore = 0;
+        var bestExactTitle = false;
         var bestSharedSubjects = -1;
         var bestRawPublishDay = false;
         var bestDurationDelta = long.MaxValue;
         var bestReleaseDelta = long.MaxValue;
 
-        foreach (var candidate in candidates)
+        foreach (var candidate in candidateList)
         {
+            if (hasIdenticalTitleCandidate && ScoreTitle(probe.Title, candidate.Title) == 0)
+            {
+                continue;
+            }
+
             var score = Score(probe, candidate, subjectFilters, youTubePublished, boilerplate);
             if (score < MatchThreshold)
             {
                 continue;
             }
 
+            var exactTitle = probeNormalisedTitle.Length > 0 &&
+                string.Equals(
+                    EpisodeTitleMatch.Normalise(candidate.Title),
+                    probeNormalisedTitle,
+                    StringComparison.OrdinalIgnoreCase);
             var sharedSubjects = CountSharedSubjects(probe.Subjects, candidate.Subjects, subjectFilters);
             var durationDelta = probe.Length > TimeSpan.Zero && candidate.Length > TimeSpan.Zero
                 ? Math.Abs((candidate.Length - probe.Length).Ticks)
@@ -287,10 +323,12 @@ public static class CatalogueMatchScorer
                 youTubePublished,
                 durationDelta < NearExactDurationTolerance.Ticks);
 
-            var tied = score == bestScore && sharedSubjects == bestSharedSubjects;
+            var sameScoreAndExact = score == bestScore && exactTitle == bestExactTitle;
+            var tied = sameScoreAndExact && sharedSubjects == bestSharedSubjects;
             if (best == null ||
                 score > bestScore ||
-                (score == bestScore && sharedSubjects > bestSharedSubjects) ||
+                (score == bestScore && exactTitle && !bestExactTitle) ||
+                (sameScoreAndExact && sharedSubjects > bestSharedSubjects) ||
                 (tied && rawPublishDay && !bestRawPublishDay) ||
                 (tied && rawPublishDay == bestRawPublishDay && durationDelta < bestDurationDelta) ||
                 (tied &&
@@ -300,6 +338,7 @@ public static class CatalogueMatchScorer
             {
                 best = candidate;
                 bestScore = score;
+                bestExactTitle = exactTitle;
                 bestSharedSubjects = sharedSubjects;
                 bestRawPublishDay = rawPublishDay;
                 bestDurationDelta = durationDelta;
@@ -428,6 +467,22 @@ public static class CatalogueMatchScorer
             podcast: null);
     }
 
+    private static bool HasIdenticalTitleCandidate(Episode probe, IEnumerable<Episode> candidates)
+    {
+        var probeTitle = EpisodeTitleMatch.Normalise(probe.Title);
+        if (probeTitle.Length == 0)
+        {
+            return false;
+        }
+
+        return candidates.Any(c =>
+            !EpisodeTitlePartMarkers.Conflict(probe.Title, c.Title) &&
+            string.Equals(
+                EpisodeTitleMatch.Normalise(c.Title),
+                probeTitle,
+                StringComparison.OrdinalIgnoreCase));
+    }
+
     private static int ScoreTitle(string probeTitle, string catalogueTitle)
     {
         var left = WebUtility.HtmlDecode(probeTitle.Trim());
@@ -437,8 +492,12 @@ public static class CatalogueMatchScorer
             return 0;
         }
 
-        if (left.Equals(right, StringComparison.OrdinalIgnoreCase) ||
-            left.Contains(right, StringComparison.OrdinalIgnoreCase) ||
+        if (left.Equals(right, StringComparison.OrdinalIgnoreCase))
+        {
+            return ExactTitlePoints;
+        }
+
+        if (left.Contains(right, StringComparison.OrdinalIgnoreCase) ||
             right.Contains(left, StringComparison.OrdinalIgnoreCase))
         {
             return SubstringTitlePoints;

@@ -289,7 +289,10 @@ public sealed partial class EpisodePlatformMatcher
 
         var probeTitle = EpisodeTitleMatch.Normalise(probe.Title);
         var exact = poolSource
-            .Where(x => EpisodeTitleMatch.Normalise(x.Title) == probeTitle)
+            .Where(x => string.Equals(
+                EpisodeTitleMatch.Normalise(x.Title),
+                probeTitle,
+                StringComparison.OrdinalIgnoreCase))
             .ToList();
         var pool = exact.Count > 0 ? exact : poolSource;
 

@@ -4,7 +4,7 @@ namespace RedditPodcastPoster.Episodes.Matching;
 
 /// <summary>
 /// Shared title predicate for catalogue length/date matching and catch-up same-title deferral:
-/// HTML-decode, trim, then ordinal equals or either side contains the other
+/// HTML-decode, trim, then case-insensitive ordinal equals or either side contains the other
 /// (<see cref="EpisodePlatformMatcher.FindCatalogueMatchByLength"/> /
 /// <see cref="EpisodePlatformMatcher.FindCatalogueMatchByDate"/> first branch).
 /// Empty titles after normalise never match via Contains (blank equals blank only).
@@ -17,12 +17,12 @@ public static class EpisodeTitleMatch
         var normalisedRight = Normalise(right);
         if (normalisedLeft.Length == 0 || normalisedRight.Length == 0)
         {
-            return normalisedLeft == normalisedRight;
+            return normalisedLeft.Equals(normalisedRight, StringComparison.OrdinalIgnoreCase);
         }
 
-        return normalisedLeft == normalisedRight ||
-               normalisedLeft.Contains(normalisedRight, StringComparison.Ordinal) ||
-               normalisedRight.Contains(normalisedLeft, StringComparison.Ordinal);
+        return normalisedLeft.Equals(normalisedRight, StringComparison.OrdinalIgnoreCase) ||
+               normalisedLeft.Contains(normalisedRight, StringComparison.OrdinalIgnoreCase) ||
+               normalisedRight.Contains(normalisedLeft, StringComparison.OrdinalIgnoreCase);
     }
 
     public static string Normalise(string? title) =>
