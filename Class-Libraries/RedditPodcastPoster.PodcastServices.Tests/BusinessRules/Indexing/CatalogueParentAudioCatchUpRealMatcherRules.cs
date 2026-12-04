@@ -490,6 +490,90 @@ public class CatalogueParentAudioCatchUpRealMatcherRules
 
     [Fact(DisplayName =
         "Catalogue parent audio catch-up guard, real Spotify matcher: when a 42-minute report older than the 7-day " +
+        "catch-up window has the 6-minute clip's title in different letter case, both lack Spotify, and the show's " +
+        "Spotify episode carries the clip's own title, then the clip is not saved with that link, because " +
+        "same-title deferral ignores case and the shorter clip must defer to the longer report (#1657 / #1663).")]
+    public async Task real_spotify_clip_defers_to_longer_report_whose_title_differs_only_by_case()
+    {
+        // Arrange
+        var (organisation, podcast) = SeedOrganisation(spotifyShow: true, applePodcast: false);
+        var clipRelease = DomainTestFixture.UtcDateDaysAgo(1).AddHours(9);
+        var fullRelease = DomainTestFixture.UtcDateDaysAgo(CatalogueParentsUpdater.AudioCatchUpRecency.Days + 3);
+        var clipTitle = _fixture.CreateTitle();
+        var fullTitle = clipTitle.ToUpperInvariant();
+        fullTitle.Should().NotBe(clipTitle, "the report titles must differ only by letter case");
+        var full = Report(podcast, organisation, fullRelease, FullLength, fullTitle);
+        var clip = Report(podcast, organisation, clipRelease, ClipLength, clipTitle);
+        _storedReports = [full, clip];
+        _spotifyShow = [SpotifyEpisode(_fixture.CreateSpotifyId(), clipRelease, FullLength, clipTitle)];
+
+        // Act
+        await Sut.UpdateParents([organisation.Id], OddHourPass(DomainTestFixture.UtcDateDaysAgo(30)));
+
+        // Assert
+        _savedReports.Should().BeEmpty();
+        clip.Services.Should().NotContainKey(ServiceKeys.Spotify);
+        full.Services.Should().NotContainKey(ServiceKeys.Spotify);
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent audio catch-up guard, real Spotify matcher: when a 42-minute report older than the 7-day " +
+        "catch-up window has a title that contains the 6-minute clip's title in different letter case, both lack " +
+        "Spotify, and the show's Spotify episode carries the clip's own title, then the clip is not saved with that " +
+        "link, because same-title deferral uses case-insensitive equals-or-contains.")]
+    public async Task real_spotify_clip_defers_to_longer_report_whose_title_contains_clip_title_in_other_case()
+    {
+        // Arrange
+        var (organisation, podcast) = SeedOrganisation(spotifyShow: true, applePodcast: false);
+        var clipRelease = DomainTestFixture.UtcDateDaysAgo(1).AddHours(9);
+        var fullRelease = DomainTestFixture.UtcDateDaysAgo(CatalogueParentsUpdater.AudioCatchUpRecency.Days + 3);
+        var clipTitle = _fixture.CreateTitle(3);
+        var fullTitle = $"{clipTitle.ToUpperInvariant()} Full Statement";
+        fullTitle.Should().NotContain(clipTitle, "the clip title must be contained only ignoring letter case");
+        var full = Report(podcast, organisation, fullRelease, FullLength, fullTitle);
+        var clip = Report(podcast, organisation, clipRelease, ClipLength, clipTitle);
+        _storedReports = [full, clip];
+        _spotifyShow = [SpotifyEpisode(_fixture.CreateSpotifyId(), clipRelease, FullLength, clipTitle)];
+
+        // Act
+        await Sut.UpdateParents([organisation.Id], OddHourPass(DomainTestFixture.UtcDateDaysAgo(30)));
+
+        // Assert
+        _savedReports.Should().BeEmpty();
+        clip.Services.Should().NotContainKey(ServiceKeys.Spotify);
+        full.Services.Should().NotContainKey(ServiceKeys.Spotify);
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent audio catch-up control, real Spotify matcher: when the longer report older than the 7-day " +
+        "catch-up window has an unrelated title, and the show's Spotify episode carries the clip's title, then the " +
+        "clip is saved with that link, because only a same-title longer report (ignoring case) defers the clip.")]
+    public async Task real_spotify_clip_is_linked_when_longer_report_has_an_unrelated_title()
+    {
+        // Arrange
+        var (organisation, podcast) = SeedOrganisation(spotifyShow: true, applePodcast: false);
+        var clipRelease = DomainTestFixture.UtcDateDaysAgo(1).AddHours(9);
+        var fullRelease = DomainTestFixture.UtcDateDaysAgo(CatalogueParentsUpdater.AudioCatchUpRecency.Days + 3);
+        // Seven words is the longest generated title, so the unrelated title cannot contain the clip title either.
+        var clipTitle = _fixture.CreateTitle(7);
+        var full = Report(podcast, organisation, fullRelease, FullLength, _fixture.CreateTitleNotContainedIn(clipTitle));
+        var clip = Report(podcast, organisation, clipRelease, ClipLength, clipTitle);
+        _storedReports = [full, clip];
+        var spotifyId = _fixture.CreateSpotifyId();
+        _spotifyShow = [SpotifyEpisode(spotifyId, clipRelease, FullLength, clipTitle)];
+
+        // Act
+        await Sut.UpdateParents([organisation.Id], OddHourPass(DomainTestFixture.UtcDateDaysAgo(30)));
+
+        // Assert
+        var saved = _savedReports.Should().ContainSingle().Subject;
+        saved.Id.Should().Be(clip.Id);
+        saved.Services![ServiceKeys.Spotify].Url.Should().Be(_fixture.DefaultSpotifyUrl(spotifyId));
+        full.Services.Should().NotContainKey(ServiceKeys.Spotify);
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent audio catch-up guard, real Spotify matcher: when a 42-minute report older than the 7-day " +
         "catch-up window and a 6-minute same-title clip inside it are both missing Spotify, and the show has only " +
         "the 42-minute episode, then the clip is not saved with that link, because a shorter item must not take a " +
         "link while a strictly longer same-title item still lacks it, even outside the recency window.")]
