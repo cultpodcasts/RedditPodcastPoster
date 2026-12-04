@@ -95,7 +95,24 @@ HTTP 409 + `CatalogueIndexRejection` matches the handler's existing command-reje
 `504 TimedOut`), satisfies CQRS (a command outcome, never a resource read model), and is already forwarded verbatim by
 the Cloudflare Api Worker. Direct backlog confirms without a preview (`{}` or omitted body, `requirePreview: false`,
 such as when the preview timed out and the admin chose "index anyway") still fall back to discovering for themselves
-unchanged. A confirm that completes discards the hand-off (scoped by `AttemptId` and header/chunk ETag); a confirm cut
+unchanged.
+
+*Optional request body contract (`POST podcast/index/{name}/backlog`):* the body is optional and the controller reads it
+itself (`IndexPodcastBacklogRequestReader`), **after** authorisation and **without** `[FromBody]`. The Isolated worker's
+`[FromBody]` conversion throws when `Content-Type` is absent and on an empty body, and `FunctionInputBindingBadRequestMiddleware`
+turns that into HTTP 400 before any controller code runs, so it would have rejected callers that send no body and would
+have answered 400 instead of 401 to unauthenticated callers. `Content-Type` is never consulted.
+
+| Body | Result |
+| --- | --- |
+| none, empty, or whitespace-only (any or no `Content-Type`) | `RequirePreview = false` |
+| JSON `null` or `{}` (any or no `Content-Type`) | `RequirePreview = false` |
+| `{ "requirePreview": false }` / `{ "requirePreview": true }` (property name case-insensitive; other properties ignored) | `RequirePreview` as sent |
+| malformed JSON; a JSON array, string, number or boolean; `requirePreview` that is not a JSON boolean (string, number, object, array) | HTTP **400** `{ "error": "Request body could not be read." }` (the same envelope as other input-binding failures); the handler is not called |
+| `{ "requirePreview": null }` | HTTP **400**, same envelope: `requirePreview` is the safety switch that stops a confirm running the slow full walk, so a null is ambiguous and is rejected rather than read as `false` |
+| unauthenticated or non-admin caller | HTTP **401** before the body is read |
+
+`POST podcast/index/{name}` (the curator hub Index) takes no body. A confirm that completes discards the hand-off (scoped by `AttemptId` and header/chunk ETag); a confirm cut
 by the budget keeps it, so the retry stays inside the lifetime. A budget/cancel 504 on the confirm answers a message
 that says some episodes may already be saved (and will reach search on the next pull-indexer run), to retry confirm
 within 10 minutes with a kept preview, or to run a fresh preview then confirm. Top-up of later episodes is #1655.

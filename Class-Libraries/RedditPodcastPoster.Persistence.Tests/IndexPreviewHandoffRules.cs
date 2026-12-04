@@ -459,7 +459,7 @@ public class IndexPreviewHandoffRules
     }
 
     [Theory(DisplayName =
-        "Reading a hand-off with corrupted header or chunk metadata answers nothing without throwing, because a malformed LookUps document falls back cleanly to discovery.")]
+        "Reading a hand-off with corrupted header or chunk metadata answers nothing without throwing, because a malformed IndexPreviewHandoffs document is treated as an absent hand-off and the confirm answers PreviewExpired (or discovers when no preview is required) instead of failing.")]
     [InlineData("negative-episode-count")]
     [InlineData("negative-chunk-count")]
     [InlineData("header-podcast-mismatch")]

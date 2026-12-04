@@ -60,7 +60,7 @@ public class PodcastControllerBacklogAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.IndexBacklog(req.Object, podcastName, null, CancellationToken.None);
+        var result = await sut.IndexBacklog(req.Object, podcastName, CancellationToken.None);
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -68,30 +68,6 @@ public class PodcastControllerBacklogAuthTests
             h => h.HandleBacklog(
                 It.IsAny<IHandlerContext>(),
                 It.Is<PodcastBacklogIndexRequest>(r => r.RequirePreview == false),
-                It.IsAny<CancellationToken>()),
-            Times.Once);
-    }
-
-    [Fact(DisplayName =
-        "When POST backlog index carries requirePreview=true, the controller forwards RequirePreview=true to the handler so confirm-of-preview rejects an expired hand-off instead of running a full walk.")]
-    public async Task backlog_index_forwards_require_preview_from_body()
-    {
-        // Arrange
-        UsePermission("admin");
-        var sut = _mocker.CreateInstance<PodcastController>();
-        var podcastName = _fixture.CreateTitle();
-        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
-        var body = new IndexPodcastBacklogRequest { RequirePreview = true };
-
-        // Act
-        var result = await sut.IndexBacklog(req.Object, podcastName, body, CancellationToken.None);
-
-        // Assert
-        result.StatusCode.Should().Be(HttpStatusCode.OK);
-        _mocker.GetMock<IIndexPodcastHandler>().Verify(
-            h => h.HandleBacklog(
-                It.IsAny<IHandlerContext>(),
-                It.Is<PodcastBacklogIndexRequest>(r => r.RequirePreview),
                 It.IsAny<CancellationToken>()),
             Times.Once);
     }
@@ -106,7 +82,7 @@ public class PodcastControllerBacklogAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.IndexBacklog(req.Object, _fixture.CreateTitle(), null, CancellationToken.None);
+        var result = await sut.IndexBacklog(req.Object, _fixture.CreateTitle(), CancellationToken.None);
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);

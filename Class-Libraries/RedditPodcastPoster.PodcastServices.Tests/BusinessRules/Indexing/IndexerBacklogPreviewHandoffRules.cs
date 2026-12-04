@@ -391,7 +391,7 @@ public class IndexerBacklogPreviewHandoffRules
     }
 
     [Fact(DisplayName =
-        "A backlog confirm that requires a preview returns PreviewExpired without calling Update when no hand-off exists or the read fails, because an unavailable preview must not fall back to the slow full walk.")]
+        "A backlog confirm that requires a preview returns PreviewExpired, emits IndexerPreviewHandoffExpired at Warning, and never calls Update when no hand-off exists, because a missing preview must not fall back to the slow full walk.")]
     public async Task confirm_requiring_preview_when_missing_returns_preview_expired_without_walking()
     {
         // Arrange
@@ -403,6 +403,30 @@ public class IndexerBacklogPreviewHandoffRules
         // Assert
         response.IndexStatus.Should().Be(IndexStatus.PreviewExpired);
         response.UsedPreviewHandoff.Should().BeFalse();
+        _mocker.GetMock<IPodcastUpdater>().Verify(
+            x => x.Update(It.IsAny<Podcast>(), It.IsAny<bool>(), It.IsAny<IndexingContext>()),
+            Times.Never);
+        _logger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning &&
+            entry.Message.StartsWith(Indexer.PreviewHandoffExpiredMessagePrefix));
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm that requires a preview returns PreviewExpired, emits IndexerPreviewHandoffExpired at Warning, and never calls Update when reading the kept hand-off fails, because an unreadable preview must not fall back to the slow full walk.")]
+    public async Task confirm_requiring_preview_when_the_handoff_cannot_be_read_returns_preview_expired_without_walking()
+    {
+        // Arrange
+        await _handoffs.Save(_podcast.Id, [_previewed], 1, 0, _time.GetUtcNow().UtcDateTime);
+        _handoffs.GetError = new InvalidOperationException(_fixture.Create<string>());
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var response = await sut.Index(_podcast.Id, ConfirmPreviewContext).WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.PreviewExpired);
+        response.UsedPreviewHandoff.Should().BeFalse();
+        response.UpdatedEpisodes.Should().BeNull();
         _mocker.GetMock<IPodcastUpdater>().Verify(
             x => x.Update(It.IsAny<Podcast>(), It.IsAny<bool>(), It.IsAny<IndexingContext>()),
             Times.Never);

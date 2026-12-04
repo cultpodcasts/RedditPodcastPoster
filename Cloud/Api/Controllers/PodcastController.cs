@@ -9,6 +9,7 @@ using Api.Dtos.Extensions;
 using Api.Factories;
 using Api.Handlers.Episodes;
 using Api.Handlers.Podcasts;
+using Api.Middleware;
 using Api.Models;
 using Azure.Diagnostics;
 
@@ -74,15 +75,28 @@ public class PodcastController(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "podcast/index/{podcastName}/backlog")]
         HttpRequestData req,
         string podcastName,
-        [FromBody] Dtos.IndexPodcastBacklogRequest? request,
         CancellationToken ct
     ) => HandleRequest(
             req,
             [BacklogIndexRole],
-            new PodcastBacklogIndexRequest(
-                PodcastRouteNameNormalizer.Normalize(podcastName),
-                request?.RequirePreview == true),
-            indexPodcastHandler.HandleBacklog,
+            async (ctx, token) =>
+            {
+                // The body is optional (no body, empty, {} or no Content-Type all mean RequirePreview=false), so it is
+                // read here rather than through [FromBody], and only after the caller has been authorised (#1656).
+                var body = await IndexPodcastBacklogRequestReader.ReadAsync(req.Body, token);
+                if (!body.IsValid)
+                {
+                    return await ctx.BadRequest(
+                        ApiErrorResponse.Failure(FunctionInputBindingFailure.DefaultMessage), token);
+                }
+
+                return await indexPodcastHandler.HandleBacklog(
+                    ctx,
+                    new PodcastBacklogIndexRequest(
+                        PodcastRouteNameNormalizer.Normalize(podcastName),
+                        body.Request.RequirePreview),
+                    token);
+            },
             Unauthorised,
             ct);
 
