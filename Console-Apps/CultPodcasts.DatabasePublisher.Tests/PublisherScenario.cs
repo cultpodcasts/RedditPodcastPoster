@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using CultPodcasts.DatabasePublisher.Consistency;
 using System.Text.Json;
@@ -61,6 +62,12 @@ internal sealed class PublisherScenario : IDisposable
             .Returns(() => NewsShows.ToAsyncEnumerable());
         _mocker.Setup<INewsReportRepository, Task<int>>(r => r.Count(It.IsAny<Guid>()))
             .ReturnsAsync((Guid organisationId) => NewsReports.Count(r => r.NewsOrganisationId == organisationId));
+        _mocker.Setup<INewsReportRepository, Task<int>>(r => r.CountByNewsShowId(It.IsAny<Guid>(), It.IsAny<Guid>()))
+            .ReturnsAsync((Guid organisationId, Guid newsShowId) =>
+            {
+                NewsShowCountCalls.Enqueue((organisationId, newsShowId));
+                return NewsReports.Count(r => r.NewsOrganisationId == organisationId && r.NewsShowId == newsShowId);
+            });
         _mocker.Setup<INewsReportRepository, IAsyncEnumerable<NewsReport>>(
                 r => r.GetByNewsOrganisationId(It.IsAny<Guid>(), It.IsAny<Expression<Func<NewsReport, bool>>>()))
             .Returns((Guid organisationId, Expression<Func<NewsReport, bool>> selector) =>
@@ -107,6 +114,9 @@ internal sealed class PublisherScenario : IDisposable
     public List<NewsOrganisation> NewsOrganisations { get; } = [];
     public List<NewsShow> NewsShows { get; } = [];
     public List<NewsReport> NewsReports { get; } = [];
+
+    /// <summary>The (organisation, show) pairs the publisher counted reports for, in call order.</summary>
+    public ConcurrentQueue<(Guid OrganisationId, Guid NewsShowId)> NewsShowCountCalls { get; } = new();
     public List<Film> Films { get; } = [];
 
     public Podcast GivenPodcast(Action<Podcast>? customize = null)
