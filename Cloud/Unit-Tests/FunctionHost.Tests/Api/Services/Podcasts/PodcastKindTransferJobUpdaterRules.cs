@@ -133,4 +133,110 @@ public class PodcastKindTransferJobUpdaterRules
             j.FailureReason != null &&
             j.CompletedUtc == _now);
     }
+
+    [Fact(DisplayName =
+        "A late completion whose job document has expired (absent) writes a fresh Completed job that takes its " +
+        "enqueue time from the queue message and carries the default ttl, instead of throwing or dropping the " +
+        "result, because Save upserts.")]
+    public async Task late_completion_with_no_existing_job_writes_fresh_job()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var enqueuedUtc = _now.AddHours(-2);
+        var playableCount = _fixture.Create<int>();
+        _existingJob = null;
+        var sut = _mocker.CreateInstance<PodcastKindTransferJobUpdater>();
+
+        // Act
+        await sut.ApplyResultAsync(
+            new PodcastKindTransferResult(
+                PodcastKindTransferStatus.Accepted, podcastId, CatalogueParentKind.NewsOrganisation, playableCount),
+            enqueuedUtc);
+
+        // Assert
+        _savedJobs.Should().ContainSingle(j =>
+            j.PodcastId == podcastId &&
+            j.TargetKind == CatalogueParentKind.NewsOrganisation &&
+            j.Phase == ParentKindTransferJobPhase.Completed &&
+            j.EnqueuedUtc == enqueuedUtc &&
+            j.StartedUtc == _now &&
+            j.CompletedUtc == _now &&
+            j.PlayableCount == playableCount &&
+            j.TimeToLiveSeconds == ParentKindTransferJob.DefaultTimeToLiveSeconds);
+    }
+
+    [Fact(DisplayName =
+        "A late completion over an existing Running job keeps that job's enqueue and start times, because the " +
+        "job still exists and its history is authoritative.")]
+    public async Task completion_over_existing_job_keeps_enqueue_and_start_times()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        _existingJob = new ParentKindTransferJob
+        {
+            PodcastId = podcastId,
+            TargetKind = CatalogueParentKind.TvShow,
+            Phase = ParentKindTransferJobPhase.Running,
+            EnqueuedUtc = _now.AddMinutes(-10),
+            StartedUtc = _now.AddMinutes(-8)
+        };
+        var sut = _mocker.CreateInstance<PodcastKindTransferJobUpdater>();
+
+        // Act
+        await sut.ApplyResultAsync(
+            new PodcastKindTransferResult(
+                PodcastKindTransferStatus.Accepted, podcastId, CatalogueParentKind.TvShow),
+            _now.AddMinutes(-9));
+
+        // Assert
+        _savedJobs.Should().ContainSingle(j =>
+            j.Phase == ParentKindTransferJobPhase.Completed &&
+            j.EnqueuedUtc == _existingJob.EnqueuedUtc &&
+            j.StartedUtc == _existingJob.StartedUtc);
+    }
+
+    [Fact(DisplayName =
+        "ApplyResult AlreadyRunning with no existing job writes nothing, because a worker that lost the lock must " +
+        "not fabricate a job for a transfer someone else owns.")]
+    public async Task already_running_with_no_existing_job_writes_nothing()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        _existingJob = null;
+        var sut = _mocker.CreateInstance<PodcastKindTransferJobUpdater>();
+
+        // Act
+        await sut.ApplyResultAsync(
+            new PodcastKindTransferResult(
+                PodcastKindTransferStatus.AlreadyRunning, podcastId, CatalogueParentKind.TvShow),
+            _now);
+
+        // Assert
+        _savedJobs.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "MarkRunning on an expired (absent) job writes a Running job with the queue message's enqueue time, the " +
+        "start time and the default ttl, without needing an existing job.")]
+    public async Task mark_running_on_expired_job_writes_running()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var enqueuedUtc = _now.AddHours(-3);
+        _existingJob = null;
+        var sut = _mocker.CreateInstance<PodcastKindTransferJobUpdater>();
+
+        // Act
+        await sut.MarkRunningAsync(podcastId, CatalogueParentKind.NewsOrganisation, enqueuedUtc);
+
+        // Assert
+        _savedJobs.Should().ContainSingle(j =>
+            j.PodcastId == podcastId &&
+            j.TargetKind == CatalogueParentKind.NewsOrganisation &&
+            j.Phase == ParentKindTransferJobPhase.Running &&
+            j.EnqueuedUtc == enqueuedUtc &&
+            j.StartedUtc == _now &&
+            j.CompletedUtc == null &&
+            j.TimeToLiveSeconds == ParentKindTransferJob.DefaultTimeToLiveSeconds);
+    }
 }

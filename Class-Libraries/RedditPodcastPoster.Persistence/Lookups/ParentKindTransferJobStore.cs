@@ -6,10 +6,18 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace RedditPodcastPoster.Persistence.Lookups;
 
+/// <summary>
+/// LookUps job per source podcast (id = <see cref="ParentKindTransferJob.IdFor"/>, partition = id). Every write is
+/// an upsert that sets item <c>ttl</c> to <see cref="ParentKindTransferJob.DefaultTimeToLiveSeconds"/>, so each phase
+/// transition restarts the clock and a job expires a week after its last write. Cosmos TTL deletes expired jobs, so
+/// <see cref="Get"/> returns null for a missing job and readers tolerate absence (status is then derived from the
+/// podcast and the same-id TV show / news organisation).
+/// </summary>
 public sealed class ParentKindTransferJobStore(
     Container lookUpsContainer,
     ILogger<ParentKindTransferJobStore> logger) : IParentKindTransferJobStore
 {
+    /// <returns>The job, or null when none exists (never written, or expired by Cosmos TTL).</returns>
     public async Task<ParentKindTransferJob?> Get(Guid podcastId)
     {
         var id = ParentKindTransferJob.IdFor(podcastId);
@@ -28,6 +36,9 @@ public sealed class ParentKindTransferJobStore(
     public async Task Save(ParentKindTransferJob job)
     {
         job.Id = ParentKindTransferJob.IdFor(job.PodcastId);
+        // Re-asserted on every write (not only by the model default) so no writer can persist a job that never
+        // expires, and so a job re-saved from a document read without ttl gains one.
+        job.TimeToLiveSeconds = ParentKindTransferJob.DefaultTimeToLiveSeconds;
         try
         {
             await lookUpsContainer.UpsertItemAsync(job, new PartitionKey(job.Id.ToString()));

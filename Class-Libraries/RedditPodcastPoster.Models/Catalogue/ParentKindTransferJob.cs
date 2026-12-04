@@ -8,12 +8,24 @@ namespace RedditPodcastPoster.Models.Catalogue;
 /// deterministic Guid derived from the podcast id (xor with a fixed namespace) so it never
 /// collides with the single-flight <see cref="ParentKindTransferLock"/> marker, which uses the
 /// podcast id itself.
+/// <para>
+/// The job is a short-lived, curator-facing status record, not a durable lookup. It expires on its own
+/// <see cref="TimeToLiveSeconds"/> after its last write (LookUps has container TTL enabled with defaultTtl -1, so
+/// only documents that set <c>ttl</c> expire). Every reader must therefore treat an absent job as "no job": the
+/// transfer status is then derived from the podcast and the same-id TV show / news organisation.
+/// </para>
 /// </summary>
 [CosmosSelector(ModelType.ParentKindTransferJob)]
 public sealed class ParentKindTransferJob : CosmosSelector, IFileKeyed
 {
     /// <summary>Namespace xor'd with the podcast id to form this document's Cosmos id.</summary>
     public static readonly Guid IdNamespace = Guid.Parse("b3e1c9a0-4f62-4d8e-9a17-6c2d8f0e5b41");
+
+    /// <summary>
+    /// A finished transfer stays queryable for a week (as <see cref="Films.FilmTrailerClaim.DefaultTimeToLiveSeconds"/>);
+    /// each phase write restarts the clock, so a live job never expires mid-transfer.
+    /// </summary>
+    public const int DefaultTimeToLiveSeconds = 7 * 24 * 60 * 60;
 
     public ParentKindTransferJob()
     {
@@ -67,6 +79,13 @@ public sealed class ParentKindTransferJob : CosmosSelector, IFileKeyed
     [JsonPropertyName("failureReason")]
     [JsonPropertyOrder(18)]
     public string? FailureReason { get; set; }
+
+    /// <summary>
+    /// Cosmos per-item TTL (seconds from the last write). Must serialise as <c>ttl</c>, the only name Cosmos honours.
+    /// </summary>
+    [JsonPropertyName("ttl")]
+    [JsonPropertyOrder(19)]
+    public int? TimeToLiveSeconds { get; set; } = DefaultTimeToLiveSeconds;
 
     [JsonPropertyName("fileKey")]
     [JsonPropertyOrder(1000)]

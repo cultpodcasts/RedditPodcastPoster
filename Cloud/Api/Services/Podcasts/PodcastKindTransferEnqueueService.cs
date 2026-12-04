@@ -50,7 +50,8 @@ public class PodcastKindTransferEnqueueService(
 
         // Refuse a second POST while a fresh Queued job is waiting. A Queued job older than the
         // transfer lock window never reached the worker (the host poisoned the message). Stuck
-        // Running with no fresh lock is the same recovery: curators can re-enqueue.
+        // Running with no fresh lock is the same recovery: curators can re-enqueue. An absent job (never written,
+        // or expired by its Cosmos TTL) is no queued job, so the enqueue proceeds.
         var existingJob = await jobStore.Get(podcastId);
         if (existingJob is { Phase: ParentKindTransferJobPhase.Queued } &&
             now - existingJob.EnqueuedUtc < PodcastKindTransferService.LockStaleAfter)
