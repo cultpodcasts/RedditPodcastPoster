@@ -7,6 +7,12 @@ public interface INewsReportRepository : IRepository<NewsReport>, IFilterableRep
 {
     Task<NewsReport?> GetNewsReport(Guid newsOrganisationId, Guid reportId);
     Task<int> Count(Guid newsOrganisationId);
+
+    /// <summary>
+    /// Partition-scoped <c>COUNT(1)</c> of the reports of one news show (removed rows included, as
+    /// <see cref="Count(Guid)"/> counts them for an organisation). Does not read the documents.
+    /// </summary>
+    Task<int> CountByNewsShowId(Guid newsOrganisationId, Guid newsShowId);
     IAsyncEnumerable<NewsReport> GetByNewsOrganisationId(Guid newsOrganisationId);
     IAsyncEnumerable<NewsReport> GetByNewsOrganisationId(
         Guid newsOrganisationId,

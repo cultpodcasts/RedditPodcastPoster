@@ -298,9 +298,7 @@ public class PublicDatabasePublisher(
         await CountEachAsync(liveOrganisations, o => newsReportRepository.Count(o.Id), o =>
             candidates.Add(Candidate.For(
                 o.Id, o.FileKey, PublicKind.NewsOrganisation, previous => BuildNewsOrganisationAsync(o, previous))), progress);
-        await CountEachAsync(liveNewsShows, async s =>
-            await newsReportRepository.GetByNewsOrganisationId(s.NewsOrganisationId, r => r.NewsShowId == s.Id)
-                .CountAsync(), s =>
+        await CountEachAsync(liveNewsShows, s => newsReportRepository.CountByNewsShowId(s.NewsOrganisationId, s.Id), s =>
             candidates.Add(Candidate.For(
                 s.Id, s.FileKey, PublicKind.NewsShow, previous => BuildNewsShowAsync(s, previous, catalogue.OrganisationName(s.NewsOrganisationId)))),
             progress);
