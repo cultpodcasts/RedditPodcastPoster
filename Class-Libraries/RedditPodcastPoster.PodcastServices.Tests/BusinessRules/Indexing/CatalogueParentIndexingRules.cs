@@ -528,6 +528,29 @@ public class CatalogueParentIndexingRules
     }
 
     [Fact(DisplayName =
+        "Catalogue parent indexing: when a news show's denormalised organisation name is stale, then a new report " +
+        "saved under the show carries the live organisation's name, because the indexer holds the organisation and " +
+        "must not copy a name the organisation rename has not reached (#1650).")]
+    public async Task new_report_under_news_show_carries_the_live_organisation_name()
+    {
+        // Arrange
+        var organisation = SeedOrganisation(AutoIndexedYouTubePodcast());
+        var show = SeedNewsShow(organisation, AutoIndexedYouTubePodcast());
+        show.NewsOrganisationName = _fixture.CreateTitleNotContainedIn(organisation.Name);
+        _discovered = [_fixture.CreateYouTubeCatalogueEpisode(b =>
+            b.WithRelease(DomainTestFixture.UtcDateDaysAgo(1)).WithDuration(PostableDuration))];
+
+        // Act
+        var success = await Sut.UpdateParents([show.Id], Context());
+
+        // Assert
+        success.Should().BeTrue();
+        var saved = _savedReports.Should().ContainSingle().Subject;
+        saved.NewsShowId.Should().Be(show.Id);
+        saved.NewsOrganisationName.Should().Be(organisation.Name);
+    }
+
+    [Fact(DisplayName =
         "Catalogue parent indexing: an on-demand index of a news show whose owning organisation is removed is refused " +
         "as NotIndexable (Removed) and saves nothing, because its reports stay suppressed until the organisation is " +
         "restored (#1644).")]

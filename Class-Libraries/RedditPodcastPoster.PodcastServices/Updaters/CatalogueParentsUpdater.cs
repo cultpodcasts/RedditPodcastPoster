@@ -843,7 +843,7 @@ public class CatalogueParentsUpdater(
                         PlayableCosmosFilters.MissingAudioLinkReleasedInHalfOpenRange<NewsReport>(
                             since, before, lookUpSpotify, lookUpApple)))
                 .ToListAsync(cancellationToken).AsTask(),
-            episode => CatalogueParentKindMapper.ToNewsReport(episode, show, organisation.Removed),
+            episode => CatalogueParentKindMapper.ToNewsReport(episode, show, organisation.Removed, organisation.Name),
             enrichOnly ? [] : AdditionalYouTubeChannelSources(show),
             context,
             enrichOnly,

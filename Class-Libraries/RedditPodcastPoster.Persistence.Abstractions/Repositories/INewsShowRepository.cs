@@ -26,6 +26,14 @@ public interface INewsShowRepository : IRepository<NewsShow>, IFilterableReposit
     Task<bool> PatchIndexerState(Guid newsShowId, CatalogueParentIndexerPatch patch);
 
     /// <summary>
+    /// Set only the denormalised <see cref="NewsShow.NewsOrganisationName"/> (one <c>/newsOrganisationName</c> patch),
+    /// for the organisation rename cascade (#1650). Unlike <see cref="IRepository{TEntity}.Save"/> it cannot overwrite
+    /// the indexer-owned <c>lastIndexed</c> / <c>latestReleased</c> / <c>indexing</c> members or a concurrent curator
+    /// edit, and repeating it with the same name is a no-op. Returns false when the NewsShow no longer exists.
+    /// </summary>
+    Task<bool> PatchNewsOrganisationName(Guid newsShowId, string newsOrganisationName);
+
+    /// <summary>
     /// Raise <c>latestReleased</c> to the given value only when the stored value is missing or older, in one
     /// conditional patch, so a concurrent writer that already raised it is never lowered. A stored value that is
     /// already as new counts as done. Returns false when the NewsShow no longer exists.

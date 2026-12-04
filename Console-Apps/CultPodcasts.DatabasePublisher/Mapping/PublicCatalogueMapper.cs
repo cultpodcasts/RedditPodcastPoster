@@ -75,13 +75,15 @@ public static class PublicCatalogueMapper
     public static PublicNewsShow ToPublic(
         NewsShow show,
         IEnumerable<NewsReport> reports,
-        BaselineReleaseText? previous = null) =>
+        BaselineReleaseText? previous = null,
+        string? liveOrganisationName = null) =>
         new(show.Id)
         {
             FileKey = show.FileKey,
             Name = show.Name,
             NewsOrganisationId = show.NewsOrganisationId,
-            NewsOrganisationName = NullIfBlank(show.NewsOrganisationName),
+            // The live organisation's name wins over the show's denormalised copy, which a rename may not have reached (#1650).
+            NewsOrganisationName = NullIfBlank(liveOrganisationName) ?? NullIfBlank(show.NewsOrganisationName),
             Reports = NewestFirst(reports)
                 .Select(r => new PublicNewsReport
                 {

@@ -22,7 +22,8 @@ namespace Api.Services.Catalogue;
 /// <item>Record the redirect in the Cloudflare KV redirect namespace (<see cref="IRedirectService"/>), with the same
 /// loop guard. If the guard refuses, the result is BadRequest and nothing is changed.</item>
 /// <item>Copy the new name onto the denormalised children (<c>newsOrganisationName</c> / <c>tvShowName</c>), as
-/// <c>HydrateDetachedEpisodePodcastProjection</c> copies <c>podcastName</c>.</item>
+/// <c>HydrateDetachedEpisodePodcastProjection</c> copies <c>podcastName</c>. A news organisation's news shows also
+/// carry <c>newsOrganisationName</c> (#1650); it is patched on its own so the indexer's fields are not overwritten.</item>
 /// <item>Update search straight away (<see cref="PlayableSearchRename"/>), as the podcast rename runs
 /// <c>IndexEpisodes</c>.</item>
 /// <item>Leave the stored <c>fileKey</c> unchanged, as a podcast rename does, unless it is empty or a placeholder
@@ -68,6 +69,8 @@ public class CatalogueRenameService(
                     }
                 }
 
+                await SyncNewsShowOrganisationNames(organisation, showsById.Values, ct);
+
                 return (await ParentChangeCascade.Run(
                     newsReportRepository.GetByNewsOrganisationId(organisation.Id),
                     report => report.SyncOrganisationCascade(
@@ -83,6 +86,35 @@ public class CatalogueRenameService(
             newsOrganisationRepository.Save,
             PlayableSearchRename.SeriesNameField,
             c);
+
+    /// <summary>
+    /// Copies the organisation's name onto each of its news shows' denormalised <c>newsOrganisationName</c> (#1650),
+    /// as the reports get it. Only a show whose name differs is written, so a retry after a partial run (or a show
+    /// already in sync) is a no-op. The write is a single-field patch (<see cref="INewsShowRepository.PatchNewsOrganisationName"/>),
+    /// not a <c>Save</c> of the document read here, so the indexer's <c>lastIndexed</c> / <c>latestReleased</c> written
+    /// since that read are never overwritten. The in-memory show is updated too, so the report cascade sees the new name.
+    /// A show deleted mid-rename needs no sync and is skipped.
+    /// </summary>
+    private async Task SyncNewsShowOrganisationNames(
+        NewsOrganisation organisation,
+        IEnumerable<NewsShow> shows,
+        CancellationToken ct)
+    {
+        var name = organisation.Name.Trim();
+        foreach (var show in shows.Where(s => s.NewsOrganisationName != name).ToList())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!await newsShowRepository.PatchNewsOrganisationName(show.Id, name))
+            {
+                logger.LogWarning(
+                    "News show '{ShowId}' was deleted during the rename of news organisation '{OrganisationId}'; not synced.",
+                    show.Id, organisation.Id);
+                continue;
+            }
+
+            show.NewsOrganisationName = name;
+        }
+    }
 
     public Task<CatalogueRenameResult> RenameTvShow(CatalogueRenameCommand command, CancellationToken c) =>
         Rename(

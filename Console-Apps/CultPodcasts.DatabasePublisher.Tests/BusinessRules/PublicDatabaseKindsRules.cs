@@ -222,6 +222,25 @@ public sealed class PublicDatabaseKindsRules : IDisposable
     }
 
     [Fact(DisplayName =
+        "Public database: when a news show's denormalised organisation name is stale (the organisation was renamed), " +
+        "then the show file carries the live organisation's name, because the outlet name on the show page must " +
+        "follow the organisation rename and not wait for the show document to be patched (#1650).")]
+    public async Task news_show_file_carries_the_live_organisation_name()
+    {
+        // Arrange
+        var organisation = _scenario.GivenNewsOrganisation();
+        var show = _scenario.GivenNewsShow(organisation);
+        show.NewsOrganisationName = _fixture.CreateTitleNotContainedIn(organisation.Name);
+        _scenario.GivenNewsReport(organisation, releasedDaysAgo: 1, r => r.SetNewsShowProperties(show));
+
+        // Act
+        await _scenario.PublishFirstTime();
+
+        // Assert
+        ReadFile(show.FileKey)["newsOrganisationName"]!.GetValue<string>().Should().Be(organisation.Name);
+    }
+
+    [Fact(DisplayName =
         "Public database: when a news organisation has show reports and a desk report, then its organisation file " +
         "still lists every live report (show reports and the desk report, newest first) alongside the show file, " +
         "because the organisation file is the hub for shows plus desk and must not be deduped against show files " +
