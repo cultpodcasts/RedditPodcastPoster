@@ -54,6 +54,7 @@ public class CreateSearchIndexProcessorSiblingRules
             TitleCasingRulesContainer = "titlecasing",
             PushSubscriptionsContainer = "push",
             EpisodeLookupMissesContainer = "episodelookupmisses",
+            ParentKindTransferJobsContainer = "parentkindtransferjobs",
             IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         }));
 

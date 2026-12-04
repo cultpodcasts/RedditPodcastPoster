@@ -74,6 +74,7 @@ internal static class ConsoleAppCompositionSupport
             ["cosmosdb:TitleCasingRulesContainer"] = "TitleCasingRules",
             ["cosmosdb:PushSubscriptionsContainer"] = "PushSubscriptions",
             ["cosmosdb:EpisodeLookupMissesContainer"] = "EpisodeLookupMisses",
+            ["cosmosdb:ParentKindTransferJobsContainer"] = "ParentKindTransferJobs",
             ["cosmosdb:IndexPreviewHandoffsContainer"] = "IndexPreviewHandoffs",
             ["youtube:Applications:0:ApiKey"] = "test-youtube-cli-key",
             ["youtube:Applications:0:Name"] = "test-cli",
@@ -163,6 +164,7 @@ internal static class ConsoleAppCompositionSupport
         containerFactory.Setup(x => x.CreateTitleCasingRulesContainer()).Returns(container);
         containerFactory.Setup(x => x.CreatePushSubscriptionsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateEpisodeLookupMissesContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateParentKindTransferJobsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateIndexPreviewHandoffsContainer()).Returns(container);
 
         services.AddSingleton(containerFactory.Object);

@@ -45,6 +45,7 @@ internal static class FunctionHostTestSupport
             ["cosmosdb:TitleCasingRulesContainer"] = "TitleCasingRules",
             ["cosmosdb:PushSubscriptionsContainer"] = "PushSubscriptions",
             ["cosmosdb:EpisodeLookupMissesContainer"] = "EpisodeLookupMisses",
+            ["cosmosdb:ParentKindTransferJobsContainer"] = "ParentKindTransferJobs",
             ["cosmosdb:IndexPreviewHandoffsContainer"] = "IndexPreviewHandoffs",
             ["discover:DynamicLookbackOverlap"] = "00:10:00",
             ["discover:scorer:Enabled"] = "false",
@@ -183,6 +184,7 @@ internal static class FunctionHostTestSupport
         mockContainerFactory.Setup(x => x.CreateTitleCasingRulesContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreatePushSubscriptionsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateEpisodeLookupMissesContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateParentKindTransferJobsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateIndexPreviewHandoffsContainer()).Returns(mockContainer.Object);
 
         services.AddSingleton(mockContainerFactory.Object);

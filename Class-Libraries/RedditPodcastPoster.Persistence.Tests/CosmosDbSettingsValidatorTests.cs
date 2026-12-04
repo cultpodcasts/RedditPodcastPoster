@@ -336,6 +336,22 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("EpisodeLookupMissesContainer");
     }
 
+    [Fact(DisplayName = "Fails when ParentKindTransferJobsContainer is blank")]
+    public void Fails_when_ParentKindTransferJobsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.ParentKindTransferJobsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("ParentKindTransferJobsContainer");
+        result.FailureMessage.Should().Contain("cosmosdb__ParentKindTransferJobsContainer");
+    }
+
     [Fact(DisplayName = "Fails when IndexPreviewHandoffsContainer is blank")]
     public void Fails_when_IndexPreviewHandoffsContainer_is_blank()
     {
@@ -374,6 +390,7 @@ public class CosmosDbSettingsValidatorTests
         TitleCasingRulesContainer = "titlecasingrules",
         PushSubscriptionsContainer = "push",
         EpisodeLookupMissesContainer = "episodelookupmisses",
+        ParentKindTransferJobsContainer = "parentkindtransferjobs",
         IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
     };
 }

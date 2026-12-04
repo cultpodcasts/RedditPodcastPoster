@@ -272,6 +272,26 @@ resource episodeLookupMissesContainer 'Microsoft.DocumentDB/databaseAccounts/sql
   }
 }
 
+// Curator-facing podcast kind-transfer job status (#1665): one doc per source podcast (id = ParentKindTransferJob.IdFor).
+// Opt-in TTL (defaultTtl -1): every job document carries its own 7-day `ttl` (604800 s), refreshed on each write.
+// Dedicated container so short-lived operational status stays out of LookUps. The single-flight lock marker
+// (ParentKindTransferLock) deliberately stays in LookUps.
+resource parentKindTransferJobsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'ParentKindTransferJobs'
+  properties: {
+    resource: {
+      id: 'ParentKindTransferJobs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
 // Ephemeral backlog-index preview hand-off (#1656): header + episode chunks per podcast, each carrying
 // a 10-minute Cosmos `ttl` (600 s). Dedicated container so ephemeral operational state stays out of LookUps.
 resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
