@@ -2,7 +2,7 @@ using System.Text.Json;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 
-namespace RedditPodcastPoster.Persistence.Lookups;
+namespace RedditPodcastPoster.Persistence.Repositories;
 
 /// <summary>
 /// Splits a preview's episodes into slices that each serialize under a byte budget, so no Cosmos document nears its

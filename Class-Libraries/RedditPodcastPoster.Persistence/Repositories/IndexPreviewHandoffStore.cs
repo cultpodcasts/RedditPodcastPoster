@@ -7,39 +7,40 @@ using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Providers;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
-namespace RedditPodcastPoster.Persistence.Lookups;
+namespace RedditPodcastPoster.Persistence.Repositories;
 
 /// <summary>
-/// LookUps hand-off per podcast (header id = <see cref="IndexPreviewHandoff.IdFor"/>, partition = id; chunks at
-/// <see cref="IndexPreviewHandoff.ChunkIdFor"/>). A save writes the chunks first and the header last, so a header that
-/// exists describes a complete set; a read that finds a missing or foreign chunk treats the hand-off as absent. Every
-/// document carries a TTL, so an abandoned or superseded hand-off expires on its own. Deletions are scoped to the
-/// attempt id and checked with If-Match on the header and chunk etags so a stale caller never removes a newer
-/// preview's documents.
+/// Dedicated <c>IndexPreviewHandoffs</c> Cosmos container store per podcast (header id =
+/// <see cref="IndexPreviewHandoff.IdFor"/>, partition = id; chunks at <see cref="IndexPreviewHandoff.ChunkIdFor"/>).
+/// A save writes the chunks first and the header last, so a header that exists describes a complete set; a read that
+/// finds a missing or foreign chunk treats the hand-off as absent. Every document carries a 10-minute Cosmos TTL
+/// (<see cref="IndexPreviewHandoff.LifetimeSeconds"/>), so an abandoned or superseded hand-off expires on its own.
+/// Deletions are scoped to the attempt id and checked with If-Match on the header and chunk etags so a stale caller
+/// never removes a newer preview's documents.
 /// </summary>
 public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
 {
-    private readonly Container _lookUpsContainer;
+    private readonly Container _container;
     private readonly JsonSerializerOptions _jsonSerializerOptions;
     private readonly ILogger<IndexPreviewHandoffStore> _logger;
     private readonly int _maxChunkBytes;
 
     public IndexPreviewHandoffStore(
-        Container lookUpsContainer,
+        Container indexPreviewHandoffsContainer,
         IJsonSerializerOptionsProvider jsonSerializerOptionsProvider,
         ILogger<IndexPreviewHandoffStore> logger)
-        : this(lookUpsContainer, jsonSerializerOptionsProvider, logger, IndexPreviewHandoffChunk.MaxChunkBytes)
+        : this(indexPreviewHandoffsContainer, jsonSerializerOptionsProvider, logger, IndexPreviewHandoffChunk.MaxChunkBytes)
     {
     }
 
     internal IndexPreviewHandoffStore(
-        Container lookUpsContainer,
+        Container indexPreviewHandoffsContainer,
         IJsonSerializerOptionsProvider jsonSerializerOptionsProvider,
         ILogger<IndexPreviewHandoffStore> logger,
         int maxChunkBytes)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxChunkBytes, 0);
-        _lookUpsContainer = lookUpsContainer;
+        _container = indexPreviewHandoffsContainer;
         _jsonSerializerOptions = jsonSerializerOptionsProvider.GetJsonSerializerOptions();
         _logger = logger;
         _maxChunkBytes = maxChunkBytes;
@@ -67,7 +68,7 @@ public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
                 Index = index,
                 Episodes = chunks[index].ToList()
             };
-            await _lookUpsContainer.UpsertItemAsync(
+            await _container.UpsertItemAsync(
                 chunk, new PartitionKey(chunk.Id.ToString()), cancellationToken: cancellationToken);
         }
 
@@ -83,7 +84,7 @@ public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
             EpisodeCount = episodes.Count,
             ChunkCount = chunks.Count
         };
-        await _lookUpsContainer.UpsertItemAsync(
+        await _container.UpsertItemAsync(
             header, new PartitionKey(header.Id.ToString()), cancellationToken: cancellationToken);
 
         // A longer earlier hand-off leaves chunks beyond this one's; nothing reads them (the header bounds the
@@ -125,7 +126,7 @@ public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
         var header = headerResponse.Resource;
         if (header.ExpiresUtc <= nowUtc)
         {
-            // Cosmos TTL removes it soon; do not serve it meanwhile.
+            // Cosmos TTL deletion is eventual; do not serve an expired snapshot meanwhile.
             return null;
         }
 
@@ -144,7 +145,7 @@ public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
             IndexPreviewHandoffChunk chunk;
             try
             {
-                chunk = await _lookUpsContainer.ReadItemAsync<IndexPreviewHandoffChunk>(
+                chunk = await _container.ReadItemAsync<IndexPreviewHandoffChunk>(
                     chunkId.ToString(), new PartitionKey(chunkId.ToString()), cancellationToken: cancellationToken);
             }
             catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
@@ -230,7 +231,7 @@ public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
     {
         try
         {
-            await _lookUpsContainer.DeleteItemAsync<object>(
+            await _container.DeleteItemAsync<object>(
                 id,
                 new PartitionKey(id),
                 new ItemRequestOptions { IfMatchEtag = etag },
@@ -273,14 +274,14 @@ public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
         var partitionKey = new PartitionKey(chunkId);
         try
         {
-            var chunk = await _lookUpsContainer.ReadItemAsync<IndexPreviewHandoffChunk>(
+            var chunk = await _container.ReadItemAsync<IndexPreviewHandoffChunk>(
                 chunkId, partitionKey, cancellationToken: cancellationToken);
             if (chunk.Resource.AttemptId != expectedAttemptId)
             {
                 return;
             }
 
-            await _lookUpsContainer.DeleteItemAsync<object>(
+            await _container.DeleteItemAsync<object>(
                 chunkId,
                 partitionKey,
                 new ItemRequestOptions { IfMatchEtag = chunk.ETag },
@@ -304,7 +305,7 @@ public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
         var id = IndexPreviewHandoff.IdFor(podcastId).ToString();
         try
         {
-            return await _lookUpsContainer.ReadItemAsync<IndexPreviewHandoff>(
+            return await _container.ReadItemAsync<IndexPreviewHandoff>(
                 id, new PartitionKey(id), cancellationToken: cancellationToken);
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)

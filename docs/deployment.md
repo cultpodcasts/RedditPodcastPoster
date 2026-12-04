@@ -188,8 +188,9 @@ Local deploy scripts are **code-only**. App settings come from bicep ([`Infrastr
 | `cosmosdb__NewsReportsContainer` | `NewsReports` |
 | `cosmosdb__FileKeyClaimsContainer` | `FileKeyClaims` |
 | `cosmosdb__EpisodeLookupMissesContainer` | `EpisodeLookupMisses` (Index miss memory #1558) |
+| `cosmosdb__IndexPreviewHandoffsContainer` | `IndexPreviewHandoffs` (ephemeral preview hand-off #1656, Cosmos ttl 10 min) |
 
-Shipping Phase 1 code (or later keys such as `FileKeyClaims` / `EpisodeLookupMisses`) without those settings on every Function app is the same class of miss as the TitleCasingRules incident. The container must exist in Cosmos (`cosmos-db.bicep`) before code that validates the matching `cosmosdb__*Container` key is live.
+Shipping Phase 1 code (or later keys such as `FileKeyClaims` / `EpisodeLookupMisses` / `IndexPreviewHandoffs`) without those settings on every Function app is the same class of miss as the TitleCasingRules incident. The container must exist in Cosmos (`cosmos-db.bicep`) before code that validates the matching `cosmosdb__*Container` key is live.
 
 ### Episode JSON cutover (Phase 1 dual-key queries)
 

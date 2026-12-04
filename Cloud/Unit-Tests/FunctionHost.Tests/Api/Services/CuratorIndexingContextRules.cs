@@ -73,7 +73,10 @@ public class CuratorIndexingContextRules
 
         // Assert
         backlog.UseBacklogPreviewHandoff.Should().BeTrue();
+        backlog.RequireBacklogPreviewHandoff.Should().BeFalse();
         backlog.PreviewedEpisodes.Should().BeNull();
         hub.UseBacklogPreviewHandoff.Should().BeFalse();
+        hub.RequireBacklogPreviewHandoff.Should().BeFalse();
+        CuratorIndexingContext.CreateBacklog(requirePreview: true).RequireBacklogPreviewHandoff.Should().BeTrue();
     }
 }

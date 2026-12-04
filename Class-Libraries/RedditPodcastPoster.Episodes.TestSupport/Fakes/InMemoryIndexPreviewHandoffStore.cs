@@ -6,25 +6,25 @@ namespace RedditPodcastPoster.Episodes.TestSupport.Fakes;
 
 /// <summary>
 /// In-memory preview hand-off with the same replace-per-podcast, attempt-id delete scoping and expiry rules as the
-/// LookUps store (<see cref="IndexPreviewHandoff.LifetimeSeconds"/>).
+/// <c>IndexPreviewHandoffs</c> Cosmos store (<see cref="IndexPreviewHandoff.LifetimeSeconds"/>).
 /// </summary>
 public sealed class InMemoryIndexPreviewHandoffStore : IIndexPreviewHandoffStore
 {
     private readonly Dictionary<Guid, IndexPreviewHandoffSnapshot> _handoffs = new();
 
-    /// <summary>When set, <see cref="Save"/> throws it (a LookUps failure).</summary>
+    /// <summary>When set, <see cref="Save"/> throws it (a Cosmos store failure).</summary>
     public Exception? SaveError { get; set; }
 
-    /// <summary>When set, <see cref="TryGet"/> throws it (a LookUps failure).</summary>
+    /// <summary>When set, <see cref="TryGet"/> throws it (a Cosmos store failure).</summary>
     public Exception? GetError { get; set; }
 
-    /// <summary>Optional async hook invoked on <see cref="Save"/> (e.g. to simulate a stalled LookUps write).</summary>
+    /// <summary>Optional async hook invoked on <see cref="Save"/> (e.g. to simulate a stalled Cosmos write).</summary>
     public Func<CancellationToken, Task>? OnSave { get; set; }
 
-    /// <summary>Optional async hook invoked on <see cref="TryGet"/> (e.g. to simulate a stalled LookUps read).</summary>
+    /// <summary>Optional async hook invoked on <see cref="TryGet"/> (e.g. to simulate a stalled Cosmos read).</summary>
     public Func<CancellationToken, Task>? OnTryGet { get; set; }
 
-    /// <summary>Optional async hook invoked on <see cref="Delete"/> (e.g. to simulate a stalled LookUps delete).</summary>
+    /// <summary>Optional async hook invoked on <see cref="Delete"/> (e.g. to simulate a stalled Cosmos delete).</summary>
     public Func<CancellationToken, Task>? OnDelete { get; set; }
 
     /// <summary>Number of <see cref="Delete"/> calls.</summary>

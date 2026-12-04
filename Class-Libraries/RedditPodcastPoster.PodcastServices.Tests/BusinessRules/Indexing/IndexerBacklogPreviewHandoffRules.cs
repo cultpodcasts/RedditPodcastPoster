@@ -83,6 +83,9 @@ public class IndexerBacklogPreviewHandoffRules
 
     private IndexingContext BacklogContext => new(ReleasedSince) { UseBacklogPreviewHandoff = true };
 
+    private IndexingContext ConfirmPreviewContext =>
+        BacklogContext with { RequireBacklogPreviewHandoff = true };
+
     [Fact(DisplayName =
         "A backlog preview keeps the episodes it found for the confirm and reports when they expire, because the confirm must be able to save them without walking the catalogue again.")]
     public async Task backlog_preview_keeps_its_episodes_for_the_confirm()
@@ -361,6 +364,71 @@ public class IndexerBacklogPreviewHandoffRules
         _handoffs.Contains(_podcast.Id).Should().BeTrue();
         _logger.Entries.Should().ContainSingle(entry =>
             entry.Message.StartsWith(Indexer.BudgetExceededMessagePrefix));
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm that requires a preview returns PreviewExpired, emits IndexerPreviewHandoffExpired at Warning, and never calls Update when the preview expired, because accepting after expiry must prompt the curator to count again instead of running a slow full catalogue walk.")]
+    public async Task confirm_requiring_preview_after_expiry_returns_preview_expired_without_walking()
+    {
+        // Arrange
+        await _handoffs.Save(_podcast.Id, [_previewed], 1, 0, _time.GetUtcNow().UtcDateTime);
+        _time.Advance(TimeSpan.FromSeconds(IndexPreviewHandoff.LifetimeSeconds + 1));
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var response = await sut.Index(_podcast.Id, ConfirmPreviewContext).WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.PreviewExpired);
+        response.UsedPreviewHandoff.Should().BeFalse();
+        response.UpdatedEpisodes.Should().BeNull();
+        _mocker.GetMock<IPodcastUpdater>().Verify(
+            x => x.Update(It.IsAny<Podcast>(), It.IsAny<bool>(), It.IsAny<IndexingContext>()),
+            Times.Never);
+        _logger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning &&
+            entry.Message.StartsWith(Indexer.PreviewHandoffExpiredMessagePrefix));
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm that requires a preview returns PreviewExpired without calling Update when no hand-off exists or the read fails, because an unavailable preview must not fall back to the slow full walk.")]
+    public async Task confirm_requiring_preview_when_missing_returns_preview_expired_without_walking()
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var response = await sut.Index(_podcast.Id, ConfirmPreviewContext).WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.PreviewExpired);
+        response.UsedPreviewHandoff.Should().BeFalse();
+        _mocker.GetMock<IPodcastUpdater>().Verify(
+            x => x.Update(It.IsAny<Podcast>(), It.IsAny<bool>(), It.IsAny<IndexingContext>()),
+            Times.Never);
+        _logger.Entries.Should().Contain(entry =>
+            entry.Level == LogLevel.Warning &&
+            entry.Message.StartsWith(Indexer.PreviewHandoffExpiredMessagePrefix));
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm that requires a preview still indexes the kept episodes and discards the hand-off when run within the 10-minute window.")]
+    public async Task confirm_requiring_preview_within_window_uses_the_handoff()
+    {
+        // Arrange
+        await _handoffs.Save(_podcast.Id, [_previewed], 1, 0, _time.GetUtcNow().UtcDateTime);
+        _time.Advance(TimeSpan.FromSeconds(IndexPreviewHandoff.LifetimeSeconds - 1));
+        var sut = _mocker.CreateInstance<Indexer>();
+
+        // Act
+        var response = await sut.Index(_podcast.Id, ConfirmPreviewContext).WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        response.IndexStatus.Should().Be(IndexStatus.Performed);
+        response.UsedPreviewHandoff.Should().BeTrue();
+        _updateContext!.PreviewedEpisodes.Should().NotBeNull();
+        _updateContext.PreviewedEpisodes!.Select(x => x.Id).Should().Equal(_previewed.Id);
+        _handoffs.Contains(_podcast.Id).Should().BeFalse();
     }
 
     private IndexPodcastResult Result() =>

@@ -2,7 +2,7 @@ namespace RedditPodcastPoster.Indexing.Models;
 
 /// <summary>
 /// Outcome of <c>IIndexer.Preview</c>, a dry-run index that saves nothing to the catalogue (a backlog preview keeps a
-/// 30-minute preview hand-off in LookUps). The counts are set only when <see cref="IndexStatus"/> is
+/// 10-minute preview hand-off in <c>IndexPreviewHandoffs</c>). The counts are set only when <see cref="IndexStatus"/> is
 /// <see cref="Models.IndexStatus.Performed"/>.
 /// </summary>
 /// <param name="HandoffExpiresUtc">

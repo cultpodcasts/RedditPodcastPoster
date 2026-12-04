@@ -40,10 +40,18 @@ public record IndexingContext(
 
     /// <summary>
     /// Set only by the Api's podcast backlog index and preview (#1656 / #1655). A preview keeps the episodes it found
-    /// for the confirm that follows; the confirm indexes that set instead of walking the catalogue again. Without a
-    /// live hand-off the confirm discovers for itself, as every other index does.
+    /// for the confirm that follows; the confirm indexes that set instead of walking the catalogue again. When
+    /// <see cref="RequireBacklogPreviewHandoff"/> is false, a missing hand-off falls back to discovering for itself;
+    /// when true, a missing or expired hand-off returns <c>PreviewExpired</c> without running the slow full walk.
     /// </summary>
     public bool UseBacklogPreviewHandoff { get; init; }
+
+    /// <summary>
+    /// When true alongside <see cref="UseBacklogPreviewHandoff"/>, confirming a preview whose hand-off has expired or
+    /// is missing returns <c>IndexStatus.PreviewExpired</c> instead of falling back to a full catalogue walk (#1656).
+    /// Direct backlog indexes (without a preview) leave this false.
+    /// </summary>
+    public bool RequireBacklogPreviewHandoff { get; init; }
 
     /// <summary>
     /// The episodes a backlog preview found (discovered, short-episode floor applied, not yet stored). When set, a full
@@ -67,7 +75,7 @@ public record IndexingContext(
         var lookupFlow = $"lookup-flow: '{LookupFlow}'";
         var useYouTubeIndexingHints = $"use-youtube-indexing-hints: '{UseYouTubeIndexingHints}'";
         var previewHandoff =
-            $"backlog-preview-handoff: '{UseBacklogPreviewHandoff}', previewed-episodes: '{PreviewedEpisodes?.Count.ToString() ?? "none"}'";
+            $"backlog-preview-handoff: '{UseBacklogPreviewHandoff}', require-backlog-preview-handoff: '{RequireBacklogPreviewHandoff}', previewed-episodes: '{PreviewedEpisodes?.Count.ToString() ?? "none"}'";
         return
             $"{nameof(IndexingContext)} Indexing with options {string.Join(", ", releasedSince, indexSpotify, bypassSpotify, bypassYouTube, bypassExpensiveSpotify, bypassExpensiveYouTube, skipPodcastDiscovery, skipShortEpisodes, lookupFlow, useYouTubeIndexingHints, previewHandoff)}.";
     }

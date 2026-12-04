@@ -42,12 +42,15 @@ public static class CuratorIndexingContext
     /// <remarks>
     /// Also sets <see cref="IndexingContext.UseBacklogPreviewHandoff"/>: the backlog preview keeps the episodes it
     /// finds and the backlog confirm saves them instead of walking the catalogue a second time, which on a large
-    /// catalogue is slower than the on-demand budget (cultpodcasts/RedditPodcastPoster#1656 / #1655).
+    /// catalogue is slower than the on-demand budget (cultpodcasts/RedditPodcastPoster#1656 / #1655). When
+    /// <paramref name="requirePreview"/> is true (confirming a preview), an expired or missing hand-off returns
+    /// <c>PreviewExpired</c> instead of running the slow full walk.
     /// </remarks>
-    public static IndexingContext CreateBacklog() =>
+    public static IndexingContext CreateBacklog(bool requirePreview = false) =>
         ApplyCuratorFlags(new IndexingContext(ReleasedSince: BacklogReleasedSince)) with
         {
-            UseBacklogPreviewHandoff = true
+            UseBacklogPreviewHandoff = true,
+            RequireBacklogPreviewHandoff = requirePreview
         };
 
     private static IndexingContext ApplyCuratorFlags(IndexingContext baseline) =>

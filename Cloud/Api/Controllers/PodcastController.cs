@@ -74,11 +74,14 @@ public class PodcastController(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "podcast/index/{podcastName}/backlog")]
         HttpRequestData req,
         string podcastName,
+        [FromBody] Dtos.IndexPodcastBacklogRequest? request,
         CancellationToken ct
     ) => HandleRequest(
             req,
             [BacklogIndexRole],
-            PodcastRouteNameNormalizer.Normalize(podcastName),
+            new PodcastBacklogIndexRequest(
+                PodcastRouteNameNormalizer.Normalize(podcastName),
+                request?.RequirePreview == true),
             indexPodcastHandler.HandleBacklog,
             Unauthorised,
             ct);

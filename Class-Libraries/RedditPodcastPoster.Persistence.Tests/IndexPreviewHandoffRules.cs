@@ -3,21 +3,27 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Episodes;
-using RedditPodcastPoster.Persistence.Lookups;
+using RedditPodcastPoster.Persistence.Abstractions.Factories;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Persistence.Extensions;
 using RedditPodcastPoster.Persistence.Providers;
+using RedditPodcastPoster.Persistence.Repositories;
 
 namespace RedditPodcastPoster.Persistence.Tests;
 
 /// <summary>
-/// #1656 / #1655: the backlog preview keeps the episodes it found in LookUps so the confirm saves them without walking
-/// the catalogue again. A catalogue can be larger than one Cosmos document, so the episodes span chunk documents under a
-/// header that is written last and expires with a ttl.
+/// #1656 / #1655: the backlog preview keeps the episodes it found in the dedicated <c>IndexPreviewHandoffs</c>
+/// container so the confirm saves them without walking the catalogue again. A catalogue can be larger than one Cosmos
+/// document, so the episodes span chunk documents under a header that is written last and expires with a 10-minute ttl.
 /// </summary>
 public class IndexPreviewHandoffRules
 {
@@ -106,7 +112,7 @@ public class IndexPreviewHandoffRules
             .ToList();
 
     [Fact(DisplayName =
-        "The hand-off header and every chunk have ids that differ from the podcast id and from each other, because LookUps and the Episodes container must never collide on the podcast's own id.")]
+        "The hand-off header and every chunk have ids that differ from the podcast id and from each other, because header and chunk documents in IndexPreviewHandoffs must never collide.")]
     public void ids_never_collide_with_the_podcast_or_each_other()
     {
         // Arrange
@@ -144,7 +150,7 @@ public class IndexPreviewHandoffRules
     }
 
     [Fact(DisplayName =
-        "The header and a chunk write ttl (not timeToLiveSeconds) with the hand-off lifetime, carry their own model-type discriminators, and omit fileKey, because Cosmos only expires an item on ttl, the selector reads type, and ephemeral operational state is not IFileKeyed.")]
+        "The header and a chunk write ttl of 600 seconds (10 minutes, not timeToLiveSeconds), carry their own model-type discriminators, and omit fileKey, because Cosmos only expires an item on ttl, the selector reads type, and ephemeral operational state is not IFileKeyed.")]
     public void documents_write_ttl_and_their_discriminators()
     {
         // Arrange
@@ -157,13 +163,39 @@ public class IndexPreviewHandoffRules
         var storedChunk = JsonSerializer.SerializeToNode(chunk, options)!.AsObject();
 
         // Assert
-        storedHeader["ttl"]!.GetValue<int>().Should().Be(IndexPreviewHandoff.LifetimeSeconds);
-        storedChunk["ttl"]!.GetValue<int>().Should().Be(IndexPreviewHandoff.LifetimeSeconds);
+        IndexPreviewHandoff.LifetimeSeconds.Should().Be(600);
+        storedHeader["ttl"]!.GetValue<int>().Should().Be(600);
+        storedChunk["ttl"]!.GetValue<int>().Should().Be(600);
         storedHeader.ContainsKey("timeToLiveSeconds").Should().BeFalse();
         storedHeader.ContainsKey("fileKey").Should().BeFalse();
         storedChunk.ContainsKey("fileKey").Should().BeFalse();
         storedHeader["type"]!.GetValue<string>().Should().Be(nameof(ModelType.IndexPreviewHandoff));
         storedChunk["type"]!.GetValue<string>().Should().Be(nameof(ModelType.IndexPreviewHandoffChunk));
+    }
+
+    [Fact(DisplayName =
+        "IIndexPreviewHandoffStore is wired to CreateIndexPreviewHandoffsContainer and never CreateLookUpsContainer, because ephemeral preview state must live in its dedicated TTL container rather than LookUps.")]
+    public void store_uses_the_dedicated_index_preview_handoffs_container()
+    {
+        // Arrange
+        var mocker = new AutoMocker();
+        var factory = mocker.GetMock<ICosmosDbContainerFactory>();
+        factory.Setup(f => f.CreateIndexPreviewHandoffsContainer()).Returns(_container.Object);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRepositories();
+        var existingFactory = services.First(d => d.ServiceType == typeof(ICosmosDbContainerFactory));
+        services.Remove(existingFactory);
+        services.AddSingleton(factory.Object);
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var store = provider.GetRequiredService<IIndexPreviewHandoffStore>();
+
+        // Assert
+        store.Should().BeOfType<IndexPreviewHandoffStore>();
+        factory.Verify(f => f.CreateIndexPreviewHandoffsContainer(), Times.Once);
+        factory.Verify(f => f.CreateLookUpsContainer(), Times.Never);
     }
 
     [Fact(DisplayName =

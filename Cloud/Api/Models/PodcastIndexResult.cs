@@ -13,9 +13,19 @@ public enum PodcastIndexStatus
     /// <summary>Another index already holds this podcast's lease (HTTP 409).</summary>
     AlreadyRunning,
 
+    /// <summary>The preview hand-off expired or was missing when confirming a preview (HTTP 409).</summary>
+    PreviewExpired,
+
     /// <summary>The on-demand time budget cut the index off (HTTP 504).</summary>
     TimedOut
 }
+
+/// <summary>
+/// Command input for <c>POST podcast/index/{name}/backlog</c>. When <paramref name="RequirePreview"/> is true,
+/// the confirm expects a live preview hand-off and returns <see cref="PodcastIndexStatus.PreviewExpired"/> rather
+/// than falling back to a slow full catalogue walk (#1656).
+/// </summary>
+public sealed record PodcastBacklogIndexRequest(string PodcastName, bool RequirePreview = false);
 
 public record PodcastIndexResult(
     PodcastIndexStatus Status,

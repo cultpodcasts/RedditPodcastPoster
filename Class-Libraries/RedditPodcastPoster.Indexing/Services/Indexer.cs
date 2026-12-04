@@ -43,10 +43,16 @@ public class Indexer(
     public const string AbandonedOutlivesRequestMessagePrefix = "IndexerOnDemandAbandonedOutlivesRequest";
 
     /// <summary>
-    /// Stable log prefix when a backlog confirm found no live preview hand-off (none was kept, it expired, or the read
-    /// failed) and so discovers for itself — the slow path that can exceed the on-demand budget (#1656).
+    /// Stable log prefix when a direct backlog confirm found no live preview hand-off (none was kept, it expired, or
+    /// the read failed) and so discovers for itself — the slow path that can exceed the on-demand budget (#1656).
     /// </summary>
     public const string PreviewHandoffMissingMessagePrefix = "IndexerPreviewHandoffMissing";
+
+    /// <summary>
+    /// Stable log prefix when a confirm-of-preview found no live preview hand-off (expired, missing, or unreadable) and
+    /// returned <see cref="IndexStatus.PreviewExpired"/> instead of running the slow full catalogue walk (#1656).
+    /// </summary>
+    public const string PreviewHandoffExpiredMessagePrefix = "IndexerPreviewHandoffExpired";
 
     /// <summary>Stable log prefix when a backlog preview could not keep its episodes for the confirm (#1656).</summary>
     public const string PreviewHandoffSaveFailedMessagePrefix = "IndexerPreviewHandoffSaveFailed";
@@ -259,10 +265,17 @@ public class Indexer(
                     var onDemandContext = indexingContext with { };
                     if (indexingContext.UseBacklogPreviewHandoff && !enrichOnly)
                     {
-                        previewHandoff = await TakePreviewHandoff(podcast, budgetCts.Token);
+                        previewHandoff = await TakePreviewHandoff(
+                            podcast,
+                            indexingContext.RequireBacklogPreviewHandoff,
+                            budgetCts.Token);
                         if (previewHandoff != null)
                         {
                             onDemandContext = onDemandContext with { PreviewedEpisodes = previewHandoff.Episodes };
+                        }
+                        else if (indexingContext.RequireBacklogPreviewHandoff)
+                        {
+                            return new IndexResponse(IndexStatus.PreviewExpired);
                         }
                     }
 
@@ -399,9 +412,14 @@ public class Indexer(
         }
     }
 
-    /// <summary>The live preview hand-off for <paramref name="podcast"/>, or null (logged) when the confirm must discover.</summary>
+    /// <summary>
+    /// The live preview hand-off for <paramref name="podcast"/>, or null (logged) when none is live. When
+    /// <paramref name="requirePreview"/> is true, logs <see cref="PreviewHandoffExpiredMessagePrefix"/> so the caller
+    /// returns <see cref="IndexStatus.PreviewExpired"/> instead of running the slow full catalogue walk.
+    /// </summary>
     private async Task<IndexPreviewHandoffSnapshot?> TakePreviewHandoff(
         Podcast podcast,
+        bool requirePreview,
         CancellationToken cancellationToken)
     {
         try
@@ -425,10 +443,21 @@ public class Indexer(
                 podcast.Name, podcast.Id);
         }
 
-        logger.LogWarning(
-            PreviewHandoffMissingMessagePrefix +
-            " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. No live preview; the confirm discovers for itself and may exceed the on-demand budget.",
-            podcast.Id, podcast.Name);
+        if (requirePreview)
+        {
+            logger.LogWarning(
+                PreviewHandoffExpiredMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. The preview hand-off expired or is missing; refusing slow fallback walk so the curator can count again.",
+                podcast.Id, podcast.Name);
+        }
+        else
+        {
+            logger.LogWarning(
+                PreviewHandoffMissingMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. No live preview; the confirm discovers for itself and may exceed the on-demand budget.",
+                podcast.Id, podcast.Name);
+        }
+
         return null;
     }
 

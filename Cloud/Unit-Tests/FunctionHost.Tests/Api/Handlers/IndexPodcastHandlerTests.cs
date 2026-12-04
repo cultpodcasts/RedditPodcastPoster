@@ -30,7 +30,7 @@ public class IndexPodcastHandlerTests
             .Setup(s => s.IndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _result);
         _mocker.GetMock<IPodcastIndexService>()
-            .Setup(s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
             .ReturnsAsync(() => _result);
         _mocker.GetMock<IPodcastIndexService>()
             .Setup(s => s.PreviewBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -90,16 +90,40 @@ public class IndexPodcastHandlerTests
 
         // Act
         var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, podcastName, CancellationToken.None);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(podcastName), CancellationToken.None);
 
         // Assert
         _mocker.GetMock<IPodcastIndexService>().Verify(
-            s => s.IndexBacklogAsync(podcastName, It.IsAny<CancellationToken>()),
+            s => s.IndexBacklogAsync(podcastName, It.IsAny<CancellationToken>(), false),
             Times.Once);
         _mocker.GetMock<IPodcastIndexService>().Verify(
             s => s.IndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
         _ctx.Verify(c => c.Query(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When HandleBacklog receives RequirePreview=true, it forwards requirePreview to IndexBacklogAsync so an expired preview does not fall back to a slow walk.")]
+    public async Task backlog_route_forwards_require_preview_flag()
+    {
+        // Arrange
+        _result = new PodcastIndexResult(PodcastIndexStatus.PreviewExpired);
+        var podcastName = _fixture.CreateTitle();
+
+        // Act
+        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(podcastName, RequirePreview: true), CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<IPodcastIndexService>().Verify(
+            s => s.IndexBacklogAsync(podcastName, It.IsAny<CancellationToken>(), true),
+            Times.Once);
+        _ctx.Verify(x => x.Conflict(
+            It.Is<CatalogueIndexRejection>(r =>
+                r.Reason == CatalogueIndexRejection.PreviewExpired &&
+                r.Message == CatalogueIndexRejection.PreviewExpiredMessage),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.InternalError(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -119,7 +143,7 @@ public class IndexPodcastHandlerTests
             s => s.IndexAsync(podcastName, It.IsAny<CancellationToken>()),
             Times.Once);
         _mocker.GetMock<IPodcastIndexService>().Verify(
-            s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
             Times.Never);
         _ctx.Verify(c => c.Query(It.IsAny<string>()), Times.Never);
     }
@@ -147,7 +171,7 @@ public class IndexPodcastHandlerTests
             s => s.PreviewBacklogAsync(podcastName, It.IsAny<CancellationToken>()),
             Times.Once);
         _mocker.GetMock<IPodcastIndexService>().Verify(
-            s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
             Times.Never);
     }
 
@@ -220,7 +244,7 @@ public class IndexPodcastHandlerTests
 
         // Act
         var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, _fixture.CreateTitle(), CancellationToken.None);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(_fixture.CreateTitle()), CancellationToken.None);
 
         // Assert
         _ctx.Verify(x => x.Json(HttpStatusCode.GatewayTimeout,
@@ -246,6 +270,7 @@ public class IndexPodcastHandlerTests
 
         // Assert
         message.Should().Contain($"{minutes} minutes");
+        CatalogueIndexRejection.PreviewExpiredMessage.Should().Contain($"{minutes} minutes");
     }
 
     [Fact(DisplayName =
@@ -300,7 +325,7 @@ public class IndexPodcastHandlerTests
 
         // Act
         var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, _fixture.CreateTitle(), CancellationToken.None);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(_fixture.CreateTitle()), CancellationToken.None);
 
         // Assert
         _ctx.Verify(x => x.Ok(
@@ -320,7 +345,7 @@ public class IndexPodcastHandlerTests
 
         // Act
         var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, _fixture.CreateTitle(), CancellationToken.None);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(_fixture.CreateTitle()), CancellationToken.None);
 
         // Assert
         _ctx.Verify(x => x.Ok(

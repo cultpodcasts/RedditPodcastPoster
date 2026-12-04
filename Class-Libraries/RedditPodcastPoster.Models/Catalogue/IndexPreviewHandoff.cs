@@ -5,24 +5,25 @@ using RedditPodcastPoster.Models.Cosmos;
 namespace RedditPodcastPoster.Models.Catalogue;
 
 /// <summary>
-/// Cosmos LookUps header of a podcast backlog-index preview hand-off (cultpodcasts/RedditPodcastPoster#1656 /
-/// #1655). The preview (<c>GET podcast/index/{name}/backlog/preview</c>) walks the whole catalogue and finds exactly the
-/// episodes a backlog index would add (plus cross-platform merge candidates). It keeps them here, per podcast, so the
-/// confirm (<c>POST .../backlog</c>) indexes that set without walking the catalogue a second time (the second walk is
-/// slower than the 150s on-demand budget on a large catalogue).
+/// Header document in the dedicated <c>IndexPreviewHandoffs</c> Cosmos container for a podcast backlog-index preview
+/// hand-off (cultpodcasts/RedditPodcastPoster#1656 / #1655). The preview (<c>GET podcast/index/{name}/backlog/preview</c>)
+/// walks the whole catalogue and finds exactly the episodes a backlog index would add (plus cross-platform merge
+/// candidates). It keeps them here, per podcast, so the confirm (<c>POST .../backlog</c>) indexes that set without
+/// walking the catalogue a second time (the second walk is slower than the 150s on-demand budget on a large catalogue).
 /// <para>
 /// <b>Freshness contract:</b> the hand-off is a snapshot taken when the preview ran. Episodes published after the
 /// preview are intentionally not part of the confirm run; the next hourly indexer run finds them. The hand-off expires
-/// <see cref="LifetimeSeconds"/> after it was written (<see cref="ExpiresUtc"/>); after that, or when none exists, the
-/// confirm falls back to its own discovery walk.
+/// <see cref="LifetimeSeconds"/> (10 minutes) after it was written (<see cref="ExpiresUtc"/>); when confirming a
+/// preview after expiry, the API returns an explicit preview-expired outcome so the curator can count again instead of
+/// running a slow full catalogue walk.
 /// </para>
 /// <para>
-/// The episodes live in <see cref="IndexPreviewHandoffChunk"/> documents (a catalogue can hold more than one Cosmos
-/// document allows); this header is written last, so a header that exists describes a complete set of chunks. Its id is
-/// <see cref="IdFor"/> of the podcast id (xor with <see cref="IdNamespace"/>), so it never collides with a document keyed
-/// by the podcast id itself. Both documents carry a Cosmos <c>ttl</c> (LookUps has container TTL enabled with defaultTtl -1)
-/// and deliberately do not implement <see cref="IFileKeyed"/> (ephemeral operational state, matching
-/// <see cref="Social.XApiRateLimitState"/> and <see cref="Social.XOAuth2TokenState"/>).
+/// The episodes live in <see cref="IndexPreviewHandoffChunk"/> documents in the same <c>IndexPreviewHandoffs</c>
+/// container (a catalogue can hold more than one Cosmos document allows); this header is written last, so a header that
+/// exists describes a complete set of chunks. Its id is <see cref="IdFor"/> of the podcast id (xor with
+/// <see cref="IdNamespace"/>), distinct from every <see cref="ChunkIdFor"/>. Both documents carry a Cosmos <c>ttl</c>
+/// (<c>IndexPreviewHandoffs</c> has container TTL enabled with <c>defaultTtl: -1</c>) and deliberately do not implement
+/// <see cref="IFileKeyed"/> (ephemeral operational state).
 /// </para>
 /// </summary>
 [CosmosSelector(ModelType.IndexPreviewHandoff)]
@@ -32,10 +33,10 @@ public sealed class IndexPreviewHandoff : CosmosSelector
     public static readonly Guid IdNamespace = Guid.Parse("5d0c7a3e-2f14-4b8e-a6c9-71e3b0d49f25");
 
     /// <summary>
-    /// How long a preview's episodes stay available to the confirm. Long enough for a curator to read the count and
-    /// confirm; short enough that the snapshot is not mistaken for the catalogue's current state.
+    /// How long a preview's episodes stay available to the confirm (10 minutes / 600 s). Long enough for a curator to
+    /// read the count and confirm; short enough that the snapshot is not mistaken for the catalogue's current state.
     /// </summary>
-    public const int LifetimeSeconds = 30 * 60;
+    public const int LifetimeSeconds = 10 * 60;
 
     public IndexPreviewHandoff()
     {

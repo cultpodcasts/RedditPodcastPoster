@@ -21,15 +21,15 @@ public class IndexPodcastHandler(
 
     public Task<HttpResponseData> HandleBacklog(
         IHandlerContext ctx,
-        string podcastName,
+        PodcastBacklogIndexRequest request,
         CancellationToken c) =>
         Respond(
             ctx,
-            () => podcastIndexService.IndexBacklogAsync(podcastName, c),
+            () => podcastIndexService.IndexBacklogAsync(request.PodcastName, c, request.RequirePreview),
             CatalogueIndexRejection.BacklogTimedOutMessage,
             c);
 
-    /// <summary>Query: counts what a backlog Index would add. Saves nothing to the catalogue (keeps a 30-minute preview hand-off in LookUps).</summary>
+    /// <summary>Query: counts what a backlog Index would add. Saves nothing to the catalogue (keeps a 10-minute preview hand-off in IndexPreviewHandoffs).</summary>
     public async Task<HttpResponseData> HandleBacklogPreview(
         IHandlerContext ctx,
         string podcastName,
@@ -85,6 +85,12 @@ public class IndexPodcastHandler(
                 {
                     Reason = CatalogueIndexRejection.IndexingInProgress,
                     Message = CatalogueIndexRejection.IndexingInProgressMessage
+                }, c),
+            PodcastIndexStatus.PreviewExpired =>
+                await ctx.Conflict(new CatalogueIndexRejection
+                {
+                    Reason = CatalogueIndexRejection.PreviewExpired,
+                    Message = CatalogueIndexRejection.PreviewExpiredMessage
                 }, c),
             PodcastIndexStatus.TimedOut =>
                 await ctx.Json(HttpStatusCode.GatewayTimeout, new CatalogueIndexRejection
