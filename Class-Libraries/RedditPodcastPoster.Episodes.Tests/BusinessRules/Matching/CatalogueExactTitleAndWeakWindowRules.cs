@@ -200,12 +200,14 @@ public class CatalogueExactTitleAndWeakWindowRules
         var identicalTitleOutsideWindow = CreateAudioCandidate(
             isSpotify,
             baseTitle,
-            CreateLowercaseDescription(),
+            CreateDivergentLowercaseDescription(probeDesc),
             probeLength + CorrectAudioDelta,
             dayOffset: 0,
             appleTimeOfDay: CorrectAppleTimeOfDay);
 
         // Act
+        var outsideWindowScore = CatalogueMatchScorer.Score(
+            probe, identicalTitleOutsideWindow, youTubePublished: probe.ReleaseUtc);
         var wrongAloneMeetsThreshold = CatalogueMatchScorer.MeetsMatchThreshold(
             probe, sameDayWrongAudio, youTubePublished: probe.ReleaseUtc);
         var selected = CatalogueMatchScorer.SelectBestMatch(
@@ -214,6 +216,7 @@ public class CatalogueExactTitleAndWeakWindowRules
             youTubePublished: probe.ReleaseUtc);
 
         // Assert
+        outsideWindowScore.Should().Be(0, "identical-title row sits outside the release window and shares no description match");
         wrongAloneMeetsThreshold.Should().BeTrue(
             "same-day in-band duration plus shared proper noun meets threshold on its own");
         selected.Should().BeNull();
@@ -221,7 +224,7 @@ public class CatalogueExactTitleAndWeakWindowRules
 
     [Theory(DisplayName =
         "In CatalogueMatchScorer.SelectBestMatch, an exact title outranks a fuzzy title variant when duration " +
-        "and release are identical, because exact title matches award more points than fuzzy matches.")]
+        "and release are identical, because exact title matches score equal to fuzzy and win the tie-break.")]
     [MemberData(nameof(AudioPlatforms))]
     public void scorer_ranks_exact_title_above_fuzzy_title_variant(bool isSpotify)
     {
@@ -260,8 +263,52 @@ public class CatalogueExactTitleAndWeakWindowRules
             youTubePublished: probe.ReleaseUtc);
 
         // Assert
-        exactScore.Should().BeGreaterThan(fuzzyScore);
+        exactScore.Should().Be(fuzzyScore);
         selected.Should().BeSameAs(exactCandidate);
+    }
+
+    [Theory(DisplayName =
+        "When a catalogue parent with same-day-only title matching (#1161) encounters a reused exact title on " +
+        "the previous day with out-of-band duration and one shared proper noun, the score stays below threshold " +
+        "and does not attach, on both Spotify and Apple.")]
+    [MemberData(nameof(AudioPlatforms))]
+    public void reused_exact_title_on_adjacent_day_with_out_of_band_duration_and_one_proper_noun_does_not_attach(
+        bool isSpotify)
+    {
+        // Arrange
+        var reusedTitle = _fixture.CreateShortTitle();
+        var probeLength = CreateBaseDuration();
+        var outOfBandLength = probeLength + CatalogueMatchScorer.GetDurationBand(probeLength, probeLength) + TimeSpan.FromMinutes(10);
+        var probeDesc = CreateLowercaseDescription(SharedProperNounA);
+        var previousDayDesc = CreateDivergentLowercaseDescription(probeDesc, SharedProperNounA);
+        var probe = CreateYouTubeProbe(reusedTitle, probeDesc, probeLength);
+        var previousDayAudio = CreateAudioCandidate(
+            isSpotify,
+            reusedTitle,
+            previousDayDesc,
+            outOfBandLength,
+            dayOffset: -4,
+            appleTimeOfDay: WrongAppleTimeOfDay);
+        var podcast = _fixture.CreatePodcast(p => p.CatalogueParentSameTitleMatching = true);
+
+        // Act
+        var score = CatalogueMatchScorer.Score(probe, previousDayAudio, youTubePublished: probe.ReleaseUtc);
+        var matched = _matcher.FindCatalogueMatchByLength(
+            probe,
+            [previousDayAudio],
+            podcast,
+            episodeMatchRegex: null,
+            new CatalogueMatchByLengthOptions(
+                EnrichingYouTubeDiscoveredEpisode: true,
+                YouTubePublished: probe.ReleaseUtc));
+
+        // Assert
+        score.Should().Be(
+            CatalogueMatchScorer.ExactTitlePoints +
+            CatalogueMatchScorer.WeakInWindowReleasePoints +
+            CatalogueMatchScorer.SingleSharedProperNounPoints);
+        score.Should().BeLessThan(CatalogueMatchScorer.MatchThreshold);
+        matched.Should().BeNull();
     }
 
     [Fact(DisplayName =

@@ -78,7 +78,7 @@ public static class CatalogueMatchScorer
     /// </summary>
     public const int NearExactDurationPoints = 5;
     public const int WeakInWindowReleasePoints = 15;
-    public const int ExactTitlePoints = 30;
+    public const int ExactTitlePoints = 25;
     public const int FuzzyTitlePoints = 25;
     public const int SubstringTitlePoints = 20;
     public const int FuzzyDescriptionPoints = FuzzyTitlePoints;
@@ -269,6 +269,7 @@ public static class CatalogueMatchScorer
     /// (case-insensitive) to <paramref name="probe"/> — checked across the whole candidate slice rather than
     /// only release-window-admitted rows so a shifted probe cannot let a zero-title row steal the match —
     /// candidates with zero title score are skipped (failing safe toward a miss on recurring-title shows, #1657).
+    /// On a score tie, an exact normalised title (case-insensitive) beats a fuzzy or substring title match (#1657).
     /// </summary>
     public static Episode? SelectBestMatch(
         Episode probe,
@@ -278,10 +279,12 @@ public static class CatalogueMatchScorer
         CatalogueDescriptionBoilerplate? boilerplate = null)
     {
         var candidateList = candidates as IList<Episode> ?? candidates.ToList();
+        var probeNormalisedTitle = EpisodeTitleMatch.Normalise(probe.Title);
         var hasIdenticalTitleCandidate = HasIdenticalTitleCandidate(probe, candidateList);
 
         Episode? best = null;
         var bestScore = 0;
+        var bestExactTitle = false;
         var bestSharedSubjects = -1;
         var bestRawPublishDay = false;
         var bestDurationDelta = long.MaxValue;
@@ -300,6 +303,11 @@ public static class CatalogueMatchScorer
                 continue;
             }
 
+            var exactTitle = probeNormalisedTitle.Length > 0 &&
+                string.Equals(
+                    EpisodeTitleMatch.Normalise(candidate.Title),
+                    probeNormalisedTitle,
+                    StringComparison.OrdinalIgnoreCase);
             var sharedSubjects = CountSharedSubjects(probe.Subjects, candidate.Subjects, subjectFilters);
             var durationDelta = probe.Length > TimeSpan.Zero && candidate.Length > TimeSpan.Zero
                 ? Math.Abs((candidate.Length - probe.Length).Ticks)
@@ -315,10 +323,12 @@ public static class CatalogueMatchScorer
                 youTubePublished,
                 durationDelta < NearExactDurationTolerance.Ticks);
 
-            var tied = score == bestScore && sharedSubjects == bestSharedSubjects;
+            var sameScoreAndExact = score == bestScore && exactTitle == bestExactTitle;
+            var tied = sameScoreAndExact && sharedSubjects == bestSharedSubjects;
             if (best == null ||
                 score > bestScore ||
-                (score == bestScore && sharedSubjects > bestSharedSubjects) ||
+                (score == bestScore && exactTitle && !bestExactTitle) ||
+                (sameScoreAndExact && sharedSubjects > bestSharedSubjects) ||
                 (tied && rawPublishDay && !bestRawPublishDay) ||
                 (tied && rawPublishDay == bestRawPublishDay && durationDelta < bestDurationDelta) ||
                 (tied &&
@@ -328,6 +338,7 @@ public static class CatalogueMatchScorer
             {
                 best = candidate;
                 bestScore = score;
+                bestExactTitle = exactTitle;
                 bestSharedSubjects = sharedSubjects;
                 bestRawPublishDay = rawPublishDay;
                 bestDurationDelta = durationDelta;
