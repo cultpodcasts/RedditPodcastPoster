@@ -1,11 +1,15 @@
 using System.Net;
 using FluentAssertions;
 using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
-using RedditPodcastPoster.Persistence.Lookups;
+using RedditPodcastPoster.Persistence.Abstractions.Factories;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Persistence.Extensions;
+using RedditPodcastPoster.Persistence.Repositories;
 
 namespace RedditPodcastPoster.Persistence.Tests;
 
@@ -32,7 +36,7 @@ public class ParentKindTransferJobStoreRules
 
     [Fact(DisplayName =
         "Save sets the Cosmos ttl to the 7-day default and upserts under the deterministic job id, because a " +
-        "job without ttl would live in LookUps forever.")]
+        "job without ttl would live in Cosmos forever.")]
     public async Task save_sets_default_ttl_and_deterministic_id()
     {
         // Arrange
@@ -129,6 +133,32 @@ public class ParentKindTransferJobStoreRules
 
         // Assert
         job.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "IParentKindTransferJobStore is wired to CreateParentKindTransferJobsContainer and never " +
+        "CreateLookUpsContainer, because the short-lived kind-transfer status must live in its dedicated TTL " +
+        "container rather than LookUps.")]
+    public void store_uses_the_dedicated_parent_kind_transfer_jobs_container()
+    {
+        // Arrange
+        var factory = _mocker.GetMock<ICosmosDbContainerFactory>();
+        factory.Setup(f => f.CreateParentKindTransferJobsContainer())
+            .Returns(_mocker.GetMock<Container>().Object);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRepositories();
+        services.Remove(services.First(d => d.ServiceType == typeof(ICosmosDbContainerFactory)));
+        services.AddSingleton(factory.Object);
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var store = provider.GetRequiredService<IParentKindTransferJobStore>();
+
+        // Assert
+        store.Should().BeOfType<ParentKindTransferJobStore>();
+        factory.Verify(f => f.CreateParentKindTransferJobsContainer(), Times.Once);
+        factory.Verify(f => f.CreateLookUpsContainer(), Times.Never);
     }
 
     [Fact(DisplayName =

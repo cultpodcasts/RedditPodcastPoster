@@ -58,7 +58,7 @@ public class PodcastKindTransferEnqueueServiceRules
     }
 
     [Fact(DisplayName =
-        "Enqueue validates the podcast, writes a Queued LookUps job, puts a queue message, and returns Queued " +
+        "Enqueue validates the podcast, writes a Queued kind-transfer job, puts a queue message, and returns Queued " +
         "without running the transfer, so the HTTP request can finish before the move.")]
     public async Task enqueue_writes_queued_job_and_queue_message()
     {
@@ -126,7 +126,7 @@ public class PodcastKindTransferEnqueueServiceRules
     }
 
     [Fact(DisplayName =
-        "Enqueue refuses with AlreadyRunning when a LookUps job is already Queued, so a second POST before the " +
+        "Enqueue refuses with AlreadyRunning when a kind-transfer job is already Queued, so a second POST before the " +
         "worker acquires the lock cannot duplicate queue work.")]
     public async Task enqueue_refuses_when_queued_job_exists()
     {
@@ -208,7 +208,7 @@ public class PodcastKindTransferEnqueueServiceRules
     }
 
     [Fact(DisplayName =
-        "Enqueue allows a new Queued job when the existing LookUps job is Running but no fresh lock is held, " +
+        "Enqueue allows a new Queued job when the existing kind-transfer job is Running but no fresh lock is held, " +
         "so a stuck worker (GET Failed) can be re-enqueued.")]
     public async Task enqueue_allows_requeue_when_running_job_has_stale_lock()
     {
@@ -267,7 +267,7 @@ public class PodcastKindTransferEnqueueServiceRules
 
     [Fact(DisplayName =
         "The Failed job written when the queue send fails carries the default ttl too, so a failed enqueue " +
-        "expires like every other job write instead of living in LookUps forever.")]
+        "expires like every other job write instead of living in Cosmos forever.")]
     public async Task enqueue_failure_compensation_job_carries_default_ttl()
     {
         // Arrange

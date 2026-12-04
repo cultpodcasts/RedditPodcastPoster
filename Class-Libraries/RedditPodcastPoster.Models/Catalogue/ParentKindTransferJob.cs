@@ -4,15 +4,16 @@ using RedditPodcastPoster.Models.Cosmos;
 namespace RedditPodcastPoster.Models.Catalogue;
 
 /// <summary>
-/// LookUps record of the latest podcast kind-transfer job for a source podcast. Id is a
-/// deterministic Guid derived from the podcast id (xor with a fixed namespace) so it never
-/// collides with the single-flight <see cref="ParentKindTransferLock"/> marker, which uses the
-/// podcast id itself.
+/// Record of the latest podcast kind-transfer job for a source podcast, stored in the dedicated
+/// <c>ParentKindTransferJobs</c> Cosmos container (not LookUps). Id is a deterministic Guid derived from the podcast
+/// id (xor with a fixed namespace), distinct from the single-flight <see cref="ParentKindTransferLock"/> marker,
+/// which uses the podcast id itself and stays in LookUps.
 /// <para>
 /// The job is a short-lived, curator-facing status record, not a durable lookup. It expires on its own
-/// <see cref="TimeToLiveSeconds"/> after its last write (LookUps has container TTL enabled with defaultTtl -1, so
+/// <see cref="TimeToLiveSeconds"/> after its last write (the container has TTL enabled with defaultTtl -1, so
 /// only documents that set <c>ttl</c> expire). Every reader must therefore treat an absent job as "no job": the
-/// transfer status is then derived from the podcast and the same-id TV show / news organisation.
+/// transfer status is then derived from the podcast and the same-id TV show / news organisation. Jobs written to
+/// LookUps before the dedicated container existed are orphaned and never read.
 /// </para>
 /// </summary>
 [CosmosSelector(ModelType.ParentKindTransferJob)]

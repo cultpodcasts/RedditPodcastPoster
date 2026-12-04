@@ -5,7 +5,7 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Services.Podcasts;
 
-/// <summary>Maps a finished <see cref="IPodcastKindTransferService"/> outcome onto the LookUps job document.</summary>
+/// <summary>Maps a finished <see cref="IPodcastKindTransferService"/> outcome onto the ParentKindTransferJobs job document.</summary>
 public interface IPodcastKindTransferJobUpdater
 {
     Task MarkRunningAsync(Guid podcastId, CatalogueParentKind targetKind, DateTime enqueuedUtc);

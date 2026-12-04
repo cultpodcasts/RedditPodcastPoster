@@ -156,7 +156,7 @@ public static class ServiceCollectionExtensions
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentIndexingLockStore>>()))
                 .AddSingleton<IParentKindTransferJobStore>(s =>
                     new ParentKindTransferJobStore(
-                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentKindTransferJobsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentKindTransferJobStore>>()))
                 .AddSingleton<IFilmSearchPushWatermarkStore>(s =>
                     new FilmSearchPushWatermarkStore(

@@ -22,4 +22,5 @@ public interface ICosmosDbContainerFactory
     Container CreateTitleCasingRulesContainer();
     Container CreatePushSubscriptionsContainer();
     Container CreateEpisodeLookupMissesContainer();
+    Container CreateParentKindTransferJobsContainer();
 }

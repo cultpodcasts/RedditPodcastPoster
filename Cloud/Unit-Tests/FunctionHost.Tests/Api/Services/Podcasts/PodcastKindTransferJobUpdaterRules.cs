@@ -58,7 +58,7 @@ public class PodcastKindTransferJobUpdaterRules
     }
 
     [Fact(DisplayName =
-        "ApplyResult AlreadyRunning is a no-op when the LookUps job is already Completed, so a late duplicate " +
+        "ApplyResult AlreadyRunning is a no-op when the stored job is already Completed, so a late duplicate " +
         "worker that lost the lock cannot clobber a finished transfer into eternal Running.")]
     public async Task already_running_leaves_completed_job_untouched()
     {

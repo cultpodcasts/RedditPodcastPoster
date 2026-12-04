@@ -8,7 +8,7 @@ namespace Api.Services.Podcasts;
 
 /// <summary>
 /// Accepts a kind-transfer command: validates the podcast and target, refuses when a fresh single-flight
-/// marker is held or a Queued job already exists, writes a LookUps job in
+/// marker is held or a Queued job already exists, writes a ParentKindTransferJobs job in
 /// <see cref="ParentKindTransferJobPhase.Queued"/>, and enqueues work for the queue worker. The HTTP
 /// request returns before the move runs.
 /// </summary>

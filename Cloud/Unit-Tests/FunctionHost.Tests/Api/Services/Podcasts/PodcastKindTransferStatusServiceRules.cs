@@ -74,7 +74,7 @@ public class PodcastKindTransferStatusServiceRules
     }
 
     [Fact(DisplayName =
-        "Status is Queued when the LookUps job is Queued and no fresh lock is held.")]
+        "Status is Queued when the kind-transfer job is Queued and no fresh lock is held.")]
     public async Task queued_job_without_lock_is_queued()
     {
         // Arrange
@@ -178,7 +178,7 @@ public class PodcastKindTransferStatusServiceRules
     }
 
     [Fact(DisplayName =
-        "Status is Failed (not Running) when the LookUps job says Running but no fresh single-flight marker " +
+        "Status is Failed (not Running) when the kind-transfer job says Running but no fresh single-flight marker " +
         "exists, so a crashed worker cannot leave the curator polling Running forever.")]
     public async Task stale_running_job_without_lock_is_failed()
     {

@@ -7,7 +7,7 @@ namespace Api.Services.Podcasts;
 
 /// <summary>
 /// Query-only status for a podcast kind transfer. Prefers a live single-flight marker (Running), then the
-/// LookUps job document, then derives Completed when the podcast is gone and a same-id TV/News parent exists.
+/// ParentKindTransferJobs job document, then derives Completed when the podcast is gone and a same-id TV/News parent exists.
 /// A job expires by Cosmos TTL a week after its last write; an absent job is not an error and falls through to the
 /// derivation: podcast still present is Idle, same-id TV show / news organisation is Completed, else NotFound.
 /// </summary>
@@ -72,7 +72,7 @@ public class PodcastKindTransferStatusService(
     }
 
     /// <summary>
-    /// Maps a LookUps job when no fresh lock is held. Job phase Running without a live marker is never
+    /// Maps a stored job when no fresh lock is held. Job phase Running without a live marker is never
     /// authoritative Running (worker likely crashed) — surface Failed so the curator can re-enqueue.
     /// A Queued job older than <see cref="PodcastKindTransferService.LockStaleAfter"/> never started
     /// (the queue host poisoned the message). The podcast row is still there.
