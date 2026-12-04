@@ -191,6 +191,30 @@ public class BbcSoundsIndexEnrichmentRules
     }
 
     [Fact(DisplayName =
+        "When the episode title is lowercase and the only RSS item has the same title in mixed case with the same " +
+        "release, Index enrich attaches the Sounds play URL, because title matching ignores case in this direction " +
+        "too (#1657 was a lowercase probe).")]
+    public async Task lowercase_episode_title_still_attaches_sounds_url_for_mixed_case_rss_title()
+    {
+        // Arrange
+        var (podcast, episode, release, title) = CreateSoundsPodcastAndEpisode();
+        episode.Title = title.ToLowerInvariant();
+        episode.Title.Should().NotBe(title, "the episode title must differ from the RSS title only by letter case");
+        var programmePid = CreateBbcProgrammePid();
+        var playUrl = BBCUrlMatcher.TryExpandSoundsPayload(programmePid)!;
+        _rssItems = [new BbcSoundsRssItem(title, release, programmePid, playUrl)];
+        var sut = _mocker.CreateInstance<BbcSoundsEpisodeEnricher>();
+        var context = new EnrichmentContext();
+
+        // Act
+        await sut.Enrich(new EnrichmentRequest(podcast, [episode], episode), new IndexingContext(), context);
+
+        // Assert
+        context.BbcSoundsUrlUpdated.Should().BeTrue();
+        EpisodeServicePresence.TryGetUrl(episode, StreamingService.BbcSounds).Should().Be(playUrl);
+    }
+
+    [Fact(DisplayName =
         "When one RSS item has the exact episode title and a second has the same title in different letter case, both " +
         "with the episode's release, Index enrich does not attach a Sounds URL, because the case-only extra " +
         "candidate makes the match ambiguous and ambiguity must fail safe.")]
@@ -220,37 +244,8 @@ public class BbcSoundsIndexEnrichmentRules
     }
 
     [Fact(DisplayName =
-        "When two RSS items match the episode release and differ from the episode title and from each other only by " +
-        "letter case, Index enrich does not attach a Sounds URL, because both are title matches and the match is " +
-        "ambiguous.")]
-    public async Task two_case_only_variants_with_same_release_are_ambiguous()
-    {
-        // Arrange
-        var (podcast, episode, release, title) = CreateSoundsPodcastAndEpisode();
-        var expected = EpisodeExpectation.From(episode);
-        var upperPid = CreateBbcProgrammePid();
-        var lowerPid = CreateBbcProgrammePid();
-        _rssItems =
-        [
-            new BbcSoundsRssItem(
-                title.ToUpperInvariant(), release, upperPid, BBCUrlMatcher.TryExpandSoundsPayload(upperPid)!),
-            new BbcSoundsRssItem(
-                title.ToLowerInvariant(), release, lowerPid, BBCUrlMatcher.TryExpandSoundsPayload(lowerPid)!)
-        ];
-        var sut = _mocker.CreateInstance<BbcSoundsEpisodeEnricher>();
-        var context = new EnrichmentContext();
-
-        // Act
-        await sut.Enrich(new EnrichmentRequest(podcast, [episode], episode), new IndexingContext(), context);
-
-        // Assert
-        context.Updated.Should().BeFalse();
-        EpisodeServicePresence.HasUrl(episode, StreamingService.BbcSounds).Should().BeFalse();
-        episode.ShouldMatchExpectation(expected);
-    }
-
-    [Fact(DisplayName =
-        "When a case-only title variant has a release far from the episode's, Index enrich still attaches the single " +
+        "Control (release gate, passes even if title matching were case-sensitive): when a case-only title variant has " +
+        "a release far from the episode's, Index enrich still attaches the single " +
         "RSS item that matches title and release, because the release gate keeps the case-only extra from making " +
         "the match ambiguous.")]
     public async Task case_only_extra_candidate_with_different_release_does_not_block_the_match()

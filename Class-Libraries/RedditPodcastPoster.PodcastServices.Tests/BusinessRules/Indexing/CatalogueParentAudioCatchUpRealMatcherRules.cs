@@ -518,6 +518,34 @@ public class CatalogueParentAudioCatchUpRealMatcherRules
 
     [Fact(DisplayName =
         "Catalogue parent audio catch-up guard, real Spotify matcher: when a 42-minute report older than the 7-day " +
+        "catch-up window has the 6-minute clip's title in mixed case, both lack Spotify, and the show's Spotify " +
+        "episode carries the clip's own lowercase title, then the clip is not saved with that link, because " +
+        "same-title deferral ignores case in this direction too (lowercase clip title, mixed-case longer report).")]
+    public async Task real_spotify_lowercase_clip_defers_to_longer_report_whose_title_is_mixed_case()
+    {
+        // Arrange
+        var (organisation, podcast) = SeedOrganisation(spotifyShow: true, applePodcast: false);
+        var clipRelease = DomainTestFixture.UtcDateDaysAgo(1).AddHours(9);
+        var fullRelease = DomainTestFixture.UtcDateDaysAgo(CatalogueParentsUpdater.AudioCatchUpRecency.Days + 3);
+        var fullTitle = _fixture.CreateTitle();
+        var clipTitle = fullTitle.ToLowerInvariant();
+        clipTitle.Should().NotBe(fullTitle, "the report titles must differ only by letter case");
+        var full = Report(podcast, organisation, fullRelease, FullLength, fullTitle);
+        var clip = Report(podcast, organisation, clipRelease, ClipLength, clipTitle);
+        _storedReports = [full, clip];
+        _spotifyShow = [SpotifyEpisode(_fixture.CreateSpotifyId(), clipRelease, FullLength, clipTitle)];
+
+        // Act
+        await Sut.UpdateParents([organisation.Id], OddHourPass(DomainTestFixture.UtcDateDaysAgo(30)));
+
+        // Assert
+        _savedReports.Should().BeEmpty();
+        clip.Services.Should().NotContainKey(ServiceKeys.Spotify);
+        full.Services.Should().NotContainKey(ServiceKeys.Spotify);
+    }
+
+    [Fact(DisplayName =
+        "Catalogue parent audio catch-up guard, real Spotify matcher: when a 42-minute report older than the 7-day " +
         "catch-up window has a title that contains the 6-minute clip's title in different letter case, both lack " +
         "Spotify, and the show's Spotify episode carries the clip's own title, then the clip is not saved with that " +
         "link, because same-title deferral uses case-insensitive equals-or-contains.")]
@@ -554,7 +582,8 @@ public class CatalogueParentAudioCatchUpRealMatcherRules
         var (organisation, podcast) = SeedOrganisation(spotifyShow: true, applePodcast: false);
         var clipRelease = DomainTestFixture.UtcDateDaysAgo(1).AddHours(9);
         var fullRelease = DomainTestFixture.UtcDateDaysAgo(CatalogueParentsUpdater.AudioCatchUpRecency.Days + 3);
-        // Seven words is the longest generated title, so the unrelated title cannot contain the clip title either.
+        // A longest-length (7-word) clip title cannot be contained in a generated title (at most 7 words), and
+        // CreateTitleNotContainedIn guarantees the generated title does not occur inside the clip title.
         var clipTitle = _fixture.CreateTitle(7);
         var full = Report(podcast, organisation, fullRelease, FullLength, _fixture.CreateTitleNotContainedIn(clipTitle));
         var clip = Report(podcast, organisation, clipRelease, ClipLength, clipTitle);
