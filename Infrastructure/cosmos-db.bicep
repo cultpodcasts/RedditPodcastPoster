@@ -292,6 +292,24 @@ resource parentKindTransferJobsContainer 'Microsoft.DocumentDB/databaseAccounts/
   }
 }
 
+// Ephemeral backlog-index preview hand-off (#1656): header + episode chunks per podcast, each carrying
+// a 10-minute Cosmos `ttl` (600 s). Dedicated container so ephemeral operational state stays out of LookUps.
+resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'IndexPreviewHandoffs'
+  properties: {
+    resource: {
+      id: 'IndexPreviewHandoffs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
 resource subjectsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'Subjects'

@@ -154,6 +154,11 @@ public static class ServiceCollectionExtensions
                     new ParentIndexingLockStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentIndexingLockStore>>()))
+                .AddSingleton<IIndexPreviewHandoffStore>(s =>
+                    new IndexPreviewHandoffStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateIndexPreviewHandoffsContainer(),
+                        s.GetRequiredService<IJsonSerializerOptionsProvider>(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<IndexPreviewHandoffStore>>()))
                 .AddSingleton<IParentKindTransferJobStore>(s =>
                     new ParentKindTransferJobStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentKindTransferJobsContainer(),

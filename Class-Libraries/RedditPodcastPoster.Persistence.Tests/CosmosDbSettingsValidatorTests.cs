@@ -352,6 +352,21 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("cosmosdb__ParentKindTransferJobsContainer");
     }
 
+    [Fact(DisplayName = "Fails when IndexPreviewHandoffsContainer is blank")]
+    public void Fails_when_IndexPreviewHandoffsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.IndexPreviewHandoffsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("IndexPreviewHandoffsContainer");
+    }
+
     private static CosmosDbSettings ValidOptions() => new()
     {
         Endpoint = "https://example.documents.azure.com:443/",
@@ -375,6 +390,7 @@ public class CosmosDbSettingsValidatorTests
         TitleCasingRulesContainer = "titlecasingrules",
         PushSubscriptionsContainer = "push",
         EpisodeLookupMissesContainer = "episodelookupmisses",
-        ParentKindTransferJobsContainer = "parentkindtransferjobs"
+        ParentKindTransferJobsContainer = "parentkindtransferjobs",
+        IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
     };
 }

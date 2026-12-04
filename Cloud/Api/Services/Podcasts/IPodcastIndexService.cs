@@ -9,8 +9,13 @@ public interface IPodcastIndexService
 
     /// <summary>
     /// Curator cold-start / backlog Index: use the far-past <c>ReleasedSince</c> floor so providers walk essentially the full catalogue.
+    /// When <paramref name="requirePreview"/> is true, an expired or missing preview hand-off returns
+    /// <see cref="PodcastIndexStatus.PreviewExpired"/> instead of running the slow full catalogue walk (#1656).
     /// </summary>
-    Task<PodcastIndexResult> IndexBacklogAsync(string podcastName, CancellationToken cancellationToken);
+    Task<PodcastIndexResult> IndexBacklogAsync(
+        string podcastName,
+        CancellationToken cancellationToken,
+        bool requirePreview = false);
 
     /// <summary>
     /// Read-only dry run of <see cref="IndexBacklogAsync"/>: counts the episodes a backlog Index would add, with the same

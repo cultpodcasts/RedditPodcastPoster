@@ -121,4 +121,9 @@ public class CosmosDbContainerFactory(
         return GetContainer(
             cosmosDbSettings.ParentKindTransferJobsContainer, "cosmosdb:ParentKindTransferJobsContainer");
     }
+
+    public Container CreateIndexPreviewHandoffsContainer()
+    {
+        return GetContainer(cosmosDbSettings.IndexPreviewHandoffsContainer, "cosmosdb:IndexPreviewHandoffsContainer");
+    }
 }

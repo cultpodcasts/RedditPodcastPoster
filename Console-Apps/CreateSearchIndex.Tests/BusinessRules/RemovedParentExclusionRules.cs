@@ -103,7 +103,8 @@ public class RemovedParentExclusionRules
             TitleCasingRulesContainer = "titlecasing",
             PushSubscriptionsContainer = "push",
             EpisodeLookupMissesContainer = "episodelookupmisses",
-            ParentKindTransferJobsContainer = "parentkindtransferjobs"
+            ParentKindTransferJobsContainer = "parentkindtransferjobs",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         };
 
         // Act
@@ -139,7 +140,8 @@ public class RemovedParentExclusionRules
             TitleCasingRulesContainer = "titlecasing",
             PushSubscriptionsContainer = "push",
             EpisodeLookupMissesContainer = "episodelookupmisses",
-            ParentKindTransferJobsContainer = "parentkindtransferjobs"
+            ParentKindTransferJobsContainer = "parentkindtransferjobs",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         };
 
         // Act
@@ -170,7 +172,8 @@ public class RemovedParentExclusionRules
             TitleCasingRulesContainer = "titlecasing",
             PushSubscriptionsContainer = "push",
             EpisodeLookupMissesContainer = "episodelookupmisses",
-            ParentKindTransferJobsContainer = "parentkindtransferjobs"
+            ParentKindTransferJobsContainer = "parentkindtransferjobs",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         };
 
         // Act

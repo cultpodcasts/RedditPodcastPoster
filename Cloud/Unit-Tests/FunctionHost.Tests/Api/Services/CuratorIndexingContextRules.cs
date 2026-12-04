@@ -59,4 +59,24 @@ public class CuratorIndexingContextRules
         actDefault.Should().Throw<InvalidOperationException>();
         actBacklog().ReleasedSince.Should().Be(CuratorIndexingContext.BacklogReleasedSince);
     }
+
+    [Fact(DisplayName =
+        "CreateBacklog opts into the preview hand-off while the hub Index does not, because only the backlog preview and confirm share a catalogue walk (#1656).")]
+    public void only_the_backlog_context_uses_the_preview_handoff()
+    {
+        // Arrange
+        var options = new IndexerOptions { ReleasedDaysAgo = 2 };
+
+        // Act
+        var backlog = CuratorIndexingContext.CreateBacklog();
+        var hub = CuratorIndexingContext.Create(options);
+
+        // Assert
+        backlog.UseBacklogPreviewHandoff.Should().BeTrue();
+        backlog.RequireBacklogPreviewHandoff.Should().BeFalse();
+        backlog.PreviewedEpisodes.Should().BeNull();
+        hub.UseBacklogPreviewHandoff.Should().BeFalse();
+        hub.RequireBacklogPreviewHandoff.Should().BeFalse();
+        CuratorIndexingContext.CreateBacklog(requirePreview: true).RequireBacklogPreviewHandoff.Should().BeTrue();
+    }
 }

@@ -113,5 +113,11 @@ public enum ModelType
     EpisodeLookupMisses = 36,
 
     [JsonPropertyName(nameof(NewsShow))]
-    NewsShow = 37
+    NewsShow = 37,
+
+    [JsonPropertyName(nameof(IndexPreviewHandoff))]
+    IndexPreviewHandoff = 38,
+
+    [JsonPropertyName(nameof(IndexPreviewHandoffChunk))]
+    IndexPreviewHandoffChunk = 39
 }
