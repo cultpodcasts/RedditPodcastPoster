@@ -115,4 +115,9 @@ public class CosmosDbContainerFactory(
     {
         return GetContainer(cosmosDbSettings.EpisodeLookupMissesContainer, "cosmosdb:EpisodeLookupMissesContainer");
     }
+
+    public Container CreateIndexPreviewHandoffsContainer()
+    {
+        return GetContainer(cosmosDbSettings.IndexPreviewHandoffsContainer, "cosmosdb:IndexPreviewHandoffsContainer");
+    }
 }

@@ -1,9 +1,11 @@
 using System.Net;
 using Api.Configuration;
 using Api.Controllers;
+using Api.Dtos;
 using Api.Factories;
 using Api.Handlers;
 using Api.Handlers.Podcasts;
+using Api.Models;
 using Azure.Diagnostics;
 using FluentAssertions;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -36,8 +38,8 @@ public class PodcastControllerBacklogAuthTests
             .Setup(m => m.Start(It.IsAny<string>()))
             .Returns(Mock.Of<IMemoryProbeScope>());
         _mocker.GetMock<IIndexPodcastHandler>()
-            .Setup(h => h.HandleBacklog(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IHandlerContext ctx, string _, CancellationToken _) => ctx.Ok());
+            .Setup(h => h.HandleBacklog(It.IsAny<IHandlerContext>(), It.IsAny<PodcastBacklogIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IHandlerContext ctx, PodcastBacklogIndexRequest _, CancellationToken _) => ctx.Ok());
         _mocker.GetMock<IIndexPodcastHandler>()
             .Setup(h => h.HandleBacklogPreview(It.IsAny<IHandlerContext>(), It.IsAny<string>(),
                 It.IsAny<CancellationToken>()))
@@ -63,7 +65,10 @@ public class PodcastControllerBacklogAuthTests
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.OK);
         _mocker.GetMock<IIndexPodcastHandler>().Verify(
-            h => h.HandleBacklog(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            h => h.HandleBacklog(
+                It.IsAny<IHandlerContext>(),
+                It.Is<PodcastBacklogIndexRequest>(r => r.RequirePreview == false),
+                It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -82,7 +87,7 @@ public class PodcastControllerBacklogAuthTests
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         _mocker.GetMock<IIndexPodcastHandler>().Verify(
-            h => h.HandleBacklog(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            h => h.HandleBacklog(It.IsAny<IHandlerContext>(), It.IsAny<PodcastBacklogIndexRequest>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
