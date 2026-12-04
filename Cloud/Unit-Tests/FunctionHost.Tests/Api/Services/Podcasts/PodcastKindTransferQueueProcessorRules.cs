@@ -52,7 +52,7 @@ public class PodcastKindTransferQueueProcessorRules
     }
 
     [Fact(DisplayName =
-        "The queue processor marks the job Running, runs the transfer, then applies Accepted so the LookUps " +
+        "The queue processor marks the job Running, runs the transfer, then applies Accepted so the job " +
         "document ends Completed.")]
     public async Task accepted_path_is_mark_transfer_apply()
     {

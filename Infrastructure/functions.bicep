@@ -296,6 +296,8 @@ var cosmosdb= {
     cosmosdb__TitleCasingRulesContainer: 'TitleCasingRules'
     cosmosdb__PushSubscriptionsContainer: 'PushSubscriptions'
     cosmosdb__EpisodeLookupMissesContainer: 'EpisodeLookupMisses'
+    cosmosdb__ParentKindTransferJobsContainer: 'ParentKindTransferJobs'
+    cosmosdb__IndexPreviewHandoffsContainer: 'IndexPreviewHandoffs'
     cosmosdb__UseGateway: 'false'
 }
 

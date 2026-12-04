@@ -115,4 +115,15 @@ public class CosmosDbContainerFactory(
     {
         return GetContainer(cosmosDbSettings.EpisodeLookupMissesContainer, "cosmosdb:EpisodeLookupMissesContainer");
     }
+
+    public Container CreateParentKindTransferJobsContainer()
+    {
+        return GetContainer(
+            cosmosDbSettings.ParentKindTransferJobsContainer, "cosmosdb:ParentKindTransferJobsContainer");
+    }
+
+    public Container CreateIndexPreviewHandoffsContainer()
+    {
+        return GetContainer(cosmosDbSettings.IndexPreviewHandoffsContainer, "cosmosdb:IndexPreviewHandoffsContainer");
+    }
 }

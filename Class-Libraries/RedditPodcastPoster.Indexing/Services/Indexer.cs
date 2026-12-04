@@ -24,6 +24,7 @@ public class Indexer(
     ISubjectEnrichmentOptionsFactory subjectEnrichmentOptionsFactory,
     IEpisodeGuestEnricher guestEnricher,
     IParentIndexingLockStore indexingLockStore,
+    IIndexPreviewHandoffStore previewHandoffStore,
     IOptions<PodcastUpdateBudgetOptions> budgetOptions,
     TimeProvider timeProvider,
     ILogger<Indexer> logger
@@ -42,6 +43,21 @@ public class Indexer(
     public const string AbandonedOutlivesRequestMessagePrefix = "IndexerOnDemandAbandonedOutlivesRequest";
 
     /// <summary>
+    /// Stable log prefix when a direct backlog confirm found no live preview hand-off (none was kept, it expired, or
+    /// the read failed) and so discovers for itself — the slow path that can exceed the on-demand budget (#1656).
+    /// </summary>
+    public const string PreviewHandoffMissingMessagePrefix = "IndexerPreviewHandoffMissing";
+
+    /// <summary>
+    /// Stable log prefix when a confirm-of-preview found no live preview hand-off (expired, missing, or unreadable) and
+    /// returned <see cref="IndexStatus.PreviewExpired"/> instead of running the slow full catalogue walk (#1656).
+    /// </summary>
+    public const string PreviewHandoffExpiredMessagePrefix = "IndexerPreviewHandoffExpired";
+
+    /// <summary>Stable log prefix when a backlog preview could not keep its episodes for the confirm (#1656).</summary>
+    public const string PreviewHandoffSaveFailedMessagePrefix = "IndexerPreviewHandoffSaveFailed";
+
+    /// <summary>
     /// A marker with no heartbeat for this long belongs to an index that died.
     /// At least on-demand budget (<see cref="PodcastUpdateBudgetOptions.MaxOnDemandBudgetSeconds"/>) plus abandon
     /// grace and drain (~195s); five minutes covers that with margin.
@@ -54,6 +70,9 @@ public class Indexer(
     /// <see cref="PodcastUpdateBudgetOptions.BudgetFor"/>). Heartbeats are not a substitute for that cap.
     /// </summary>
     public static readonly TimeSpan IndexingLockHeartbeatInterval = TimeSpan.Zero;
+
+    /// <summary>Maximum time a best-effort preview hand-off save or delete may run before cancelling.</summary>
+    public static readonly TimeSpan HandoffBestEffortTimeout = TimeSpan.FromSeconds(10);
 
     private readonly PodcastUpdateBudgetOptions _budget = budgetOptions.Value ?? new PodcastUpdateBudgetOptions();
 
@@ -120,8 +139,11 @@ public class Indexer(
             }
 
             var preview = await previewTask.WaitAsync(budget + _budget.OnDemandAbandonGrace, timeProvider);
+            var handoffExpiresUtc = indexingContext.UseBacklogPreviewHandoff
+                ? await KeepForConfirm(podcast, preview)
+                : null;
             return new IndexPreviewResponse(IndexStatus.Performed, preview.NewEpisodeCount,
-                preview.IgnoredEpisodeCount);
+                preview.IgnoredEpisodeCount, handoffExpiresUtc);
         }
         catch (Exception ex) when (budgetCts.IsCancellationRequested &&
                                    ex is OperationCanceledException or TimeoutException)
@@ -197,6 +219,7 @@ public class Indexer(
 
         IndexStatus status;
         IndexedEpisode[]? updatedEpisodes = null;
+        IndexPreviewHandoffSnapshot? previewHandoff = null;
 
         var performAutoIndex = podcast.IndexAllEpisodes ||
                                !string.IsNullOrWhiteSpace(podcast.EpisodeIncludeTitleRegex);
@@ -240,6 +263,22 @@ public class Indexer(
                 {
                     // Copy so the update's bypass flags stay on this run; the budget token travels on the run scope.
                     var onDemandContext = indexingContext with { };
+                    if (indexingContext.UseBacklogPreviewHandoff && !enrichOnly)
+                    {
+                        previewHandoff = await TakePreviewHandoff(
+                            podcast,
+                            indexingContext.RequireBacklogPreviewHandoff,
+                            budgetCts.Token);
+                        if (previewHandoff != null)
+                        {
+                            onDemandContext = onDemandContext with { PreviewedEpisodes = previewHandoff.Episodes };
+                        }
+                        else if (indexingContext.RequireBacklogPreviewHandoff)
+                        {
+                            return new IndexResponse(IndexStatus.PreviewExpired);
+                        }
+                    }
+
                     using (PodcastRunScope.Enter(new PodcastRunScope(budgetCts.Token)))
                     {
                         updateTask = podcastUpdater.Update(podcast, enrichOnly, onDemandContext);
@@ -301,6 +340,11 @@ public class Indexer(
                     }
 
                     status = IndexStatus.Performed;
+                    if (previewHandoff != null)
+                    {
+                        // One preview feeds one confirm. A later confirm walks (or follows a new preview).
+                        await DiscardPreviewHandoff(podcast, previewHandoff.AttemptId);
+                    }
                 }
                 catch (Exception ex) when (budgetCts.IsCancellationRequested &&
                                            ex is OperationCanceledException or TimeoutException)
@@ -331,7 +375,105 @@ public class Indexer(
 
         updatedEpisodes = Collapse(updatedEpisodes);
 
-        return new IndexResponse(status, updatedEpisodes);
+        return new IndexResponse(status, updatedEpisodes, previewHandoff != null && status == IndexStatus.Performed);
+    }
+
+    /// <summary>
+    /// Keeps the episodes a backlog preview found so the confirm can save them without walking the catalogue again
+    /// (#1656 / #1655). Best effort: a failure or slow write is bounded and logged, and never fails the count the
+    /// curator asked for; the confirm falls back to discovering for itself.
+    /// </summary>
+    private async Task<DateTime?> KeepForConfirm(Podcast podcast, IndexPreviewResult preview)
+    {
+        if (preview.Episodes == null)
+        {
+            return null;
+        }
+
+        using var timeoutCts = new CancellationTokenSource(HandoffBestEffortTimeout, timeProvider);
+        try
+        {
+            return await previewHandoffStore.Save(
+                podcast.Id,
+                preview.Episodes,
+                preview.NewEpisodeCount,
+                preview.IgnoredEpisodeCount,
+                timeProvider.GetUtcNow().UtcDateTime,
+                timeoutCts.Token);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                PreviewHandoffSaveFailedMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. The confirm will discover for itself.",
+                podcast.Id, podcast.Name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The live preview hand-off for <paramref name="podcast"/>, or null (logged) when none is live. When
+    /// <paramref name="requirePreview"/> is true, logs <see cref="PreviewHandoffExpiredMessagePrefix"/> so the caller
+    /// returns <see cref="IndexStatus.PreviewExpired"/> instead of running the slow full catalogue walk.
+    /// </summary>
+    private async Task<IndexPreviewHandoffSnapshot?> TakePreviewHandoff(
+        Podcast podcast,
+        bool requirePreview,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var handoff = await previewHandoffStore.TryGet(
+                podcast.Id,
+                timeProvider.GetUtcNow().UtcDateTime,
+                cancellationToken);
+            if (handoff != null)
+            {
+                return handoff;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to read the preview hand-off of podcast '{PodcastName}' with id '{PodcastId}'.",
+                podcast.Name, podcast.Id);
+        }
+
+        if (requirePreview)
+        {
+            logger.LogWarning(
+                PreviewHandoffExpiredMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. The preview hand-off expired or is missing; refusing slow fallback walk so the curator can count again.",
+                podcast.Id, podcast.Name);
+        }
+        else
+        {
+            logger.LogWarning(
+                PreviewHandoffMissingMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. No live preview; the confirm discovers for itself and may exceed the on-demand budget.",
+                podcast.Id, podcast.Name);
+        }
+
+        return null;
+    }
+
+    private async Task DiscardPreviewHandoff(Podcast podcast, Guid expectedAttemptId)
+    {
+        using var timeoutCts = new CancellationTokenSource(HandoffBestEffortTimeout, timeProvider);
+        try
+        {
+            await previewHandoffStore.Delete(podcast.Id, expectedAttemptId, timeoutCts.Token);
+        }
+        catch (Exception ex)
+        {
+            // It expires on its own; the index outcome stands.
+            logger.LogWarning(ex, "Failed to discard the preview hand-off of podcast '{PodcastName}' with id '{PodcastId}'.",
+                podcast.Name, podcast.Id);
+        }
     }
 
     private async Task<List<Podcast>> FindPodcastsByName(string podcastName)

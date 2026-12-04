@@ -8,7 +8,7 @@ namespace Api.Services.Podcasts;
 
 /// <summary>
 /// Accepts a kind-transfer command: validates the podcast and target, refuses when a fresh single-flight
-/// marker is held or a Queued job already exists, writes a LookUps job in
+/// marker is held or a Queued job already exists, writes a ParentKindTransferJobs job in
 /// <see cref="ParentKindTransferJobPhase.Queued"/>, and enqueues work for the queue worker. The HTTP
 /// request returns before the move runs.
 /// </summary>
@@ -50,7 +50,8 @@ public class PodcastKindTransferEnqueueService(
 
         // Refuse a second POST while a fresh Queued job is waiting. A Queued job older than the
         // transfer lock window never reached the worker (the host poisoned the message). Stuck
-        // Running with no fresh lock is the same recovery: curators can re-enqueue.
+        // Running with no fresh lock is the same recovery: curators can re-enqueue. An absent job (never written,
+        // or expired by its Cosmos TTL) is no queued job, so the enqueue proceeds.
         var existingJob = await jobStore.Get(podcastId);
         if (existingJob is { Phase: ParentKindTransferJobPhase.Queued } &&
             now - existingJob.EnqueuedUtc < PodcastKindTransferService.LockStaleAfter)

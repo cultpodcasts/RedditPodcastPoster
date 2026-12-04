@@ -58,7 +58,7 @@ public class PodcastKindTransferEnqueueServiceRules
     }
 
     [Fact(DisplayName =
-        "Enqueue validates the podcast, writes a Queued LookUps job, puts a queue message, and returns Queued " +
+        "Enqueue validates the podcast, writes a Queued kind-transfer job, puts a queue message, and returns Queued " +
         "without running the transfer, so the HTTP request can finish before the move.")]
     public async Task enqueue_writes_queued_job_and_queue_message()
     {
@@ -126,7 +126,7 @@ public class PodcastKindTransferEnqueueServiceRules
     }
 
     [Fact(DisplayName =
-        "Enqueue refuses with AlreadyRunning when a LookUps job is already Queued, so a second POST before the " +
+        "Enqueue refuses with AlreadyRunning when a kind-transfer job is already Queued, so a second POST before the " +
         "worker acquires the lock cannot duplicate queue work.")]
     public async Task enqueue_refuses_when_queued_job_exists()
     {
@@ -208,7 +208,7 @@ public class PodcastKindTransferEnqueueServiceRules
     }
 
     [Fact(DisplayName =
-        "Enqueue allows a new Queued job when the existing LookUps job is Running but no fresh lock is held, " +
+        "Enqueue allows a new Queued job when the existing kind-transfer job is Running but no fresh lock is held, " +
         "so a stuck worker (GET Failed) can be re-enqueued.")]
     public async Task enqueue_allows_requeue_when_running_job_has_stale_lock()
     {
@@ -234,5 +234,54 @@ public class PodcastKindTransferEnqueueServiceRules
         result.Status.Should().Be(PodcastKindTransferEnqueueStatus.Queued);
         _enqueued.Should().ContainSingle();
         _savedJobs.Should().ContainSingle(j => j.Phase == ParentKindTransferJobPhase.Queued);
+    }
+
+    [Fact(DisplayName =
+        "Enqueue with no prior job (never written, or expired by its Cosmos ttl) proceeds to Queued instead of " +
+        "refusing with AlreadyRunning, writing a fresh Queued job that carries the default ttl and one queue " +
+        "message, because an absent job means nothing is queued.")]
+    public async Task enqueue_with_no_prior_job_proceeds_to_queued()
+    {
+        // Arrange
+        var podcastId = _podcast!.Id;
+        _existingJob = null;
+        var sut = _mocker.CreateInstance<PodcastKindTransferEnqueueService>();
+
+        // Act
+        var result = await sut.EnqueueAsync(
+            podcastId,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferEnqueueStatus.Queued);
+        result.EnqueuedUtc.Should().Be(_now);
+        _enqueued.Should().ContainSingle(m =>
+            m.PodcastId == podcastId && m.TargetKind == CatalogueParentKind.NewsOrganisation);
+        _savedJobs.Should().ContainSingle(j =>
+            j.PodcastId == podcastId &&
+            j.Phase == ParentKindTransferJobPhase.Queued &&
+            j.EnqueuedUtc == _now &&
+            j.TimeToLiveSeconds == ParentKindTransferJob.DefaultTimeToLiveSeconds);
+    }
+
+    [Fact(DisplayName =
+        "The Failed job written when the queue send fails carries the default ttl too, so a failed enqueue " +
+        "expires like every other job write instead of living in Cosmos forever.")]
+    public async Task enqueue_failure_compensation_job_carries_default_ttl()
+    {
+        // Arrange
+        _enqueueException = new InvalidOperationException(_fixture.Create<string>());
+        var sut = _mocker.CreateInstance<PodcastKindTransferEnqueueService>();
+
+        // Act
+        await sut.EnqueueAsync(
+            _podcast!.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        _savedJobs.Should().HaveCount(2);
+        _savedJobs.Should().OnlyContain(j => j.TimeToLiveSeconds == ParentKindTransferJob.DefaultTimeToLiveSeconds);
     }
 }
