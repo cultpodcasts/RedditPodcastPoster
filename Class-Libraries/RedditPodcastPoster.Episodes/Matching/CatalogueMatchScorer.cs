@@ -52,11 +52,14 @@ namespace RedditPodcastPoster.Episodes.Matching;
 /// <see cref="SelectBestMatch"/> prefers the row that earned that credit over closeness to the shifted probe.
 /// Title evidence (#1445): when the title scores zero and duration is out of band, only a shorter YouTube clip of
 /// longer audio (or a missing duration) whose non-boilerplate description matches may carry the match; in-band
-/// candidates keep the multi-criteria rules, except that a zero-title, zero-description candidate on a weak
-/// (adjacent-day) release does not earn guest/subject/proper-noun tips so duration-in-band + weak window + a
-/// shared proper noun cannot clear the threshold (#1657). In <see cref="SelectBestMatch"/>, when a candidate with
-/// an identical normalised title (case-insensitive) exists in the show, a zero-title-evidence candidate cannot win
-/// (#1657). Titles carrying
+/// candidates keep the multi-criteria rules, except that when <c>titlePoints == 0</c>, <c>descriptionPoints == 0</c>,
+/// and <c>releasePoints &lt; SameCalendarDayReleasePoints</c> (weak in-window release), curated guests, subjects, and
+/// description-extracted proper nouns are all withheld so weak-window zero-title/zero-description rows never reach
+/// <see cref="MatchThreshold"/> (withholding those tips rather than returning <c>0</c> preserves the 45/50
+/// duration-plus-weak-window score contract, #1657). In <see cref="SelectBestMatch"/>, when any non-conflicting
+/// candidate in the supplied candidate list has an identical normalised title (case-insensitive) — show-wide, not
+/// limited to release-window-admitted rows, so a shifted probe cannot let a zero-title row steal the match — a
+/// zero-title-evidence candidate cannot win (#1657). Titles carrying
 /// conflicting part or episode numbers (<see cref="EpisodeTitlePartMarkers"/>) score zero. Description and
 /// proper-noun overlap ignore the show's repeated boilerplate when the caller supplies a
 /// <see cref="CatalogueDescriptionBoilerplate"/>, and the description bridge only applies when the YouTube probe is
@@ -75,7 +78,7 @@ public static class CatalogueMatchScorer
     /// </summary>
     public const int NearExactDurationPoints = 5;
     public const int WeakInWindowReleasePoints = 15;
-    public const int ExactTitlePoints = 25;
+    public const int ExactTitlePoints = 30;
     public const int FuzzyTitlePoints = 25;
     public const int SubstringTitlePoints = 20;
     public const int FuzzyDescriptionPoints = FuzzyTitlePoints;
@@ -260,6 +263,13 @@ public static class CatalogueMatchScorer
         return leftSet.Count(rightSet.Contains);
     }
 
+    /// <summary>
+    /// Selects the highest-scoring candidate at or above <see cref="MatchThreshold"/>.
+    /// When any non-conflicting candidate in <paramref name="candidates"/> has an identical normalised title
+    /// (case-insensitive) to <paramref name="probe"/> — checked across the whole candidate slice rather than
+    /// only release-window-admitted rows so a shifted probe cannot let a zero-title row steal the match —
+    /// candidates with zero title score are skipped (failing safe toward a miss on recurring-title shows, #1657).
+    /// </summary>
     public static Episode? SelectBestMatch(
         Episode probe,
         IEnumerable<Episode> candidates,

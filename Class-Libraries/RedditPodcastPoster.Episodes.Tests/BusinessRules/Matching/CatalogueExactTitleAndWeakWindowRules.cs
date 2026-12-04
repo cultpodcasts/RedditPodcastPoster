@@ -8,18 +8,22 @@ namespace RedditPodcastPoster.Episodes.Tests.BusinessRules.Matching;
 
 /// <summary>
 /// #1657 regression rules: a YouTube-first episode whose exact-title audio lands the following day
-/// must not lose to an unrelated-title audio row from the previous day, and a zero-title-evidence
-/// candidate must not win on in-band duration plus weak release window plus a shared proper noun
-/// or when an identical-title candidate exists in the show.
+/// must not lose to an unrelated-title audio row from the previous day, exact titles must outrank
+/// fuzzy/containing variants, and a zero-title-evidence candidate must not win on in-band duration
+/// plus weak release window plus a shared proper noun or when an identical-title candidate exists
+/// in the show.
 /// </summary>
 public class CatalogueExactTitleAndWeakWindowRules
 {
-    private static readonly TimeSpan ProbeLength = TimeSpan.FromSeconds(2721);
-    private static readonly TimeSpan CorrectAudioLength = TimeSpan.FromSeconds(2660);
-    private static readonly TimeSpan WrongAudioLength = TimeSpan.FromSeconds(2821);
+    // Both deltas sit inside the 5-minute duration band (> 30s near-exact tolerance) as in the #1657 incident.
+    private static readonly TimeSpan CorrectAudioDelta = TimeSpan.FromSeconds(-61);
+    private static readonly TimeSpan WrongAudioDelta = TimeSpan.FromSeconds(100);
     private static readonly TimeSpan ProbeTimeOfDay = new(23, 0, 7);
     private static readonly TimeSpan CorrectAppleTimeOfDay = new(22, 3, 40);
     private static readonly TimeSpan WrongAppleTimeOfDay = new(21, 21, 48);
+
+    private const string SharedProperNounA = "Marcus Vance";
+    private const string SharedProperNounB = "Helena Brooks";
 
     private readonly DomainTestFixture _fixture = new();
     private readonly IEpisodePlatformMatcher _matcher = EpisodeDomainTestServices.CreatePlatformMatcher();
@@ -41,22 +45,26 @@ public class CatalogueExactTitleAndWeakWindowRules
     {
         // Arrange
         var baseTitle = _fixture.CreateShortTitle();
-        var wrongTitle = _fixture.CreateTitleNotContainedIn(baseTitle);
+        var wrongTitle = _fixture.CreateTitleWithNoCatalogueTitleEvidenceAgainst(baseTitle);
+        var probeLength = CreateBaseDuration();
+        var probeDesc = CreateLowercaseDescription(SharedProperNounA, SharedProperNounB);
+        var wrongDesc = CreateDivergentLowercaseDescription(probeDesc, SharedProperNounA, SharedProperNounB);
         var probe = CreateYouTubeProbe(
             baseTitle.ToUpperInvariant(),
-            "Investigative update from Marcus Vance and Helena Brooks on the courthouse filing.");
+            probeDesc,
+            probeLength);
         var correctAudio = CreateAudioCandidate(
             isSpotify,
             baseTitle,
-            "Full audio broadcast covering the courthouse filing and witness statements.",
-            CorrectAudioLength,
+            CreateLowercaseDescription(),
+            probeLength + CorrectAudioDelta,
             dayOffset: -2,
             appleTimeOfDay: CorrectAppleTimeOfDay);
         var wrongAudio = CreateAudioCandidate(
             isSpotify,
             wrongTitle,
-            "Unrelated fraud coverage featuring Marcus Vance and Helena Brooks in the studio.",
-            WrongAudioLength,
+            wrongDesc,
+            probeLength + WrongAudioDelta,
             dayOffset: -4,
             appleTimeOfDay: WrongAppleTimeOfDay);
         var podcast = _fixture.CreatePodcast();
@@ -85,15 +93,19 @@ public class CatalogueExactTitleAndWeakWindowRules
     {
         // Arrange
         var probeTitle = _fixture.CreateShortTitle();
-        var wrongTitle = _fixture.CreateTitleNotContainedIn(probeTitle);
+        var wrongTitle = _fixture.CreateTitleWithNoCatalogueTitleEvidenceAgainst(probeTitle);
+        var probeLength = CreateBaseDuration();
+        var probeDesc = CreateLowercaseDescription(SharedProperNounA);
+        var wrongDesc = CreateDivergentLowercaseDescription(probeDesc, SharedProperNounA);
         var probe = CreateYouTubeProbe(
             probeTitle,
-            "Investigative report with Marcus Vance covering a courtroom hearing.");
+            probeDesc,
+            probeLength);
         var wrongAudio = CreateAudioCandidate(
             isSpotify,
             wrongTitle,
-            "Completely unrelated story where Marcus Vance discusses a financial scam.",
-            WrongAudioLength,
+            wrongDesc,
+            probeLength + WrongAudioDelta,
             dayOffset: -4,
             appleTimeOfDay: WrongAppleTimeOfDay);
         var podcast = _fixture.CreatePodcast();
@@ -127,24 +139,28 @@ public class CatalogueExactTitleAndWeakWindowRules
     {
         // Arrange
         var baseTitle = _fixture.CreateShortTitle();
-        var wrongTitle = _fixture.CreateTitleNotContainedIn(baseTitle);
+        var wrongTitle = _fixture.CreateTitleWithNoCatalogueTitleEvidenceAgainst(baseTitle);
+        var probeLength = CreateBaseDuration();
+        var probeDesc = CreateLowercaseDescription(SharedProperNounA, SharedProperNounB);
+        var wrongDesc = CreateDivergentLowercaseDescription(probeDesc, SharedProperNounA, SharedProperNounB);
         var probe = CreateYouTubeProbe(
             baseTitle.ToUpperInvariant(),
-            "Special report with Marcus Vance and Helena Brooks on the appellate ruling.");
+            probeDesc,
+            probeLength);
         var correctAudio = CreateAudioCandidate(
             isSpotify,
             baseTitle,
-            "Audio edition of the appellate ruling coverage.",
-            CorrectAudioLength,
+            CreateLowercaseDescription(),
+            probeLength + CorrectAudioDelta,
             dayOffset: -2,
             appleTimeOfDay: CorrectAppleTimeOfDay);
         var sameDayWrongAudio = CreateAudioCandidate(
             isSpotify,
             wrongTitle,
-            "Different case discussed by Marcus Vance and Helena Brooks earlier that day.",
-            WrongAudioLength,
+            wrongDesc,
+            probeLength + WrongAudioDelta,
             dayOffset: -3,
-            appleTimeOfDay: new TimeSpan(10, 0, 0));
+            appleTimeOfDay: _fixture.CreateNonMidnightTimeOfDay());
 
         // Act
         var selected = CatalogueMatchScorer.SelectBestMatch(
@@ -166,22 +182,26 @@ public class CatalogueExactTitleAndWeakWindowRules
     {
         // Arrange
         var baseTitle = _fixture.CreateShortTitle();
-        var wrongTitle = _fixture.CreateTitleNotContainedIn(baseTitle);
+        var wrongTitle = _fixture.CreateTitleWithNoCatalogueTitleEvidenceAgainst(baseTitle);
+        var probeLength = CreateBaseDuration();
+        var probeDesc = CreateLowercaseDescription(SharedProperNounA);
+        var wrongDesc = CreateDivergentLowercaseDescription(probeDesc, SharedProperNounA);
         var probe = CreateYouTubeProbe(
             baseTitle.ToUpperInvariant(),
-            "Special report with Marcus Vance on the appellate ruling.");
+            probeDesc,
+            probeLength);
         var sameDayWrongAudio = CreateAudioCandidate(
             isSpotify,
             wrongTitle,
-            "Different case discussed by Marcus Vance earlier that day.",
-            WrongAudioLength,
+            wrongDesc,
+            probeLength + WrongAudioDelta,
             dayOffset: -3,
-            appleTimeOfDay: new TimeSpan(10, 0, 0));
+            appleTimeOfDay: _fixture.CreateNonMidnightTimeOfDay());
         var identicalTitleOutsideWindow = CreateAudioCandidate(
             isSpotify,
             baseTitle,
-            "Audio edition of the appellate ruling coverage.",
-            CorrectAudioLength,
+            CreateLowercaseDescription(),
+            probeLength + CorrectAudioDelta,
             dayOffset: 0,
             appleTimeOfDay: CorrectAppleTimeOfDay);
 
@@ -194,8 +214,101 @@ public class CatalogueExactTitleAndWeakWindowRules
             youTubePublished: probe.ReleaseUtc);
 
         // Assert
-        wrongAloneMeetsThreshold.Should().BeTrue("same-day in-band duration plus shared proper noun meets threshold on its own");
+        wrongAloneMeetsThreshold.Should().BeTrue(
+            "same-day in-band duration plus shared proper noun meets threshold on its own");
         selected.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "In CatalogueMatchScorer.SelectBestMatch, an exact title outranks a fuzzy title variant when duration " +
+        "and release are identical, because exact title matches award more points than fuzzy matches.")]
+    [MemberData(nameof(AudioPlatforms))]
+    public void scorer_ranks_exact_title_above_fuzzy_title_variant(bool isSpotify)
+    {
+        // Arrange
+        var baseTitle = _fixture.CreateShortTitle();
+        var fuzzyTitle = DomainTestFixture.CreateFuzzyTitleVariant(
+            baseTitle, FuzzyTitleVariantStrategy.ReplaceWord);
+        var probeLength = CreateBaseDuration();
+        var probe = CreateYouTubeProbe(baseTitle, string.Empty, probeLength);
+        var sharedAppleTime = _fixture.CreateNonMidnightTimeOfDay();
+        var fuzzyCandidate = CreateAudioCandidate(
+            isSpotify,
+            fuzzyTitle,
+            string.Empty,
+            probeLength + CorrectAudioDelta,
+            dayOffset: -3,
+            appleTimeOfDay: sharedAppleTime);
+        var exactCandidate = CreateAudioCandidate(
+            isSpotify,
+            baseTitle,
+            string.Empty,
+            probeLength + CorrectAudioDelta,
+            dayOffset: -3,
+            appleTimeOfDay: sharedAppleTime);
+
+        var exactScore = CatalogueMatchScorer.Score(probe, exactCandidate, youTubePublished: probe.ReleaseUtc);
+        var fuzzyScore = CatalogueMatchScorer.Score(probe, fuzzyCandidate, youTubePublished: probe.ReleaseUtc);
+        fuzzyScore.Should().BeGreaterThanOrEqualTo(
+            CatalogueMatchScorer.MatchThreshold,
+            "fuzzy variant must clear the match threshold to compete");
+
+        // Act
+        var selected = CatalogueMatchScorer.SelectBestMatch(
+            probe,
+            [fuzzyCandidate, exactCandidate],
+            youTubePublished: probe.ReleaseUtc);
+
+        // Assert
+        exactScore.Should().BeGreaterThan(fuzzyScore);
+        selected.Should().BeSameAs(exactCandidate);
+    }
+
+    [Fact(DisplayName =
+        "When enriching a YouTube-discovered episode with an uppercase title, SelectReleaseAlignedTitleMatch " +
+        "prefers a day-aligned mixed-case exact title over a closer-release containing title, because exact-title " +
+        "preference is case-insensitive.")]
+    public void select_release_aligned_title_match_prefers_case_insensitive_exact_over_closer_containing_title()
+    {
+        // Arrange
+        var baseTitle = _fixture.CreateShortTitle();
+        var probeLength = CreateBaseDuration();
+        var probeRelease = DomainTestFixture.UtcAtTime(-2, _fixture.CreateNonMidnightTimeOfDay());
+        var probe = _fixture.CreateEpisode(e =>
+        {
+            e.Title = baseTitle.ToUpperInvariant();
+            e.Length = probeLength;
+            e.ReleaseUtc = probeRelease;
+            e.YouTubeId = _fixture.CreateYouTubeId();
+        });
+        var closerContaining = _fixture.CreateEpisode(e =>
+        {
+            e.Title = $"{baseTitle} extended edition";
+            e.Length = probeLength;
+            e.ReleaseUtc = probeRelease.AddMinutes(10);
+            e.AppleId = _fixture.CreateAppleId();
+        });
+        var exactMixedCase = _fixture.CreateEpisode(e =>
+        {
+            e.Title = baseTitle;
+            e.Length = probeLength;
+            e.ReleaseUtc = probeRelease.AddHours(2);
+            e.AppleId = _fixture.CreateAppleId();
+        });
+        var podcast = _fixture.CreatePodcast();
+
+        // Act
+        var matched = _matcher.FindCatalogueMatchByLength(
+            probe,
+            [closerContaining, exactMixedCase],
+            podcast,
+            episodeMatchRegex: null,
+            new CatalogueMatchByLengthOptions(
+                EnrichingYouTubeDiscoveredEpisode: true,
+                YouTubePublished: probe.ReleaseUtc));
+
+        // Assert
+        matched.Should().BeSameAs(exactMixedCase);
     }
 
     [Fact(DisplayName =
@@ -217,12 +330,57 @@ public class CatalogueExactTitleAndWeakWindowRules
         substringDifferentCase.Should().BeTrue();
     }
 
-    private Episode CreateYouTubeProbe(string title, string description) =>
+    private TimeSpan CreateBaseDuration() => _fixture.CreateDuration() + TimeSpan.FromMinutes(5);
+
+    private string CreateLowercaseDescription(params string[] properNouns)
+    {
+        var filler = $"{_fixture.CreateShortTitle().ToLowerInvariant()} {_fixture.CreateShortTitle().ToLowerInvariant()}";
+        return properNouns.Length == 0
+            ? filler
+            : $"{filler} {string.Join(" and ", properNouns)} {_fixture.CreateShortTitle().ToLowerInvariant()}.";
+    }
+
+    private string CreateDivergentLowercaseDescription(string otherDescription, params string[] properNouns)
+    {
+        var release = DomainTestFixture.UtcDateDaysAgo(2);
+        var probe = _fixture.CreateEpisode(e =>
+        {
+            e.Title = string.Empty;
+            e.Description = otherDescription;
+            e.Length = TimeSpan.Zero;
+            e.ReleaseUtc = release;
+            e.Subjects = [];
+            e.Guests = [];
+        });
+        var spotifyId = _fixture.CreateSpotifyId();
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            var candidate = CreateLowercaseDescription(properNouns);
+            var item = _fixture.CreateEpisode(e =>
+            {
+                e.Title = string.Empty;
+                e.Description = candidate;
+                e.Length = TimeSpan.Zero;
+                e.ReleaseUtc = release;
+                e.SpotifyId = spotifyId;
+                e.Subjects = [];
+                e.Guests = [];
+            });
+            if (CatalogueMatchScorer.Score(probe, item) == 0)
+            {
+                return candidate;
+            }
+        }
+
+        throw new InvalidOperationException("Could not generate a non-fuzzy-matching lowercase description.");
+    }
+
+    private Episode CreateYouTubeProbe(string title, string description, TimeSpan length) =>
         _fixture.CreateEpisode(e =>
         {
             e.Title = title;
             e.Description = description;
-            e.Length = ProbeLength;
+            e.Length = length;
             e.ReleaseUtc = DomainTestFixture.UtcAtTime(-3, ProbeTimeOfDay);
             e.YouTubeId = _fixture.CreateYouTubeId();
             e.Subjects = [];
