@@ -72,6 +72,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IEpisodePublishService, EpisodePublishService>()
             .AddScoped<IEpisodeFilmMoveService, EpisodeFilmMoveService>()
             .AddScoped<IPostEpisodeFilmMoveHandler, PostEpisodeFilmMoveHandler>()
+            .AddScoped<IEpisodePodcastMoveService, EpisodePodcastMoveService>()
+            .AddScoped<IPostEpisodePodcastMoveHandler, PostEpisodePodcastMoveHandler>()
             .AddScoped<IEpisodeMergeService, EpisodeMergeService>()
             .AddScoped<IPostEpisodeMergeHandler, PostEpisodeMergeHandler>()
             .AddScoped<IEpisodeTrailerAttachService, EpisodeTrailerAttachService>()

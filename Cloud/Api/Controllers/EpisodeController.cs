@@ -20,6 +20,7 @@ public class EpisodeController(
     IPublishEpisodeHandler publishEpisodeHandler,
     IDeleteEpisodeHandler deleteEpisodeHandler,
     IPostEpisodeFilmMoveHandler postEpisodeFilmMoveHandler,
+    IPostEpisodePodcastMoveHandler postEpisodePodcastMoveHandler,
     IPostEpisodeMergeHandler postEpisodeMergeHandler,
     IPostEpisodeTrailerAttachHandler postEpisodeTrailerAttachHandler,
     IPostEpisodeTvShowTrailerAttachHandler postEpisodeTvShowTrailerAttachHandler,
@@ -39,6 +40,7 @@ public class EpisodeController(
     private const string? PodcastIdentifierCatchAllRoute = "episode/{*podcastAndEpisode}";
     private const string? PodcastIdRoute = "episode/{podcastId:guid}/{episodeId:guid}";
     private const string? FilmMoveRoute = "episode/{podcastId:guid}/{episodeId:guid}/film";
+    private const string? PodcastMoveRoute = "episode/{podcastId:guid}/{episodeId:guid}/podcast";
     private const string? MergeRoute = "episode/{podcastId:guid}/{episodeId:guid}/merge";
     private const string? TrailerAttachRoute = "episode/{podcastId:guid}/{episodeId:guid}/trailer";
     private const string? TvShowTrailerAttachRoute = "episode/{podcastId:guid}/{episodeId:guid}/tvshow-trailer";
@@ -239,6 +241,31 @@ public class EpisodeController(
             ["curate"],
             new EpisodeFilmMoveCommand(podcastId, episodeId, request.ToModel()),
             postEpisodeFilmMoveHandler.Handle,
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
+    /// Admin: moves one podcast episode into another podcast (same id / shortId). Body: exactly one of
+    /// <c>targetPodcastId</c> or <c>targetPodcastName</c>. Neither podcast's show ids change.
+    /// </summary>
+    [Function("PodcastEpisodeMoveToPodcast")]
+    public Task<HttpResponseData> MoveToPodcast(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = PodcastMoveRoute)]
+        HttpRequestData req,
+        Guid podcastId,
+        Guid episodeId,
+        FunctionContext _,
+        [FromBody]
+        Dtos.EpisodePodcastMoveRequest? request,
+        CancellationToken ct
+    )
+    {
+        return HandleRequest(
+            req,
+            ["admin"],
+            new EpisodePodcastMoveCommand(podcastId, episodeId, request.ToModel()),
+            postEpisodePodcastMoveHandler.Handle,
             Unauthorised,
             ct);
     }
