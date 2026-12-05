@@ -1,6 +1,7 @@
 using Api.Models;
 using Api.Resolvers;
 using Api.Services.Episodes;
+using EpisodePublishResponse = Api.Dtos.EpisodePublishResponse;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -241,10 +242,9 @@ public class EpisodePublishServiceRules
     }
 
     [Theory(DisplayName =
-        "When X does not take the post (failed, rate-limited, credits, credentials, 5xx or timeout), then the publish outcome reports Tweeted=false with the failed tweet content, because the curator must be able to retry.")]
+        "When X does not take the post (failed, rate-limited, credentials, 5xx or timeout), then the publish outcome reports Tweeted=false with the failed tweet content and no usage-capped reason, because those failures are not an X credits problem.")]
     [InlineData(TweetSendStatus.Failed)]
     [InlineData(TweetSendStatus.TooManyRequests)]
-    [InlineData(TweetSendStatus.PaymentRequired)]
     [InlineData(TweetSendStatus.AuthenticationFailed)]
     [InlineData(TweetSendStatus.ServerError)]
     [InlineData(TweetSendStatus.Timeout)]
@@ -268,6 +268,32 @@ public class EpisodePublishServiceRules
         // Assert
         result.Outcome!.Tweeted.Should().BeFalse();
         result.Outcome.FailedTweetContent.Should().Be(tweetContent);
+        result.Outcome.TweetFailureReason.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "When X returns PaymentRequired (credits depleted), then the publish outcome reports Tweeted=false with the failed tweet content and tweetFailureReason usage-capped, because the Manual Tweet dialog must show the X console link (website#744).")]
+    public async Task payment_required_reports_usage_capped_reason()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcastResolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
+        var tweetContent = _fixture.Create<string>();
+        _mocker.GetMock<ITweetPoster>()
+            .Setup(p => p.PostTweet(It.IsAny<PodcastEpisode>(), It.IsAny<Uri?>(), It.IsAny<bool>()))
+            .ReturnsAsync(new PostTweetResponse(TweetSendStatus.PaymentRequired, tweetContent));
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Outcome!.Tweeted.Should().BeFalse();
+        result.Outcome.FailedTweetContent.Should().Be(tweetContent);
+        result.Outcome.TweetFailureReason.Should().Be(EpisodePublishResponse.TweetFailureUsageCapped);
     }
 
     [Theory(DisplayName =
