@@ -1,3 +1,4 @@
+using Api.Dtos;
 using Api.Extensions;
 using Api.Models;
 using Api.Resolvers;
@@ -130,6 +131,11 @@ public class EpisodePublishService(
                             logger.LogError("Tweet result: '{PostTweetResponse}'.", result);
                             outcome.FailedTweetContent = result.candidateTweet;
                             outcome.Tweeted = false;
+                            // Curator Manual Tweet dialog shows the X console link when credits are gone (website#744).
+                            if (result.TweetSendStatus == TweetSendStatus.PaymentRequired)
+                            {
+                                outcome.TweetFailureReason = EpisodePublishResponse.TweetFailureUsageCapped;
+                            }
                         }
                     }
                     catch (Exception e)
