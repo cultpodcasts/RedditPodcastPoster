@@ -85,6 +85,9 @@ public class EpisodePodcastMoveService(
                 logger.LogInformation(
                     "{method}: Episode '{episodeId}' was already moved to podcast '{podcastId}'; accepting the re-send.",
                     nameof(MoveAsync), command.EpisodeId, target.Id);
+                // Lost-202 / re-send after a completed move: still heal the short-link KV (best effort), because a
+                // prior Redirect failure leaves the tweeted link pointing at the old podcast path.
+                await RewriteShortLink(target, targetEpisode);
                 return Accepted(target, targetEpisode);
             }
 

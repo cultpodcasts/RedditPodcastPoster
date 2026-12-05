@@ -171,7 +171,7 @@ public class EpisodePodcastMoveServiceRules
     }
 
     [Fact(DisplayName =
-        "Re-sending after a completed move is Accepted again when the episode is already under the target, so a lost 202 is safe.")]
+        "Re-sending after a completed move is Accepted again when the episode is already under the target, so a lost 202 is safe, and the short link is rewritten to heal a prior KV miss.")]
     public async Task resend_after_completed_move_accepts()
     {
         // Arrange
@@ -188,7 +188,9 @@ public class EpisodePodcastMoveServiceRules
         // Assert
         result.Status.Should().Be(EpisodePodcastMoveStatus.Accepted);
         result.TargetPodcastId.Should().Be(target.Id);
-        _redirects.Should().BeEmpty();
+        result.SitePath.Should().NotBeNullOrEmpty();
+        _redirects.Should().ContainSingle()
+            .Which.Should().Be((episode.Id, result.SitePath!));
         _uploadedSearchDocuments.Should().BeNull();
     }
 
@@ -257,6 +259,58 @@ public class EpisodePodcastMoveServiceRules
         // Assert
         result.Status.Should().Be(EpisodePodcastMoveStatus.Accepted);
         (await _episodes.GetEpisode(target.Id, episode.Id)).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "After a short-link rewrite fails on the first move, a re-send with the source row gone still invokes Redirect so the tweeted short link can heal under the new podcast.")]
+    public async Task resend_after_short_link_failure_rewrites_short_link()
+    {
+        // Arrange
+        var source = _fixture.CreatePodcast();
+        var target = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(source);
+        _podcasts.Seed(source, target);
+        _episodes.Seed(episode);
+        _redirectResult = () => throw new InvalidOperationException("synthetic KV failure");
+        await Move(source.Id, episode.Id, targetPodcastId: target.Id);
+        _redirectResult = () => new WriteResult(true);
+        _redirects.Clear();
+
+        // Act
+        var result = await Move(source.Id, episode.Id, targetPodcastId: target.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodePodcastMoveStatus.Accepted);
+        result.SitePath.Should().NotBeNullOrEmpty();
+        _redirects.Should().ContainSingle()
+            .Which.Should().Be((episode.Id, result.SitePath!));
+        (await _episodes.GetEpisode(source.Id, episode.Id)).Should().BeNull();
+        (await _episodes.GetEpisode(target.Id, episode.Id)).Should().NotBeNull();
+    }
+
+    [Theory(DisplayName =
+        "A held or rejected episode cannot be moved to another podcast, because a split-off stays hidden until a curator approves it, and the source row is unchanged.")]
+    [InlineData(ApprovalStatus.AwaitingApproval)]
+    [InlineData(ApprovalStatus.Rejected)]
+    public async Task held_episode_is_bad_request(ApprovalStatus status)
+    {
+        // Arrange
+        var source = _fixture.CreatePodcast();
+        var target = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(source);
+        episode.ApprovalStatus = status;
+        _podcasts.Seed(source, target);
+        _episodes.Seed(episode);
+
+        // Act
+        var result = await Move(source.Id, episode.Id, targetPodcastId: target.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodePodcastMoveStatus.BadRequest);
+        result.Error.Should().Be("An episode held for approval cannot be moved to another podcast");
+        _redirects.Should().BeEmpty();
+        (await _episodes.GetEpisode(source.Id, episode.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(target.Id, episode.Id)).Should().BeNull();
     }
 
     [Fact(DisplayName =
