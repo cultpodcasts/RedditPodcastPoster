@@ -9,6 +9,7 @@ using RedditPodcastPoster.PodcastServices.YouTube.Models;
 using RedditPodcastPoster.PodcastServices.YouTube.Playlist;
 using RedditPodcastPoster.PodcastServices.YouTube.Services;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace RedditPodcastPoster.PodcastServices.YouTube.Resolvers;
 
@@ -19,6 +20,7 @@ public class YouTubeItemResolver(
     IYouTubeChannelVideoRetrievalPolicy youTubeChannelVideoRetrievalPolicy,
     IYouTubeSearchResultFinder searchResultFinder,
     IPlaylistItemFinder playlistItemFinder,
+    IEpisodeRepository episodeRepository,
     ILogger<YouTubeItemResolver> logger)
     : IYouTubeItemResolver
 {
@@ -81,9 +83,10 @@ public class YouTubeItemResolver(
                     nameof(GetPlaylistVideos), latestPlaylistItems.Result.Count, nameof(indexingContext.ReleasedSince));
             }
 
+            var owned = await GetYouTubeIdsOwnedByOtherEpisodes(request);
             var matchedYouTubeVideo = await playlistItemFinder.FindMatchingYouTubeVideo(
                 request.Episode,
-                ExcludeOwnedByOtherEpisodes(request, latestPlaylistItems.Result, x => x.GetVideoId()),
+                ExcludeOwned(request, owned, latestPlaylistItems.Result, x => x.GetVideoId()),
                 youTubePublishingDelay,
                 indexingContext,
                 request.Podcast);
@@ -120,9 +123,10 @@ public class YouTubeItemResolver(
                 LogRetrievedCount(nameof(GetChannelVideos), searchListResponse.Count, indexingContext);
             }
 
+            var owned = await GetYouTubeIdsOwnedByOtherEpisodes(request);
             return await searchResultFinder.FindMatchingYouTubeVideo(
                 request.Episode,
-                ExcludeOwnedByOtherEpisodes(request, searchListResponse, x => x.Id?.VideoId),
+                ExcludeOwned(request, owned, searchListResponse, x => x.Id?.VideoId),
                 youTubePublishingDelay,
                 indexingContext,
                 request.Podcast);
@@ -162,20 +166,42 @@ public class YouTubeItemResolver(
             LogRetrievedCount(nameof(GetChannelUploadsPlaylistVideos), playlistItems.Count, indexingContext);
         }
 
+        var owned = await GetYouTubeIdsOwnedByOtherEpisodes(request);
         return await playlistItemFinder.FindMatchingYouTubeVideo(
             request.Episode,
-            ExcludeOwnedByOtherEpisodes(request, playlistItems, x => x.GetVideoId()),
+            ExcludeOwned(request, owned, playlistItems, x => x.GetVideoId()),
             youTubePublishingDelay,
             indexingContext,
             request.Podcast);
     }
 
-    /// <summary>One YouTube video is one episode: a video another episode of the podcast already carries is not a candidate (#1675).</summary>
-    private IList<T> ExcludeOwnedByOtherEpisodes<T>(
-        EnrichmentRequest request, IList<T> candidates, Func<T, string?> videoIdOf)
+    /// <summary>
+    /// Every YouTube id carried by another episode of the podcast, read with a cheap id-only projection of the whole
+    /// podcast (not just the episodes in the request, which may be a filtered batch), plus the request's own episodes
+    /// which may hold unsaved ids (#1675). Reads the nested <c>ids.youtube</c> only, as the rest of the pipeline does.
+    /// </summary>
+    private async Task<IReadOnlySet<string>> GetYouTubeIdsOwnedByOtherEpisodes(EnrichmentRequest request)
     {
-        var remaining = YouTubeEpisodeCandidateFilter.ExcludeOwnedByOtherEpisodes(
-            request.Episode, request.Episodes, candidates, videoIdOf);
+        var owned = YouTubeEpisodeCandidateFilter.OwnedByOtherEpisodes(request.Episode, request.Episodes);
+        var podcastId = request.Podcast.Id;
+        await foreach (var row in episodeRepository.GetAllBy(
+                           x => x.PodcastId == podcastId,
+                           x => new EpisodeYouTubeIdsRow { Id = x.Id, Ids = x.Ids }))
+        {
+            if (row.Id != request.Episode.Id && !string.IsNullOrWhiteSpace(row.Ids?.YouTube))
+            {
+                owned.Add(row.Ids.YouTube);
+            }
+        }
+
+        return owned;
+    }
+
+    /// <summary>One YouTube video is one episode: a video another episode of the podcast already carries is not a candidate (#1675).</summary>
+    private IList<T> ExcludeOwned<T>(
+        EnrichmentRequest request, IReadOnlySet<string> owned, IList<T> candidates, Func<T, string?> videoIdOf)
+    {
+        var remaining = YouTubeEpisodeCandidateFilter.ExcludeOwned(owned, candidates, videoIdOf);
         if (remaining.Count != candidates.Count)
         {
             logger.LogInformation(

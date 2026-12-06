@@ -36,6 +36,9 @@ public static class CrossPlatformMatchScorer
     /// <summary>Partial delay-proximity credit outside the full window but still near expected.</summary>
     public static readonly TimeSpan NearDelayAlignedWindow = TimeSpan.FromDays(3);
 
+    private static readonly TimeSpan RegexEvidenceMinDurationSlack = TimeSpan.FromMinutes(1);
+    private const double RegexEvidenceDurationFraction = 0.05;
+
     private const int MinFuzzyTitleScore = 70;
     private const int MinFuzzyDescriptionScore = 70;
     private const int DescriptionCompareMaxChars = 500;
@@ -52,7 +55,7 @@ public static class CrossPlatformMatchScorer
     {
         var score = DurationWithinBandPoints;
         score += ScoreReleaseStrength(existingEpisode, incomingEpisode, podcast);
-        score += ScoreTitle(existingEpisode, incomingEpisode);
+        score += ScoreTitle(existingEpisode, incomingEpisode, podcast);
         score += ScoreSubjects(existingEpisode, incomingEpisode, podcast);
         return score;
     }
@@ -116,8 +119,13 @@ public static class CrossPlatformMatchScorer
         return 0;
     }
 
-    private static int ScoreTitle(Episode existingEpisode, Episode incomingEpisode)
+    private static int ScoreTitle(Episode existingEpisode, Episode incomingEpisode, Podcast podcast)
     {
+        if (RegexEpisodeNumberIsTitleEvidence(existingEpisode, incomingEpisode, podcast))
+        {
+            return FuzzyTitlePoints;
+        }
+
         if (FuzzyMatcher.IsMatch(
                 existingEpisode.Title,
                 incomingEpisode,
@@ -140,6 +148,38 @@ public static class CrossPlatformMatchScorer
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// A podcast's own episode-match regex extracting the same <c>episodematch</c> from both titles is title evidence
+    /// (#1675): the title text of a renumbered upload rarely resembles the audio title, so the number is the only
+    /// title signal. It is evidence, not a bypass: it only fills the title slot of the composite score, and only when
+    /// both lengths are known and agree within <see cref="RegexEvidenceMinDurationSlack"/> or
+    /// <see cref="RegexEvidenceDurationFraction"/> of the longer, so a compilation, a livestream replay or another
+    /// season's episode of the same number does not ride on the number alone.
+    /// </summary>
+    private static bool RegexEpisodeNumberIsTitleEvidence(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast)
+    {
+        var regex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
+        if (regex == null ||
+            EpisodeNumbers.Compare(existingEpisode.Title, incomingEpisode.Title, regex) != EpisodeNumberVerdict.Same)
+        {
+            return false;
+        }
+
+        if (existingEpisode.Length <= TimeSpan.Zero || incomingEpisode.Length <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        var longer = existingEpisode.Length > incomingEpisode.Length ? existingEpisode.Length : incomingEpisode.Length;
+        var allowed = TimeSpan.FromTicks(Math.Max(
+            RegexEvidenceMinDurationSlack.Ticks,
+            (long)(longer.Ticks * RegexEvidenceDurationFraction)));
+        return (existingEpisode.Length - incomingEpisode.Length).Duration() <= allowed;
     }
 
     private static int ScoreSubjects(

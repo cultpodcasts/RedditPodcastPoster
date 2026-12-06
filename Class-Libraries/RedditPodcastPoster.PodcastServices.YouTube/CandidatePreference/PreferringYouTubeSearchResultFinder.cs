@@ -25,7 +25,7 @@ public class PreferringYouTubeSearchResultFinder(
     {
         // The contenders the applier may swap in must not carry a different episode number either (#1675).
         searchResults = YouTubeEpisodeCandidateFilter.ExcludeConflictingEpisodeNumbers(
-            episode, podcast, searchResults, x => x.Snippet?.Title);
+            episode, YouTubeEpisodeCandidateFilter.CreateRegex(podcast), searchResults, x => x.Snippet?.Title);
         var response = await inner.FindMatchingYouTubeVideo(
             episode, searchResults, youTubePublishDelay, indexingContext, podcast);
         var videoResults = searchResults.Where(x => !string.IsNullOrEmpty(x.Id?.VideoId)).ToList();

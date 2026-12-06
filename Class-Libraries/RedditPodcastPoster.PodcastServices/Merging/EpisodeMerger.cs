@@ -26,13 +26,7 @@ public class EpisodeMerger(
         IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge)
     {
-        System.Text.RegularExpressions.Regex? episodeMatchRegex = null;
-        if (!string.IsNullOrWhiteSpace(podcast.EpisodeMatchRegex))
-        {
-            episodeMatchRegex = new System.Text.RegularExpressions.Regex(
-                podcast.EpisodeMatchRegex,
-                Podcast.EpisodeMatchFlags);
-        }
+        var episodeMatchRegex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
 
         var existingList = existingEpisodes.ToList();
         var addedEpisodes = new List<Episode>();

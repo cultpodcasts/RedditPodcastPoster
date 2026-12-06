@@ -4,85 +4,92 @@ using RedditPodcastPoster.Episodes.Matching;
 
 namespace RedditPodcastPoster.Episodes.Tests.BusinessRules.Matching;
 
-/// <summary>#1675: episode-number comparison for the YouTube and catalogue matchers.</summary>
+/// <summary>#1675: the one episode-number comparison shared by the merger, the YouTube finders and the catalogue matcher.</summary>
 public class EpisodeNumbersRules
 {
-    // The regex stored for the incident's podcast.
-    private static readonly Regex IncidentRegex = new(
+    private static readonly Regex DigitsRegex = new(
         @"(?i)\b(?:ep|episode)\s*#?\s*(?'episodematch'\d+)", RegexOptions.CultureInvariant);
 
+    private static readonly Regex CodeRegex = new(
+        @"(?i)\b(?'episodematch's\d+e\d+)\b", RegexOptions.CultureInvariant);
+
     [Theory(DisplayName =
-        "With the podcast regex, the episodematch of each title decides: equal (ignoring leading zeros) is Same and " +
-        "different is Different, so \"S4 Ep41: EP 41\" is episode 41 and never episode 6 or 4.")]
-    [InlineData("S4 Ep41: EP 41", "EP 6 - The Storyteller (Sam Vaknin Exposed) by Isla Traquair", EpisodeNumberVerdict.Different)]
-    [InlineData("S4 Ep41: EP 41", "EP 4 - The Storyteller", EpisodeNumberVerdict.Different)]
-    [InlineData("S4 Ep41: EP 41", "EP 41 - The Storyteller", EpisodeNumberVerdict.Same)]
+        "With the podcast regex, the episodematch of each title decides: equal (numerically, ignoring leading zeros) is " +
+        "Same and different is Different, so \"S4 Ep41: EP 41\" is episode 41 and never episode 6 or 4.")]
+    [InlineData("S4 Ep41: EP 41", "EP 6 - Alpha topic", EpisodeNumberVerdict.Different)]
+    [InlineData("S4 Ep41: EP 41", "EP 4 - Alpha topic", EpisodeNumberVerdict.Different)]
+    [InlineData("S4 Ep41: EP 41", "EP 41 - Alpha topic", EpisodeNumberVerdict.Same)]
     [InlineData("EP 06 - one", "episode 6: two", EpisodeNumberVerdict.Same)]
     [InlineData("EP 24", "EP 24", EpisodeNumberVerdict.Same)]
     public void With_a_regex_the_episodematch_decides(string left, string right, EpisodeNumberVerdict expected)
     {
         // Arrange / Act
-        var verdict = EpisodeNumbers.Compare(left, right, IncidentRegex);
+        var verdict = EpisodeNumbers.Compare(left, right, DigitsRegex);
 
         // Assert
         verdict.Should().Be(expected);
     }
 
     [Theory(DisplayName =
-        "When the regex extracts an episodematch from only one title, or from neither, the verdict falls back to the " +
-        "ep / # markers, which can say Different but never Same.")]
-    [InlineData("A plain title", "EP 6 - a video", EpisodeNumberVerdict.Unknown)]
-    [InlineData("EP 6 - one", "A plain title", EpisodeNumberVerdict.Unknown)]
-    [InlineData("A plain title", "Another plain title", EpisodeNumberVerdict.Unknown)]
-    public void Without_two_extracted_numbers_the_regex_does_not_decide(
-        string left, string right, EpisodeNumberVerdict expected)
+        "A non-numeric episode number compares ignoring case, so \"s4e41\" is the same episode as \"S4E41\".")]
+    [InlineData("Show s4e41 story", "Show S4E41 story", EpisodeNumberVerdict.Same)]
+    [InlineData("Show s4e41 story", "Show S4E42 story", EpisodeNumberVerdict.Different)]
+    public void Non_numeric_numbers_compare_ignoring_case(string left, string right, EpisodeNumberVerdict expected)
     {
         // Arrange / Act
-        var verdict = EpisodeNumbers.Compare(left, right, IncidentRegex);
+        var verdict = EpisodeNumbers.Compare(left, right, CodeRegex);
 
         // Assert
         verdict.Should().Be(expected);
     }
 
     [Theory(DisplayName =
-        "Without a regex, conflicting ep / episode / # markers are Different and everything else is Unknown, " +
-        "never Same.")]
-    [InlineData("S4 Ep41: EP 41", "EP 6 - The Storyteller", EpisodeNumberVerdict.Different)]
-    [InlineData("Show ep 3: story", "Show episode 4: story", EpisodeNumberVerdict.Different)]
-    [InlineData("Show Episode 12 story", "Show ep. 12 story", EpisodeNumberVerdict.Unknown)]
-    [InlineData("Show story", "Other story", EpisodeNumberVerdict.Unknown)]
-    public void Without_a_regex_only_marker_conflicts_are_reported(
-        string left, string right, EpisodeNumberVerdict expected)
+        "The same episode number does not make two titles the Same episode when a part or trailing (N) marker " +
+        "conflicts: a regex Same never overrides the #1445 part veto.")]
+    [InlineData("EP 6 - Alpha topic Part 1", "EP 6 - Alpha topic Part 2")]
+    [InlineData("EP 6 - Alpha topic (1)", "EP 6 - Alpha topic (2)")]
+    [InlineData("EP 6 - Alpha topic Pt. 1", "EP 6 - Alpha topic Pt. 3")]
+    public void Part_conflicts_override_a_matching_number(string left, string right)
+    {
+        // Arrange / Act
+        var verdict = EpisodeNumbers.Compare(left, right, DigitsRegex);
+        var conflict = EpisodeNumbers.Conflict(left, right, DigitsRegex);
+
+        // Assert
+        verdict.Should().Be(EpisodeNumberVerdict.Different);
+        conflict.Should().BeTrue();
+    }
+
+    [Theory(DisplayName =
+        "When the regex extracts an episodematch from only one title, or from neither, the verdict is Unknown " +
+        "and the ep / # / part markers decide the conflict exactly as they did before the regex was consulted.")]
+    [InlineData("A plain title", "EP 6 - a video")]
+    [InlineData("EP 6 - one", "A plain title")]
+    [InlineData("A plain title", "Another plain title")]
+    public void Without_two_extracted_numbers_the_regex_does_not_decide(string left, string right)
+    {
+        // Arrange / Act
+        var verdict = EpisodeNumbers.Compare(left, right, DigitsRegex);
+
+        // Assert
+        verdict.Should().Be(EpisodeNumberVerdict.Unknown);
+    }
+
+    [Theory(DisplayName =
+        "Without a regex Compare is always Unknown and Conflict is only the existing ep / episode / # / part marker veto, " +
+        "so podcasts without an episodeMatchRegex keep their existing behaviour.")]
+    [InlineData("Show ep 3: story", "Show episode 4: story", true)]
+    [InlineData("Show Episode 12 story", "Show ep. 12 story", false)]
+    [InlineData("Show story", "Other story", false)]
+    public void Without_a_regex_only_the_existing_marker_veto_applies(string left, string right, bool conflict)
     {
         // Arrange / Act
         var verdict = EpisodeNumbers.Compare(left, right, episodeMatchRegex: null);
+        var actual = EpisodeNumbers.Conflict(left, right, episodeMatchRegex: null);
 
         // Assert
-        verdict.Should().Be(expected);
-    }
-
-    [Theory(DisplayName =
-        "The primary number is the regex episodematch, else the single ep / # marker (so \"S4 Ep41\" is 41, not 4), " +
-        "else - only when the title has no such marker - the first run of digits at least legacyMinDigits long.")]
-    [InlineData("S4 Ep41: EP 41", false, 1, "41")]
-    [InlineData("S4 Ep41: EP 41", true, 1, "41")]
-    [InlineData("#12: story", false, 1, "12")]
-    [InlineData("Weekly 7 recap", false, 1, "7")]
-    [InlineData("Weekly 7 recap", false, 2, null)]
-    [InlineData("Weekly 107 recap", false, 2, "107")]
-    [InlineData("Ep 3 and ep 4 combined", false, 1, null)]
-    [InlineData("No numbers here", false, 1, null)]
-    public void Primary_prefers_markers_over_the_first_digit_run(
-        string title, bool useRegex, int legacyMinDigits, string? expected)
-    {
-        // Arrange
-        var regex = useRegex ? IncidentRegex : null;
-
-        // Act
-        var primary = EpisodeNumbers.Primary(title, regex, legacyMinDigits);
-
-        // Assert
-        primary.Should().Be(expected);
+        verdict.Should().Be(EpisodeNumberVerdict.Unknown);
+        actual.Should().Be(conflict);
     }
 
     [Fact(DisplayName =

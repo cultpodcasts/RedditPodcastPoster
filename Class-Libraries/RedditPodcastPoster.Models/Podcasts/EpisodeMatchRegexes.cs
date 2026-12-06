@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 
 namespace RedditPodcastPoster.Models.Podcasts;
@@ -16,14 +17,38 @@ public static class EpisodeMatchRegexes
     public const string EpisodeMatchGroup = "episodematch";
     public const string TitleGroup = "title";
 
+    // Patterns are per podcast and few; a compiled Regex is thread-safe, so each distinct pattern is built once.
+    private static readonly ConcurrentDictionary<string, Regex?> Cache = new(StringComparer.Ordinal);
+
     /// <summary>
-    /// Builds the regex with <see cref="Podcast.EpisodeMatchFlags"/> and <see cref="DescriptionRegexTokens.MatchTimeout"/>
-    /// so a pathological pattern cannot hang an indexer run. Null when there is no pattern.
+    /// The one place a stored pattern becomes a <see cref="Regex"/>: built with <see cref="Podcast.EpisodeMatchFlags"/> and
+    /// <see cref="DescriptionRegexTokens.MatchTimeout"/> so a pathological pattern cannot hang an indexer run, and
+    /// built once per distinct pattern. Null when there is no pattern or it does not compile (callers that need the
+    /// reason use <see cref="TryValidate"/>).
     /// </summary>
-    public static Regex? Create(string? pattern) =>
-        string.IsNullOrWhiteSpace(pattern)
-            ? null
-            : new Regex(pattern, Podcast.EpisodeMatchFlags, DescriptionRegexTokens.MatchTimeout);
+    public static Regex? TryCreate(string? pattern)
+    {
+        if (string.IsNullOrWhiteSpace(pattern))
+        {
+            return null;
+        }
+
+        return Cache.GetOrAdd(pattern, static p => Build(p, out _));
+    }
+
+    private static Regex? Build(string pattern, out string? error)
+    {
+        try
+        {
+            error = null;
+            return new Regex(pattern, Podcast.EpisodeMatchFlags, DescriptionRegexTokens.MatchTimeout);
+        }
+        catch (ArgumentException ex)
+        {
+            error = ex.Message;
+            return null;
+        }
+    }
 
     /// <summary>
     /// True when <paramref name="pattern"/> is empty (clears the regex) or compiles and has an
@@ -38,14 +63,10 @@ public static class EpisodeMatchRegexes
             return true;
         }
 
-        Regex regex;
-        try
+        var regex = Build(pattern, out var buildError);
+        if (regex == null)
         {
-            regex = Create(pattern)!;
-        }
-        catch (ArgumentException ex)
-        {
-            error = $"The pattern is not a valid regular expression: {ex.Message}";
+            error = $"The pattern is not a valid regular expression: {buildError}";
             return false;
         }
 

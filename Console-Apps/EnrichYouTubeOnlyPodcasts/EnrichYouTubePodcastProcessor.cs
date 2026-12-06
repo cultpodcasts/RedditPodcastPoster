@@ -110,11 +110,7 @@ public class EnrichYouTubePodcastProcessor(
             return;
         }
 
-        Regex? episodeMatchRegex = null;
-        if (!string.IsNullOrWhiteSpace(podcast.EpisodeMatchRegex))
-        {
-            episodeMatchRegex = new Regex(podcast.EpisodeMatchRegex, Podcast.EpisodeMatchFlags);
-        }
+        var episodeMatchRegex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
 
 
         string playlistId;

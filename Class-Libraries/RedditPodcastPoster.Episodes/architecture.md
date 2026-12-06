@@ -417,12 +417,20 @@ flowchart BT
 exact title, or the podcast's `EpisodeMatchRegex`) or `Heuristic` (fuzzy title + duration, or release + duration).
 
 **Episode numbers (#1675).** The podcast's `EpisodeMatchRegex` (named group `episodematch`, or `title`) is not only the merge
-pairing rule: `EpisodeNumbers.Compare` also vetoes a pairing across YouTube enrichment (`PlaylistItemFinder`,
-`YouTubeSearchResultFinder` and their preference decorators) and the catalogue matcher (`CatalogueLookup.EpisodeMatchRegex`).
-When both titles yield an `episodematch` and they differ the candidate is dropped, and when they are equal the YouTube
-episode-number match skips the release-date-sensitive score (duration must still agree). Without a regex only conflicting
-ep / # / part markers (`EpisodeTitlePartMarkers`) veto, so "S4 Ep41" reads as 41, never 4. A YouTube video already carried
-by another episode of the podcast is never offered to the finders (`YouTubeEpisodeCandidateFilter`).
+pairing rule. `EpisodeNumbers` is the single "same episode number" definition (numeric when both are digits, otherwise
+case-insensitive), shared by `EpisodePlatformMatcher`, the YouTube finders and `CrossPlatformMatchScorer`; the regex is built
+once per pattern by `EpisodeMatchRegexes.TryCreate` (with the match timeout). For a podcast that has a regex only:
+`PlaylistItemFinder`, `YouTubeSearchResultFinder` and their preference decorators drop a candidate whose `episodematch`
+differs, or whose part / trailing (N) marker conflicts (an equal number never overrides the #1445 part veto), and the
+episode-number match uses the regex number. An equal number is title evidence, not a bypass: `CrossPlatformMatchScorer`
+gives it the title slot (`FuzzyTitlePoints`) only when both lengths are known and agree within max(60 s, 5%), and every
+strategy still needs the existing duration gate and the threshold score (`requireStrongScore` is unchanged). So a
+compilation, a livestream replay or a shorter other-season upload of the same number is rejected; a same-length upload of
+the same number from another season cannot be told apart and needs a curator to attach the right video. A podcast without a
+regex keeps its existing matching, with no new veto. The catalogue matcher (`CatalogueLookup.EpisodeMatchRegex`) uses the
+regex first and falls back to the ep / # / part markers. A YouTube video already carried (`ids.youtube`) by any other
+episode of the podcast, read by an id-only projection in `YouTubeItemResolver` (not just the episodes in the request),
+is never offered to the finders (`YouTubeEpisodeCandidateFilter`).
 
 **Single match.** A `Certain` match merges unscored, as before. A `Heuristic` match is scored (same model as below)
 and, when `ScoreSingleHeuristicMatches` is on (default), rejected below `SingleHeuristicMinScore` (36): it is then

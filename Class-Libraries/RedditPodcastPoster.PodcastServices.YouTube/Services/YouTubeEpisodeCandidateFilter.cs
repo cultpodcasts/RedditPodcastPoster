@@ -8,61 +8,60 @@ namespace RedditPodcastPoster.PodcastServices.YouTube.Services;
 
 /// <summary>
 /// Removes YouTube candidates that cannot be the episode being enriched before any matching strategy runs (#1675):
-/// a video whose title carries a different episode number, and a video another episode of the podcast already owns.
+/// for a podcast with an <c>episodeMatchRegex</c>, a video whose title carries a different episode number; and a video
+/// another episode of the podcast already owns.
 /// </summary>
 public static class YouTubeEpisodeCandidateFilter
 {
+    /// <summary>The podcast's compiled <see cref="Podcast.EpisodeMatchRegex"/>; null when it has none (no veto applies).</summary>
+    public static Regex? CreateRegex(Podcast? podcast) => EpisodeMatchRegexes.TryCreate(podcast?.EpisodeMatchRegex);
+
     /// <summary>
-    /// Drops candidates whose title has a different episode number to <paramref name="episode"/>'s, per
-    /// <see cref="EpisodeNumbers.Compare"/> with the podcast's <see cref="Podcast.EpisodeMatchRegex"/> (when set).
+    /// For a podcast with a regex, drops candidates whose title is <see cref="EpisodeNumberVerdict.Different"/> from
+    /// <paramref name="episode"/>'s. Without a regex nothing is dropped: those podcasts keep their existing matching.
     /// </summary>
     public static IList<T> ExcludeConflictingEpisodeNumbers<T>(
         EpisodeModel episode,
-        Podcast? podcast,
+        Regex? episodeMatchRegex,
         IList<T> candidates,
         Func<T, string?> titleOf)
     {
-        var regex = CreateRegex(podcast);
+        if (episodeMatchRegex == null)
+        {
+            return candidates;
+        }
+
         var kept = candidates
-            .Where(x => EpisodeNumbers.Compare(episode.Title, titleOf(x), regex) != EpisodeNumberVerdict.Different)
+            .Where(x => EpisodeNumbers.Compare(episode.Title, titleOf(x), episodeMatchRegex) !=
+                        EpisodeNumberVerdict.Different)
             .ToList();
         return kept.Count == candidates.Count ? candidates : kept;
     }
 
     /// <summary>
-    /// Drops candidates whose video id is already the YouTube id of a different episode in
-    /// <paramref name="podcastEpisodes"/>: one video is one episode.
+    /// Drops candidates whose video id is in <paramref name="ownedYouTubeIds"/> (the ids other episodes of the podcast carry).
     /// </summary>
-    public static IList<T> ExcludeOwnedByOtherEpisodes<T>(
-        EpisodeModel episode,
-        IEnumerable<EpisodeModel> podcastEpisodes,
+    public static IList<T> ExcludeOwned<T>(
+        IReadOnlySet<string> ownedYouTubeIds,
         IList<T> candidates,
         Func<T, string?> videoIdOf)
     {
-        var owned = podcastEpisodes
-            .Where(x => x.Id != episode.Id)
-            .Select(EpisodeServicePresence.YouTubeEpisodeId)
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .ToHashSet(StringComparer.Ordinal);
-        if (owned.Count == 0)
+        if (ownedYouTubeIds.Count == 0)
         {
             return candidates;
         }
 
-        var kept = candidates.Where(x => !owned.Contains(videoIdOf(x) ?? string.Empty)).ToList();
+        var kept = candidates.Where(x => !ownedYouTubeIds.Contains(videoIdOf(x) ?? string.Empty)).ToList();
         return kept.Count == candidates.Count ? candidates : kept;
     }
 
-    public static Regex? CreateRegex(Podcast? podcast)
-    {
-        try
-        {
-            return EpisodeMatchRegexes.Create(podcast?.EpisodeMatchRegex);
-        }
-        catch (ArgumentException)
-        {
-            // A stored pattern that no longer compiles must not stop enrichment; fall back to the title markers.
-            return null;
-        }
-    }
+    /// <summary>The YouTube ids of every episode other than <paramref name="episode"/>.</summary>
+    public static HashSet<string> OwnedByOtherEpisodes(
+        EpisodeModel episode, IEnumerable<EpisodeModel> podcastEpisodes) =>
+        podcastEpisodes
+            .Where(x => x.Id != episode.Id)
+            .Select(EpisodeServicePresence.YouTubeEpisodeId)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x!)
+            .ToHashSet(StringComparer.Ordinal);
 }

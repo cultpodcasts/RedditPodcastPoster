@@ -58,15 +58,24 @@ public class EpisodeMatchRegexRules
         error.Should().Contain(EpisodeMatchRegexes.EpisodeMatchGroup).And.Contain(EpisodeMatchRegexes.TitleGroup);
     }
 
-    [Fact(DisplayName = "Create returns null for a blank pattern and a regex that has a match timeout for a real one.")]
-    public void Create_applies_the_match_timeout()
+    [Fact(DisplayName =
+        "TryCreate returns null for a blank or uncompilable pattern, and for a real one a regex with the match timeout " +
+        "that is built once and shared for the same pattern.")]
+    public void TryCreate_applies_the_match_timeout_and_caches()
     {
-        // Arrange / Act
-        var none = EpisodeMatchRegexes.Create(" ");
-        var regex = EpisodeMatchRegexes.Create(@"(?'episodematch'\d+)");
+        // Arrange
+        const string pattern = @"(?'episodematch'\d+)";
+
+        // Act
+        var blank = EpisodeMatchRegexes.TryCreate(" ");
+        var broken = EpisodeMatchRegexes.TryCreate(@"\bep\s*(?'episodematch'\d+");
+        var first = EpisodeMatchRegexes.TryCreate(pattern);
+        var second = EpisodeMatchRegexes.TryCreate(pattern);
 
         // Assert
-        none.Should().BeNull();
-        regex!.MatchTimeout.Should().Be(DescriptionRegexTokens.MatchTimeout);
+        blank.Should().BeNull();
+        broken.Should().BeNull();
+        first!.MatchTimeout.Should().Be(DescriptionRegexTokens.MatchTimeout);
+        second.Should().BeSameAs(first);
     }
 }

@@ -227,13 +227,13 @@ public sealed partial class EpisodePlatformMatcher
     /// <summary>
     /// A candidate whose title carries a different part or episode number from the probe (pt.I vs pt.II)
     /// is a different episode, whatever its release or length (#1445). When the podcast has an
-    /// <c>episodeMatchRegex</c> that extracts an <c>episodematch</c> from both titles, that number decides (#1675).
+    /// <c>episodeMatchRegex</c> that extracts an <c>episodematch</c> from both titles, that number decides, and a
+    /// part / trailing (N) conflict still vetoes (#1675).
     /// </summary>
     private static List<Episode> WithoutConflictingParts(
         Episode probe, IEnumerable<Episode> candidates, Regex? episodeMatchRegex) =>
         candidates
-            .Where(x => EpisodeNumbers.Compare(probe.Title, x.Title, episodeMatchRegex) !=
-                        EpisodeNumberVerdict.Different)
+            .Where(x => !EpisodeNumbers.Conflict(probe.Title, x.Title, episodeMatchRegex))
             .ToList();
 
     private static long GetCatalogueDurationThresholdTicks(CatalogueMatchByLengthOptions options) =>
