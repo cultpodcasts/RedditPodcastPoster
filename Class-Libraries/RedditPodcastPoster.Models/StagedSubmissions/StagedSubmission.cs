@@ -155,12 +155,23 @@ public enum StagedSubmissionParentMode
     Ambiguous
 }
 
+/// <summary>
+/// Parent a staged item can attach to or create. Includes <see cref="NewsShow"/> (#1616) as well as
+/// podcast, TV show and news organisation, because a news-report submit can already attach to a news show
+/// and a stored string enum cannot grow after staged documents exist.
+/// </summary>
+[JsonConverter(typeof(StagedSubmissionParentKindJsonConverter))]
 public enum StagedSubmissionParentKind
 {
     Podcast = 0,
     TvShow,
-    NewsOrganisation
+    NewsOrganisation,
+    NewsShow
 }
+
+/// <summary>String-name only converter for <see cref="StagedSubmissionParentKind"/> (integer JSON is rejected).</summary>
+public sealed class StagedSubmissionParentKindJsonConverter()
+    : JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false);
 
 public sealed class StagedSubmissionSubmitter
 {
@@ -232,20 +243,143 @@ public sealed class StagedSubmissionScrapedItem
     [JsonPropertyOrder(100)]
     public Dictionary<string, Uri> Services { get; set; } = new();
 
-    /// <summary>Detected language code (null = English, as on episodes).</summary>
+    /// <summary>
+    /// Detected language and any language-gate hold (proposal §3.2: <c>{ detected, hold }</c>).
+    /// A curator decision is still required when <see cref="StagedSubmissionLanguage.Hold"/> is set.
+    /// </summary>
     [JsonPropertyName("language")]
     [JsonPropertyOrder(110)]
-    public string? Language { get; set; }
+    public StagedSubmissionLanguage? Language { get; set; }
 
-    /// <summary>The language gate needs a curator decision before commit.</summary>
-    [JsonPropertyName("languageDecisionRequired")]
+    /// <summary>
+    /// Identity-gate candidates (proposal §3.2: <c>{ candidates }</c>). A curator decision is still
+    /// required when <see cref="StagedSubmissionIdentity.Candidates"/> is non-empty.
+    /// </summary>
+    [JsonPropertyName("identity")]
     [JsonPropertyOrder(120)]
-    public bool LanguageDecisionRequired { get; set; }
+    public StagedSubmissionIdentity? Identity { get; set; }
+}
 
-    /// <summary>The identity gate needs a curator decision before commit.</summary>
-    [JsonPropertyName("identityDecisionRequired")]
-    [JsonPropertyOrder(130)]
-    public bool IdentityDecisionRequired { get; set; }
+/// <summary>Scraped language plus the language-gate hold, if any. Stored on the staged item so the Add dialog can answer it without a resubmit.</summary>
+public sealed class StagedSubmissionLanguage
+{
+    /// <summary>Detected language code (null = English, as on episodes).</summary>
+    [JsonPropertyName("detected")]
+    [JsonPropertyOrder(10)]
+    public string? Detected { get; set; }
+
+    /// <summary>The language-gate prompt. <c>null</c> when no decision is required.</summary>
+    [JsonPropertyName("hold")]
+    [JsonPropertyOrder(20)]
+    public StagedSubmissionLanguageHold? Hold { get; set; }
+}
+
+public sealed class StagedSubmissionLanguageHold
+{
+    [JsonPropertyName("code")]
+    [JsonPropertyOrder(10)]
+    public string? Code { get; set; }
+
+    [JsonPropertyName("name")]
+    [JsonPropertyOrder(20)]
+    public string? Name { get; set; }
+
+    [JsonPropertyName("signals")]
+    [JsonPropertyOrder(30)]
+    public StagedSubmissionLanguageSignal[] Signals { get; set; } = [];
+}
+
+public sealed class StagedSubmissionLanguageSignal
+{
+    [JsonPropertyName("field")]
+    [JsonPropertyOrder(10)]
+    public string? Field { get; set; }
+
+    [JsonPropertyName("label")]
+    [JsonPropertyOrder(20)]
+    public string? Label { get; set; }
+
+    [JsonPropertyName("excerpt")]
+    [JsonPropertyOrder(30)]
+    public string? Excerpt { get; set; }
+
+    [JsonPropertyName("reason")]
+    [JsonPropertyOrder(40)]
+    public string? Reason { get; set; }
+}
+
+/// <summary>
+/// Identity-gate candidates offered to the curator. <see cref="Target"/> and <see cref="Query"/> are
+/// written only when a hold is present, so a document with no decision required is just
+/// <c>{ "candidates": [] }</c>.
+/// </summary>
+public sealed class StagedSubmissionIdentity
+{
+    /// <summary><c>Film</c>, <c>TvShow</c> or <c>TvShowEpisode</c>, when a hold is present.</summary>
+    [JsonPropertyName("target")]
+    [JsonPropertyOrder(10)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Target { get; set; }
+
+    [JsonPropertyName("query")]
+    [JsonPropertyOrder(20)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Query { get; set; }
+
+    [JsonPropertyName("candidates")]
+    [JsonPropertyOrder(30)]
+    public StagedSubmissionIdentityCandidate[] Candidates { get; set; } = [];
+}
+
+public sealed class StagedSubmissionIdentityCandidate
+{
+    /// <summary>Opaque key sent back as the selected identity.</summary>
+    [JsonPropertyName("key")]
+    [JsonPropertyOrder(10)]
+    public required string Key { get; set; }
+
+    [JsonPropertyName("title")]
+    [JsonPropertyOrder(20)]
+    public required string Title { get; set; }
+
+    [JsonPropertyName("year")]
+    [JsonPropertyOrder(30)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Year { get; set; }
+
+    [JsonPropertyName("kind")]
+    [JsonPropertyOrder(40)]
+    public required string Kind { get; set; }
+
+    /// <summary><c>tmdb</c>, <c>tvdb</c> or <c>imdb</c>.</summary>
+    [JsonPropertyName("source")]
+    [JsonPropertyOrder(50)]
+    public required string Source { get; set; }
+
+    [JsonPropertyName("tmdbId")]
+    [JsonPropertyOrder(60)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TmdbId { get; set; }
+
+    [JsonPropertyName("tvdbId")]
+    [JsonPropertyOrder(70)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? TvdbId { get; set; }
+
+    [JsonPropertyName("pageUrl")]
+    [JsonPropertyOrder(80)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Uri? PageUrl { get; set; }
+
+    [JsonPropertyName("thumbnailUrl")]
+    [JsonPropertyOrder(90)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Uri? ThumbnailUrl { get; set; }
+
+    [JsonPropertyName("description")]
+    [JsonPropertyOrder(100)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; set; }
 }
 
 public sealed class StagedSubmissionGuess
@@ -298,7 +432,6 @@ public sealed class StagedSubmissionParent
     public StagedSubmissionParentMode Mode { get; set; }
 
     [JsonPropertyName("kind")]
-    [JsonConverter(typeof(JsonStringEnumConverter))]
     [JsonPropertyOrder(20)]
     public StagedSubmissionParentKind Kind { get; set; }
 
@@ -348,7 +481,6 @@ public sealed class StagedSubmissionCommit
     public ContentKind Kind { get; set; }
 
     [JsonPropertyName("parentKind")]
-    [JsonConverter(typeof(JsonStringEnumConverter))]
     [JsonPropertyOrder(20)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionParentKind? ParentKind { get; set; }

@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Serialization;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Persistence.Abstractions.Factories;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -28,7 +29,7 @@ public class StagedSubmissionRepositoryRules
 
     public StagedSubmissionRepositoryRules()
     {
-        _now = new DateTimeOffset(DomainTestFixture.UtcAtTime(
+        _now = UtcDateTimes.ToUtcOffset(DomainTestFixture.UtcAtTime(
             -(_fixture.Create<int>() % 300 + 1), TimeSpan.FromMinutes(_fixture.Create<int>() % 1439 + 1)));
         _replacedEtag = _fixture.Create<string>();
         _mocker.GetMock<TimeProvider>().Setup(t => t.GetUtcNow()).Returns(() => _now);
