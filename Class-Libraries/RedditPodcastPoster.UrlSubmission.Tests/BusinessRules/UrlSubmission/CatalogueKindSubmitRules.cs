@@ -2137,9 +2137,8 @@ public class CatalogueKindSubmitRules
     }
 
     [Theory(DisplayName =
-        "Committing a plan-only submit's plan makes the same writes, with the same file key, that the immediate " +
-        "submit makes, and committing it again upserts the same ids without a new key, so the committed result " +
-        "matches today's and a retry cannot duplicate.")]
+        "Committing a plan-only submit's plan writes the parent then the item, and committing it again upserts " +
+        "the same ids without a new key, so a retry cannot duplicate.")]
     [MemberData(nameof(Kinds))]
     public async Task committing_the_plan_matches_the_immediate_writes(string kind)
     {
@@ -2221,6 +2220,194 @@ public class CatalogueKindSubmitRules
         "tv" => _shows.Last().Id,
         _ => _organisations.Last().Id
     };
+
+    [Theory(DisplayName =
+        "A new film, TV show or news organisation whose name is Latin is stored under the prefixed name-slug key, " +
+        "and committing a plan-only submit of that name on its own instance yields the same key the immediate path " +
+        "stores on its own instance, because allocation moved to commit but still uses the name captured at plan time.")]
+    [MemberData(nameof(Kinds))]
+    public async Task latin_name_key_matches_immediate_path_on_its_own_instance(string kind)
+    {
+        // Arrange
+        var name = LatinName();
+        var expected = PrefixedNameSlug(kind, name);
+        var immediate = new CatalogueKindSubmitRules();
+        var planned = new CatalogueKindSubmitRules();
+
+        // Act
+        var immediateKey = await immediate.SubmitImmediateParentKey(kind, name);
+        var plannedKey = await planned.SubmitPlanThenCommitParentKey(kind, name);
+
+        // Assert
+        immediateKey.Should().Be(expected);
+        plannedKey.Should().Be(immediateKey);
+    }
+
+    [Theory(DisplayName =
+        "When a stored item already holds the Latin name-slug key, a new film, TV show or news organisation gets " +
+        "the _2 suffix, and committing a plan-only submit on its own instance (with the same key already taken) " +
+        "gets that same _2 key, because uniqueness is still decided by the allocator at commit.")]
+    [MemberData(nameof(Kinds))]
+    public async Task taken_latin_name_key_gets_suffix_on_both_paths(string kind)
+    {
+        // Arrange
+        var name = LatinName();
+        var taken = PrefixedNameSlug(kind, name);
+        var immediate = new CatalogueKindSubmitRules();
+        immediate.SeedTakenKey(kind, taken);
+        var planned = new CatalogueKindSubmitRules();
+        planned.SeedTakenKey(kind, taken);
+
+        // Act
+        var immediateKey = await immediate.SubmitImmediateParentKey(kind, name);
+        var plannedKey = await planned.SubmitPlanThenCommitParentKey(kind, name);
+
+        // Assert
+        immediateKey.Should().Be($"{taken}_2");
+        plannedKey.Should().Be(immediateKey);
+    }
+
+    [Theory(DisplayName =
+        "When enrichment throws for a new film, TV show or news organisation, the file-key allocator is never " +
+        "called and nothing is saved, because the key is claimed only at commit, after enrichment.")]
+    [MemberData(nameof(Kinds))]
+    public async Task enrichment_throw_claims_nothing(string kind)
+    {
+        // Arrange
+        var recording = WrapAllocator();
+        var enrichment = new AutoMocker().GetMock<ICatalogueSubmitEnrichment>();
+        var failure = new InvalidOperationException(_fixture.Create<string>());
+        enrichment
+            .Setup(x => x.Enrich(It.IsAny<Film>(), It.IsAny<CategorisedItem>()))
+            .ThrowsAsync(failure);
+        enrichment
+            .Setup(x => x.Enrich(
+                It.IsAny<Playable>(),
+                It.IsAny<Publisher>(),
+                It.IsAny<CatalogueIndexingSource?>(),
+                It.IsAny<CategorisedItem>()))
+            .ThrowsAsync(failure);
+        _mocker.Use(enrichment.Object);
+        UseEnabledFlag();
+        var source = NamedSource(kind, LatinName());
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var act = () => sut.TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        recording.AllocateCalls.Should().Be(0);
+        _films.Should().BeEmpty();
+        _shows.Should().BeEmpty();
+        _episodes.Should().BeEmpty();
+        _organisations.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+    }
+
+    private async Task<string> SubmitImmediateParentKey(string kind, string name)
+    {
+        UseEnabledFlag();
+        var source = NamedSource(kind, name);
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        var result = await sut.TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+        result!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        return ParentKey(kind);
+    }
+
+    private async Task<string> SubmitPlanThenCommitParentKey(string kind, string name)
+    {
+        UseEnabledFlag();
+        var source = NamedSource(kind, name);
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        var planned = await sut.TrySubmit(Categorised(source), PlanOnly(kind, source.Url!));
+        planned!.Plan.Should().NotBeNull();
+        await _mocker.CreateInstance<SubmitPlanCommitter>().Commit(planned.Plan);
+        return ParentKey(kind);
+    }
+
+    private ResolvedNonPodcastServiceItem NamedSource(string kind, string name)
+    {
+        var description = _fixture.Create<string>();
+        return kind == "film"
+            ? Source() with { Title = name, Description = description }
+            : KindSource(description) with { ShowName = name };
+    }
+
+    private SubmitOptions ImmediateOptions(string kind, Uri url) => kind switch
+    {
+        "film" => FilmOptions(url),
+        "tv" => TvOptions(url),
+        _ => NewsOptions(url)
+    };
+
+    private static string PrefixedNameSlug(string kind, string name) =>
+        FileKeyFactory.PrefixFor(ParentFileKeyKind(kind)) + FileKeyFactory.GetFileKey(name);
+
+    private static FileKeyKind ParentFileKeyKind(string kind) => kind switch
+    {
+        "film" => FileKeyKind.Film,
+        "tv" => FileKeyKind.TvShow,
+        _ => FileKeyKind.NewsOrganisation
+    };
+
+    private string LatinName()
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            var name = _fixture.CreateTitle();
+            if (FileKeyFactory.IsUsableSlug(FileKeyFactory.GetFileKey(name)))
+            {
+                return name;
+            }
+        }
+
+        throw new InvalidOperationException("Could not create a Latin name with a usable file-key slug.");
+    }
+
+    private void SeedTakenKey(string kind, string takenKey)
+    {
+        switch (kind)
+        {
+            case "film":
+                _films.Add(new Film(_fixture.CreateTitle()) { FileKey = takenKey });
+                break;
+            case "tv":
+                _shows.Add(new TvShow(_fixture.CreateTitle()) { FileKey = takenKey });
+                break;
+            default:
+                _organisations.Add(new NewsOrganisation(_fixture.CreateTitle()) { FileKey = takenKey });
+                break;
+        }
+    }
+
+    private RecordingFileKeyAllocator WrapAllocator()
+    {
+        var recording = new RecordingFileKeyAllocator(_mocker.Get<IFileKeyAllocator>());
+        _mocker.Use<IFileKeyAllocator>(recording);
+        return recording;
+    }
+
+    private sealed class RecordingFileKeyAllocator(IFileKeyAllocator inner) : IFileKeyAllocator
+    {
+        public int AllocateCalls { get; private set; }
+
+        public Task<string> Allocate(FileKeyKind kind, string name, Guid id, string? fallbackSlug = null)
+        {
+            AllocateCalls++;
+            return inner.Allocate(kind, name, id, fallbackSlug);
+        }
+
+        public Task<string> AllocateForRename(FileKeyKind kind, string name, Guid id, string? currentKey) =>
+            inner.AllocateForRename(kind, name, id, currentKey);
+
+        public Task<string> RepairIfUnusable(FileKeyKind kind, string name, Guid id, string? currentKey) =>
+            inner.RepairIfUnusable(kind, name, id, currentKey);
+
+        public Task Release(string fileKey, Guid ownerId) => inner.Release(fileKey, ownerId);
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
 
     /// <summary>Records every catalogue Save, across containers, in call order (still stored in the lists).</summary>
     private List<Guid> RecordWriteOrder()

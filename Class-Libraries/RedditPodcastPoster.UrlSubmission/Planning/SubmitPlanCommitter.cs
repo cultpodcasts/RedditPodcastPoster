@@ -13,8 +13,8 @@ namespace RedditPodcastPoster.UrlSubmission.Planning;
 /// repository instances (and existing tests observe exactly the same saves). A write whose store the processor does
 /// not hold is a programming error and throws before anything is written.
 /// <para>
-/// Idempotent: entities are upserted by their own id, and a new publisher whose file key is already set (a retried
-/// commit) is not given another one.
+/// Idempotent: entities are upserted by their own id, and a re-commit calls <see cref="IFileKeyAllocator.Allocate"/>
+/// again; the allocator returns the key this id already holds (no <c>_2</c> suffix, no re-key).
 /// </para>
 /// </summary>
 public sealed class SubmitPlanCommitter(
