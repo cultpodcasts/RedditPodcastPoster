@@ -1,0 +1,390 @@
+using System.Text.Json.Serialization;
+using RedditPodcastPoster.Models.ContentKinds;
+using RedditPodcastPoster.Models.Cosmos;
+
+namespace RedditPodcastPoster.Models.StagedSubmissions;
+
+/// <summary>
+/// A submit held in the dedicated <c>StagedSubmissions</c> Cosmos container until a curator confirms Add
+/// (cultpodcasts/RedditPodcastPoster#1211, option A). Nothing is written to the catalogue while an item is staged:
+/// it carries the scraped item, the best-guess kind, the proposed parent and, for a platform link with an
+/// unrecognised owner, the server-derived owner ids, so the Add dialog can confirm or change the kind and parent.
+/// <para>
+/// Lifecycle: <see cref="StagedSubmissionState.Staged"/> → (<see cref="StagedSubmissionState.AwaitingSupervisorReview"/>)
+/// → <see cref="StagedSubmissionState.Committing"/> → <see cref="StagedSubmissionState.Committed"/>, or
+/// → <see cref="StagedSubmissionState.Discarded"/>. Expiry is Cosmos per-item <c>ttl</c> (see
+/// <see cref="StagedSubmissionTtl"/>); the repository recomputes <see cref="TimeToLiveSeconds"/> and
+/// <see cref="ExpiresAt"/> from <see cref="State"/> on every write. All date-times are UTC.
+/// </para>
+/// </summary>
+[CosmosSelector(ModelType.StagedSubmission)]
+public sealed class StagedSubmission : CosmosSelector
+{
+    public StagedSubmission()
+    {
+        ModelType = ModelType.StagedSubmission;
+    }
+
+    [JsonPropertyName("state")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(10)]
+    public StagedSubmissionState State { get; set; } = StagedSubmissionState.Staged;
+
+    [JsonPropertyName("source")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(20)]
+    public StagedSubmissionSource Source { get; set; } = StagedSubmissionSource.Website;
+
+    /// <summary>The URL exactly as submitted.</summary>
+    [JsonPropertyName("submittedUrl")]
+    [JsonPropertyOrder(30)]
+    public required Uri SubmittedUrl { get; set; }
+
+    /// <summary>
+    /// Normalised forms of every URL the item covers (a discovery result can carry Spotify, Apple and YouTube URLs).
+    /// Used to find an already-staged item for the same link.
+    /// </summary>
+    [JsonPropertyName("normalisedUrls")]
+    [JsonPropertyOrder(40)]
+    public string[] NormalisedUrls { get; set; } = [];
+
+    /// <summary>Membership service key (e.g. <c>spotify</c>, <c>cbcGem</c>), when known.</summary>
+    [JsonPropertyName("service")]
+    [JsonPropertyOrder(50)]
+    public string? Service { get; set; }
+
+    [JsonPropertyName("submitter")]
+    [JsonPropertyOrder(60)]
+    public required StagedSubmissionSubmitter Submitter { get; set; }
+
+    /// <summary>Discovery result this item was staged from. <c>null</c> unless <see cref="Source"/> is Discovery.</summary>
+    [JsonPropertyName("discoveryResultId")]
+    [JsonPropertyOrder(70)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DiscoveryResultId { get; set; }
+
+    [JsonPropertyName("createdAt")]
+    [JsonPropertyOrder(80)]
+    public DateTime CreatedAt { get; set; }
+
+    [JsonPropertyName("updatedAt")]
+    [JsonPropertyOrder(90)]
+    public DateTime UpdatedAt { get; set; }
+
+    /// <summary>When Cosmos will purge the item: <see cref="UpdatedAt"/> plus the state's ttl.</summary>
+    [JsonPropertyName("expiresAt")]
+    [JsonPropertyOrder(100)]
+    public DateTime ExpiresAt { get; set; }
+
+    [JsonPropertyName("scraped")]
+    [JsonPropertyOrder(110)]
+    public StagedSubmissionScrapedItem Scraped { get; set; } = new();
+
+    [JsonPropertyName("guess")]
+    [JsonPropertyOrder(120)]
+    public StagedSubmissionGuess? Guess { get; set; }
+
+    /// <summary>Server-derived owner of a platform link (R2). <c>null</c> when the URL has no platform owner.</summary>
+    [JsonPropertyName("owner")]
+    [JsonPropertyOrder(130)]
+    public StagedSubmissionOwner? Owner { get; set; }
+
+    /// <summary>Proposed parent for a parent-bearing kind. <c>null</c> for a film.</summary>
+    [JsonPropertyName("proposedParent")]
+    [JsonPropertyOrder(140)]
+    public StagedSubmissionParent? ProposedParent { get; set; }
+
+    /// <summary>Written when Add is confirmed. <c>null</c> until then.</summary>
+    [JsonPropertyName("commit")]
+    [JsonPropertyOrder(150)]
+    public StagedSubmissionCommit? Commit { get; set; }
+
+    [JsonPropertyName("discardReason")]
+    [JsonPropertyOrder(160)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DiscardReason { get; set; }
+
+    /// <summary>
+    /// Cosmos per-item TTL in seconds from the last write. Must serialise as <c>ttl</c>, the only name Cosmos honours.
+    /// The container has <c>defaultTtl: -1</c>, so only items that set it expire.
+    /// </summary>
+    [JsonPropertyName("ttl")]
+    [JsonPropertyOrder(170)]
+    public int? TimeToLiveSeconds { get; set; } = StagedSubmissionTtl.PendingSeconds;
+
+    /// <summary>Cosmos ETag; read-only system property used for optimistic concurrency.</summary>
+    [JsonPropertyName("_etag")]
+    public string? ETag { get; set; }
+}
+
+public enum StagedSubmissionState
+{
+    /// <summary>Waiting for a curator to Add, Discard or let it expire.</summary>
+    Staged = 0,
+
+    /// <summary>A SupervisedCurator pressed Add; waiting for a supervisor to approve or return it.</summary>
+    AwaitingSupervisorReview,
+
+    /// <summary>Add confirmed; catalogue writes in progress with pre-allocated ids (resumable).</summary>
+    Committing,
+
+    /// <summary>Terminal: the catalogue documents were written.</summary>
+    Committed,
+
+    /// <summary>Terminal: thrown away by a curator or the submitter, or found to exist already at commit.</summary>
+    Discarded
+}
+
+public enum StagedSubmissionSource
+{
+    Website = 0,
+    Discovery
+}
+
+public enum StagedSubmissionConfidence
+{
+    Low = 0,
+    Medium,
+    High
+}
+
+public enum StagedSubmissionParentMode
+{
+    Existing = 0,
+    New,
+    Ambiguous
+}
+
+public enum StagedSubmissionParentKind
+{
+    Podcast = 0,
+    TvShow,
+    NewsOrganisation
+}
+
+public sealed class StagedSubmissionSubmitter
+{
+    /// <summary>Auth0 subject of the caller.</summary>
+    [JsonPropertyName("subject")]
+    [JsonPropertyOrder(10)]
+    public required string Subject { get; set; }
+
+    /// <summary>The permission the submit was made under (<c>curate</c>, <c>curate:supervised</c> or <c>submit</c>).</summary>
+    [JsonPropertyName("permission")]
+    [JsonPropertyOrder(20)]
+    public required string Permission { get; set; }
+
+    [JsonPropertyName("supervised")]
+    [JsonPropertyOrder(30)]
+    public bool Supervised { get; set; }
+
+    /// <summary>
+    /// Supervisor subjects mapped to a supervised submitter, captured at submit (as on discovery holds).
+    /// <c>null</c>/empty: any supervisor may review.
+    /// </summary>
+    [JsonPropertyName("supervisorSubjects")]
+    [JsonPropertyOrder(40)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? SupervisorSubjects { get; set; }
+}
+
+public sealed class StagedSubmissionScrapedItem
+{
+    [JsonPropertyName("title")]
+    [JsonPropertyOrder(10)]
+    public string? Title { get; set; }
+
+    [JsonPropertyName("description")]
+    [JsonPropertyOrder(20)]
+    public string? Description { get; set; }
+
+    [JsonPropertyName("showName")]
+    [JsonPropertyOrder(30)]
+    public string? ShowName { get; set; }
+
+    [JsonPropertyName("publisher")]
+    [JsonPropertyOrder(40)]
+    public string? Publisher { get; set; }
+
+    /// <summary>Scraped release (UTC). A date-only release is midnight UTC on that date.</summary>
+    [JsonPropertyName("release")]
+    [JsonPropertyOrder(50)]
+    public DateTime? Release { get; set; }
+
+    [JsonPropertyName("duration")]
+    [JsonPropertyOrder(60)]
+    public TimeSpan? Duration { get; set; }
+
+    [JsonPropertyName("explicit")]
+    [JsonPropertyOrder(70)]
+    public bool? Explicit { get; set; }
+
+    [JsonPropertyName("madeAsFilm")]
+    [JsonPropertyOrder(80)]
+    public bool? MadeAsFilm { get; set; }
+
+    [JsonPropertyName("image")]
+    [JsonPropertyOrder(90)]
+    public Uri? Image { get; set; }
+
+    /// <summary>Service key → URL for every service URL the item carries.</summary>
+    [JsonPropertyName("services")]
+    [JsonPropertyOrder(100)]
+    public Dictionary<string, Uri> Services { get; set; } = new();
+
+    /// <summary>Detected language code (null = English, as on episodes).</summary>
+    [JsonPropertyName("language")]
+    [JsonPropertyOrder(110)]
+    public string? Language { get; set; }
+
+    /// <summary>The language gate needs a curator decision before commit.</summary>
+    [JsonPropertyName("languageDecisionRequired")]
+    [JsonPropertyOrder(120)]
+    public bool LanguageDecisionRequired { get; set; }
+
+    /// <summary>The identity gate needs a curator decision before commit.</summary>
+    [JsonPropertyName("identityDecisionRequired")]
+    [JsonPropertyOrder(130)]
+    public bool IdentityDecisionRequired { get; set; }
+}
+
+public sealed class StagedSubmissionGuess
+{
+    [JsonPropertyName("kind")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(10)]
+    public ContentKind Kind { get; set; }
+
+    [JsonPropertyName("confidence")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(20)]
+    public StagedSubmissionConfidence Confidence { get; set; }
+
+    [JsonPropertyName("reasons")]
+    [JsonPropertyOrder(30)]
+    public string[] Reasons { get; set; } = [];
+
+    [JsonPropertyName("alternatives")]
+    [JsonPropertyOrder(40)]
+    public ContentKind[] Alternatives { get; set; } = [];
+}
+
+/// <summary>Owner ids derived server-side from the URL (never trusted from the client).</summary>
+public sealed class StagedSubmissionOwner
+{
+    [JsonPropertyName("spotifyShowId")]
+    [JsonPropertyOrder(10)]
+    public string? SpotifyShowId { get; set; }
+
+    [JsonPropertyName("applePodcastId")]
+    [JsonPropertyOrder(20)]
+    public long? ApplePodcastId { get; set; }
+
+    [JsonPropertyName("youTubeChannelId")]
+    [JsonPropertyOrder(30)]
+    public string? YouTubeChannelId { get; set; }
+
+    /// <summary>Show / collection / channel title, used to prefill a new parent's name.</summary>
+    [JsonPropertyName("title")]
+    [JsonPropertyOrder(40)]
+    public string? Title { get; set; }
+}
+
+public sealed class StagedSubmissionParent
+{
+    [JsonPropertyName("mode")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(10)]
+    public StagedSubmissionParentMode Mode { get; set; }
+
+    [JsonPropertyName("kind")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(20)]
+    public StagedSubmissionParentKind Kind { get; set; }
+
+    /// <summary>Existing parent id. Set only when <see cref="Mode"/> is Existing.</summary>
+    [JsonPropertyName("id")]
+    [JsonPropertyOrder(30)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Id { get; set; }
+
+    [JsonPropertyName("name")]
+    [JsonPropertyOrder(40)]
+    public string? Name { get; set; }
+
+    /// <summary>Draft for a new parent. Set only when <see cref="Mode"/> is New.</summary>
+    [JsonPropertyName("draft")]
+    [JsonPropertyOrder(50)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionParentDraft? Draft { get; set; }
+
+    /// <summary>Candidate parent ids. Set only when <see cref="Mode"/> is Ambiguous.</summary>
+    [JsonPropertyName("candidateIds")]
+    [JsonPropertyOrder(60)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid[]? CandidateIds { get; set; }
+}
+
+public sealed class StagedSubmissionParentDraft
+{
+    [JsonPropertyName("name")]
+    [JsonPropertyOrder(10)]
+    public required string Name { get; set; }
+
+    [JsonPropertyName("publisher")]
+    [JsonPropertyOrder(20)]
+    public string? Publisher { get; set; }
+
+    [JsonPropertyName("language")]
+    [JsonPropertyOrder(30)]
+    public string? Language { get; set; }
+}
+
+public sealed class StagedSubmissionCommit
+{
+    [JsonPropertyName("kind")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(10)]
+    public ContentKind Kind { get; set; }
+
+    [JsonPropertyName("parentKind")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(20)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionParentKind? ParentKind { get; set; }
+
+    /// <summary>Pre-allocated (new) or chosen (existing) parent id. <c>null</c> for a film.</summary>
+    [JsonPropertyName("parentId")]
+    [JsonPropertyOrder(30)]
+    public Guid? ParentId { get; set; }
+
+    [JsonPropertyName("parentCreated")]
+    [JsonPropertyOrder(40)]
+    public bool ParentCreated { get; set; }
+
+    /// <summary>Pre-allocated id of the playable written by the commit.</summary>
+    [JsonPropertyName("childId")]
+    [JsonPropertyOrder(50)]
+    public Guid ChildId { get; set; }
+
+    [JsonPropertyName("committedBy")]
+    [JsonPropertyOrder(60)]
+    public string? CommittedBy { get; set; }
+
+    [JsonPropertyName("startedAt")]
+    [JsonPropertyOrder(70)]
+    public DateTime StartedAt { get; set; }
+
+    [JsonPropertyName("completedAt")]
+    [JsonPropertyOrder(80)]
+    public DateTime? CompletedAt { get; set; }
+
+    /// <summary>Steps finished so far (e.g. <c>parentSaved</c>, <c>childSaved</c>, <c>indexed</c>).</summary>
+    [JsonPropertyName("steps")]
+    [JsonPropertyOrder(90)]
+    public string[] Steps { get; set; } = [];
+
+    [JsonPropertyName("error")]
+    [JsonPropertyOrder(100)]
+    public string? Error { get; set; }
+}

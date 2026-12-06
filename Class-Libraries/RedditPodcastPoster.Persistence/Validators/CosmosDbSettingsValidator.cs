@@ -145,6 +145,12 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.IndexPreviewHandoffsContainer)} must not be null or empty (config key: cosmosdb__IndexPreviewHandoffsContainer).");
         }
 
+        if (string.IsNullOrWhiteSpace(options.StagedSubmissionsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.StagedSubmissionsContainer)} must not be blank when set (config key: cosmosdb__StagedSubmissionsContainer; omit it to use '{CosmosDbSettings.DefaultStagedSubmissionsContainer}').");
+        }
+
         return ValidateOptionsResult.Success;
     }
 }

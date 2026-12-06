@@ -25,5 +25,15 @@ public class CosmosDbSettings
     public required string EpisodeLookupMissesContainer { get; set; }
     public required string ParentKindTransferJobsContainer { get; set; }
     public required string IndexPreviewHandoffsContainer { get; set; }
+
+    /// <summary>
+    /// Staged submits (#1211). Defaults to <see cref="DefaultStagedSubmissionsContainer"/>, unlike the required keys
+    /// above, so this code can ship before the <c>cosmosdb__StagedSubmissionsContainer</c> app setting exists; nothing
+    /// reads the container until <c>submitStaging:Enabled</c> is on (the CosmosDbDownloader backup skips it while missing).
+    /// </summary>
+    public string StagedSubmissionsContainer { get; set; } = DefaultStagedSubmissionsContainer;
+
+    public const string DefaultStagedSubmissionsContainer = "StagedSubmissions";
+
     public bool? UseGateway { get; set; }
 }

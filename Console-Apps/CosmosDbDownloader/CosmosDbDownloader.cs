@@ -27,6 +27,7 @@ public class CosmosDbDownloader(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     INewsReportRepository newsReportRepository,
+    IStagedSubmissionRepository stagedSubmissionRepository,
     IJsonSerializerOptionsProvider jsonSerializerOptionsProvider)
 {
     private const string FileExtension = ".json";
@@ -128,6 +129,11 @@ public class CosmosDbDownloader(
                 if (selection.NewsReports)
                 {
                     downloads.Add(DownloadNewsReports(ctx.AddTask("NewsReports")));
+                }
+
+                if (selection.StagedSubmissions)
+                {
+                    downloads.Add(DownloadStagedSubmissions(ctx.AddTask("StagedSubmissions")));
                 }
 
                 await Task.WhenAll(downloads);
@@ -381,6 +387,24 @@ public class CosmosDbDownloader(
 
     private Task DownloadNewsReports(ProgressTask progress) =>
         DownloadFileKeyed(progress, newsReportRepository, "newsreport", report => report.Id.ToString());
+
+    /// <summary>
+    /// Staged submits (#1211; Jon: included in backups). Named by id like episodes. The container is created by
+    /// IaC after this code can ship, so a missing container is skipped with a warning rather than failing the backup.
+    /// </summary>
+    private async Task DownloadStagedSubmissions(ProgressTask progress)
+    {
+        if (await OptionalContainer.CountOrNullWhenMissing(stagedSubmissionRepository.Count) is null)
+        {
+            AnsiConsole.MarkupLine(
+                "[yellow]StagedSubmissions container not found; skipped (it is created by the infrastructure deploy).[/]");
+            progress.Increment(1);
+            progress.StopTask();
+            return;
+        }
+
+        await DownloadFileKeyed(progress, stagedSubmissionRepository, "stagedsubmission", item => item.Id.ToString());
+    }
 
     private async Task DownloadFileKeyed<T>(
         ProgressTask progress,
