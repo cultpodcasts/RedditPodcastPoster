@@ -17,7 +17,8 @@ namespace RedditPodcastPoster.UrlSubmission.Models;
 /// <param name="ParentId">
 /// A stable id for the new parent, chosen before the first attempt. A parent that already holds the owner under this
 /// id and kind is the result of an earlier attempt, so a retry gets <see cref="CreateParentFromOwnerOutcome.AlreadyCreated"/>
-/// instead of a conflict, and nothing is written twice.
+/// instead of a conflict, and nothing is written twice. An id that already belongs to any other parent is
+/// <see cref="CreateParentFromOwnerOutcome.ParentIdTaken"/>: the id is never reused or overwritten.
 /// </param>
 /// <param name="ChildTitle">The submitted item's title, read with the name by the language gate.</param>
 /// <param name="ChildDescription">The submitted item's description, read with the name by the language gate.</param>
@@ -54,11 +55,20 @@ public enum CreateParentFromOwnerOutcome
     /// <summary>No name was given and the link offers no channel title. Maps to 400.</summary>
     NameRequired,
 
-    /// <summary>A podcast holds this owner (R2b). Maps to 409 with the podcast id; the curator uses Move to TV show.</summary>
+    /// <summary>
+    /// A podcast holds this owner (R2b), removed or not, or several do. Maps to 409 with the podcast id(s); the curator
+    /// uses Move to TV show.
+    /// </summary>
     PodcastOwnsOwner,
 
     /// <summary>Another news organisation, news show or TV show holds this owner (R2b). Maps to 409 with that parent's id.</summary>
     ParentOwnsOwner,
+
+    /// <summary>
+    /// The request's <c>ParentId</c> already belongs to a parent that this create would not be a retry of (another
+    /// kind, or it no longer holds the owner). Maps to 409. Nothing is written, so the parent is never overwritten.
+    /// </summary>
+    ParentIdTaken,
 
     /// <summary>A parent already has this name, so a second one would make name lookups ambiguous. Maps to 409.</summary>
     NameTaken,
@@ -75,6 +85,7 @@ public sealed record CreateParentFromOwnerResult(
     CatalogueParentMatch? Parent = null,
     EpisodeUrlOwnerIds? OwnerIds = null,
     Guid? ConflictPodcastId = null,
+    IReadOnlyList<Guid>? ConflictPodcastIds = null,
     CatalogueParentKind? ConflictParentKind = null,
     IReadOnlyList<Guid>? ConflictParentIds = null,
     CatalogueLanguageHold? LanguageHold = null,

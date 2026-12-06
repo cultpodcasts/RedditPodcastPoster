@@ -6,6 +6,7 @@ using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -50,6 +51,8 @@ public class CatalogueParentFromOwnerCreatorRules
     private readonly AutoMocker _mocker = new();
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<TvShow> _shows = [];
+    private readonly List<NewsShow> _newsShows = [];
+    private readonly List<Podcast> _podcasts = [];
     private readonly List<string> _writes = [];
 
     public CatalogueParentFromOwnerCreatorRules()
@@ -78,7 +81,19 @@ public class CatalogueParentFromOwnerCreatorRules
             .Returns(Task.CompletedTask);
         _mocker.GetMock<INewsShowRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
-            .Returns(Yield<NewsShow>([]));
+            .Returns((Expression<Func<NewsShow, bool>> predicate) => Yield(_newsShows.Where(predicate.Compile())));
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetNewsOrganisation(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _organisations.SingleOrDefault(x => x.Id == id));
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetTvShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _shows.SingleOrDefault(x => x.Id == id));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(x => x.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.SingleOrDefault(x => x.Id == id));
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
+            .Returns((Expression<Func<Podcast, bool>> predicate) => Yield(_podcasts.Where(predicate.Compile())));
         _mocker.GetMock<IFileKeyAllocator>()
             .Setup(x => x.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()))
             .ReturnsAsync((FileKeyKind kind, string name, Guid id, string? _) =>
@@ -98,7 +113,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(platform);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         var request = new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle(), ClientOwnerIds: ids);
 
         // Act
@@ -129,7 +144,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(platform);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         await Sut().Create(
             new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()), new IndexingContext(), Persisting());
 
@@ -150,7 +165,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(platform);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         var request = new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle(), ParentId: _fixture.CreateGuid());
         var sut = Sut();
         await sut.Create(request, new IndexingContext(), Persisting());
@@ -174,7 +189,8 @@ public class CatalogueParentFromOwnerCreatorRules
         // Arrange
         var (url, ids) = Owner(platform);
         var podcast = _fixture.CreatePodcast();
-        OwnerIs(url, podcast, ids);
+        OwnerIs(url, ids);
+        HoldByPodcast(ids, podcast);
 
         // Act
         var result = await Sut().Create(
@@ -194,7 +210,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(platform);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         var holderKind = kind == CatalogueParentKind.NewsOrganisation
             ? CatalogueParentKind.TvShow
             : CatalogueParentKind.NewsOrganisation;
@@ -220,7 +236,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(OwnerPlatform.YouTube);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         var organisation = new NewsOrganisation(_fixture.CreateTitle())
         {
             Indexing = new CatalogueIndexingSource { YouTubeChannelId = _fixture.CreateYouTubeChannelId() },
@@ -249,7 +265,7 @@ public class CatalogueParentFromOwnerCreatorRules
         // Arrange
         var (url, ids) = Owner(platform);
         var (_, other) = Owner(platform);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
 
         // Act
         var result = await Sut().Create(
@@ -269,7 +285,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var url = new Uri($"https://example.test/{_fixture.CreateYouTubeId()}");
-        OwnerIs(url, null, EpisodeUrlOwnerIds.None);
+        OwnerIs(url, EpisodeUrlOwnerIds.None);
 
         // Act
         var result = await Sut().Create(
@@ -289,9 +305,9 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(OwnerPlatform.YouTube);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         var (spotifyUrl, spotifyIds) = Owner(OwnerPlatform.Spotify);
-        OwnerIs(spotifyUrl, null, spotifyIds);
+        OwnerIs(spotifyUrl, spotifyIds);
         var sut = Sut();
 
         // Act
@@ -317,7 +333,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(OwnerPlatform.Spotify);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         var existing = new TvShow(_fixture.CreateTitle());
         _shows.Add(existing);
 
@@ -340,7 +356,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(OwnerPlatform.Apple);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
 
         // Act
         var result = await Sut().Create(
@@ -360,7 +376,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(OwnerPlatform.Spotify);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         var prompt = new CatalogueLanguageHold(_fixture.CreateTitle(), _fixture.CreateTitle(), []);
         _mocker.GetMock<ICatalogueLanguageGate>()
             .Setup(x => x.Evaluate(
@@ -386,7 +402,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(OwnerPlatform.Apple);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
         var language = _fixture.CreateTitle();
         CatalogueLanguageTexts? read = null;
         _mocker.GetMock<ICatalogueLanguageGate>()
@@ -435,7 +451,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(OwnerPlatform.Spotify);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
 
         // Act
         await Sut().Create(
@@ -456,7 +472,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(platform);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
 
         // Act
         await Sut().Create(
@@ -476,7 +492,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(platform);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
 
         // Act
         var result = await Sut().Create(
@@ -498,7 +514,7 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (url, ids) = Owner(platform);
-        OwnerIs(url, null, ids);
+        OwnerIs(url, ids);
 
         // Act
         await Sut().Create(
@@ -517,9 +533,9 @@ public class CatalogueParentFromOwnerCreatorRules
     {
         // Arrange
         var (organisationUrl, organisationIds) = Owner(OwnerPlatform.Spotify);
-        OwnerIs(organisationUrl, null, organisationIds);
+        OwnerIs(organisationUrl, organisationIds);
         var (showUrl, showIds) = Owner(OwnerPlatform.Apple);
-        OwnerIs(showUrl, null, showIds);
+        OwnerIs(showUrl, showIds);
         var sut = Sut();
 
         // Act
@@ -539,6 +555,344 @@ public class CatalogueParentFromOwnerCreatorRules
         var showIndexing = _shows.Single().Indexing!;
         showIndexing.BypassShortEpisodeChecking.Should().BeNull();
         showIndexing.AlwaysPromoteAsHero.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "When a removed news organisation or TV show holds the owner, nothing is created and the result names it, " +
+        "because a removed parent still owns its owner id and a submit for it is refused as removed.")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task owner_held_by_a_removed_parent_is_a_conflict(OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        var holder = AddHolder(kind, ids);
+        holder.Removed = true;
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()), new IndexingContext(), Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.ParentOwnsOwner);
+        result.ConflictParentIds.Should().Equal(holder.Id);
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When a removed podcast holds the owner, nothing is created and the result names that podcast, because a " +
+        "removed podcast still owns its show and the curator moves it instead.")]
+    [MemberData(nameof(Platforms))]
+    public async Task owner_held_by_a_removed_podcast_is_a_conflict(OwnerPlatform platform)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        var podcast = HoldByPodcast(ids, removed: true);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.NewsOrganisation, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.PodcastOwnsOwner);
+        result.ConflictPodcastId.Should().Be(podcast.Id);
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When two live podcasts share the owner and neither indexes all episodes, nothing is created and both are " +
+        "named, because the routing winner is empty there but the show is plainly held.")]
+    [MemberData(nameof(Platforms))]
+    public async Task owner_held_by_two_live_podcasts_is_a_conflict(OwnerPlatform platform)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        var first = HoldByPodcast(ids);
+        var second = HoldByPodcast(ids);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.TvShow, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.PodcastOwnsOwner);
+        result.ConflictPodcastId.Should().BeNull();
+        result.ConflictPodcastIds.Should().BeEquivalentTo([first.Id, second.Id]);
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When two removed podcasts share the owner, nothing is created and both are named, because removed " +
+        "podcasts never stop counting as holders.")]
+    [MemberData(nameof(Platforms))]
+    public async Task owner_held_by_two_removed_podcasts_is_a_conflict(OwnerPlatform platform)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        var first = HoldByPodcast(ids, removed: true);
+        var second = HoldByPodcast(ids, removed: true);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.NewsOrganisation, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.PodcastOwnsOwner);
+        result.ConflictPodcastIds.Should().BeEquivalentTo([first.Id, second.Id]);
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a podcast holds the YouTube channel as an additional channel, nothing is created and the result names " +
+        "that podcast, because additional channels count as a claim.")]
+    public async Task channel_held_by_a_podcast_as_an_additional_channel_is_a_conflict()
+    {
+        // Arrange
+        var (url, ids) = Owner(OwnerPlatform.YouTube);
+        OwnerIs(url, ids);
+        var podcast = _fixture.CreatePodcast();
+        podcast.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(ids.YouTubeChannelId!)];
+        _podcasts.Add(podcast);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.TvShow, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.PodcastOwnsOwner);
+        result.ConflictPodcastId.Should().Be(podcast.Id);
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A news show that holds the owner is a conflict naming it, because news shows claim owner ids like any parent.")]
+    public async Task owner_held_by_a_news_show_is_a_conflict()
+    {
+        // Arrange
+        var (url, ids) = Owner(OwnerPlatform.Spotify);
+        OwnerIs(url, ids);
+        var organisation = new NewsOrganisation(_fixture.CreateTitle());
+        _organisations.Add(organisation);
+        var newsShow = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            Indexing = new CatalogueIndexingSource { SpotifyId = ids.SpotifyShowId }
+        };
+        _newsShows.Add(newsShow);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.NewsOrganisation, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.ParentOwnsOwner);
+        result.ConflictParentKind.Should().Be(CatalogueParentKind.NewsShow);
+        result.ConflictParentIds.Should().Equal(newsShow.Id);
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A parent that is playlist-scoped on the YouTube channel still holds it, so creating a parent for that " +
+        "channel is a conflict naming it.")]
+    public async Task channel_held_by_a_playlist_scoped_parent_is_a_conflict()
+    {
+        // Arrange
+        var (url, ids) = Owner(OwnerPlatform.YouTube);
+        OwnerIs(url, ids);
+        var organisation = new NewsOrganisation(_fixture.CreateTitle())
+        {
+            Indexing = new CatalogueIndexingSource
+            {
+                YouTubeChannelId = ids.YouTubeChannelId,
+                YouTubePlaylistId = _fixture.CreateYouTubeId()
+            }
+        };
+        _organisations.Add(organisation);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.TvShow, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.ParentOwnsOwner);
+        result.ConflictParentIds.Should().Equal(organisation.Id);
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When several parents hold the owner, nothing is created and all of them are named, because an ambiguous " +
+        "holder is still a conflict and never an exception.")]
+    [MemberData(nameof(Platforms))]
+    public async Task owner_held_by_several_parents_is_a_conflict_naming_all(OwnerPlatform platform)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        var organisation = AddHolder(CatalogueParentKind.NewsOrganisation, ids);
+        var show = AddHolder(CatalogueParentKind.TvShow, ids);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.NewsOrganisation, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.ParentOwnsOwner);
+        result.ConflictParentIds.Should().BeEquivalentTo([organisation.Id, show.Id]);
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When several parents already share the name, nothing is created and all of them are named, because an " +
+        "ambiguous name is still a name conflict and never an exception.")]
+    public async Task several_parents_with_the_name_is_a_conflict_naming_all()
+    {
+        // Arrange
+        var (url, ids) = Owner(OwnerPlatform.Apple);
+        OwnerIs(url, ids);
+        var name = _fixture.CreateTitle();
+        var first = new NewsOrganisation(name);
+        var second = new NewsOrganisation(name);
+        _organisations.AddRange([first, second]);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.TvShow, name),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.NameTaken);
+        result.ConflictParentIds.Should().BeEquivalentTo([first.Id, second.Id]);
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When the requested parent id already belongs to a parent that does not hold the owner, whatever its kind, " +
+        "nothing is written and that parent is left exactly as it was, because the save is an upsert and an id " +
+        "must never overwrite another parent.")]
+    [InlineData(CatalogueParentKind.NewsOrganisation, CatalogueParentKind.NewsOrganisation)]
+    [InlineData(CatalogueParentKind.NewsOrganisation, CatalogueParentKind.TvShow)]
+    [InlineData(CatalogueParentKind.TvShow, CatalogueParentKind.NewsOrganisation)]
+    [InlineData(CatalogueParentKind.TvShow, CatalogueParentKind.TvShow)]
+    [InlineData(CatalogueParentKind.NewsOrganisation, CatalogueParentKind.NewsShow)]
+    [InlineData(CatalogueParentKind.TvShow, CatalogueParentKind.NewsShow)]
+    public async Task parent_id_of_an_unrelated_parent_is_never_overwritten(
+        CatalogueParentKind requestedKind, CatalogueParentKind existingKind)
+    {
+        // Arrange
+        var (url, ids) = Owner(OwnerPlatform.Spotify);
+        OwnerIs(url, ids);
+        var existingName = _fixture.CreateTitle();
+        var existingId = AddUnrelatedParent(existingKind, existingName);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, requestedKind, _fixture.CreateTitle(), ParentId: existingId),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.ParentIdTaken);
+        result.ConflictParentKind.Should().Be(existingKind);
+        result.ConflictParentIds.Should().Equal(existingId);
+        _writes.Should().BeEmpty();
+        _organisations.Concat<Publisher>(_shows).Concat(_newsShows).Should().ContainSingle()
+            .Which.Name.Should().Be(existingName);
+    }
+
+    [Fact(DisplayName =
+        "When a first attempt saved the parent, a curator then released its owner claim, and the commit is retried " +
+        "with the same parent id, the edited parent is not replaced and the retry reports the id as taken.")]
+    public async Task retry_after_a_curator_released_the_owner_does_not_overwrite_the_parent()
+    {
+        // Arrange
+        var (url, ids) = Owner(OwnerPlatform.YouTube);
+        OwnerIs(url, ids);
+        var request = new CreateParentFromOwnerRequest(
+            url, CatalogueParentKind.NewsOrganisation, _fixture.CreateTitle(), ParentId: _fixture.CreateGuid());
+        var sut = Sut();
+        await sut.Create(request, new IndexingContext(), Persisting());
+        var created = _organisations.Single();
+        var curatorName = _fixture.CreateTitle();
+        created.Name = curatorName;
+        created.Indexing!.YouTubeChannelId = null;
+        _writes.Clear();
+
+        // Act
+        var retry = await sut.Create(request, new IndexingContext(), Persisting());
+
+        // Assert
+        retry.Outcome.Should().Be(CreateParentFromOwnerOutcome.ParentIdTaken);
+        _writes.Should().BeEmpty();
+        _organisations.Should().ContainSingle().Which.Should().BeSameAs(created).And.Subject.As<NewsOrganisation>()
+            .Name.Should().Be(curatorName);
+    }
+
+    [Fact(DisplayName =
+        "When the parent that holds the owner has the requested id but another kind, the id is reported taken and " +
+        "nothing is written, because the id belongs to a parent of a different kind.")]
+    public async Task parent_id_held_by_the_owner_holder_of_another_kind_is_taken()
+    {
+        // Arrange
+        var (url, ids) = Owner(OwnerPlatform.Apple);
+        OwnerIs(url, ids);
+        var holder = AddHolder(CatalogueParentKind.TvShow, ids);
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(
+                url, CatalogueParentKind.NewsOrganisation, _fixture.CreateTitle(), ParentId: holder.Id),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.ParentIdTaken);
+        result.ConflictParentKind.Should().Be(CatalogueParentKind.TvShow);
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "With a language probe, every check runs and the parent that would be saved is returned, but no file key is " +
+        "allocated and nothing is written, the same as with persistence off.")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task language_probe_writes_nothing(OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        _mocker.GetMock<ICatalogueLanguageGate>()
+            .Setup(x => x.Evaluate(
+                It.IsAny<CatalogueLanguageTexts>(), true, It.IsAny<SubmitOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CatalogueLanguageAdmission.Proceed());
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting() with { LanguageProbe = true, EnforceLanguageGate = true });
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.Created);
+        result.Parent!.Kind.Should().Be(kind);
+        _writes.Should().BeEmpty();
     }
 
     private CatalogueParentFromOwnerCreator Sut() => _mocker.CreateInstance<CatalogueParentFromOwnerCreator>();
@@ -568,10 +922,23 @@ public class CatalogueParentFromOwnerCreatorRules
         }
     }
 
-    private void OwnerIs(Uri url, RedditPodcastPoster.Models.Podcasts.Podcast? podcast, EpisodeUrlOwnerIds ids) =>
+    private void OwnerIs(Uri url, EpisodeUrlOwnerIds ids) =>
         _mocker.GetMock<IPodcastService>()
-            .Setup(x => x.GetEpisodeUrlOwner(url, It.IsAny<IndexingContext>()))
-            .ReturnsAsync(new EpisodeUrlOwner(podcast, ids));
+            .Setup(x => x.GetOwnerIds(url, It.IsAny<IndexingContext>()))
+            .ReturnsAsync(ids);
+
+    /// <summary>A stored podcast that holds the owner the way the real podcast holds it (live unless removed).</summary>
+    private Podcast HoldByPodcast(EpisodeUrlOwnerIds ids, Podcast? podcast = null, bool removed = false)
+    {
+        podcast ??= _fixture.CreatePodcast();
+        podcast.SpotifyId = ids.SpotifyShowId ?? string.Empty;
+        podcast.AppleId = ids.ApplePodcastId;
+        podcast.YouTubeChannelId = ids.YouTubeChannelId ?? string.Empty;
+        podcast.IndexAllEpisodes = false;
+        podcast.Removed = removed ? true : null;
+        _podcasts.Add(podcast);
+        return podcast;
+    }
 
     private Publisher AddHolder(CatalogueParentKind kind, EpisodeUrlOwnerIds ids)
     {
@@ -591,6 +958,26 @@ public class CatalogueParentFromOwnerCreatorRules
         var show = new TvShow(_fixture.CreateTitle()) { Indexing = indexing };
         _shows.Add(show);
         return show;
+    }
+
+    /// <summary>A stored parent that holds no owner id, so only its id and name can collide.</summary>
+    private Guid AddUnrelatedParent(CatalogueParentKind kind, string name)
+    {
+        switch (kind)
+        {
+            case CatalogueParentKind.NewsOrganisation:
+                var organisation = new NewsOrganisation(name);
+                _organisations.Add(organisation);
+                return organisation.Id;
+            case CatalogueParentKind.TvShow:
+                var show = new TvShow(name);
+                _shows.Add(show);
+                return show.Id;
+            default:
+                var newsShow = new NewsShow(name) { NewsOrganisationId = _fixture.CreateGuid() };
+                _newsShows.Add(newsShow);
+                return newsShow.Id;
+        }
     }
 
     private Publisher SavedParent(CatalogueParentKind kind) => kind == CatalogueParentKind.NewsOrganisation
