@@ -73,6 +73,7 @@ public static class ServiceCollectionExtensions
             .AddScoped<ICatalogueSubmitEnrichment, CatalogueSubmitEnrichment>()
             .AddScoped<ICatalogueKindSubmitter, CatalogueKindSubmitter>()
             .AddScoped<ICatalogueParentLookup, CatalogueParentLookup>()
+            .AddScoped<ICatalogueParentFromOwnerCreator, CatalogueParentFromOwnerCreator>()
             .AddScoped<IEpisodeUrlRouter, EpisodeUrlRouter>()
             .AddScoped<ICatalogueParentSubmitter, CatalogueParentSubmitter>()
             .AddSingleton<IServiceLinkConflictGate, ServiceLinkConflictGate>()

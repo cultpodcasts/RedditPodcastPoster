@@ -1,0 +1,84 @@
+using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.UrlSubmission.Languages;
+
+namespace RedditPodcastPoster.UrlSubmission.Models;
+
+/// <summary>
+/// Create a news organisation or TV show from a link whose Spotify show, Apple podcast or YouTube channel has no
+/// owner yet (staged submissions R2, #1211 / #1682).
+/// </summary>
+/// <param name="Url">The submitted link. The owner ids are always derived from it on the server (R2a).</param>
+/// <param name="Kind"><see cref="CatalogueParentKind.NewsOrganisation"/> or <see cref="CatalogueParentKind.TvShow"/>.</param>
+/// <param name="Name">The new parent's name (R2c). Blank falls back to the YouTube channel title when there is one.</param>
+/// <param name="ClientOwnerIds">
+/// Owner ids the client echoes back. They are never used: each one that is set must equal the id derived from
+/// <paramref name="Url"/>, and a difference is <see cref="CreateParentFromOwnerOutcome.OwnerMismatch"/>.
+/// </param>
+/// <param name="ParentId">
+/// A stable id for the new parent, chosen before the first attempt. A parent that already holds the owner under this
+/// id and kind is the result of an earlier attempt, so a retry gets <see cref="CreateParentFromOwnerOutcome.AlreadyCreated"/>
+/// instead of a conflict, and nothing is written twice.
+/// </param>
+/// <param name="ChildTitle">The submitted item's title, read with the name by the language gate.</param>
+/// <param name="ChildDescription">The submitted item's description, read with the name by the language gate.</param>
+/// <remarks>
+/// There is deliberately no field for indexing: the request cannot ask for index-all, an include-title regex or a
+/// YouTube playlist (R2d-HARD, R2e).
+/// </remarks>
+public sealed record CreateParentFromOwnerRequest(
+    Uri Url,
+    CatalogueParentKind Kind,
+    string? Name,
+    EpisodeUrlOwnerIds? ClientOwnerIds = null,
+    Guid? ParentId = null,
+    string? ChildTitle = null,
+    string? ChildDescription = null);
+
+public enum CreateParentFromOwnerOutcome
+{
+    /// <summary>The parent was built (and saved, when the options persist).</summary>
+    Created,
+
+    /// <summary>A parent with the request's <c>ParentId</c> and kind already holds the owner: an earlier attempt.</summary>
+    AlreadyCreated,
+
+    /// <summary>The kind is not a news organisation or TV show (a news show is never created this way).</summary>
+    UnsupportedKind,
+
+    /// <summary>The link has no Spotify show, Apple podcast or YouTube channel to claim. Maps to 400.</summary>
+    NoOwner,
+
+    /// <summary>A client-echoed id differs from the one derived from the link. Maps to 400 (R2a).</summary>
+    OwnerMismatch,
+
+    /// <summary>No name was given and the link offers no channel title. Maps to 400.</summary>
+    NameRequired,
+
+    /// <summary>A podcast holds this owner (R2b). Maps to 409 with the podcast id; the curator uses Move to TV show.</summary>
+    PodcastOwnsOwner,
+
+    /// <summary>Another news organisation, news show or TV show holds this owner (R2b). Maps to 409 with that parent's id.</summary>
+    ParentOwnsOwner,
+
+    /// <summary>A parent already has this name, so a second one would make name lookups ambiguous. Maps to 409.</summary>
+    NameTaken,
+
+    /// <summary>The language gate needs an answer before anything is written.</summary>
+    LanguageHold,
+
+    /// <summary>The curator cancelled the language prompt. Nothing was written.</summary>
+    Cancelled
+}
+
+public sealed record CreateParentFromOwnerResult(
+    CreateParentFromOwnerOutcome Outcome,
+    CatalogueParentMatch? Parent = null,
+    EpisodeUrlOwnerIds? OwnerIds = null,
+    Guid? ConflictPodcastId = null,
+    CatalogueParentKind? ConflictParentKind = null,
+    IReadOnlyList<Guid>? ConflictParentIds = null,
+    CatalogueLanguageHold? LanguageHold = null,
+    bool DefaultLanguageFromDetection = false)
+{
+    public bool Succeeded => Outcome is CreateParentFromOwnerOutcome.Created or CreateParentFromOwnerOutcome.AlreadyCreated;
+}
