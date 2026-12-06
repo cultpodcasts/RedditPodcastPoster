@@ -20,6 +20,12 @@ public sealed record CatalogueLookup(
     TimeSpan? YouTubePublishingDelay = null,
     string? DescriptionRegex = null)
 {
+    /// <summary>
+    /// The podcast's <c>episodeMatchRegex</c> (#1675). When it extracts an <c>episodematch</c> from both titles, a different
+    /// number is a different episode; the catalogue matcher drops those candidates.
+    /// </summary>
+    public string? EpisodeMatchRegex { get; init; }
+
     /// <summary>Use-case doing the lookup (from <c>IndexingContext.LookupFlow</c>).</summary>
     public EpisodeLookupFlow Flow { get; init; } = EpisodeLookupFlow.Submit;
 

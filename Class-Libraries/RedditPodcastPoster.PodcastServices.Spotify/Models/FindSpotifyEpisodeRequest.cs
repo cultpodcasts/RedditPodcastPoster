@@ -23,4 +23,5 @@ public record FindSpotifyEpisodeRequest(
     string? DescriptionRegex = null,
     Guid? PodcastId = null,
     Guid? EpisodeId = null,
-    IReadOnlyList<EpisodeLookupMiss>? KnownMisses = null);
+    IReadOnlyList<EpisodeLookupMiss>? KnownMisses = null,
+    string? EpisodeMatchRegex = null);

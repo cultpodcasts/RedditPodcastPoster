@@ -94,14 +94,23 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
             return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
         }
 
-        var incomingMatch = episodeMatchRegex.Match(incomingEpisode.Title);
-        var existingMatch = episodeMatchRegex.Match(existingEpisode.Title);
-
-        if (incomingMatch.Groups["episodematch"].Success &&
-            existingMatch.Groups["episodematch"].Success)
+        Match incomingMatch;
+        Match existingMatch;
+        try
         {
-            return Certain(incomingMatch.Groups["episodematch"].Value ==
-                           existingMatch.Groups["episodematch"].Value);
+            incomingMatch = episodeMatchRegex.Match(incomingEpisode.Title);
+            existingMatch = episodeMatchRegex.Match(existingEpisode.Title);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
+        }
+
+        // The one definition of "same episode number" (#1675): numeric, case-insensitive, shared with the YouTube finders.
+        if (EpisodeNumbers.TryExtract(episodeMatchRegex, incomingEpisode.Title, out var incomingNumber) &&
+            EpisodeNumbers.TryExtract(episodeMatchRegex, existingEpisode.Title, out var existingNumber))
+        {
+            return Certain(EpisodeNumbers.AreSame(incomingNumber, existingNumber));
         }
 
         if (incomingMatch.Groups["title"].Success && existingMatch.Groups["title"].Success)

@@ -161,6 +161,51 @@ public class EpisodeRepository(
         return GetByPodcastIdCore(podcastId, selector);
     }
 
+    public IAsyncEnumerable<TProjection> GetByPodcastId<TProjection>(
+        Guid podcastId,
+        Expression<Func<Episode, bool>> selector,
+        Expression<Func<Episode, TProjection>> projection)
+    {
+        return GetByPodcastIdProjectedCore(podcastId, selector, projection);
+    }
+
+    private async IAsyncEnumerable<TProjection> GetByPodcastIdProjectedCore<TProjection>(
+        Guid podcastId,
+        Expression<Func<Episode, bool>> selector,
+        Expression<Func<Episode, TProjection>> projection,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var query = container
+            .GetItemLinqQueryable<Episode>(requestOptions: new QueryRequestOptions
+            {
+                PartitionKey = ToPartitionKey(podcastId)
+            })
+            .Where(x => x.PodcastId == podcastId)
+            .Where(selector)
+            .Select(projection);
+
+        var items = query.ToFeedIterator();
+        while (items.HasMoreResults)
+        {
+            FeedResponse<TProjection> response;
+            try
+            {
+                response = await items.ReadNextAsync(cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "{method}: error retrieving projected episodes by podcast-id.",
+                    nameof(GetByPodcastId));
+                throw;
+            }
+
+            foreach (var item in response)
+            {
+                yield return item;
+            }
+        }
+    }
+
     private async IAsyncEnumerable<Episode> GetByPodcastIdCore(
         Guid podcastId,
         Expression<Func<Episode, bool>> selector,

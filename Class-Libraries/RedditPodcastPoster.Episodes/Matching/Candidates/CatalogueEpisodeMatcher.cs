@@ -52,6 +52,7 @@ public sealed class CatalogueEpisodeMatcher(IEpisodePlatformMatcher platformMatc
             ReleaseAuthority = lookup.ReleaseAuthority,
             YouTubePublicationOffset = lookup.YouTubePublishingDelay?.Ticks
         };
+        var episodeMatchRegex = EpisodeMatchRegexes.TryCreate(lookup.EpisodeMatchRegex);
 
         if (lookup.UsesLengthStrategy)
         {
@@ -59,7 +60,7 @@ public sealed class CatalogueEpisodeMatcher(IEpisodePlatformMatcher platformMatc
                 probe,
                 candidates,
                 podcast,
-                episodeMatchRegex: null,
+                episodeMatchRegex,
                 new CatalogueMatchByLengthOptions(
                     ReleaseAuthority: lookup.ReleaseAuthority,
                     AcceptUniqueDurationWithoutTitleMatch: false,
@@ -70,6 +71,6 @@ public sealed class CatalogueEpisodeMatcher(IEpisodePlatformMatcher platformMatc
                 reducer);
         }
 
-        return platformMatcher.FindCatalogueMatchByDate(probe, candidates, podcast, episodeMatchRegex: null, reducer);
+        return platformMatcher.FindCatalogueMatchByDate(probe, candidates, podcast, episodeMatchRegex, reducer);
     }
 }

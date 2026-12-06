@@ -66,6 +66,13 @@ public static partial class EpisodeTitlePartMarkers
         Differs(Hashes(left), Hashes(right)) ||
         Differs(Trailing(left), Trailing(right));
 
+    /// <summary>
+    /// <see langword="true"/> when the titles carry different part (pt / part / chapter) or trailing <c>(N)</c> numbers.
+    /// Used alongside a podcast episode-number regex, which decides the episode number but not the part (#1675).
+    /// </summary>
+    public static bool PartsConflict(string left, string right) =>
+        Differs(Parts(left), Parts(right)) || Differs(Trailing(left), Trailing(right));
+
     public static IReadOnlySet<int> Parts(string title) => Extract(PartPattern(), title);
 
     public static IReadOnlySet<int> Episodes(string title) => Extract(EpisodePattern(), title);

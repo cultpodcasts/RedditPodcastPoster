@@ -29,7 +29,7 @@ public sealed partial class EpisodePlatformMatcher
     {
         // The whole page (before part filtering and the reducer) shows which description lines the show repeats.
         var page = candidates as IList<Episode> ?? candidates.ToList();
-        candidates = WithoutConflictingParts(probe, page);
+        candidates = WithoutConflictingParts(probe, page, episodeMatchRegex);
         var matches = candidates.Where(x =>
             EpisodeTitleMatch.EqualsOrContains(x.Title, probe.Title));
         if (reducer != null)
@@ -126,7 +126,7 @@ public sealed partial class EpisodePlatformMatcher
         Regex? episodeMatchRegex,
         Func<Episode, bool>? reducer = null)
     {
-        candidates = WithoutConflictingParts(probe, candidates);
+        candidates = WithoutConflictingParts(probe, candidates, episodeMatchRegex);
         var matches = candidates.Where(x =>
             EpisodeTitleMatch.EqualsOrContains(x.Title, probe.Title));
         if (reducer != null)
@@ -226,10 +226,15 @@ public sealed partial class EpisodePlatformMatcher
 
     /// <summary>
     /// A candidate whose title carries a different part or episode number from the probe (pt.I vs pt.II)
-    /// is a different episode, whatever its release or length (#1445).
+    /// is a different episode, whatever its release or length (#1445). When the podcast has an
+    /// <c>episodeMatchRegex</c> that extracts an <c>episodematch</c> from both titles, that number decides, and a
+    /// part / trailing (N) conflict still vetoes (#1675).
     /// </summary>
-    private static List<Episode> WithoutConflictingParts(Episode probe, IEnumerable<Episode> candidates) =>
-        candidates.Where(x => !EpisodeTitlePartMarkers.Conflict(probe.Title, x.Title)).ToList();
+    private static List<Episode> WithoutConflictingParts(
+        Episode probe, IEnumerable<Episode> candidates, Regex? episodeMatchRegex) =>
+        candidates
+            .Where(x => !EpisodeNumbers.Conflict(probe.Title, x.Title, episodeMatchRegex))
+            .ToList();
 
     private static long GetCatalogueDurationThresholdTicks(CatalogueMatchByLengthOptions options) =>
         options.EnrichingYouTubeDiscoveredEpisode || options.AcceptUniqueDurationWithoutTitleMatch
