@@ -28,6 +28,7 @@ using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Tests.Support;
 using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Planning;
 using RedditPodcastPoster.UrlSubmission.Processors;
 using RedditPodcastPoster.People.Enrichers;
 using RedditPodcastPoster.People.Models;
@@ -2061,5 +2062,183 @@ public class CatalogueKindSubmitRules
         }
 
         await Task.CompletedTask;
+    }
+
+    // --- Plan and commit (#1211 S4 / #1681): flag-off regression and plan-only ---
+
+    [Theory(DisplayName =
+        "With today's options (plan-only off), a film, TV episode or news report submit still writes the new parent " +
+        "before its item and returns no plan, because splitting submit into plan and commit must not change writes.")]
+    [MemberData(nameof(Kinds))]
+    public async Task immediate_submit_writes_parent_then_item_and_returns_no_plan(string kind)
+    {
+        // Arrange
+        var order = RecordWriteOrder();
+        var source = KindSource(_fixture.Create<string>());
+
+        // Act
+        var (result, parent, saved) = await SubmitKind(kind, source);
+
+        // Assert
+        result.Plan.Should().BeNull();
+        var savedId = ((CosmosSelector)saved).Id;
+        order.Should().Equal(parent is null ? [savedId] : [parent.Id, savedId]);
+    }
+
+    [Theory(DisplayName =
+        "With plan-only on, a film, TV episode or news report submit writes nothing, claims no file key and " +
+        "promotes no hero, and returns the writes a commit would make in order, so a staged submit can preview them.")]
+    [MemberData(nameof(Kinds))]
+    public async Task plan_only_writes_nothing_and_returns_the_plan(string kind)
+    {
+        // Arrange
+        var allocator = new AutoMocker().GetMock<IFileKeyAllocator>();
+        _mocker.Use(allocator.Object);
+        var source = KindSource(_fixture.Create<string>());
+        UseEnabledFlag();
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), PlanOnly(kind, source.Url!));
+
+        // Assert
+        _films.Should().BeEmpty();
+        _shows.Should().BeEmpty();
+        _episodes.Should().BeEmpty();
+        _organisations.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+        allocator.VerifyNoOtherCalls();
+        _mocker.GetMock<IHeroEpisodePromoter>().VerifyNoOtherCalls();
+        result!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        var writes = result.Plan!.Writes;
+        switch (kind)
+        {
+            case "film":
+                writes.Should().ContainSingle().Which.Should().BeOfType<SubmitPlanCreatePublisher>()
+                    .Which.FileKeyKind.Should().Be(FileKeyKind.Film);
+                break;
+            case "tv":
+                var show = writes[0].Should().BeOfType<SubmitPlanCreatePublisher>().Subject;
+                show.FileKeyKind.Should().Be(FileKeyKind.TvShow);
+                writes[1].Should().BeOfType<SubmitPlanSavePlayable>()
+                    .Which.Playable.Should().BeOfType<TvShowEpisode>()
+                    .Which.TvShowId.Should().Be(show.Publisher.Id);
+                writes.Should().HaveCount(2);
+                break;
+            default:
+                var organisation = writes[0].Should().BeOfType<SubmitPlanCreatePublisher>().Subject;
+                organisation.FileKeyKind.Should().Be(FileKeyKind.NewsOrganisation);
+                writes[1].Should().BeOfType<SubmitPlanSavePlayable>()
+                    .Which.Playable.Should().BeOfType<NewsReport>()
+                    .Which.NewsOrganisationId.Should().Be(organisation.Publisher.Id);
+                writes.Should().HaveCount(2);
+                break;
+        }
+    }
+
+    [Theory(DisplayName =
+        "Committing a plan-only submit's plan makes the same writes, with the same file key, that the immediate " +
+        "submit makes, and committing it again upserts the same ids without a new key, so the committed result " +
+        "matches today's and a retry cannot duplicate.")]
+    [MemberData(nameof(Kinds))]
+    public async Task committing_the_plan_matches_the_immediate_writes(string kind)
+    {
+        // Arrange
+        var order = RecordWriteOrder();
+        var source = KindSource(_fixture.Create<string>());
+        UseEnabledFlag();
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        var planned = await sut.TrySubmit(Categorised(source), PlanOnly(kind, source.Url!));
+        var committer = _mocker.CreateInstance<SubmitPlanCommitter>();
+        var ids = planned!.Plan!.Writes.Select(PlannedId).ToArray();
+
+        // Act
+        await committer.Commit(planned.Plan);
+        var keyAfterFirst = ParentKey(kind);
+        await committer.Commit(planned.Plan);
+
+        // Assert
+        order.Should().Equal([.. ids, .. ids]);
+        ParentKey(kind).Should().Be(keyAfterFirst);
+        var parentId = ids[0];
+        var expectedPrefix = kind switch
+        {
+            "film" => FileKeyFactory.FilmPrefix,
+            "tv" => FileKeyFactory.PrefixFor(FileKeyKind.TvShow),
+            _ => FileKeyFactory.PrefixFor(FileKeyKind.NewsOrganisation)
+        };
+        keyAfterFirst.Should().StartWith(expectedPrefix);
+        ParentIdOf(kind).Should().Be(parentId);
+    }
+
+    [Fact(DisplayName =
+        "With plan-only on, resubmitting a stored film's URL does not update the stored film and returns no plan, " +
+        "because enriching an existing item is an ETag-guarded update that a staged submit only previews.")]
+    public async Task plan_only_enrich_of_existing_film_writes_nothing()
+    {
+        // Arrange
+        var url = TubiMovieUrl();
+        UseEnabledFlag();
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        await sut.TrySubmit(Categorised(FilmSource(url)), FilmOptions(url));
+        var stored = _films.Should().ContainSingle().Subject;
+        var source = FilmSource(url, stored.Name) with { Description = _fixture.Create<string>() };
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), FilmOptions(url) with { PlanOnly = true });
+
+        // Assert
+        result!.Plan.Should().BeNull();
+        _films.Should().ContainSingle();
+        _mocker.GetMock<IFilmRepository>()
+            .Verify(x => x.Update(It.IsAny<Guid>(), It.IsAny<Func<Film, bool>>()), Times.Never);
+    }
+
+    private SubmitOptions PlanOnly(string kind, Uri url) => kind switch
+    {
+        "film" => FilmOptions(url),
+        "tv" => TvOptions(url),
+        _ => NewsOptions(url)
+    } with { PlanOnly = true };
+
+    private static Guid PlannedId(SubmitPlanWrite write) => write switch
+    {
+        SubmitPlanCreatePublisher create => create.Publisher.Id,
+        SubmitPlanSavePlayable save => save.Playable.Id,
+        _ => throw new InvalidOperationException()
+    };
+
+    private string ParentKey(string kind) => kind switch
+    {
+        "film" => _films.Last().FileKey,
+        "tv" => _shows.Last().FileKey,
+        _ => _organisations.Last().FileKey
+    };
+
+    private Guid ParentIdOf(string kind) => kind switch
+    {
+        "film" => _films.Last().Id,
+        "tv" => _shows.Last().Id,
+        _ => _organisations.Last().Id
+    };
+
+    /// <summary>Records every catalogue Save, across containers, in call order (still stored in the lists).</summary>
+    private List<Guid> RecordWriteOrder()
+    {
+        var order = new List<Guid>();
+        _mocker.GetMock<IFilmRepository>().Setup(x => x.Save(It.IsAny<Film>()))
+            .Callback<Film>(film => { order.Add(film.Id); _films.Add(film); }).Returns(Task.CompletedTask);
+        _mocker.GetMock<ITvShowRepository>().Setup(x => x.Save(It.IsAny<TvShow>()))
+            .Callback<TvShow>(show => { order.Add(show.Id); _shows.Add(show); }).Returns(Task.CompletedTask);
+        _mocker.GetMock<ITvShowEpisodeRepository>().Setup(x => x.Save(It.IsAny<TvShowEpisode>()))
+            .Callback<TvShowEpisode>(episode => { order.Add(episode.Id); _episodes.Add(episode); })
+            .Returns(Task.CompletedTask);
+        _mocker.GetMock<INewsOrganisationRepository>().Setup(x => x.Save(It.IsAny<NewsOrganisation>()))
+            .Callback<NewsOrganisation>(organisation => { order.Add(organisation.Id); _organisations.Add(organisation); })
+            .Returns(Task.CompletedTask);
+        _mocker.GetMock<INewsReportRepository>().Setup(x => x.Save(It.IsAny<NewsReport>()))
+            .Callback<NewsReport>(report => { order.Add(report.Id); _reports.Add(report); })
+            .Returns(Task.CompletedTask);
+        return order;
     }
 }

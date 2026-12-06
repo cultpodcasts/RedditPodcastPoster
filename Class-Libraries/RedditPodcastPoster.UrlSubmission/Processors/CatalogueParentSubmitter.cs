@@ -13,6 +13,7 @@ using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.PodcastServices.YouTube.Resolvers;
 using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Planning;
 
 namespace RedditPodcastPoster.UrlSubmission.Processors;
 
@@ -202,18 +203,25 @@ public class CatalogueParentSubmitter(
                 PlayableId: playable.Id);
         }
 
-        await Save(playable);
-        logger.LogInformation(
-            "Submit of '{Url}' stored {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}); no podcast created.",
-            url, parent.ContentKind, playable.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
-        await PromoteIfEligible(transient, episode, playable.Id, submitOptions);
-        return new SubmitResult(
+        var created = new SubmitResult(
             SubmitResultState.Created,
             SubmitResultState.None,
             processed.SubmitEpisodeDetails,
             ContentKind: parent.ContentKind,
             PlayableId: playable.Id,
             CatalogueSearchSource: BuildSearchSource(parent, transient, episode));
+        var plan = SubmitPlan.Of(new SubmitPlanSavePlayable(playable));
+        if (submitOptions.PlanOnly)
+        {
+            return created with { Plan = plan };
+        }
+
+        await Committer.Commit(plan);
+        logger.LogInformation(
+            "Submit of '{Url}' stored {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}); no podcast created.",
+            url, parent.ContentKind, playable.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
+        await PromoteIfEligible(transient, episode, playable.Id, submitOptions);
+        return created;
     }
 
     /// <summary>
@@ -255,17 +263,24 @@ public class CatalogueParentSubmitter(
                 PlayableId: existing.Id);
         }
 
-        await Save(existing);
-        logger.LogInformation(
-            "Submit of '{Url}' enriched {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}).",
-            url, parent.ContentKind, existing.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
-        return new SubmitResult(
+        var enriched = new SubmitResult(
             SubmitResultState.Enriched,
             SubmitResultState.None,
             processed.SubmitEpisodeDetails,
             ContentKind: parent.ContentKind,
             PlayableId: existing.Id,
             CatalogueSearchSource: BuildSearchSource(parent, transient, merged));
+        var plan = SubmitPlan.Of(new SubmitPlanSavePlayable(existing));
+        if (submitOptions.PlanOnly)
+        {
+            return enriched with { Plan = plan };
+        }
+
+        await Committer.Commit(plan);
+        logger.LogInformation(
+            "Submit of '{Url}' enriched {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}).",
+            url, parent.ContentKind, existing.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
+        return enriched;
     }
 
     /// <summary>Same rule as <c>CategorisedItemProcessor</c> for a podcast: flag on, not ignored / removed, in the week window.</summary>
@@ -311,7 +326,7 @@ public class CatalogueParentSubmitter(
 
         var report = version.Item;
         MergePlatformServices(report, categorisedItem);
-        if (!submitOptions.PersistToDatabase)
+        if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly)
         {
             return new SubmitResult(
                 SubmitResultState.Enriched,
@@ -427,18 +442,11 @@ public class CatalogueParentSubmitter(
         return playables;
     }
 
-    private async Task Save(Playable playable)
-    {
-        switch (playable)
-        {
-            case NewsReport report:
-                await newsReports.Save(report);
-                break;
-            case TvShowEpisode tvShowEpisode:
-                await tvShowEpisodes.Save(tvShowEpisode);
-                break;
-        }
-    }
+    /// <summary>Commits through the same repositories this submitter was given (see <see cref="SubmitPlanCommitter"/>).</summary>
+    private SubmitPlanCommitter Committer =>
+        _committer ??= new SubmitPlanCommitter(tvShowEpisodes: tvShowEpisodes, newsReports: newsReports);
+
+    private SubmitPlanCommitter? _committer;
 
     /// <summary>A stored playable that already has one of the new item's service urls or platform ids.</summary>
     private static Guid? FindExisting(IReadOnlyList<Playable> stored, Episode episode)

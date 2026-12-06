@@ -8,6 +8,7 @@ using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Factories;
 using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Planning;
 
 namespace RedditPodcastPoster.UrlSubmission.Processors;
 
@@ -139,28 +140,24 @@ public class CategorisedItemProcessor(
                 };
             }
 
-            if (submitOptions.PersistToDatabase)
+            var plan = SubmitPlan.Of(
+                // Saved first: if the stored episode's save then fails, its old links exist twice, never zero times.
+                // A reused split-off that gained no link is not saved again, so curator edits to it are kept (#1482).
+                splitOffEpisode != null && saveSplitOff ? new SubmitPlanSaveEpisode(splitOffEpisode) : null,
+                submitResult is { PodcastResult: SubmitResultState.Enriched }
+                    ? new SubmitPlanSavePodcast(categorisedItem.MatchingPodcast)
+                    : null,
+                submitResult is
+                    { Episode: not null, EpisodeResult: SubmitResultState.Created or SubmitResultState.Enriched }
+                    ? new SubmitPlanSaveEpisode(submitResult.Episode)
+                    : null);
+            if (CommitsWrites(submitOptions))
             {
-                if (splitOffEpisode != null && saveSplitOff)
-                {
-                    // Saved first: if the stored episode's save then fails, its old links exist twice, never zero times.
-                    // A reused split-off that gained no link is not saved again, so curator edits to it are kept (#1482).
-                    await episodeRepository.Save(splitOffEpisode);
-                }
-
-                if (submitResult is { PodcastResult: SubmitResultState.Enriched })
-                {
-                    await podcastRepository.Save(categorisedItem.MatchingPodcast);
-                }
-
-                if (submitResult is
-                    { Episode: not null, EpisodeResult: SubmitResultState.Created or SubmitResultState.Enriched })
-                {
-                    await episodeRepository.Save(submitResult.Episode);
-                }
+                await Committer.Commit(plan);
             }
             else
             {
+                submitResult = WithPlanWhenPlanOnly(submitResult, plan, submitOptions);
                 logger.LogWarning("Bypassing persisting podcast.");
             }
         }
@@ -195,13 +192,16 @@ public class CategorisedItemProcessor(
                 result.NewEpisode,
                 result.NewPodcast,
                 DefaultLanguageFromDetection: admission.SetsDefaultLanguage);
-            if (submitOptions.PersistToDatabase)
+            var plan = SubmitPlan.Of(
+                new SubmitPlanSavePodcast(result.NewPodcast),
+                new SubmitPlanSaveEpisode(result.NewEpisode));
+            if (CommitsWrites(submitOptions))
             {
-                await podcastRepository.Save(result.NewPodcast);
-                await episodeRepository.Save(result.NewEpisode);
+                await Committer.Commit(plan);
             }
             else
             {
+                submitResult = WithPlanWhenPlanOnly(submitResult, plan, submitOptions);
                 logger.LogWarning("Bypassing persisting new-podcast.");
             }
         }
@@ -221,7 +221,7 @@ public class CategorisedItemProcessor(
                 categorisedItem.Authority,
                 caller: "CategorisedItemProcessor.ProcessCategorisedItem");
 
-            if (submitOptions.PersistToDatabase && podcast != null)
+            if (CommitsWrites(submitOptions) && podcast != null)
             {
                 await PromoteCreatedEpisodeIfEligible(
                     podcast,
@@ -244,6 +244,18 @@ public class CategorisedItemProcessor(
         LogSubmitEpisodeState(submitResult);
         return submitResult;
     }
+
+    /// <summary>The plan for this submit's writes is committed now (today's immediate path).</summary>
+    private static bool CommitsWrites(SubmitOptions submitOptions) =>
+        submitOptions.PersistToDatabase && !submitOptions.PlanOnly;
+
+    private static SubmitResult WithPlanWhenPlanOnly(SubmitResult submitResult, SubmitPlan plan, SubmitOptions submitOptions) =>
+        submitOptions is { PersistToDatabase: true, PlanOnly: true } ? submitResult with { Plan = plan } : submitResult;
+
+    /// <summary>Commits through the same repositories this processor was given (see <see cref="SubmitPlanCommitter"/>).</summary>
+    private SubmitPlanCommitter Committer => _committer ??= new SubmitPlanCommitter(podcastRepository, episodeRepository);
+
+    private SubmitPlanCommitter? _committer;
 
     private Task<CatalogueLanguageAdmission> Admit(
         CategorisedItem categorisedItem,
