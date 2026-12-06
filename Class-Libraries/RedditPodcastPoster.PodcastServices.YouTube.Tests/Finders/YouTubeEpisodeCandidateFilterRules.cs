@@ -110,6 +110,103 @@ public class YouTubeEpisodeCandidateFilterRules
         offered()!.Select(x => x.GetVideoId()).Should().Equal(ownId, otherPodcastId);
     }
 
+    [Fact(DisplayName =
+        "The podcast's stored ids are read once per podcast for the resolver's lifetime: enriching two episodes of the " +
+        "same podcast reads the repository once, and an id attached to a request episode after that read still counts.")]
+    public async Task Resolver_reads_the_stored_ids_once_per_podcast()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.YouTubePlaylistId = _fixture.CreateYouTubePlaylistId());
+        var storedId = _fixture.CreateYouTubeId();
+        var attachedLaterId = _fixture.CreateYouTubeId();
+        var freeId = _fixture.CreateYouTubeId();
+        var first = _fixture.BuildEpisode().Create();
+        var second = _fixture.BuildEpisode().Create();
+        var storedOwner = BuildEpisode(storedId);
+        storedOwner.PodcastId = podcast.Id;
+        var repository = new InMemoryEpisodeRepository();
+        repository.Seed(storedOwner);
+        _mocker.Use<IEpisodeRepository>(repository);
+        var offered = SetUpPlaylist([storedId, attachedLaterId, freeId]);
+        var sut = _mocker.CreateInstance<YouTubeItemResolver>();
+        await sut.FindEpisode(new EnrichmentRequest(podcast, [first, second], first), new IndexingContext());
+        EpisodeServicePresence.SetYouTubeIdentity(first, attachedLaterId);
+
+        // Act
+        await sut.FindEpisode(new EnrichmentRequest(podcast, [first, second], second), new IndexingContext());
+
+        // Assert
+        repository.ProjectedPodcastReads.Should().Be(1);
+        offered()!.Select(x => x.GetVideoId()).Should().Equal(freeId);
+    }
+
+    [Fact(DisplayName = "Each podcast is read once: a second podcast adds exactly one more read.")]
+    public async Task Resolver_reads_once_for_each_podcast()
+    {
+        // Arrange
+        var firstPodcast = _fixture.CreatePodcast(p => p.YouTubePlaylistId = _fixture.CreateYouTubePlaylistId());
+        var secondPodcast = _fixture.CreatePodcast(p => p.YouTubePlaylistId = _fixture.CreateYouTubePlaylistId());
+        var episode = _fixture.BuildEpisode().Create();
+        var repository = new InMemoryEpisodeRepository();
+        _mocker.Use<IEpisodeRepository>(repository);
+        SetUpPlaylist([_fixture.CreateYouTubeId()]);
+        var sut = _mocker.CreateInstance<YouTubeItemResolver>();
+
+        // Act
+        await sut.FindEpisode(new EnrichmentRequest(firstPodcast, [episode], episode), new IndexingContext());
+        await sut.FindEpisode(new EnrichmentRequest(secondPodcast, [episode], episode), new IndexingContext());
+        await sut.FindEpisode(new EnrichmentRequest(firstPodcast, [episode], episode), new IndexingContext());
+
+        // Assert
+        repository.ProjectedPodcastReads.Should().Be(2);
+    }
+
+    [Fact(DisplayName = "With no candidate videos there is nothing to exclude, so the repository is not read.")]
+    public async Task Resolver_does_not_read_when_there_are_no_candidates()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.YouTubePlaylistId = _fixture.CreateYouTubePlaylistId());
+        var episode = _fixture.BuildEpisode().Create();
+        var repository = new InMemoryEpisodeRepository();
+        _mocker.Use<IEpisodeRepository>(repository);
+        SetUpPlaylist([]);
+        var sut = _mocker.CreateInstance<YouTubeItemResolver>();
+
+        // Act
+        await sut.FindEpisode(new EnrichmentRequest(podcast, [episode], episode), new IndexingContext());
+
+        // Assert
+        repository.ProjectedPodcastReads.Should().Be(0);
+    }
+
+    [Fact(DisplayName =
+        "A video carried only by a removed episode stays a candidate: a curator removing a duplicate row must not " +
+        "block its video from the real episode.")]
+    public async Task Resolver_keeps_a_video_carried_by_a_removed_episode()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.YouTubePlaylistId = _fixture.CreateYouTubePlaylistId());
+        var removedId = _fixture.CreateYouTubeId();
+        var liveId = _fixture.CreateYouTubeId();
+        var episode = _fixture.BuildEpisode().Create();
+        var removedOwner = BuildEpisode(removedId);
+        removedOwner.PodcastId = podcast.Id;
+        removedOwner.Removed = true;
+        var liveOwner = BuildEpisode(liveId);
+        liveOwner.PodcastId = podcast.Id;
+        var repository = new InMemoryEpisodeRepository();
+        repository.Seed(removedOwner, liveOwner);
+        _mocker.Use<IEpisodeRepository>(repository);
+        var offered = SetUpPlaylist([removedId, liveId]);
+        var sut = _mocker.CreateInstance<YouTubeItemResolver>();
+
+        // Act
+        await sut.FindEpisode(new EnrichmentRequest(podcast, [episode], episode), new IndexingContext());
+
+        // Assert
+        offered()!.Select(x => x.GetVideoId()).Should().Equal(removedId);
+    }
+
     [Theory(DisplayName =
         "With an episode-match regex, a candidate whose number differs, or whose part marker conflicts, is dropped; " +
         "a candidate with the same number, or no number, stays.")]

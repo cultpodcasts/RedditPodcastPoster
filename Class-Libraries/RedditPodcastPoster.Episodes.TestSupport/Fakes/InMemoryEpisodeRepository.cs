@@ -120,6 +120,27 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
     public int CountPodcastSelectorQueriesSelecting(Episode probe) =>
         _podcastSelectorQueries.Count(selector => CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile()(probe));
 
+    /// <summary>Number of projected <c>GetByPodcastId</c> reads, so tests can assert a read happens once.</summary>
+    public int ProjectedPodcastReads { get; private set; }
+
+    public async IAsyncEnumerable<TProjection> GetByPodcastId<TProjection>(
+        Guid podcastId,
+        Expression<Func<Episode, bool>> selector,
+        Expression<Func<Episode, TProjection>> projection)
+    {
+        ProjectedPodcastReads++;
+        var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
+        var project = CosmosLinqInMemoryRewriter.ForInMemory(projection).Compile();
+        foreach (var episode in _episodes.Values
+                     .Where(x => x.PodcastId == podcastId)
+                     .Where(predicate))
+        {
+            yield return project(episode);
+        }
+
+        await Task.CompletedTask;
+    }
+
     public async IAsyncEnumerable<Episode> GetByPodcastId(
         Guid podcastId,
         Expression<Func<Episode, bool>> selector)

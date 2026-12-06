@@ -25,6 +25,16 @@ public interface IEpisodeRepository : IRepository<Episode>, IFilterableRepositor
     Task<int> Count(Guid podcastId);
     IAsyncEnumerable<Episode> GetByPodcastId(Guid podcastId);
     IAsyncEnumerable<Episode> GetByPodcastId(Guid podcastId, Expression<Func<Episode, bool>> selector);
+
+    /// <summary>
+    /// Projected read of one podcast's episodes, with the Cosmos partition pinned to <paramref name="podcastId"/>.
+    /// <typeparamref name="TProjection"/> must be a parameterless type with settable members built in a member-init
+    /// <paramref name="projection"/> (a Cosmos requirement).
+    /// </summary>
+    IAsyncEnumerable<TProjection> GetByPodcastId<TProjection>(
+        Guid podcastId,
+        Expression<Func<Episode, bool>> selector,
+        Expression<Func<Episode, TProjection>> projection);
     Task<Episode?> GetMostRecentByPodcastId(Guid podcastId);
     /// <summary>Podcast episodes only; never a catalogue projection (see the interface remarks).</summary>
     Task Save(IEnumerable<Episode> episodes);
