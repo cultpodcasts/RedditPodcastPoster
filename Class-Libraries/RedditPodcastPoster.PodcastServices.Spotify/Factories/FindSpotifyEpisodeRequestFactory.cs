@@ -39,7 +39,8 @@ public static class FindSpotifyEpisodeRequestFactory
             Language: podcast?.Language,
             ShowEpisodeCount: podcast?.SpotifyEpisodeCount,
             YouTubePublished: criteriaFromYouTube ? criteria.Release : null,
-            DescriptionRegex: podcast?.DescriptionRegex);
+            DescriptionRegex: podcast?.DescriptionRegex,
+            EpisodeMatchRegex: podcast?.EpisodeMatchRegex);
     }
 
     public static FindSpotifyEpisodeRequest Create(Podcast podcast, Episode episode) =>
@@ -76,7 +77,8 @@ public static class FindSpotifyEpisodeRequestFactory
             podcast.DescriptionRegex,
             podcast.Id,
             episode.Id,
-            knownMisses);
+            knownMisses,
+            podcast.EpisodeMatchRegex);
     }
 
     public static FindSpotifyEpisodeRequest Create(string episodeSpotifyId)

@@ -51,6 +51,19 @@ public class PodcastUpdateService(
                     Error: $"Invalid description-regex: {descriptionRegexError}");
             }
 
+            if (!EpisodeMatchRegexes.TryValidate(podcastChangeRequestWrapper.Podcast.EpisodeMatchRegex,
+                    out var episodeMatchRegexError))
+            {
+                // Enrichment and merging pair episodes on its episodematch/title group, so a pattern with neither does nothing (#1675).
+                logger.LogWarning(
+                    "{method}: Invalid episode-match-regex for podcast-id '{podcastId}': {error}",
+                    nameof(UpdateAsync), podcastChangeRequestWrapper.PodcastId, episodeMatchRegexError);
+                return new PodcastUpdateResult(
+                    PodcastUpdateStatus.BadRequest,
+                    podcastChangeRequestWrapper.PodcastId,
+                    Error: $"Invalid episode-match-regex: {episodeMatchRegexError}");
+            }
+
             var podcast = await podcastRepository.GetBy(x => x.Id == podcastChangeRequestWrapper.PodcastId);
             if (podcast == null)
             {

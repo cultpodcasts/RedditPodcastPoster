@@ -416,6 +416,14 @@ flowchart BT
 `EpisodeMerger` asks `IEpisodePlatformMatcher.Classify` of every stored episode: `None`, `Certain` (same platform id,
 exact title, or the podcast's `EpisodeMatchRegex`) or `Heuristic` (fuzzy title + duration, or release + duration).
 
+**Episode numbers (#1675).** The podcast's `EpisodeMatchRegex` (named group `episodematch`, or `title`) is not only the merge
+pairing rule: `EpisodeNumbers.Compare` also vetoes a pairing across YouTube enrichment (`PlaylistItemFinder`,
+`YouTubeSearchResultFinder` and their preference decorators) and the catalogue matcher (`CatalogueLookup.EpisodeMatchRegex`).
+When both titles yield an `episodematch` and they differ the candidate is dropped, and when they are equal the YouTube
+episode-number match skips the release-date-sensitive score (duration must still agree). Without a regex only conflicting
+ep / # / part markers (`EpisodeTitlePartMarkers`) veto, so "S4 Ep41" reads as 41, never 4. A YouTube video already carried
+by another episode of the podcast is never offered to the finders (`YouTubeEpisodeCandidateFilter`).
+
 **Single match.** A `Certain` match merges unscored, as before. A `Heuristic` match is scored (same model as below)
 and, when `ScoreSingleHeuristicMatches` is on (default), rejected below `SingleHeuristicMinScore` (36): it is then
 treated as no match, the incoming episode is added as new, and a Warning `Episode merge single heuristic match

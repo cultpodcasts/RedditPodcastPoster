@@ -85,7 +85,8 @@ public class AppleEpisodeResolver(
             YouTubePublished = request.YouTubePublished,
             PodcastId = request.PodcastId,
             EpisodeId = request.EpisodeId,
-            KnownMisses = request.KnownMisses
+            KnownMisses = request.KnownMisses,
+            EpisodeMatchRegex = request.EpisodeMatchRegex
         };
 
     /// <summary>

@@ -41,7 +41,8 @@ public static class FindAppleEpisodeRequestFactory
             podcast.DescriptionRegex,
             podcast.Id,
             episode.Id,
-            knownMisses);
+            knownMisses,
+            podcast.EpisodeMatchRegex);
     }
 
     public static FindAppleEpisodeRequest Create(
@@ -75,7 +76,8 @@ public static class FindAppleEpisodeRequestFactory
             podcast?.Language,
             podcast?.AppleEpisodeCount ?? (applePodcast.EpisodeCount > 0 ? applePodcast.EpisodeCount : null),
             criteriaFromYouTube ? criteria.Release : null,
-            podcast?.DescriptionRegex);
+            podcast?.DescriptionRegex,
+            EpisodeMatchRegex: podcast?.EpisodeMatchRegex);
     }
 
     public static FindAppleEpisodeRequest Create(long podcastId, long episodeId)

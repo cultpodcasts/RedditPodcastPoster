@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 
@@ -52,6 +53,7 @@ public sealed class CatalogueEpisodeMatcher(IEpisodePlatformMatcher platformMatc
             ReleaseAuthority = lookup.ReleaseAuthority,
             YouTubePublicationOffset = lookup.YouTubePublishingDelay?.Ticks
         };
+        var episodeMatchRegex = CreateEpisodeMatchRegex(lookup.EpisodeMatchRegex);
 
         if (lookup.UsesLengthStrategy)
         {
@@ -59,7 +61,7 @@ public sealed class CatalogueEpisodeMatcher(IEpisodePlatformMatcher platformMatc
                 probe,
                 candidates,
                 podcast,
-                episodeMatchRegex: null,
+                episodeMatchRegex,
                 new CatalogueMatchByLengthOptions(
                     ReleaseAuthority: lookup.ReleaseAuthority,
                     AcceptUniqueDurationWithoutTitleMatch: false,
@@ -70,6 +72,19 @@ public sealed class CatalogueEpisodeMatcher(IEpisodePlatformMatcher platformMatc
                 reducer);
         }
 
-        return platformMatcher.FindCatalogueMatchByDate(probe, candidates, podcast, episodeMatchRegex: null, reducer);
+        return platformMatcher.FindCatalogueMatchByDate(probe, candidates, podcast, episodeMatchRegex, reducer);
+    }
+
+    private static Regex? CreateEpisodeMatchRegex(string? pattern)
+    {
+        try
+        {
+            return EpisodeMatchRegexes.Create(pattern);
+        }
+        catch (ArgumentException)
+        {
+            // A stored pattern that no longer compiles must not stop catalogue matching.
+            return null;
+        }
     }
 }

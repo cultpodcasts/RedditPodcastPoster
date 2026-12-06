@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Extensions;
 using RedditPodcastPoster.PodcastServices.YouTube.ChannelSnippets;
@@ -83,7 +83,7 @@ public class YouTubeItemResolver(
 
             var matchedYouTubeVideo = await playlistItemFinder.FindMatchingYouTubeVideo(
                 request.Episode,
-                latestPlaylistItems.Result,
+                ExcludeOwnedByOtherEpisodes(request, latestPlaylistItems.Result, x => x.GetVideoId()),
                 youTubePublishingDelay,
                 indexingContext,
                 request.Podcast);
@@ -122,7 +122,7 @@ public class YouTubeItemResolver(
 
             return await searchResultFinder.FindMatchingYouTubeVideo(
                 request.Episode,
-                searchListResponse,
+                ExcludeOwnedByOtherEpisodes(request, searchListResponse, x => x.Id?.VideoId),
                 youTubePublishingDelay,
                 indexingContext,
                 request.Podcast);
@@ -164,10 +164,26 @@ public class YouTubeItemResolver(
 
         return await playlistItemFinder.FindMatchingYouTubeVideo(
             request.Episode,
-            playlistItems,
+            ExcludeOwnedByOtherEpisodes(request, playlistItems, x => x.GetVideoId()),
             youTubePublishingDelay,
             indexingContext,
             request.Podcast);
+    }
+
+    /// <summary>One YouTube video is one episode: a video another episode of the podcast already carries is not a candidate (#1675).</summary>
+    private IList<T> ExcludeOwnedByOtherEpisodes<T>(
+        EnrichmentRequest request, IList<T> candidates, Func<T, string?> videoIdOf)
+    {
+        var remaining = YouTubeEpisodeCandidateFilter.ExcludeOwnedByOtherEpisodes(
+            request.Episode, request.Episodes, candidates, videoIdOf);
+        if (remaining.Count != candidates.Count)
+        {
+            logger.LogInformation(
+                "Excluded {count} YouTube video(s) already attached to other episodes of podcast-id '{podcastId}' when enriching episode-id '{episodeId}'.",
+                candidates.Count - remaining.Count, request.Podcast.Id, request.Episode.Id);
+        }
+
+        return remaining;
     }
 
     private void LogRetrievedCount(string method, int count, IndexingContext indexingContext)

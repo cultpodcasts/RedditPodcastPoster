@@ -25,7 +25,7 @@ public partial class YouTubeSearchResultFinder(
     : IYouTubeSearchResultFinder
 {
     private const int MinFuzzyScore = 70;
-    private static readonly Regex NumberMatch = CreateNumberMatch();
+    private const int LegacyMinDigits = 2;
     private static readonly TimeSpan VideoDurationTolerance = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan MinDurationForPublicationDate = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan VideoDurationToleranceForPublicationDate = TimeSpan.FromMinutes(5);
@@ -38,6 +38,15 @@ public partial class YouTubeSearchResultFinder(
         Podcast? podcast = null)
     {
         var scoringPodcast = YouTubeEnrichmentCandidate.ScoringPodcast(podcast, youTubePublishDelay);
+        var episodeMatchRegex = YouTubeEpisodeCandidateFilter.CreateRegex(podcast);
+
+        // A video with a different episode number is never this episode, whichever strategy would have picked it (#1675).
+        searchResults = YouTubeEpisodeCandidateFilter.ExcludeConflictingEpisodeNumbers(
+            episode, podcast, searchResults, x => x.Snippet?.Title);
+        if (!searchResults.Any())
+        {
+            return null;
+        }
 
         var exactTitleMatch = await MatchOnExactTitleWithDuration(
             episode, searchResults, indexingContext, scoringPodcast);
@@ -47,7 +56,7 @@ public partial class YouTubeSearchResultFinder(
         }
 
         var episodeNumberMatch = await MatchOnEpisodeNumberWithDuration(
-            episode, searchResults, indexingContext, scoringPodcast);
+            episode, searchResults, indexingContext, scoringPodcast, episodeMatchRegex);
         if (episodeNumberMatch != null)
         {
             return episodeNumberMatch;
@@ -69,7 +78,8 @@ public partial class YouTubeSearchResultFinder(
         if (episode.HasAccurateReleaseTime() && youTubePublishDelay.HasValue)
         {
             match = MatchOnPublishTimeComparedToPublishDelay(episode, searchResults, youTubePublishDelay.Value);
-            if (match != null && IsPublishDelayCatalogueMatch(episode, match, youTubePublishDelay.Value, videoDetails))
+            if (match != null && IsPublishDelayCatalogueMatch(
+                    episode, match, youTubePublishDelay.Value, videoDetails, episodeMatchRegex))
             {
                 if (videoDetails != null)
                 {
@@ -164,16 +174,21 @@ public partial class YouTubeSearchResultFinder(
         EpisodeModel episode,
         IList<SearchResult> searchResults,
         IndexingContext indexingContext,
-        Podcast scoringPodcast)
+        Podcast scoringPodcast,
+        Regex? episodeMatchRegex)
     {
-        var match = MatchOnEpisodeNumber(episode, searchResults);
+        var match = MatchOnEpisodeNumber(episode, searchResults, episodeMatchRegex);
         if (match == null)
         {
             return null;
         }
 
+        // The podcast's own regex says these are the same episode, so the release-date-sensitive score is not
+        // asked to agree (a YouTube upload can be months after the audio). Duration still must.
+        var regexSaysSame = EpisodeNumbers.Compare(episode.Title, match.Snippet?.Title, episodeMatchRegex) ==
+                            EpisodeNumberVerdict.Same;
         return await ValidateSearchMatchWithDuration(
-            episode, match, "episode-number", indexingContext, scoringPodcast, requireStrongScore: true);
+            episode, match, "episode-number", indexingContext, scoringPodcast, requireStrongScore: !regexSaysSame);
     }
 
     private async Task<FindEpisodeResponse?> MatchOnTextClosenessWithDuration(
@@ -192,33 +207,36 @@ public partial class YouTubeSearchResultFinder(
             episode, match, "fuzzy title", indexingContext, scoringPodcast, requireStrongScore: true);
     }
 
+    /// <summary>
+    /// The single video whose title states the same episode number as the episode: the podcast's
+    /// <c>episodematch</c>, else the ep / # marker, else (legacy) the first run of at least two digits.
+    /// "S4 Ep41" is 41, not 4 (#1675).
+    /// </summary>
     private SearchResult? MatchOnEpisodeNumber(
         EpisodeModel episode,
-        IList<SearchResult> searchResults)
+        IList<SearchResult> searchResults,
+        Regex? episodeMatchRegex)
     {
-        var episodeNumberMatch = NumberMatch.Match(episode.Title);
-        if (episodeNumberMatch.Success)
+        var episodeNumber = EpisodeNumbers.Primary(episode.Title, episodeMatchRegex, LegacyMinDigits);
+        if (episodeNumber == null)
         {
-            if (int.TryParse(episodeNumberMatch.Groups["number"].Value, out var episodeNumber))
-            {
-                var matchingSearchResult = searchResults.Where(x =>
-                        NumberMatch.IsMatch(x.Snippet.Title) &&
-                        int.TryParse(NumberMatch.Match(x.Snippet.Title).Value, out _))
-                    .Where(x =>
-                        int.Parse(NumberMatch.Match(x.Snippet.Title).Groups["number"].Value) == episodeNumber);
+            return null;
+        }
 
-                if (matchingSearchResult.Count() == 1)
-                {
-                    return matchingSearchResult.Single();
-                }
+        var matchingSearchResult = searchResults
+            .Where(x => EpisodeNumbers.Primary(x.Snippet?.Title, episodeMatchRegex, LegacyMinDigits) == episodeNumber)
+            .ToList();
 
-                if (matchingSearchResult.Any())
-                {
-                    logger.LogInformation(
-                        "Could not match on number that appears in title '{episodeNumber}' as appears in multiple episode-titles: {titles}.",
-                        episodeNumber, string.Join(", ", matchingSearchResult.Select(x => $"'{x}'")));
-                }
-            }
+        if (matchingSearchResult.Count == 1)
+        {
+            return matchingSearchResult.Single();
+        }
+
+        if (matchingSearchResult.Count > 1)
+        {
+            logger.LogInformation(
+                "Could not match on number that appears in title '{episodeNumber}' as appears in multiple episode-titles: {titles}.",
+                episodeNumber, string.Join(", ", matchingSearchResult.Select(x => $"'{x.Snippet?.Title}'")));
         }
 
         return null;
@@ -329,14 +347,12 @@ public partial class YouTubeSearchResultFinder(
         return null;
     }
 
-    [GeneratedRegex("(?'number'\\d{2,})", RegexOptions.Compiled)]
-    private static partial Regex CreateNumberMatch();
-
     private bool IsPublishDelayCatalogueMatch(
         EpisodeModel episode,
         SearchResult match,
         TimeSpan youTubePublishDelay,
-        IList<Google.Apis.YouTube.v3.Data.Video>? videoDetails)
+        IList<Google.Apis.YouTube.v3.Data.Video>? videoDetails,
+        Regex? episodeMatchRegex)
     {
         var videoDetail = videoDetails?.SingleOrDefault(x => x.Id == match.Id.VideoId);
         var catalogueEpisode = new EpisodeModel
@@ -353,7 +369,7 @@ public partial class YouTubeSearchResultFinder(
             YouTubePublicationOffset = youTubePublishDelay.Ticks
         };
 
-        if (!platformMatcher.IsCatalogueMatch(episode, catalogueEpisode, podcast, episodeMatchRegex: null))
+        if (!platformMatcher.IsCatalogueMatch(episode, catalogueEpisode, podcast, episodeMatchRegex))
         {
             return false;
         }
