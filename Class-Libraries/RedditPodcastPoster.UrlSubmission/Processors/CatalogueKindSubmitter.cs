@@ -17,6 +17,7 @@ using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Planning;
 using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.PodcastServices.YouTube.Resolvers;
 using Microsoft.Extensions.Logging;
@@ -136,11 +137,11 @@ public class CatalogueKindSubmitter(
             }
 
             identityEnricher.ApplyMissing(film, filmIdentity.Admission.Ids);
-            film.FileKey = await fileKeyAllocator.Allocate(FileKeyKind.Film, film.Name, film.Id);
+            // The file key is allocated at commit, from the name the film has here (before enrichment).
+            var filmPlan = SubmitPlan.Of(new SubmitPlanCreatePublisher(film, FileKeyKind.Film, film.Name));
             var filmDetails = await enrichment.Enrich(film, categorisedItem);
             await FillFromIdentity(film);
-            await films.Save(film);
-            return CreatedPlayable(
+            var filmResult = CreatedPlayable(
                 SubmitClassification.Film,
                 film.Id,
                 parentCreated: false,
@@ -149,6 +150,7 @@ public class CatalogueKindSubmitter(
                 FilmSearchSource = film,
                 SubmitEpisodeDetails = filmDetails
             };
+            return await CommitOrPlan(filmPlan, filmResult, submitOptions);
         }
 
         if (classified.ContentKind == SubmitClassification.TvShowEpisode)
@@ -171,7 +173,7 @@ public class CatalogueKindSubmitter(
                 saved.Episode!.Id,
                 saved.ParentCreated,
                 saved.SetsDefaultLanguage,
-                saved.SearchSource) with { SubmitEpisodeDetails = saved.Details };
+                saved.SearchSource) with { SubmitEpisodeDetails = saved.Details, Plan = PlanOnlyPlan(saved.Plan, submitOptions) };
         }
 
         if (classified.ContentKind == SubmitClassification.NewsReport)
@@ -200,7 +202,7 @@ public class CatalogueKindSubmitter(
                 saved.Report!.Id,
                 saved.ParentCreated,
                 saved.SetsDefaultLanguage,
-                saved.SearchSource) with { SubmitEpisodeDetails = saved.Details };
+                saved.SearchSource) with { SubmitEpisodeDetails = saved.Details, Plan = PlanOnlyPlan(saved.Plan, submitOptions) };
         }
 
         return null;
@@ -213,7 +215,7 @@ public class CatalogueKindSubmitter(
     /// </summary>
     private Task PromoteIfEligible(CatalogueSearchSource? searchSource, Guid playableId, SubmitOptions submitOptions)
     {
-        if (!submitOptions.PersistToDatabase || searchSource is null)
+        if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly || searchSource is null)
         {
             return Task.CompletedTask;
         }
@@ -227,6 +229,33 @@ public class CatalogueKindSubmitter(
             playableId,
             submitOptions.CreationSource);
     }
+
+    /// <summary>Today's immediate path commits <paramref name="plan"/> now; <c>PlanOnly</c> returns it instead.</summary>
+    private async Task<SubmitResult> CommitOrPlan(SubmitPlan plan, SubmitResult result, SubmitOptions submitOptions)
+    {
+        if (submitOptions.PlanOnly)
+        {
+            return result with { Plan = plan };
+        }
+
+        await Committer.Commit(plan);
+        return result;
+    }
+
+    private static SubmitPlan? PlanOnlyPlan(SubmitPlan? plan, SubmitOptions submitOptions) =>
+        submitOptions.PlanOnly ? plan : null;
+
+    /// <summary>Commits through the same repositories this submitter was given (see <see cref="SubmitPlanCommitter"/>).</summary>
+    private SubmitPlanCommitter Committer => _committer ??= new SubmitPlanCommitter(
+        films: films,
+        tvShows: tvShows,
+        tvShowEpisodes: tvShowEpisodes,
+        newsOrganisations: newsOrganisations,
+        newsReports: newsReports,
+        fileKeyAllocator: fileKeyAllocator,
+        identityEnricher: identityEnricher);
+
+    private SubmitPlanCommitter? _committer;
 
     private static SubmitResult AlreadyExists(string contentKind, Guid playableId) =>
         new(
@@ -267,7 +296,7 @@ public class CatalogueKindSubmitter(
         return film;
     }
 
-    private async Task<(TvShowEpisode? Episode, bool ParentCreated, SubmitResult? Stop, bool SetsDefaultLanguage, CatalogueSearchSource? SearchSource, SubmitEpisodeDetails? Details)> SaveTvShowEpisode(
+    private async Task<(TvShowEpisode? Episode, bool ParentCreated, SubmitResult? Stop, bool SetsDefaultLanguage, CatalogueSearchSource? SearchSource, SubmitEpisodeDetails? Details, SubmitPlan? Plan)> SaveTvShowEpisode(
         ResolvedNonPodcastServiceItem source,
         CategorisedItem categorisedItem,
         SubmitOptions submitOptions)
@@ -299,13 +328,13 @@ public class CatalogueKindSubmitter(
             SubmitClassification.TvShowEpisode);
         if (admitted.Stop != null)
         {
-            return (null, creatingParent, admitted.Stop, false, null, null);
+            return (null, creatingParent, admitted.Stop, false, null, null, null);
         }
 
         var identity = await AdmitIdentityTv(show, RequiredTitle(source), submitOptions, SubmitClassification.TvShowEpisode);
         if (identity.Stop != null)
         {
-            return (null, creatingParent, identity.Stop, false, null, null);
+            return (null, creatingParent, identity.Stop, false, null, null, null);
         }
 
         if (submitOptions.LanguageProbe)
@@ -317,10 +346,10 @@ public class CatalogueKindSubmitter(
                     SubmitClassification.TvShowEpisode,
                     admitted.Admission.SetsDefaultLanguage),
                 false,
-                null, null);
+                null, null, null);
         }
 
-        var saveParent = false;
+        SubmitPlanWrite? parentWrite = null;
         if (creatingParent)
         {
             if (admitted.Admission.LanguageCode != null)
@@ -329,12 +358,14 @@ public class CatalogueKindSubmitter(
             }
 
             identityEnricher.ApplyMissing(show, identity.Admission.ParentIds ?? identity.Admission.Ids);
-            show.FileKey = await fileKeyAllocator.Allocate(FileKeyKind.TvShow, show.Name, show.Id);
-            saveParent = true;
+            // The file key is allocated at commit, from the name the show has here.
+            parentWrite = new SubmitPlanCreatePublisher(show, FileKeyKind.TvShow, show.Name);
         }
         else if (identityEnricher.ApplyMissing(show, identity.Admission.ParentIds))
         {
-            saveParent = true;
+            // An existing show is enriched on a freshly read copy (ETag-guarded), so a trailer attached since
+            // this request read the show is not dropped by a full-document upsert (RPP #1412).
+            parentWrite = new SubmitPlanApplyTvShowIdentity(show.Id, identity.Admission.ParentIds);
         }
 
         var episode = new TvShowEpisode(RequiredTitle(source))
@@ -361,29 +392,20 @@ public class CatalogueKindSubmitter(
         // throw here must not leave a new parent saved with no child under it.
         var details = await enrichment.Enrich(episode, show, show.Indexing, categorisedItem);
         await FillFromIdentity(episode, show);
-        if (saveParent)
+        var plan = SubmitPlan.Of(parentWrite, new SubmitPlanSavePlayable(episode));
+        if (!submitOptions.PlanOnly)
         {
-            if (creatingParent)
-            {
-                await tvShows.Save(show);
-            }
-            else
-            {
-                // An existing show is enriched on a freshly read copy (ETag-guarded), so a trailer attached since
-                // this request read the show is not dropped by a full-document upsert (RPP #1412).
-                var parentIds = identity.Admission.ParentIds;
-                await tvShows.Update(show.Id, latest => identityEnricher.ApplyMissing(latest, parentIds));
-            }
+            await Committer.Commit(plan);
         }
 
-        await tvShowEpisodes.Save(episode);
         return (
             episode,
             creatingParent,
             null,
             admitted.Admission.SetsDefaultLanguage,
             ImmediateSearchSource(show, episode, CatalogueParentKind.TvShow),
-            details);
+            details,
+            plan);
     }
 
     /// <summary>
@@ -420,7 +442,7 @@ public class CatalogueKindSubmitter(
         }
     }
 
-    private async Task<(NewsReport? Report, bool ParentCreated, SubmitResult? Stop, bool SetsDefaultLanguage, CatalogueSearchSource? SearchSource, SubmitEpisodeDetails? Details)> SaveNewsReport(
+    private async Task<(NewsReport? Report, bool ParentCreated, SubmitResult? Stop, bool SetsDefaultLanguage, CatalogueSearchSource? SearchSource, SubmitEpisodeDetails? Details, SubmitPlan? Plan)> SaveNewsReport(
         ResolvedNonPodcastServiceItem source,
         CategorisedItem categorisedItem,
         SubmitOptions submitOptions)
@@ -455,7 +477,7 @@ public class CatalogueKindSubmitter(
             SubmitClassification.NewsReport);
         if (admitted.Stop != null)
         {
-            return (null, creatingParent, admitted.Stop, false, null, null);
+            return (null, creatingParent, admitted.Stop, false, null, null, null);
         }
 
         if (submitOptions.LanguageProbe)
@@ -467,7 +489,7 @@ public class CatalogueKindSubmitter(
                     SubmitClassification.NewsReport,
                     admitted.Admission.SetsDefaultLanguage),
                 false,
-                null, null);
+                null, null, null);
         }
 
         if (creatingParent)
@@ -476,10 +498,12 @@ public class CatalogueKindSubmitter(
             {
                 organisation.Language = admitted.Admission.LanguageCode;
             }
-
-            organisation.FileKey = await fileKeyAllocator.Allocate(
-                FileKeyKind.NewsOrganisation, organisation.Name, organisation.Id);
         }
+
+        // The file key is allocated at commit, from the name the organisation has here.
+        var parentWrite = creatingParent
+            ? new SubmitPlanCreatePublisher(organisation, FileKeyKind.NewsOrganisation, organisation.Name)
+            : null;
 
         var report = new NewsReport(RequiredTitle(source))
         {
@@ -502,19 +526,20 @@ public class CatalogueKindSubmitter(
 
         // Enrich before anything is persisted; see SaveTvShowEpisode.
         var details = await enrichment.Enrich(report, organisation, organisation.Indexing, categorisedItem);
-        if (creatingParent)
+        var plan = SubmitPlan.Of(parentWrite, new SubmitPlanSavePlayable(report));
+        if (!submitOptions.PlanOnly)
         {
-            await newsOrganisations.Save(organisation);
+            await Committer.Commit(plan);
         }
 
-        await newsReports.Save(report);
         return (
             report,
             creatingParent,
             null,
             admitted.Admission.SetsDefaultLanguage,
             ImmediateSearchSource(organisation, report, CatalogueParentKind.NewsOrganisation),
-            details);
+            details,
+            plan);
     }
 
     /// <summary>
@@ -816,7 +841,7 @@ public class CatalogueKindSubmitter(
         SubmitOptions submitOptions)
     {
         var map = ServiceMap(source);
-        if (!submitOptions.PersistToDatabase)
+        if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly)
         {
             var previewChanged = MergeMissingServiceLinks(existing, map);
             return AlreadyExists(SubmitClassification.Film, existing.Id) with
@@ -850,7 +875,7 @@ public class CatalogueKindSubmitter(
         SubmitOptions submitOptions)
     {
         var map = ServiceMap(source);
-        if (!submitOptions.PersistToDatabase)
+        if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly)
         {
             var previewChanged = MergeMissingServiceLinks(existing, map);
             CatalogueSearchSource? previewSearch = null;
@@ -922,7 +947,7 @@ public class CatalogueKindSubmitter(
         SubmitOptions submitOptions)
     {
         var map = ServiceMap(source);
-        if (!submitOptions.PersistToDatabase)
+        if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly)
         {
             var previewChanged = MergeMissingServiceLinks(existing, map);
             CatalogueSearchSource? previewSearch = null;
@@ -1083,7 +1108,7 @@ public class CatalogueKindSubmitter(
         }
 
         var details = await enrichment.Enrich(film, categorisedItem);
-        if (submitOptions.PersistToDatabase)
+        if (submitOptions.PersistToDatabase && !submitOptions.PlanOnly)
         {
             var replaced = await films.TryReplace(film, version.ETag);
             if (!replaced)
@@ -1133,7 +1158,7 @@ public class CatalogueKindSubmitter(
         }
 
         var details = await enrichment.Enrich(report, organisation, organisation.Indexing, categorisedItem);
-        if (submitOptions.PersistToDatabase)
+        if (submitOptions.PersistToDatabase && !submitOptions.PlanOnly)
         {
             var replaced = await newsReports.TryReplace(report, version.ETag);
             if (!replaced)
