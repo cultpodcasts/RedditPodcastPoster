@@ -158,6 +158,119 @@ public static class SubmitContentClassifier
     public static SubmitClassification WhenEnabled(SubmitClassification classified, bool enabled) =>
         enabled ? classified : SubmitClassification.PodcastEpisode();
 
+    /// <summary>
+    /// Staged-submit best guess (#1211 / #1680, proposal §3.3): the kind to preselect, with a confidence, reason
+    /// codes and the alternatives the Add dialog offers first. <see cref="Classify"/> stays the single source of
+    /// truth: its result is used unchanged except where it can only fall back to a podcast episode, where the
+    /// guess adds the weaker evidence it has (iPlayer episode URL, publisher named like a news organisation,
+    /// unrecognised platform owner) and says how sure it is. Same order as <c>UrlSubmitter</c>: BBC News pages are
+    /// rejected first, and the owner route is decided before the scraped signals. Pure: nothing is fetched or
+    /// written, and no submit reads this yet.
+    /// </summary>
+    public static SubmitGuess Guess(SubmitGuessEvidence evidence)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        var signals = evidence.Signals;
+        var url = signals.Url;
+
+        if (BbcNewsSubmitRejection.Applies(url))
+        {
+            return SubmitGuess.Rejected(
+                SubmitClassification.NewsReport,
+                SubmitGuessReasons.BbcNewsPage,
+                BbcNewsSubmitRejection.Message);
+        }
+
+        var classified = Classify(signals);
+        if (classified.Reject)
+        {
+            return SubmitGuess.Rejected(classified.ContentKind, RejectionReason(url), classified.RejectionMessage);
+        }
+
+        switch (evidence.Owner)
+        {
+            case SubmitGuessOwner.Podcast:
+                return SubmitGuess.Of(SubmitClassification.Episode, SubmitGuessConfidence.High, SubmitGuessReasons.OwnerPodcast);
+            case SubmitGuessOwner.TvShow:
+                return SubmitGuess.Of(SubmitClassification.TvShowEpisode, SubmitGuessConfidence.High, SubmitGuessReasons.OwnerTvShow);
+            case SubmitGuessOwner.NewsOrganisation:
+                return SubmitGuess.Of(SubmitClassification.NewsReport, SubmitGuessConfidence.High, SubmitGuessReasons.OwnerNewsOrganisation);
+            case SubmitGuessOwner.NewsShow:
+                return SubmitGuess.Of(SubmitClassification.NewsReport, SubmitGuessConfidence.High, SubmitGuessReasons.OwnerNewsShow);
+        }
+
+        switch (classified.ContentKind)
+        {
+            case SubmitClassification.NewsReport:
+                return SubmitGuess.Of(SubmitClassification.NewsReport, SubmitGuessConfidence.High, NewsReason(signals));
+            case SubmitClassification.TvShowEpisode:
+                return IsBbcIplayerEpisode(url)
+                    ? new SubmitGuess(
+                        SubmitClassification.TvShowEpisode,
+                        SubmitGuessConfidence.High,
+                        [SubmitGuessReasons.ScrapedShowName, SubmitGuessReasons.IplayerEpisode],
+                        [])
+                    : SubmitGuess.Of(SubmitClassification.TvShowEpisode, SubmitGuessConfidence.High, SubmitGuessReasons.ScrapedShowName);
+            case SubmitClassification.Film:
+                return SubmitGuess.Of(SubmitClassification.Film, SubmitGuessConfidence.High, SubmitGuessReasons.MadeAsFilm);
+        }
+
+        if (classified.RequiresCurator)
+        {
+            return SubmitGuess.Of(
+                    SubmitClassification.Episode,
+                    SubmitGuessConfidence.Low,
+                    SubmitGuessReasons.VimeoRequiresCurator,
+                    SubmitClassification.Film, SubmitClassification.TvShowEpisode, SubmitClassification.NewsReport)
+                with { RequiresCurator = true };
+        }
+
+        if (IsBbcSoundsPlay(url))
+        {
+            return SubmitGuess.Of(SubmitClassification.Episode, SubmitGuessConfidence.High, SubmitGuessReasons.BbcSoundsPlay);
+        }
+
+        if (IsBbcIplayerEpisode(url))
+        {
+            return SubmitGuess.Of(SubmitClassification.TvShowEpisode, SubmitGuessConfidence.High, SubmitGuessReasons.IplayerEpisode);
+        }
+
+        if (evidence.PublisherMatchesNewsOrganisation)
+        {
+            return SubmitGuess.Of(
+                SubmitClassification.NewsReport,
+                SubmitGuessConfidence.Medium,
+                SubmitGuessReasons.PublisherMatchesNewsOrganisation,
+                SubmitClassification.Episode);
+        }
+
+        if (evidence.Owner == SubmitGuessOwner.Unrecognised)
+        {
+            return SubmitGuess.Of(
+                SubmitClassification.Episode,
+                SubmitGuessConfidence.Medium,
+                SubmitGuessReasons.UnrecognisedPlatformOwner,
+                SubmitClassification.NewsReport, SubmitClassification.TvShowEpisode);
+        }
+
+        // Jon (6 Dec 2026, §11.7): with no signals, still preselect a podcast episode, shown as Low.
+        return SubmitGuess.Of(
+            SubmitClassification.Episode,
+            SubmitGuessConfidence.Low,
+            SubmitGuessReasons.NoSignals,
+            SubmitClassification.NewsReport, SubmitClassification.TvShowEpisode, SubmitClassification.Film);
+    }
+
+    private static string RejectionReason(Uri url) =>
+        IsNetflixTitleHub(url) ? SubmitGuessReasons.NetflixTitleHub
+        : DiscoveryPlusUrlMatcher.IsShowHub(url) ? SubmitGuessReasons.DiscoveryPlusShowHub
+        : SubmitGuessReasons.Rejected;
+
+    private static string NewsReason(SubmitClassificationSignals signals) =>
+        signals.YouTubeNewsStation ? SubmitGuessReasons.YouTubeNewsStation
+        : signals.News ? SubmitGuessReasons.NewsSignal
+        : SubmitGuessReasons.BbcNewsMediaEmbed;
+
     public static bool IsNetflixTitleHub(Uri url)
     {
         if (!HostIs(url, "netflix.com"))
