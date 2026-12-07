@@ -29,6 +29,12 @@ namespace RedditPodcastPoster.UrlSubmission.Models;
 /// With <see cref="ServiceLinkConflictChoice.Overwrite"/>: the held episode the curator answered for. An answer for any
 /// other episode is asked again.
 /// </param>
+/// <param name="PlanOnly">
+/// Staged submits (#1211 / #1681): run every gate, match and enrichment as a persisting submit, but write nothing.
+/// A create path returns its <see cref="Planning.SubmitPlan"/> on <see cref="SubmitResult.Plan"/> instead of committing
+/// it, and skips the post-commit hero promote; an ETag-guarded enrich of an existing catalogue item returns its preview
+/// result with no plan. Defaults to false, and no caller sets it yet, so today's submits are unchanged.
+/// </param>
 public record SubmitOptions(
     Guid? PodcastId,
     bool MatchOtherServices,
@@ -53,4 +59,5 @@ public record SubmitOptions(
     Guid? TargetNewsOrganisationId = null,
     Guid? TargetNewsReportId = null,
     ServiceLinkConflictChoice ServiceLinkConflict = ServiceLinkConflictChoice.CreateNew,
-    Guid? ServiceLinkConflictEpisodeId = null);
+    Guid? ServiceLinkConflictEpisodeId = null,
+    bool PlanOnly = false);

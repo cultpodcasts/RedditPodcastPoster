@@ -1,3 +1,4 @@
+using RedditPodcastPoster.UrlSubmission.Planning;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
@@ -27,7 +28,9 @@ public record SubmitResult(
     // #1416: nothing was written; the curator must choose overwrite or create-new for this stored episode.
     ServiceLinkConflictHold? ServiceLinkConflict = null,
     // #1416 overwrite: the new episode now holding the stored episode's old links. Saved; the host indexes it.
-    Episode? SplitOffEpisode = null
+    Episode? SplitOffEpisode = null,
+    // #1681: with SubmitOptions.PlanOnly, the writes this submit would make. Null on every committed submit.
+    SubmitPlan? Plan = null
 )
 {
     public override string ToString()

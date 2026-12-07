@@ -17,6 +17,7 @@ using RedditPodcastPoster.PodcastServices.YouTube.Playlist;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Factories;
 using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Planning;
 using RedditPodcastPoster.UrlSubmission.Processors;
 using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.UrlSubmission.Submitters;
@@ -1962,5 +1963,72 @@ public class CatalogueParentRoutingRules
             yield return item;
             await Task.Yield();
         }
+    }
+
+    // --- Plan and commit (#1211 S4 / #1681) ---
+
+    [Fact(DisplayName =
+        "With today's options (plan-only off), a URL filed under a news organisation still saves the new report " +
+        "and returns no plan, because splitting submit into plan and commit must not change writes.")]
+    public async Task parent_submitter_immediate_create_returns_no_plan()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var (sut, episode, url) = ArrangeSubmitter();
+
+        // Act
+        var result = await sut.Submit(CatalogueParentMatch.For(organisation), url, new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        result.Plan.Should().BeNull();
+        _savedReports.Should().ContainSingle().Which.Id.Should().Be(episode.Id);
+    }
+
+    [Fact(DisplayName =
+        "With plan-only on, a URL filed under a news organisation saves nothing and promotes no hero, and returns " +
+        "the report save a commit would make, so a staged submit can preview it.")]
+    public async Task parent_submitter_plan_only_create_writes_nothing()
+    {
+        // Arrange
+        var organisation = AddOrganisation(i => i.AlwaysPromoteAsHero = true);
+        var (sut, episode, url) = ArrangeSubmitter();
+
+        // Act
+        var result = await sut.Submit(CatalogueParentMatch.For(organisation), url, new IndexingContext(),
+            new SubmitOptions(null, true) with { PlanOnly = true });
+
+        // Assert
+        _savedReports.Should().BeEmpty();
+        _mocker.GetMock<IHeroEpisodePromoter>().VerifyNoOtherCalls();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        result.Plan!.Writes.Should().ContainSingle().Which.Should().BeOfType<SubmitPlanSavePlayable>()
+            .Which.Playable.Should().BeOfType<NewsReport>()
+            .Which.Id.Should().Be(episode.Id);
+    }
+
+    [Fact(DisplayName =
+        "With plan-only on, a resubmit that enriches a stored report saves nothing and returns that report's save " +
+        "as the plan, so the stored report is unchanged until the plan is committed.")]
+    public async Task parent_submitter_plan_only_enrich_writes_nothing()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var url = YouTubeUrl();
+        var stored = StoreReport(organisation, url);
+        var matched = CatalogueParentKnownEpisodes.ToEpisode(stored, new Podcast { Id = organisation.Id });
+        matched.Description = _fixture.Create<string>();
+        ProcessorReturns(new SubmitResult(SubmitResultState.Enriched, SubmitResultState.None, Episode: matched));
+        var sut = _mocker.CreateInstance<CatalogueParentSubmitter>();
+
+        // Act
+        var result = await sut.Submit(CatalogueParentMatch.For(organisation), url, new IndexingContext(),
+            new SubmitOptions(null, true) with { PlanOnly = true });
+
+        // Assert
+        _savedReports.Should().BeEmpty();
+        result.EpisodeResult.Should().Be(SubmitResultState.Enriched);
+        result.Plan!.Writes.Should().ContainSingle().Which.Should().BeOfType<SubmitPlanSavePlayable>()
+            .Which.Playable.Id.Should().Be(stored.Id);
     }
 }
