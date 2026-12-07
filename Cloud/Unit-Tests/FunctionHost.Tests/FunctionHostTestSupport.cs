@@ -186,6 +186,8 @@ internal static class FunctionHostTestSupport
         mockContainerFactory.Setup(x => x.CreateEpisodeLookupMissesContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateParentKindTransferJobsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateIndexPreviewHandoffsContainer()).Returns(mockContainer.Object);
+        // No cosmosdb:StagedSubmissionsContainer key above on purpose: the setting defaults, so the host composes without it (#1678).
+        mockContainerFactory.Setup(x => x.CreateStagedSubmissionsContainer()).Returns(mockContainer.Object);
 
         services.AddSingleton(mockContainerFactory.Object);
         services.AddSingleton(_ => new CosmosClient("https://localhost:8081", CosmosTestAuthKey));
