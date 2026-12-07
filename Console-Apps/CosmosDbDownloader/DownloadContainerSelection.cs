@@ -20,6 +20,7 @@ public sealed class DownloadContainerSelection
     public const string TvShowEpisodesName = "tvshowepisodes";
     public const string NewsOrganisationsName = "newsorganisations";
     public const string NewsReportsName = "newsreports";
+    public const string StagedSubmissionsName = "stagedsubmissions";
 
     /// <summary>One row per Cosmos container. Extra aliases are single-container only.</summary>
     private static readonly ContainerCatalogEntry[] Catalog =
@@ -36,7 +37,8 @@ public sealed class DownloadContainerSelection
         new(TvShowsName, ["tvshow", "tv-show"]),
         new(TvShowEpisodesName, ["tvshowepisode", "tv-show-episodes"]),
         new(NewsOrganisationsName, ["newsorg", "newsorganisation", "news-organisation"]),
-        new(NewsReportsName, ["newsreport", "news-reports"])
+        new(NewsReportsName, ["newsreport", "news-reports"]),
+        new(StagedSubmissionsName, ["stagedsubmission", "staged-submissions", "staged"])
     ];
 
     /// <summary>Aliases that expand to every container in a product family (parent + playable).</summary>
@@ -71,6 +73,7 @@ public sealed class DownloadContainerSelection
     public bool TvShowEpisodes => Includes(TvShowEpisodesName);
     public bool NewsOrganisations => Includes(NewsOrganisationsName);
     public bool NewsReports => Includes(NewsReportsName);
+    public bool StagedSubmissions => Includes(StagedSubmissionsName);
 
     public IEnumerable<string> EnabledNames => AllNames.Where(Includes);
 
