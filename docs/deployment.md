@@ -191,8 +191,9 @@ Local deploy scripts are **code-only**. App settings come from bicep ([`Infrastr
 | `cosmosdb__ParentKindTransferJobsContainer` | `ParentKindTransferJobs` (kind-transfer job status #1665, Cosmos ttl 7 days) |
 
 | `cosmosdb__IndexPreviewHandoffsContainer` | `IndexPreviewHandoffs` (ephemeral preview hand-off #1656, Cosmos ttl 10 min) |
+| `cosmosdb__StagedSubmissionsContainer` | `StagedSubmissions` (staged submits #1211 / #1679; per-item Cosmos ttl, pending 14 days / finished 7 days). **Excluded** from `cultpodcasts-ds`, DatabasePublisher and PublishR2; **included** in CosmosDbDownloader backups. |
 
-Shipping Phase 1 code (or later keys such as `FileKeyClaims` / `EpisodeLookupMisses` / `ParentKindTransferJobs` / `IndexPreviewHandoffs`) without those settings on every Function app is the same class of miss as the TitleCasingRules incident. The container must exist in Cosmos (`cosmos-db.bicep`) before code that validates the matching `cosmosdb__*Container` key is live.
+Shipping Phase 1 code (or later keys such as `FileKeyClaims` / `EpisodeLookupMisses` / `ParentKindTransferJobs` / `IndexPreviewHandoffs` / `StagedSubmissions`) without those settings on every Function app is the same class of miss as the TitleCasingRules incident. The container must exist in Cosmos (`cosmos-db.bicep`) before code that validates the matching `cosmosdb__*Container` key is live. (`StagedSubmissionsContainer` defaults to `StagedSubmissions` in S1, so Function apps still start if this setting is not yet applied; provision this container before the staging flag is turned on.)
 
 ### Episode JSON cutover (Phase 1 dual-key queries)
 

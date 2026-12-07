@@ -310,6 +310,45 @@ resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sq
   }
 }
 
+// Staged submits (#1211 / #1679): one doc per pending submit (partition /id). Opt-in TTL
+// (defaultTtl -1): the repository sets per-item ttl from state (pending 14 days, committed /
+// discarded 7 days). The account is Serverless (capacityMode: Serverless) and every other
+// container uses options: {} — no provisioned or shared-throughput RU is reserved, so this
+// container adds no standing RU cost; Serverless bills only consumed request units.
+// Indexing covers the cross-partition queries (active-by-normalisedUrl, by state, by
+// submitter, pending-list createdAt / source). Scraped / guess / commit / owner payloads are
+// excluded so large descriptions and identity candidates are not written into the index.
+// Idempotent: a second provision of the same resource and properties is a no-op.
+resource stagedSubmissionsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'StagedSubmissions'
+  properties: {
+    resource: {
+      id: 'StagedSubmissions'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+      indexingPolicy: {
+        indexingMode: 'consistent'
+        automatic: true
+        includedPaths: [
+          { path: '/state/?' }
+          { path: '/normalisedUrls/*' }
+          { path: '/submitter/subject/?' }
+          { path: '/createdAt/?' }
+          { path: '/source/?' }
+        ]
+        excludedPaths: [
+          { path: '/*' }
+        ]
+      }
+    }
+    options: {}
+  }
+}
+
 resource subjectsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'Subjects'
