@@ -159,6 +159,11 @@ public static class ServiceCollectionExtensions
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateIndexPreviewHandoffsContainer(),
                         s.GetRequiredService<IJsonSerializerOptionsProvider>(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<IndexPreviewHandoffStore>>()))
+                .AddSingleton<IStagedSubmissionRepository>(s =>
+                    new StagedSubmissionRepository(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateStagedSubmissionsContainer(),
+                        s.GetService<TimeProvider>() ?? TimeProvider.System,
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<StagedSubmissionRepository>>()))
                 .AddSingleton<IParentKindTransferJobStore>(s =>
                     new ParentKindTransferJobStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentKindTransferJobsContainer(),

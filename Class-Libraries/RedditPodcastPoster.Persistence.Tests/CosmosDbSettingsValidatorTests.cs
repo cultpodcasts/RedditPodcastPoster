@@ -352,6 +352,38 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("cosmosdb__ParentKindTransferJobsContainer");
     }
 
+    [Fact(DisplayName =
+        "Succeeds when StagedSubmissionsContainer is not configured and defaults to StagedSubmissions, because the " +
+        "staged-submission code ships before the app setting exists (#1678).")]
+    public void Succeeds_when_StagedSubmissionsContainer_is_not_configured()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.StagedSubmissionsContainer.Should().Be("StagedSubmissions");
+    }
+
+    [Fact(DisplayName = "Fails when StagedSubmissionsContainer is set to blank")]
+    public void Fails_when_StagedSubmissionsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.StagedSubmissionsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("StagedSubmissionsContainer");
+        result.FailureMessage.Should().Contain("cosmosdb__StagedSubmissionsContainer");
+    }
+
     [Fact(DisplayName = "Fails when IndexPreviewHandoffsContainer is blank")]
     public void Fails_when_IndexPreviewHandoffsContainer_is_blank()
     {
