@@ -166,6 +166,8 @@ internal static class ConsoleAppCompositionSupport
         containerFactory.Setup(x => x.CreateEpisodeLookupMissesContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateParentKindTransferJobsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateIndexPreviewHandoffsContainer()).Returns(container);
+        // No cosmosdb:StagedSubmissionsContainer key above on purpose: the setting defaults, so apps compose without it (#1678).
+        containerFactory.Setup(x => x.CreateStagedSubmissionsContainer()).Returns(container);
 
         services.AddSingleton(containerFactory.Object);
         services.AddSingleton(_ => new CosmosClient("https://localhost:8081", CosmosTestAuthKey));
