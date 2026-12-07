@@ -119,5 +119,8 @@ public enum ModelType
     IndexPreviewHandoff = 38,
 
     [JsonPropertyName(nameof(IndexPreviewHandoffChunk))]
-    IndexPreviewHandoffChunk = 39
+    IndexPreviewHandoffChunk = 39,
+
+    [JsonPropertyName(nameof(StagedSubmission))]
+    StagedSubmission = 40
 }
