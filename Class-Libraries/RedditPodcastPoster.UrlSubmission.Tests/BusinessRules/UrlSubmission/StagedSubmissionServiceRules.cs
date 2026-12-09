@@ -140,7 +140,7 @@ public class StagedSubmissionServiceRules
         podcastRepository.Setup(x => x.Save(It.IsAny<Podcast>()))
             .Callback<Podcast>(podcastStore.Add)
             .Returns(Task.CompletedTask);
-        var podcast = new Podcast { Id = _fixture.Create<Guid>() };
+        var podcast = _fixture.Create<Podcast>();
         var plan = SubmitPlan.Of(new SubmitPlanSavePodcast(podcast));
         _mocker.GetMock<IUrlSubmitter>()
             .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
@@ -348,7 +348,7 @@ public class StagedSubmissionServiceRules
     {
         // Arrange
         var showName = _fixture.Create<string>();
-        var existing = new TvShow(showName) { Id = _fixture.Create<Guid>() };
+        var existing = _fixture.Build<TvShow>().With(x => x.Name, showName).Create();
         _mocker.GetMock<ITvShowRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
             .Returns(AsyncItems(existing));
@@ -383,7 +383,7 @@ public class StagedSubmissionServiceRules
     {
         // Arrange
         var publisher = _fixture.Create<string>();
-        var organisation = new NewsOrganisation(publisher) { Id = _fixture.Create<Guid>() };
+        var organisation = _fixture.Build<NewsOrganisation>().With(x => x.Name, publisher).Create();
         _mocker.GetMock<INewsOrganisationRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
             .Returns(AsyncItems(organisation));
@@ -668,7 +668,7 @@ public class StagedSubmissionServiceRules
     private SubmitResult PlannedResult(string title) => new(
         SubmitResultState.None,
         SubmitResultState.None,
-        Plan: SubmitPlan.Of(new SubmitPlanSaveEpisode(new Episode { Title = title, Description = _fixture.Create<string>() })));
+        Plan: SubmitPlan.Of(new SubmitPlanSaveEpisode(_fixture.Build<Episode>().With(x => x.Title, title).Create())));
 
     private StagedSubmissionSubmitter Submitter() => new()
     {
