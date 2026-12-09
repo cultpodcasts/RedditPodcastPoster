@@ -30,11 +30,16 @@ public interface IStagedSubmissionPostCommit
 }
 
 /// <summary>
-/// Uploads a committed item's search document. The host implements it: the search upload (IPlayableSearchDocumentSwap)
-/// lives in the EntitySearchIndexer, which this library does not reference. Returns false when the upload failed.
+/// Uploads a committed item's search document. The host implements it: the search upload (IPlayableSearchDocumentSwap and
+/// IEpisodeSearchIndexerService) lives in the EntitySearchIndexer, which this library does not reference. Each method
+/// returns true only when the document was uploaded, and never throws for a failed upload.
 /// </summary>
 public interface IStagedSubmissionSearchUploader
 {
+    /// <summary>A podcast episode, indexed by id the way a direct submit indexes it.</summary>
+    Task<bool> UploadPodcastEpisodeAsync(Guid episodeId, CancellationToken cancellationToken = default);
+
+    /// <summary>A TV episode or news report, indexed from its parent.</summary>
     Task<bool> UploadEpisodeAsync(CatalogueSearchSource source, CancellationToken cancellationToken = default);
 
     Task<bool> UploadFilmAsync(Film film, CancellationToken cancellationToken = default);

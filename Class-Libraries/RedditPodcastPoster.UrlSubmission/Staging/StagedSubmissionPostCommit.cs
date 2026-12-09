@@ -15,9 +15,10 @@ namespace RedditPodcastPoster.UrlSubmission.Staging;
 /// submit runs (#1684 step 4). Best effort: a missing item, a failed upload or a failed promote is logged and reported
 /// as not done, and the commit stays Committed.
 /// <para>
-/// A podcast episode is hero-checked on its podcast. A TV episode or news report is indexed from its parent (the same
-/// <see cref="CatalogueSearchSource"/> the kind submit builds) and hero-checked on that parent. A film is indexed only.
-/// A news show parent is not indexed here: its owning organisation id is not on the decision.
+/// A podcast episode is indexed by its id (the same call a direct submit makes) and hero-checked on its podcast. A TV
+/// episode or news report is indexed from its parent (the same <see cref="CatalogueSearchSource"/> the kind submit
+/// builds) and hero-checked on that parent. A news report under a news show is indexed from the show, with the owning
+/// news organisation as its series name. A film is indexed only.
 /// </para>
 /// </summary>
 public sealed class StagedSubmissionPostCommit(
@@ -27,6 +28,7 @@ public sealed class StagedSubmissionPostCommit(
     ITvShowRepository tvShows,
     ITvShowEpisodeRepository tvShowEpisodes,
     INewsOrganisationRepository newsOrganisations,
+    INewsShowRepository newsShows,
     INewsReportRepository newsReports,
     IHeroEpisodePromoter heroEpisodePromoter,
     IStagedSubmissionSearchUploader searchUploader,
@@ -39,11 +41,13 @@ public sealed class StagedSubmissionPostCommit(
         return item.Kind switch
         {
             ContentKind.Film => await IndexFilm(item.ChildId, cancellationToken),
-            ContentKind.Episode => await HeroPodcastEpisode(item),
+            ContentKind.Episode => await IndexAndHeroPodcastEpisode(item, cancellationToken),
             ContentKind.TvShowEpisode when item.ParentKind == StagedSubmissionParentKind.TvShow && item.ParentId is { } showId
                 => await IndexAndHeroTvEpisode(showId, item.ChildId, cancellationToken),
             ContentKind.NewsReport when item.ParentKind == StagedSubmissionParentKind.NewsOrganisation && item.ParentId is { } organisationId
                 => await IndexAndHeroNewsReport(organisationId, item.ChildId, cancellationToken),
+            ContentKind.NewsReport when item.ParentKind == StagedSubmissionParentKind.NewsShow && item.ParentId is { } newsShowId
+                => await IndexAndHeroNewsShowReport(newsShowId, item.ChildId, cancellationToken),
             _ => new StagedPostCommitResult(Indexed: false, HeroChecked: false)
         };
     }
@@ -57,12 +61,11 @@ public sealed class StagedSubmissionPostCommit(
             return new StagedPostCommitResult(Indexed: false, HeroChecked: false);
         }
 
-        var indexed = await searchUploader.UploadFilmAsync(film, cancellationToken);
-        LogIfNotIndexed(indexed, filmId);
+        var indexed = await UploadSafely(() => searchUploader.UploadFilmAsync(film, cancellationToken), filmId);
         return new StagedPostCommitResult(indexed, HeroChecked: false);
     }
 
-    private async Task<StagedPostCommitResult> HeroPodcastEpisode(StagedCommittedItem item)
+    private async Task<StagedPostCommitResult> IndexAndHeroPodcastEpisode(StagedCommittedItem item, CancellationToken cancellationToken)
     {
         if (item.ParentId is not { } podcastId)
         {
@@ -73,13 +76,15 @@ public sealed class StagedSubmissionPostCommit(
         var episode = await episodes.GetEpisode(podcastId, item.ChildId);
         if (podcast is null || episode is null)
         {
-            logger.LogWarning("Committed episode {EpisodeId} not found for the post-commit hero check.", item.ChildId);
+            logger.LogWarning("Committed episode {EpisodeId} not found for the post-commit index and hero check.", item.ChildId);
             return new StagedPostCommitResult(Indexed: false, HeroChecked: false);
         }
 
+        var indexed = await UploadSafely(
+            () => searchUploader.UploadPodcastEpisodeAsync(item.ChildId, cancellationToken), item.ChildId);
         await CatalogueHeroAutoPromotion.PromoteIfEligible(
             logger, heroEpisodePromoter, timeProvider, podcast, episode, item.ChildId, EpisodeCreationSource.SubmitUrl);
-        return new StagedPostCommitResult(Indexed: false, HeroChecked: true);
+        return new StagedPostCommitResult(indexed, HeroChecked: true);
     }
 
     private async Task<StagedPostCommitResult> IndexAndHeroTvEpisode(Guid showId, Guid episodeId, CancellationToken cancellationToken)
@@ -118,20 +123,56 @@ public sealed class StagedSubmissionPostCommit(
         return await IndexAndHero(source, reportId, cancellationToken);
     }
 
+    private async Task<StagedPostCommitResult> IndexAndHeroNewsShowReport(Guid newsShowId, Guid reportId, CancellationToken cancellationToken)
+    {
+        var show = await newsShows.GetNewsShow(newsShowId);
+        var report = show is null ? null : await newsReports.GetNewsReport(show.NewsOrganisationId, reportId);
+        if (show is null || report is null)
+        {
+            logger.LogWarning("Committed news report {ReportId} under news show {NewsShowId} not found for the post-commit index.", reportId, newsShowId);
+            return new StagedPostCommitResult(Indexed: false, HeroChecked: false);
+        }
+
+        var transient = (show.Indexing ?? new CatalogueIndexingSource()).ToTransientPodcast(show);
+        var source = new CatalogueSearchSource(
+            transient,
+            CatalogueParentKnownEpisodes.ToEpisode(report, transient),
+            CatalogueParentKind.NewsShow,
+            SeriesName: show.NewsOrganisationName);
+        return await IndexAndHero(source, reportId, cancellationToken);
+    }
+
     private async Task<StagedPostCommitResult> IndexAndHero(CatalogueSearchSource source, Guid playableId, CancellationToken cancellationToken)
     {
-        var indexed = await searchUploader.UploadEpisodeAsync(source, cancellationToken);
-        LogIfNotIndexed(indexed, playableId);
+        var indexed = await UploadSafely(() => searchUploader.UploadEpisodeAsync(source, cancellationToken), playableId);
         await CatalogueHeroAutoPromotion.PromoteIfEligible(
             logger, heroEpisodePromoter, timeProvider, source.Parent, source.Episode, playableId, EpisodeCreationSource.SubmitUrl);
         return new StagedPostCommitResult(indexed, HeroChecked: true);
     }
 
-    private void LogIfNotIndexed(bool indexed, Guid id)
+    /// <summary>
+    /// A failed or throwing upload is logged and reported as not indexed, so the hero step and the commit outcome are
+    /// unaffected. Cancellation still propagates.
+    /// </summary>
+    private async Task<bool> UploadSafely(Func<Task<bool>> upload, Guid itemId)
     {
-        if (!indexed)
+        try
         {
-            logger.LogWarning("Post-commit search upload did not succeed for committed item {ItemId}.", id);
+            if (await upload())
+            {
+                return true;
+            }
+
+            logger.LogWarning("Post-commit search upload did not succeed for committed item {ItemId}.", itemId);
         }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(
+                exception,
+                "Post-commit search upload failed for committed item {ItemId}; the item stays committed.",
+                itemId);
+        }
+
+        return false;
     }
 }
