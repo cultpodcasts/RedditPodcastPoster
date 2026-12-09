@@ -478,7 +478,7 @@ public class StagedSubmissionServiceRules
     }
 
     [Fact(DisplayName =
-        "the normalised URL keeps a YouTube watch id and drops share-tracking parameters and the fragment")]
+        "the normalised URL lower-cases scheme and host, keeps path case and a YouTube watch id, and drops share-tracking parameters, the fragment and a trailing slash")]
     public void NormaliserKeepsYouTubeIdAndDropsTracking()
     {
         // Arrange
@@ -573,7 +573,7 @@ public class StagedSubmissionServiceRules
         outcome.Should().Be(DiscardOutcome.Discarded);
         item.State.Should().Be(StagedSubmissionState.Discarded);
         item.DiscardReason.Should().Be(reason);
-        StagedSubmissionTtl.SecondsFor(item.State).Should().Be(StagedSubmissionTtl.FinishedSeconds);
+        StagedSubmissionTtl.SecondsFor(item.State).Should().Be(7 * 24 * 60 * 60);
     }
 
     [Fact(DisplayName = "discarding needs a non-blank reason and writes nothing without one")]
