@@ -187,6 +187,32 @@ public class StagedSubmissionPostCommitRules
     }
 
     [Fact(DisplayName =
+        "a news report that belongs to another news show is not indexed under this show and is not hero-checked")]
+    public async Task NewsReportOfAnotherNewsShowIsNotIndexedOrHeroChecked()
+    {
+        // Arrange
+        var reportId = Guid.NewGuid();
+        var (organisationId, show, _) = SetUpNewsShowReport(reportId);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetNewsReport(organisationId, reportId))
+            .ReturnsAsync(new NewsReport("report")
+            {
+                Id = reportId,
+                NewsOrganisationId = organisationId,
+                NewsShowId = Guid.NewGuid()
+            });
+
+        // Act
+        var result = await Sut().RunAsync(
+            new StagedCommittedItem(ContentKind.NewsReport, StagedSubmissionParentKind.NewsShow, show.Id, reportId));
+
+        // Assert
+        result.Should().Be(new StagedPostCommitResult(Indexed: false, HeroChecked: false));
+        Uploader().Verify(
+            x => x.UploadEpisodeAsync(It.IsAny<CatalogueSearchSource>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
         "a committed news report under a news show whose search upload throws is caught, reported as not indexed, and the hero check still runs")]
     public async Task NewsShowReportUploadExceptionIsCaught()
     {

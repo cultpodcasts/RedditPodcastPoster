@@ -127,7 +127,7 @@ public sealed class StagedSubmissionPostCommit(
     {
         var show = await newsShows.GetNewsShow(newsShowId);
         var report = show is null ? null : await newsReports.GetNewsReport(show.NewsOrganisationId, reportId);
-        if (show is null || report is null)
+        if (show is null || report is null || report.NewsShowId != newsShowId)
         {
             logger.LogWarning("Committed news report {ReportId} under news show {NewsShowId} not found for the post-commit index.", reportId, newsShowId);
             return new StagedPostCommitResult(Indexed: false, HeroChecked: false);
