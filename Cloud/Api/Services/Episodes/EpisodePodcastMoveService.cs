@@ -1,5 +1,6 @@
 using Api.Models;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -29,6 +30,7 @@ public class EpisodePodcastMoveService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ILogger<EpisodePodcastMoveService> logger) : IEpisodePodcastMoveService
 {
@@ -124,7 +126,10 @@ public class EpisodePodcastMoveService(
             {
                 new PodcastEpisode(target, episode).ToEpisodeSearchRecord(includeUnifiedPlayableFields: true)
             };
-            if (!await searchSwap.UploadAsync(documents, cancellationToken))
+            var azureIndexed = await searchSwap.UploadAsync(documents, cancellationToken);
+            // D1 mirror after the Azure write (#1707). Its failures are recorded by the client and do not change the move.
+            await d1SearchSync.UpsertDocuments([D1SearchDocuments.For(target, episode)], cancellationToken);
+            if (!azureIndexed)
             {
                 logger.LogError(
                     "{method}: Search upload failed for episode '{episodeId}' under podcast '{podcastId}'. Source row kept; re-send to resume.",

@@ -5,6 +5,7 @@ using Moq.AutoMock;
 using Api.Models;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -57,6 +58,32 @@ public class EpisodePodcastMoveServiceRules
                 TargetPodcastName = targetPodcastName
             }),
             CancellationToken.None);
+
+    [Fact(DisplayName =
+        "Moving an episode to another podcast pushes the moved episode to the D1 search index after the Azure upload, so D1 " +
+        "follows the reparent without waiting for the drip (#1707).")]
+    public async Task move_pushes_moved_episode_to_d1_after_azure_upload()
+    {
+        // Arrange
+        var source = _fixture.CreatePodcast();
+        var target = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(source);
+        _podcasts.Seed(source, target);
+        _episodes.Seed(episode);
+        IReadOnlyCollection<D1SearchDocument>? pushed = null;
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((documents, _) => pushed = documents)
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+
+        // Act
+        var result = await Move(source.Id, episode.Id, targetPodcastId: target.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodePodcastMoveStatus.Accepted);
+        _uploadedSearchDocuments.Should().ContainSingle();
+        pushed.Should().ContainSingle().Which.Id.Should().Be(episode.Id.ToString());
+    }
 
     [Fact(DisplayName =
         "Moving an episode to another podcast saves it under the target partition with the target name, deletes the source row, uploads search, and rewrites the short link.")]

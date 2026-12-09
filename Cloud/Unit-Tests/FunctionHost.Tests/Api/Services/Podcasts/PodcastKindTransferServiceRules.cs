@@ -11,6 +11,7 @@ using Api.Models;
 using Api.Services.Podcasts;
 using Api.Services.YouTube;
 using RedditPodcastPoster.Configuration.Options;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -823,6 +824,37 @@ public class PodcastKindTransferServiceRules
         _savedReports.Should().Contain(report => report.Id == kept.Id && !report.Removed);
         _uploadedSearchDocuments.Should().ContainSingle().Which.Id.Should().Be(kept.Id.ToString());
         _deletedSearchIds.Should().ContainSingle().Which.Should().Be(removed.Id);
+    }
+
+    [Fact(DisplayName =
+        "A podcast transfer pushes each kept episode to the D1 search index after the Azure write and deletes the removed " +
+        "episode there too, so D1 follows the transfer without waiting for the drip or a reconcile (#1707).")]
+    public async Task transfer_pushes_kept_episodes_to_d1_and_deletes_removed_ones()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var kept = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        var removed = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        removed.Removed = true;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(kept, removed);
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+        IReadOnlyCollection<D1SearchDocument>? pushed = null;
+        IReadOnlyCollection<string>? pushedDeletes = null;
+        d1.Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((documents, _) => pushed = documents)
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        d1.Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => pushedDeletes = ids)
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        pushed.Should().ContainSingle().Which.Id.Should().Be(kept.Id.ToString());
+        pushedDeletes.Should().ContainSingle().Which.Should().Be(removed.Id.ToString());
     }
 
     [Fact(DisplayName =
