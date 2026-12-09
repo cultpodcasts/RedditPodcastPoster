@@ -58,6 +58,7 @@ public class UrlSubmitter(
             CatalogueParentMatch? parent = null;
             EpisodeUrlOwner? owner = null;
             var ownerRouted = false;
+            CategorisedItem? precomputedCategorised = null;
             var routesToParents = IsPodcastPlatformUrl(url);
             if (!submitOptions.CreatePodcast)
             {
@@ -103,12 +104,15 @@ public class UrlSubmitter(
                 }
                 else
                 {
-                    // Same channel-owner rule as discovery (IEpisodeUrlRouter).
-                    var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
+                    // Same channel-owner rule as discovery (IEpisodeUrlRouter). A staged submit has already routed
+                    // and categorised this URL with the same inputs, so it passes both in (#1697).
+                    var route = submitOptions.Precomputed?.OwnerRoute
+                        ?? await episodeUrlRouter.RouteByOwner(url, indexingContext);
                     owner = route.Owner;
                     podcast = route.Podcast;
                     parent = route.Parent;
                     ownerRouted = true;
+                    precomputedCategorised = submitOptions.Precomputed?.Categorised;
                 }
 
                 if (podcast != null && podcast.IsRemoved())
@@ -149,8 +153,10 @@ public class UrlSubmitter(
                 return await catalogueParentSubmitter.Submit(parent, url, indexingContext, submitOptions);
             }
 
-            var categorisedItem =
-                await urlCategoriser.Categorise(
+            // The owner-routed branch reuses the caller's categorisation when it has one (#1697): the same podcast input.
+            var categorisedItem = ownerRouted && precomputedCategorised is not null
+                ? precomputedCategorised
+                : await urlCategoriser.Categorise(
                     podcast,
                     url,
                     indexingContext,

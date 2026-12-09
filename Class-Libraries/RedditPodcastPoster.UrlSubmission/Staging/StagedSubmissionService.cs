@@ -63,15 +63,18 @@ public sealed class StagedSubmissionService(
                 : StageOutcome.ByOther(existing.Id);
         }
 
+        // Route and categorise once (#1697). The categorise takes the owner's podcast, as the submit it hands the
+        // result to would, so the guess and the plan describe the same item.
+        var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
         var categorised = await urlCategoriser.Categorise(
-            null,
+            route.Podcast,
             url,
             indexingContext,
             submitOptions.MatchOtherServices,
             submitOptions.PrefetchedMeta,
             forceMetaExtract: submitOptions.RefreshMeta);
+        var precomputed = new SubmitPrecomputed(route, categorised);
         var signals = SubmitContentClassifier.FromSubmission(url, categorised);
-        var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
         var resolved = categorised.ResolvedNonPodcastServiceItem;
 
         var publisherMatches = await PublisherMatchesNewsOrganisation(resolved?.Publisher, cancellationToken);
@@ -94,7 +97,10 @@ public sealed class StagedSubmissionService(
             guess,
             await WithNameMatches(evidence, guess, cancellationToken));
 
-        var planned = await urlSubmitter.Submit(url, indexingContext, submitOptions with { PlanOnly = true });
+        var planned = await urlSubmitter.Submit(
+            url,
+            indexingContext,
+            submitOptions with { PlanOnly = true, Precomputed = precomputed });
         if (planned.Rejected)
         {
             return StageOutcome.Rejected(planned.RejectionMessage);
@@ -105,7 +111,10 @@ public sealed class StagedSubmissionService(
         if (!hasPlan && !hasGateHold)
         {
             // Enrich, already-exists or removed: no plan, so the persisting submit runs as today.
-            return StageOutcome.Immediate(await urlSubmitter.Submit(url, indexingContext, submitOptions with { PlanOnly = false }));
+            return StageOutcome.Immediate(await urlSubmitter.Submit(
+                url,
+                indexingContext,
+                submitOptions with { PlanOnly = false, Precomputed = precomputed }));
         }
 
         var submission = new StagedSubmission
