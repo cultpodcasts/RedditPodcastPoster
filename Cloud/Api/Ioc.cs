@@ -6,6 +6,7 @@ using Api.Extensions;
 using Api.Factories;
 using Api.Services;
 using Api.Services.Discovery;
+using Api.Services.SubmitUrl;
 using Azure.Diagnostics;
 using iTunesSearch.Library;
 using RedditPodcastPoster.Auth0.Extensions;
@@ -36,6 +37,7 @@ using RedditPodcastPoster.Text.Extensions;
 using RedditPodcastPoster.Twitter.Extensions;
 using RedditPodcastPoster.UrlShortening.Extensions;
 using RedditPodcastPoster.UrlSubmission.Extensions;
+using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api;
 
@@ -61,6 +63,7 @@ public static class Ioc
             .AddSubjectProvider()
             .AddPeopleServices()
             .AddUrlSubmission()
+            .AddScoped<IStagedSubmissionSearchUploader, StagedSubmissionSearchUploader>()
             .AddDiscoveryRepository()
             .AddDiscoverySubmissionsRepository()
             .AddSingleton<IDiscoveryResultDeduplicator, DiscoveryResultDeduplicator>()

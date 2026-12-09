@@ -94,6 +94,15 @@ public sealed class StagedSubmission : CosmosSelector
     [JsonPropertyOrder(140)]
     public StagedSubmissionParent? ProposedParent { get; set; }
 
+    /// <summary>
+    /// The curator's decisions. Stored by a SupervisedCurator's Add (AwaitingSupervisorReview), read on approve;
+    /// <c>null</c> until then. A non-supervised commit does not store it before the commit writes.
+    /// </summary>
+    [JsonPropertyName("decision")]
+    [JsonPropertyOrder(145)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionDecision? Decision { get; set; }
+
     /// <summary>Written when Add is confirmed. <c>null</c> until then.</summary>
     [JsonPropertyName("commit")]
     [JsonPropertyOrder(150)]
