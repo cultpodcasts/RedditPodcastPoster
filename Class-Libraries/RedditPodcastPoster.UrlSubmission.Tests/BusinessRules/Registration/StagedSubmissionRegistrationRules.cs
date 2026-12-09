@@ -10,6 +10,7 @@ using RedditPodcastPoster.EpisodeLookup.Extensions;
 using RedditPodcastPoster.Episodes.Extensions;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.PodcastServices.Abstractions.Heroes;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Extensions;
 using RedditPodcastPoster.UrlSubmission.Services;
@@ -78,6 +79,8 @@ public class StagedSubmissionRegistrationRules
         services.AddSingleton(Mock.Of<ICatalogueOwnershipGuard>());
         services.AddSingleton(Mock.Of<ICatalogueParentLookup>());
         services.AddSingleton(Mock.Of<ICatalogueParentFromOwnerCreator>());
+        services.AddSingleton(Mock.Of<IHeroEpisodePromoter>());
+        services.AddSingleton(Mock.Of<IStagedSubmissionSearchUploader>());
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         // Act

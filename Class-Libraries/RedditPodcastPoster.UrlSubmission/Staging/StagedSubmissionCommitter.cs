@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Models.Catalogue;
@@ -31,7 +32,9 @@ public sealed class StagedSubmissionCommitter(
     ICatalogueParentLookup catalogueParentLookup,
     ICatalogueOwnershipGuard ownershipGuard,
     IStagedSubmissionCommitWriter writer,
-    IOptions<SubmitStagingOptions> options) : IStagedSubmissionCommitter
+    IStagedSubmissionPostCommit postCommit,
+    IOptions<SubmitStagingOptions> options,
+    ILogger<StagedSubmissionCommitter> logger) : IStagedSubmissionCommitter
 {
     /// <summary>How long a <c>Committing</c> lease is held before another attempt may resume it.</summary>
     public static readonly TimeSpan CommitLease = TimeSpan.FromMinutes(5);
@@ -126,7 +129,8 @@ public sealed class StagedSubmissionCommitter(
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict);
         }
 
-        if (current.State != StagedSubmissionState.AwaitingSupervisorReview)
+        // A Committing item is an approved commit that crashed mid-write: the supervisor resumes it (CommitCore decides).
+        if (current.State is not (StagedSubmissionState.AwaitingSupervisorReview or StagedSubmissionState.Committing))
         {
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotStaged);
         }
@@ -229,6 +233,14 @@ public sealed class StagedSubmissionCommitter(
                 break;
         }
 
+        // A supervised submission is committed only by its supervisor's approval, never by a direct commit (#1211).
+        if (!fromApproval && current.Submitter.Supervised)
+        {
+            return StagedCommitOutcome.Of(
+                StagedCommitOutcomeKind.NotPermitted,
+                "A supervised submission is committed by a supervisor after review.");
+        }
+
         if (resuming && current.Commit is null)
         {
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotStaged);
@@ -273,6 +285,19 @@ public sealed class StagedSubmissionCommitter(
                 return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict);
             }
         }
+        else
+        {
+            // Claim the expired lease with an ETag-guarded write before any catalogue write. A second resumer that read
+            // the same expired lease loses the race and writes nothing; the winner's fresh StartedAt holds the lease.
+            allocation!.StartedAt = DateTime.UtcNow;
+            allocation.CommittedBy = actorSubject;
+            allocation.Steps = [.. allocation.Steps, "resumed"];
+            etagAfterAllocation = await repository.TryReplace(current, current.ETag!, cancellationToken);
+            if (etagAfterAllocation is null)
+            {
+                return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict);
+            }
+        }
 
         // Re-check: the catalogue may have gained this URL since it was staged (indexer or discovery).
         var owner = await ownershipGuard.FindOwner(current.SubmittedUrl, cancellationToken);
@@ -297,19 +322,33 @@ public sealed class StagedSubmissionCommitter(
 
         switch (result.Outcome)
         {
+            case StagedCommitWriteOutcome.AlreadyExists when resuming && result.ExistingId == allocation!.ChildId:
+                // The child this commit pre-allocated was written before a crash: this resume completes it, not a duplicate.
+                break;
             case StagedCommitWriteOutcome.AlreadyExists:
-                return await Discard(current, etagAfterAllocation, result.ExistingId, allocation.ParentId, cancellationToken);
+                return await Discard(current, etagAfterAllocation, result.ExistingId, allocation!.ParentId, cancellationToken);
             case StagedCommitWriteOutcome.Rejected when result.ParentCreated:
                 // A new parent was already written under its pre-allocated id: keep the lease so a retry resumes it.
                 return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, result.Message);
             case StagedCommitWriteOutcome.Rejected:
-                return await Revert(current, etagAfterAllocation, result.Message, cancellationToken);
+                return await Revert(current, etagAfterAllocation, result.Message, fromApproval, cancellationToken);
         }
 
-        allocation.ParentCreated = result.ParentCreated;
+        allocation!.ParentCreated = result.ParentCreated;
         allocation.CompletedAt = DateTime.UtcNow;
         allocation.Steps = [.. allocation.Steps, "written"];
         allocation.Error = null;
+        var postCommitResult = await RunPostCommitBestEffort(allocation, cancellationToken);
+        if (postCommitResult.Indexed)
+        {
+            allocation.Steps = [.. allocation.Steps, "indexed"];
+        }
+
+        if (postCommitResult.HeroChecked)
+        {
+            allocation.Steps = [.. allocation.Steps, "heroChecked"];
+        }
+
         current.State = StagedSubmissionState.Committed;
         var committed = await repository.TryReplace(current, etagAfterAllocation, cancellationToken);
         if (committed is null)
@@ -461,16 +500,41 @@ public sealed class StagedSubmissionCommitter(
         StagedSubmission current,
         string? etag,
         string? message,
+        bool fromApproval,
         CancellationToken cancellationToken)
     {
-        // Nothing was written, so the item returns to Staged and a new commit may allocate fresh ids.
-        current.State = StagedSubmissionState.Staged;
+        // Nothing was written, so the commit's ids are dropped. A supervised approval that is refused keeps the
+        // supervisor gate: the item returns to AwaitingSupervisorReview with its decision, never to Staged.
+        var keepSupervisorReview = fromApproval && current.Submitter.Supervised;
+        current.State = keepSupervisorReview ? StagedSubmissionState.AwaitingSupervisorReview : StagedSubmissionState.Staged;
         current.Commit = null;
-        current.Decision = null;
+        if (!keepSupervisorReview)
+        {
+            current.Decision = null;
+        }
+
         var written = await repository.TryReplace(current, etag!, cancellationToken);
         return written is null
             ? StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict)
             : StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, message);
+    }
+
+    /// <summary>
+    /// Runs the post-commit index and hero steps. A throw is logged and reported as nothing done: the catalogue write
+    /// has already happened, so the commit stays Committed and the steps are not retried by this attempt.
+    /// </summary>
+    private async Task<StagedPostCommitResult> RunPostCommitBestEffort(StagedSubmissionCommit allocation, CancellationToken cancellationToken)
+    {
+        var item = new StagedCommittedItem(allocation.Kind, allocation.ParentKind, allocation.ParentId, allocation.ChildId);
+        try
+        {
+            return await postCommit.RunAsync(item, cancellationToken) ?? new StagedPostCommitResult(Indexed: false, HeroChecked: false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Post-commit index and hero steps failed for staged commit {ChildId}; the item stays committed.", allocation.ChildId);
+            return new StagedPostCommitResult(Indexed: false, HeroChecked: false);
+        }
     }
 
     private static StagedCommitOutcome Finished(StagedCommitOutcomeKind outcome, StagedSubmission current) =>

@@ -3,9 +3,12 @@ using FluentAssertions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.ContentKinds;
+using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Models;
@@ -227,7 +230,7 @@ public class StagedSubmissionCommitterRules
         _writeCalls.Should().Be(0);
     }
 
-    [Fact(DisplayName = "a resumed commit whose child the catalogue already holds under its own pre-allocated id completes instead of discarding")]
+    [Fact(DisplayName = "a resumed commit whose child the writer finds under its own pre-allocated id completes as Committed, not AlreadyExists")]
     public async Task ResumeAfterOwnWriteCompletes()
     {
         // Arrange
@@ -235,8 +238,11 @@ public class StagedSubmissionCommitterRules
         _document.State = StagedSubmissionState.Committing;
         _document.Decision = PodcastEpisode();
         _document.Commit = Allocation(startedAgo: TimeSpan.FromMinutes(10), parentId: _podcast.Id);
+        var ownChild = _document.Commit.ChildId;
         _owner = new CatalogueServiceUrlOwnerStub(new CatalogueServiceUrlOwner(
-            ContentKind.NewsReport.ToString(), _fixture.Create<string>(), PlayableId: _document.Commit.ChildId));
+            ContentKind.Episode.ToString(), _fixture.Create<string>(), PlayableId: ownChild));
+        // The real writer result for a crash after its own write: the PlanOnly re-submit reports the stored child.
+        _writeResult = StagedCommitWriteResult.Exists(ownChild);
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
@@ -244,7 +250,70 @@ public class StagedSubmissionCommitterRules
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        outcome.ChildId.Should().Be(ownChild);
         _writeCalls.Should().Be(1);
+        _document.State.Should().Be(StagedSubmissionState.Committed);
+    }
+
+    [Fact(DisplayName = "a resume whose writer finds a different held child discards it as AlreadyExists, because another item holds the URL")]
+    public async Task ResumeWithForeignHeldChildDiscards()
+    {
+        // Arrange
+        _document = Staged();
+        _document.State = StagedSubmissionState.Committing;
+        _document.Decision = PodcastEpisode();
+        _document.Commit = Allocation(startedAgo: TimeSpan.FromMinutes(10), parentId: _podcast.Id);
+        var foreign = _fixture.Create<Guid>();
+        _writeResult = StagedCommitWriteResult.Exists(foreign);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, null, _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.AlreadyExists);
+        outcome.ChildId.Should().Be(foreign);
+        _document.State.Should().Be(StagedSubmissionState.Discarded);
+    }
+
+    [Fact(DisplayName = "a resume claims the expired lease first, refreshing its StartedAt, before the catalogue write")]
+    public async Task ResumeClaimsLeaseBeforeWriting()
+    {
+        // Arrange
+        _document = Staged();
+        _document.State = StagedSubmissionState.Committing;
+        _document.Decision = PodcastEpisode();
+        _document.Commit = Allocation(startedAgo: TimeSpan.FromMinutes(10), parentId: _podcast.Id);
+        var staleStart = _document.Commit.StartedAt;
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, null, _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        _document.Commit!.StartedAt.Should().BeAfter(staleStart);
+        _writes.Select(w => w.State).Should().ContainInOrder(StagedSubmissionState.Committing, StagedSubmissionState.Committed);
+        _writeCalls.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "a resume that loses the ETag race on its lease claim returns Conflict and writes nothing to the catalogue")]
+    public async Task ResumeLeaseClaimRaceIsConflict()
+    {
+        // Arrange
+        _document = Staged();
+        _document.State = StagedSubmissionState.Committing;
+        _document.Decision = PodcastEpisode();
+        _document.Commit = Allocation(startedAgo: TimeSpan.FromMinutes(10), parentId: _podcast.Id);
+        _etagRaceOnWrite = true;
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, null, _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Conflict);
+        _writeCalls.Should().Be(0);
     }
 
     [Fact(DisplayName = "a writer refusal before any write returns the item to Staged with its ids cleared, so a corrected decision can commit")]
@@ -583,6 +652,159 @@ public class StagedSubmissionCommitterRules
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotStaged);
         _writeCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "a supervised submission cannot be committed directly, even while it is still Staged, and nothing is written")]
+    public async Task SupervisedSubmissionCannotBeCommittedDirectly()
+    {
+        // Arrange
+        _document = Staged(supervised: true);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotPermitted);
+        _writes.Should().BeEmpty();
+        _writeCalls.Should().Be(0);
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+    }
+
+    [Fact(DisplayName = "a refused approval of a supervised submission returns it to AwaitingSupervisorReview with its decision, so the supervisor gate holds")]
+    public async Task RefusedApprovalKeepsSupervisorGate()
+    {
+        // Arrange
+        var supervisor = _fixture.Create<string>();
+        _document = AwaitingReview(supervisors: [supervisor]);
+        _writeResult = StagedCommitWriteResult.Rejected("The child could not be filed.");
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, supervisor, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);
+        _document.State.Should().Be(StagedSubmissionState.AwaitingSupervisorReview);
+        _document.Decision.Should().NotBeNull();
+        _document.Commit.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "a commit of each kind under each parent mode returns Committed with that parent id, the child id and ParentCreated")]
+    [InlineData(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow, false)]
+    [InlineData(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow, true)]
+    [InlineData(ContentKind.NewsReport, StagedSubmissionParentKind.NewsOrganisation, false)]
+    [InlineData(ContentKind.NewsReport, StagedSubmissionParentKind.NewsOrganisation, true)]
+    [InlineData(ContentKind.NewsReport, StagedSubmissionParentKind.NewsShow, false)]
+    [InlineData(ContentKind.Film, null, false)]
+    public async Task CommitOutcomeCarriesParentAndChild(ContentKind kind, StagedSubmissionParentKind? parentKind, bool newParent)
+    {
+        // Arrange
+        var existingParent = _fixture.Create<Guid>();
+        _document = Staged();
+        var decision = new StagedSubmissionDecision
+        {
+            Kind = kind,
+            ParentKind = parentKind,
+            ParentId = kind == ContentKind.Film || newParent ? null : existingParent,
+            NewParentName = newParent ? _fixture.Create<string>() : null
+        };
+        if (!newParent && kind != ContentKind.Film)
+        {
+            var match = parentKind switch
+            {
+                StagedSubmissionParentKind.TvShow => CatalogueParentMatch.For(_fixture.Build<TvShow>().With(x => x.Removed, false).Create()),
+                StagedSubmissionParentKind.NewsOrganisation => CatalogueParentMatch.For(_fixture.Build<NewsOrganisation>().With(x => x.Removed, false).Create()),
+                _ => CatalogueParentMatch.For(_fixture.Build<NewsShow>().With(x => x.Removed, false).Create())
+            };
+            _mocker.GetMock<ICatalogueParentLookup>()
+                .Setup(x => x.FindById(It.IsAny<CatalogueParentKind>(), existingParent))
+                .ReturnsAsync(match);
+        }
+
+        _writeResult = StagedCommitWriteResult.Written(parentCreated: newParent);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, decision, _subject, new IndexingContext());
+
+        // Assert
+        var request = _writeRequests.Should().ContainSingle().Subject;
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        outcome.Kind.Should().Be(kind);
+        outcome.ParentId.Should().Be(request.ParentId);
+        outcome.ChildId.Should().Be(request.ChildId);
+        outcome.ParentCreated.Should().Be(newParent);
+        request.NewParent.Should().Be(newParent);
+        if (kind == ContentKind.Film)
+        {
+            outcome.ParentId.Should().BeNull();
+        }
+        else if (!newParent)
+        {
+            outcome.ParentId.Should().Be(existingParent);
+        }
+    }
+
+    [Fact(DisplayName = "a committed item runs the post-commit index and hero steps with its kind, parent and child ids, and records each step that ran")]
+    public async Task CommittedItemRunsPostCommitSteps()
+    {
+        // Arrange
+        _document = Staged();
+        _mocker.GetMock<IStagedSubmissionPostCommit>()
+            .Setup(x => x.RunAsync(It.IsAny<StagedCommittedItem>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StagedPostCommitResult(Indexed: true, HeroChecked: true));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        _mocker.GetMock<IStagedSubmissionPostCommit>().Verify(
+            x => x.RunAsync(
+                It.Is<StagedCommittedItem>(i => i.Kind == ContentKind.Episode && i.ParentId == _podcast.Id && i.ChildId == outcome.ChildId),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+        _document.Commit!.Steps.Should().Contain("indexed");
+        _document.Commit.Steps.Should().Contain("heroChecked");
+    }
+
+    [Fact(DisplayName = "a post-commit step that throws leaves the item Committed with its outcome and ids unchanged")]
+    public async Task PostCommitFailureLeavesCommitted()
+    {
+        // Arrange
+        _document = Staged();
+        _mocker.GetMock<IStagedSubmissionPostCommit>()
+            .Setup(x => x.RunAsync(It.IsAny<StagedCommittedItem>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The search service is down."));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        outcome.ChildId.Should().Be(_document.Commit!.ChildId);
+        _document.State.Should().Be(StagedSubmissionState.Committed);
+        _document.Commit.Steps.Should().NotContain("indexed");
+    }
+
+    [Fact(DisplayName = "a refused write runs no post-commit step, because nothing was written to the catalogue")]
+    public async Task RefusedWriteRunsNoPostCommit()
+    {
+        // Arrange
+        _document = Staged();
+        _writeResult = StagedCommitWriteResult.Rejected("A language decision is still required.");
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        _mocker.GetMock<IStagedSubmissionPostCommit>().Verify(
+            x => x.RunAsync(It.IsAny<StagedCommittedItem>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     private StagedSubmission Staged(Uri? url = null, bool supervised = false) => _fixture
