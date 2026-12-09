@@ -14,6 +14,7 @@ using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Matching;
 using RedditPodcastPoster.UrlSubmission.Processors;
 using RedditPodcastPoster.UrlSubmission.Services;
+using RedditPodcastPoster.UrlSubmission.Staging;
 using RedditPodcastPoster.UrlSubmission.Submitters;
 
 namespace RedditPodcastPoster.UrlSubmission.Extensions;
@@ -40,12 +41,14 @@ public static class ServiceCollectionExtensions
     {
         services
             .AddSubmitContentTypes()
+            .AddSubmitStaging()
             .AddPeopleServices()
             .AddScoped<IUrlCategoriser, UrlCategoriser>()
             .AddScoped<IAppleUrlCategoriser, AppleUrlCategoriser>()
             .AddScoped<ISpotifyUrlCategoriser, SpotifyUrlCategoriser>()
             .AddScoped<IYouTubeUrlCategoriser, YouTubeUrlCategoriser>()
             .AddScoped<IUrlSubmitter, UrlSubmitter>()
+            .AddScoped<IStagedSubmissionService, StagedSubmissionService>()
             .AddUrlMembershipLookup()
             .AddScoped<IPodcastService, PodcastService>()
             .AddSingleton<IDescriptionHelper, DescriptionHelper>()
@@ -111,5 +114,16 @@ public static class ServiceCollectionExtensions
         }
 
         return services.BindConfiguration<SubmitContentTypesOptions>(SubmitContentTypesOptions.SectionName);
+    }
+
+    /// <summary>Binds <c>submitStaging</c> (off by default, #1211 / S6).</summary>
+    private static IServiceCollection AddSubmitStaging(this IServiceCollection services)
+    {
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(IConfigureOptions<SubmitStagingOptions>)))
+        {
+            return services;
+        }
+
+        return services.BindConfiguration<SubmitStagingOptions>(SubmitStagingOptions.SectionName);
     }
 }
