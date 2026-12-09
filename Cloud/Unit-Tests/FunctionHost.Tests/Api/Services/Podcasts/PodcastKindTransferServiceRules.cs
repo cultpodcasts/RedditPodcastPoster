@@ -827,6 +827,26 @@ public class PodcastKindTransferServiceRules
     }
 
     [Fact(DisplayName =
+        "When the Azure upload fails during a podcast transfer, the transfer does not push to D1 and still reports FailureIndexingPlayables (#1707).")]
+    public async Task transfer_does_not_push_to_d1_when_azure_upload_fails()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _searchUploadSucceeds = false;
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.FailureIndexingPlayables.Should().BeTrue();
+        d1.Verify(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
         "A podcast transfer pushes each kept episode to the D1 search index after the Azure write and deletes the removed " +
         "episode there too, so D1 follows the transfer without waiting for the drip or a reconcile (#1707).")]
     public async Task transfer_pushes_kept_episodes_to_d1_and_deletes_removed_ones()

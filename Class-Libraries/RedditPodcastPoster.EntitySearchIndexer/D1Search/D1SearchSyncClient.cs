@@ -3,17 +3,23 @@ using Microsoft.Extensions.Logging;
 namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 
 /// <summary>
-/// The one D1 search sync client every write path uses to upsert and delete search rows (#1707). It batches to the
+/// The D1 search sync client for the write paths that push single-playable changes (#1707). It batches to the
 /// Worker's request limits, retries each batch with backoff, and records a <see cref="D1SearchSyncFailure"/> for each
-/// document that still fails after the last attempt. It never throws for a D1, network or Auth0 failure, so a D1
-/// problem cannot break the Azure write it runs beside.
+/// document that still fails after the last attempt. A D1, network or Auth0 failure is returned as a result, not
+/// thrown; only cancellation of the supplied token propagates.
 /// </summary>
 public interface ID1SearchSyncClient
 {
-    /// <summary>Upserts the documents. Batches of at most 100; each batch is retried up to <see cref="D1SearchSyncClient.MaxAttempts"/> times.</summary>
+    /// <summary>
+    /// Upserts the documents. Batches of at most 100; each batch is retried up to <see cref="D1SearchSyncClient.MaxAttempts"/> times.
+    /// Wired: kind transfer and episode reparent. Not wired: drip, reconcile (they keep their own path).
+    /// </summary>
     Task<D1SearchSyncResult> UpsertDocuments(IReadOnlyCollection<D1SearchDocument> documents, CancellationToken cancellationToken);
 
-    /// <summary>Deletes the ids. Batches of at most 1000; each batch is retried up to <see cref="D1SearchSyncClient.MaxAttempts"/> times.</summary>
+    /// <summary>
+    /// Deletes the ids. Batches of at most 1000; each batch is retried up to <see cref="D1SearchSyncClient.MaxAttempts"/> times.
+    /// Wired: kind transfer (removed episodes) only.
+    /// </summary>
     Task<D1SearchSyncResult> DeleteDocuments(IReadOnlyCollection<string> ids, CancellationToken cancellationToken);
 }
 

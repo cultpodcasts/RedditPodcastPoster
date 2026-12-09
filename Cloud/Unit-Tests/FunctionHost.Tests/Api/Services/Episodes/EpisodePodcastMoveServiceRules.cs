@@ -86,6 +86,73 @@ public class EpisodePodcastMoveServiceRules
     }
 
     [Fact(DisplayName =
+        "A D1 sync failure returned by the client leaves the episode move Accepted, because D1 is a shadow write and the Azure upload already succeeded (#1707).")]
+    public async Task d1_failure_result_does_not_change_move_outcome()
+    {
+        // Arrange
+        var source = _fixture.CreatePodcast();
+        var target = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(source);
+        _podcasts.Seed(source, target);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new D1SearchSyncResult(0, 0,
+                [new D1SearchSyncFailure(episode.Id.ToString(), D1SearchSyncOperation.Upsert, 3, "HTTP 503", DateTime.UtcNow)]));
+
+        // Act
+        var result = await Move(source.Id, episode.Id, targetPodcastId: target.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodePodcastMoveStatus.Accepted);
+        result.FailureIndexing.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A D1 sync that throws does not change the episode move outcome: the move is still Accepted and the source row is still deleted (#1707).")]
+    public async Task d1_exception_does_not_change_move_outcome()
+    {
+        // Arrange
+        var source = _fixture.CreatePodcast();
+        var target = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(source);
+        _podcasts.Seed(source, target);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("d1 unavailable"));
+
+        // Act
+        var result = await Move(source.Id, episode.Id, targetPodcastId: target.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodePodcastMoveStatus.Accepted);
+        (await _episodes.GetEpisode(source.Id, episode.Id)).Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "When the Azure upload fails the episode move is Failed with FailureIndexing and the D1 sync is not called, because the source row is kept for a re-send (#1707).")]
+    public async Task d1_not_called_when_azure_upload_fails()
+    {
+        // Arrange
+        var source = _fixture.CreatePodcast();
+        var target = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(source);
+        _podcasts.Seed(source, target);
+        _episodes.Seed(episode);
+        _searchUploadSucceeds = false;
+
+        // Act
+        var result = await Move(source.Id, episode.Id, targetPodcastId: target.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodePodcastMoveStatus.Failed);
+        result.FailureIndexing.Should().BeTrue();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Verify(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
         "Moving an episode to another podcast saves it under the target partition with the target name, deletes the source row, uploads search, and rewrites the short link.")]
     public async Task move_reparents_episode_and_rewrites_short_link()
     {

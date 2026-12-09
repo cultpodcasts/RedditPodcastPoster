@@ -741,27 +741,36 @@ public class PodcastKindTransferService(
     private readonly record struct SearchSwapResult(bool Indexed, bool DeleteSourceRows);
 
     /// <summary>
-    /// The D1 mirror of the Azure swap (#1707), sent after the Azure write. Its failures are recorded by the client
-    /// and never change the transfer outcome, so Azure stays the live index until SP-5.1.
+    /// The D1 mirror of the Azure swap (#1707), run only after the Azure upload succeeded. It uses
+    /// <see cref="CancellationToken.None"/> like the Azure swap, and it never throws: a D1 failure is recorded by the
+    /// client (or logged here) and never changes the transfer outcome, so Azure stays the live index until SP-5.1.
     /// </summary>
     private async Task SyncD1(
         IReadOnlyList<Episode> episodes,
         IReadOnlyList<EpisodeSearchRecord> documents,
         IReadOnlyList<Guid> excluded)
     {
-        var excludedIds = excluded.Select(id => id.ToString()).ToArray();
-        var excludedSet = excludedIds.ToHashSet(StringComparer.Ordinal);
-        var byId = episodes.ToDictionary(e => e.Id.ToString(), StringComparer.Ordinal);
-        var upserts = documents
-            .Where(d => !excludedSet.Contains(d.Id) && byId.ContainsKey(d.Id))
-            .Select(d =>
-            {
-                var episode = byId[d.Id];
-                return D1SearchDocuments.From(d, episode.Description, episode.Guests, episode.Timestamp);
-            })
-            .ToArray();
-        await d1SearchSync.UpsertDocuments(upserts, CancellationToken.None);
-        await d1SearchSync.DeleteDocuments(excludedIds, CancellationToken.None);
+        try
+        {
+            var excludedIds = excluded.Select(id => id.ToString()).ToArray();
+            var excludedSet = excludedIds.ToHashSet(StringComparer.Ordinal);
+            var byId = episodes.ToDictionary(e => e.Id.ToString(), StringComparer.Ordinal);
+            var upserts = documents
+                .Where(d => !excludedSet.Contains(d.Id) && byId.ContainsKey(d.Id))
+                .Select(d =>
+                {
+                    var episode = byId[d.Id];
+                    return D1SearchDocuments.From(d, episode.Description, episode.Guests, episode.Timestamp);
+                })
+                .ToArray();
+            await d1SearchSync.UpsertDocuments(upserts, CancellationToken.None);
+            await d1SearchSync.DeleteDocuments(excludedIds, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{method}: D1 search sync failed for podcast kind transfer; the transfer is unaffected.",
+                nameof(SyncD1));
+        }
     }
 
     private async Task<SearchSwapResult> SwapSearch(
@@ -775,7 +784,11 @@ public class PodcastKindTransferService(
             .ToList();
         var documents = CatalogueSearchDocuments.FromPodcastEpisodes(podcast, episodes, contentKind);
         var uploaded = await searchSwap.UploadAsync(documents, CancellationToken.None);
-        await SyncD1(episodes, documents, excluded);
+        if (uploaded)
+        {
+            await SyncD1(episodes, documents, excluded);
+        }
+
         if (excluded.Count == 0)
         {
             return new SearchSwapResult(uploaded, DeleteSourceRows: true);

@@ -21,7 +21,24 @@ public class D1SearchSyncClientRules
     }
 
     private D1SearchSyncClient Sut() =>
-        new(_writer.Object, TimeProvider.System, Mock.Of<ILogger<D1SearchSyncClient>>());
+        new(_writer.Object, new ImmediateTimeProvider(), Mock.Of<ILogger<D1SearchSyncClient>>());
+
+    /// <summary>Fires every timer at once, so retry backoff costs no real time in tests.</summary>
+    private sealed class ImmediateTimeProvider : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            callback(state);
+            return new NoopTimer();
+        }
+
+        private sealed class NoopTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
 
     private void WriterSucceeds()
     {
@@ -101,6 +118,56 @@ public class D1SearchSyncClientRules
         failure.Attempts.Should().Be(D1SearchSyncClient.MaxAttempts);
         failure.Error.Should().Be("HTTP 503: unavailable");
         failure.FailedAtUtc.Kind.Should().Be(DateTimeKind.Utc);
+    }
+
+    [Fact(DisplayName =
+        "A D1 delete that still fails after the third attempt is recorded as a Delete failure with its id, attempt count and " +
+        "error, so the removal can be found and replayed.")]
+    public async Task delete_failing_every_attempt_is_recorded_as_delete()
+    {
+        // Arrange
+        var id = _fixture.CreateGuid().ToString();
+        _writer.Setup(w => w.Write(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new D1SearchWriteResult(true, false, 0, 0, 0, 0, "HTTP 500"));
+
+        // Act
+        var result = await Sut().DeleteDocuments([id], CancellationToken.None);
+
+        // Assert
+        _writer.Verify(w => w.Write(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(D1SearchSyncClient.MaxAttempts));
+        result.Deleted.Should().Be(0);
+        var failure = result.Failures.Should().ContainSingle().Subject;
+        failure.Id.Should().Be(id);
+        failure.Operation.Should().Be(D1SearchSyncOperation.Delete);
+        failure.Attempts.Should().Be(D1SearchSyncClient.MaxAttempts);
+        failure.Error.Should().Be("HTTP 500");
+    }
+
+    [Fact(DisplayName =
+        "A D1 delete that fails once and then succeeds is retried, so a transient Worker error does not leave a removed " +
+        "playable in the search index.")]
+    public async Task delete_failing_once_is_retried_and_succeeds()
+    {
+        // Arrange
+        var id = _fixture.CreateGuid().ToString();
+        var calls = 0;
+        _writer.Setup(w => w.Write(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                calls++;
+                return calls == 1
+                    ? new D1SearchWriteResult(true, false, 0, 0, 0, 0, "HTTP 503")
+                    : new D1SearchWriteResult(true, true, 0, 1, 0, 0, null);
+            });
+
+        // Act
+        var result = await Sut().DeleteDocuments([id], CancellationToken.None);
+
+        // Assert
+        calls.Should().Be(2);
+        result.Succeeded.Should().BeTrue();
+        result.Deleted.Should().Be(1);
     }
 
     [Fact(DisplayName =

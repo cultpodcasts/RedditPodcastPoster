@@ -34,6 +34,24 @@ public class EpisodePodcastMoveService(
     IShortnerService shortnerService,
     ILogger<EpisodePodcastMoveService> logger) : IEpisodePodcastMoveService
 {
+    /// <summary>
+    /// D1 mirror of the Azure upload (#1707), run only after that upload succeeded. It uses <see cref="CancellationToken.None"/>
+    /// so a cancelled request cannot stop the move before the source-row delete, and it never throws: a D1 failure is
+    /// recorded by the client (or logged here) and leaves the move outcome unchanged.
+    /// </summary>
+    private async Task PushD1Async(Podcast target, Episode episode)
+    {
+        try
+        {
+            await d1SearchSync.UpsertDocuments([D1SearchDocuments.For(target, episode)], CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{method}: D1 search sync failed for episode '{episodeId}'; the move is unaffected.",
+                nameof(MoveAsync), episode.Id);
+        }
+    }
+
     public async Task<EpisodePodcastMoveResult> MoveAsync(
         EpisodePodcastMoveCommand command,
         CancellationToken cancellationToken)
@@ -126,10 +144,7 @@ public class EpisodePodcastMoveService(
             {
                 new PodcastEpisode(target, episode).ToEpisodeSearchRecord(includeUnifiedPlayableFields: true)
             };
-            var azureIndexed = await searchSwap.UploadAsync(documents, cancellationToken);
-            // D1 mirror after the Azure write (#1707). Its failures are recorded by the client and do not change the move.
-            await d1SearchSync.UpsertDocuments([D1SearchDocuments.For(target, episode)], cancellationToken);
-            if (!azureIndexed)
+            if (!await searchSwap.UploadAsync(documents, cancellationToken))
             {
                 logger.LogError(
                     "{method}: Search upload failed for episode '{episodeId}' under podcast '{podcastId}'. Source row kept; re-send to resume.",
@@ -142,6 +157,8 @@ public class EpisodePodcastMoveService(
                     SitePath(target, episode),
                     FailureIndexing: true);
             }
+
+            await PushD1Async(target, episode);
 
             if (await episodeRepository.GetEpisode(command.PodcastId, command.EpisodeId) is not null)
             {
