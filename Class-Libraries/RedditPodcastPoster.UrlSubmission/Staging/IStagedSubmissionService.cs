@@ -50,24 +50,22 @@ public enum StageOutcomeKind
 }
 
 /// <param name="Kind">What happened.</param>
-/// <param name="Submission">The staged document for <see cref="StageOutcomeKind.Staged"/> and <see cref="StageOutcomeKind.AlreadyStaged"/>; null otherwise.</param>
-/// <param name="StagedSubmissionId">The existing document's id for <see cref="StageOutcomeKind.StagedByOther"/>. The submitter is not exposed.</param>
+/// <param name="StagedSubmissionId">The staged document's id for <see cref="StageOutcomeKind.Staged"/>, <see cref="StageOutcomeKind.AlreadyStaged"/> and <see cref="StageOutcomeKind.StagedByOther"/>. The submitter is not exposed. The caller GETs the document; a command returns the id only.</param>
 /// <param name="ImmediateResult">The persisting submit result for <see cref="StageOutcomeKind.Immediate"/>.</param>
 /// <param name="RejectionMessage">Shown to the submitter for <see cref="StageOutcomeKind.Rejected"/>.</param>
 public sealed record StageOutcome(
     StageOutcomeKind Kind,
-    StagedSubmission? Submission = null,
     Guid? StagedSubmissionId = null,
     SubmitResult? ImmediateResult = null,
     string? RejectionMessage = null)
 {
-    public static StageOutcome Staged(StagedSubmission submission) => new(StageOutcomeKind.Staged, submission);
+    public static StageOutcome Staged(Guid stagedSubmissionId) => new(StageOutcomeKind.Staged, stagedSubmissionId);
 
-    public static StageOutcome AlreadyStaged(StagedSubmission submission) =>
-        new(StageOutcomeKind.AlreadyStaged, submission);
+    public static StageOutcome AlreadyStaged(Guid stagedSubmissionId) =>
+        new(StageOutcomeKind.AlreadyStaged, stagedSubmissionId);
 
     public static StageOutcome ByOther(Guid stagedSubmissionId) =>
-        new(StageOutcomeKind.StagedByOther, StagedSubmissionId: stagedSubmissionId);
+        new(StageOutcomeKind.StagedByOther, stagedSubmissionId);
 
     public static StageOutcome Immediate(SubmitResult result) => new(StageOutcomeKind.Immediate, ImmediateResult: result);
 
