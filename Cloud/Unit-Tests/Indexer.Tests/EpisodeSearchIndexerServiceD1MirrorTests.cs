@@ -38,12 +38,8 @@ public class EpisodeSearchIndexerServiceD1MirrorTests
         });
         _mocker.Use(_searchClient);
         // The push mirror writes through the sync client (#1709), so back it with the same writer mock.
-        _mocker.Use<ID1SearchSyncClient>(new D1SearchSyncClient(
-            _mocker.GetMock<ID1SearchIndexWriter>().Object,
-            TimeProvider.System,
-            Mock.Of<Microsoft.Extensions.Logging.ILogger<D1SearchSyncClient>>(),
-            null,
-            Mock.Of<ID1SearchPushFailureRecorder>()));
+        _mocker.Use<TimeSpan?>(null);
+        _mocker.Use<ID1SearchSyncClient>(_mocker.CreateInstance<D1SearchSyncClient>());
         _mocker.GetMock<IEpisodeRepository>()
             .Setup(r => r.GetBy(It.IsAny<Expression<Func<Episode, bool>>>()))
             .ReturnsAsync(() => _episode);

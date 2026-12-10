@@ -26,6 +26,7 @@ public class D1SearchPushRetryRules
         _mocker.GetMock<TimeProvider>()
             .Setup(t => t.GetUtcNow())
             .Returns(() => new DateTimeOffset(_now, TimeSpan.Zero));
+        _mocker.Use<TimeSpan?>(null);
         _mocker.GetMock<ID1SearchIndexWriter>()
             .SetupGet(w => w.IsActive)
             .Returns(true);
@@ -106,15 +107,7 @@ public class D1SearchPushRetryRules
 
     private D1SearchPushFailureRecorder Recorder() => _mocker.CreateInstance<D1SearchPushFailureRecorder>();
 
-    /// <summary>
-    /// The sync client has a <see cref="TimeSpan"/>? constructor parameter that AutoMocker cannot resolve, so it is built
-    /// with named arguments over the AutoMocker mocks (the writer and the recorder).
-    /// </summary>
-    private D1SearchSyncClient SyncClient() => new(
-        _mocker.GetMock<ID1SearchIndexWriter>().Object,
-        TimeProvider.System,
-        Mock.Of<ILogger<D1SearchSyncClient>>(),
-        failureRecorder: _mocker.GetMock<ID1SearchPushFailureRecorder>().Object);
+    private D1SearchSyncClient SyncClient() => _mocker.CreateInstance<D1SearchSyncClient>();
 
     [Fact(DisplayName =
         "A D1 push that is not confirmed is queued with its document id, operation, error class, attempt count and next " +

@@ -30,12 +30,8 @@ public class D1SearchChangeFeedTests
         _mocker.Use<IOptions<D1SearchOptions>>(Options.Create(new D1SearchOptions()));
         _mocker.Use(TimeProvider.System);
         // The drip writes through the sync client (#1709), so back it with the same writer mock.
-        _mocker.Use<ID1SearchSyncClient>(new D1SearchSyncClient(
-            _mocker.GetMock<ID1SearchIndexWriter>().Object,
-            TimeProvider.System,
-            Mock.Of<Microsoft.Extensions.Logging.ILogger<D1SearchSyncClient>>(),
-            null,
-            _mocker.GetMock<ID1SearchPushFailureRecorder>().Object));
+        _mocker.Use<TimeSpan?>(null);
+        _mocker.Use<ID1SearchSyncClient>(_mocker.CreateInstance<D1SearchSyncClient>());
         var writer = _mocker.GetMock<ID1SearchIndexWriter>();
         writer.SetupGet(w => w.IsActive).Returns(() => _active);
         writer.Setup(w => w.Write(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(),

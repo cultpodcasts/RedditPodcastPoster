@@ -57,7 +57,6 @@ public interface ID1SearchPushFailureRecorder
 
 public sealed class D1SearchPushFailureRecorder(
     ID1SearchPushRetryStore store,
-    TimeProvider timeProvider,
     ILogger<D1SearchPushFailureRecorder> logger) : ID1SearchPushFailureRecorder
 {
     public async Task RecordAsync(IReadOnlyCollection<D1SearchSyncFailure> failures, CancellationToken cancellationToken)
