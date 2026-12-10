@@ -3,6 +3,7 @@ using FluentAssertions;
 using Indexer.Activities;
 using Indexer.Services;
 using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
@@ -36,6 +37,54 @@ public class PublisherD1DripRules
         _mocker.GetMock<ID1SearchChangeFeed>()
             .Setup(x => x.Drip(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new D1SearchChangeFeedResult(true, true, 0, 0, 0, false));
+        _mocker.GetMock<ID1SearchPushRetryService>()
+            .Setup(x => x.RetryDue(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(D1SearchPushRetryResult.Inactive);
+    }
+
+    private void RetryQueueIs(D1SearchPushRetryResult result) =>
+        _mocker.GetMock<ID1SearchPushRetryService>()
+            .Setup(x => x.RetryDue(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+    private void VerifyLoggedAt(LogLevel level, Times times) =>
+        _mocker.GetMock<ILogger<global::Indexer.Activities.Publisher>>().Verify(x => x.Log(
+                level,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            times);
+
+    [Fact(DisplayName =
+        "A pending D1 push whose first failure is older than the retry window logs a Warning, so a retry queue that is not " +
+        "keeping up is visible.")]
+    public async Task stale_pending_push_logs_a_warning()
+    {
+        // Arrange
+        RetryQueueIs(new D1SearchPushRetryResult(true, 0, 0, 0, 1, 0, Stale: 1));
+
+        // Act
+        await Run();
+
+        // Assert
+        VerifyLoggedAt(LogLevel.Warning, Times.AtLeastOnce());
+    }
+
+    [Fact(DisplayName =
+        "Abandoned D1 pushes alone do not log a Warning each hour, because each one is already logged once at Error when it " +
+        "is abandoned; the hourly count is logged at Information.")]
+    public async Task abandoned_pushes_alone_do_not_log_a_warning_every_hour()
+    {
+        // Arrange
+        RetryQueueIs(new D1SearchPushRetryResult(true, 0, 0, 0, 0, 3, 0));
+
+        // Act
+        await Run();
+
+        // Assert
+        VerifyLoggedAt(LogLevel.Warning, Times.Never());
+        VerifyLoggedAt(LogLevel.Information, Times.AtLeastOnce());
     }
 
     private Task<IndexerContext> Run() =>

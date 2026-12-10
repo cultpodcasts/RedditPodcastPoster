@@ -16,6 +16,7 @@ public class Publisher(
     IHomepagePublisher contentPublisher,
     ISearchIndexerService searchIndexerService,
     ID1SearchChangeFeed d1SearchChangeFeed,
+    ID1SearchPushRetryService d1SearchPushRetry,
     IFilmSearchPusher filmSearchPusher,
     IActivityOptionsProvider activityOptionsProvider,
     IOptions<IndexerOptions> indexerOptions,
@@ -131,6 +132,19 @@ public class Publisher(
                     "{class}: D1 search drip incomplete (upserts {Upserts}, deletes {Deletes}, not built {FailedToBuild}, " +
                     "write failures {WritesFailed}); the next hour repeats it.",
                     nameof(Publisher), result.Upserts, result.Deletes, result.FailedToBuild, result.WritesFailed);
+            }
+
+            // #1709: re-send the D1 pushes that failed earlier and are due. The counts are logged every hour. A Warning
+            // is only for stale pending pushes (first failure older than the retry window, so the retry job is not
+            // keeping up). An abandoned push is logged once at Error when it is abandoned, so it is not repeated here.
+            var retry = await d1SearchPushRetry.RetryDue(CancellationToken.None);
+            if (retry.Ran)
+            {
+                logger.Log(
+                    retry.Stale > 0 ? LogLevel.Warning : LogLevel.Information,
+                    "{class}: D1 search push retry queue: pending {Pending}, abandoned {Abandoned}, stale {Stale} " +
+                    "(this run: due {Due}, succeeded {Succeeded}, failed {Failed}).",
+                    nameof(Publisher), retry.Pending, retry.Abandoned, retry.Stale, retry.Due, retry.Succeeded, retry.Failed);
             }
         }
         catch (Exception ex)

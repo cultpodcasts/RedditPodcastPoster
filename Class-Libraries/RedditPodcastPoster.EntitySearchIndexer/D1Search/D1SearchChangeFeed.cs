@@ -38,6 +38,7 @@ public interface ID1SearchChangeFeed
 public sealed class D1SearchChangeFeed(
     ID1SearchCatalogue catalogue,
     ID1SearchIndexWriter writer,
+    ID1SearchSyncClient syncClient,
     IOptions<D1SearchOptions> options,
     TimeProvider timeProvider,
     ILogger<D1SearchChangeFeed> logger) : ID1SearchChangeFeed
@@ -63,7 +64,7 @@ public sealed class D1SearchChangeFeed(
         }
 
         var sinceTs = since.ToUnixTimeSeconds();
-        var batch = new Batch(writer, cancellationToken);
+        var batch = new Batch(syncClient, cancellationToken);
         var failedToBuild = 0;
         try
         {
@@ -104,7 +105,7 @@ public sealed class D1SearchChangeFeed(
     }
 
     /// <summary>Buffers documents and deletes and flushes them in request-sized chunks.</summary>
-    private sealed class Batch(ID1SearchIndexWriter writer, CancellationToken cancellationToken)
+    private sealed class Batch(ID1SearchSyncClient syncClient, CancellationToken cancellationToken)
     {
         private readonly List<D1SearchDocument> _upserts = [];
         private readonly List<string> _deletes = [];
@@ -150,8 +151,10 @@ public sealed class D1SearchChangeFeed(
                 return;
             }
 
-            var result = await writer.Write(_upserts.ToArray(), _deletes.ToArray(), cancellationToken);
-            WritesFailed |= !result.Succeeded;
+            // Through the sync client, so an unconfirmed push is queued for retry (#1709).
+            var upserts = await syncClient.UpsertDocuments(_upserts.ToArray(), cancellationToken);
+            var deletes = await syncClient.DeleteDocuments(_deletes.ToArray(), cancellationToken);
+            WritesFailed |= !(upserts.Succeeded && deletes.Succeeded);
             _upserts.Clear();
             _deletes.Clear();
         }

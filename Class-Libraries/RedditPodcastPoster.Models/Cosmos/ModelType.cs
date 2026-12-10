@@ -122,5 +122,8 @@ public enum ModelType
     IndexPreviewHandoffChunk = 39,
 
     [JsonPropertyName(nameof(StagedSubmission))]
-    StagedSubmission = 40
+    StagedSubmission = 40,
+
+    [JsonPropertyName(nameof(D1SearchPushRetry))]
+    D1SearchPushRetry = 41
 }

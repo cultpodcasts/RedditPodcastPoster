@@ -174,6 +174,9 @@ public static class ServiceCollectionExtensions
                 .AddSingleton<IEpisodeLookupMissesStore>(s =>
                     new EpisodeLookupMissesStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateEpisodeLookupMissesContainer()))
+                .AddSingleton<ID1SearchPushRetryStore>(s =>
+                    new D1SearchPushRetryStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
                 .AddSingleton<ID1SearchReconcileWatermarkStore>(s =>
                     new D1SearchReconcileWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
