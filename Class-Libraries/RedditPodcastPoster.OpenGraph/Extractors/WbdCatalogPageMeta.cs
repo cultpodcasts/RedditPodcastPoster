@@ -156,7 +156,8 @@ public static partial class WbdCatalogPageMeta
 
     /// <summary>
     /// Path segment <c>e1</c> or <c>e1-slug</c> — not a Guid that merely starts with <c>e</c>+digit
-    /// (e.g. <c>e1d03033-…</c>). Shared with Discovery+ slug-style show-id exclusion.
+    /// (e.g. <c>e1d03033-…</c>, or the all-digit first group of <c>e1234567-…</c>, which the
+    /// <c>^e\d+(-|$)</c> pattern would otherwise match). Shared with Discovery+ slug-style show-id exclusion.
     /// </summary>
     public static bool IsEpisodeSegment(string segment) =>
         !string.IsNullOrEmpty(segment) &&
