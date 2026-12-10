@@ -7,8 +7,12 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 /// <summary>The backoff and the max-attempts rule for queued D1 pushes (#1709).</summary>
 public static class D1SearchPushRetryPolicy
 {
-    /// <summary>Total sends of one document before it is abandoned (the first send counts).</summary>
-    public const int MaxAttempts = 8;
+    /// <summary>
+    /// Total sends of one document before it is abandoned (the first send counts). With the 5-minute base and the 6-hour
+    /// cap the waits are 5, 10, 20, 40, 80, 160, 320, 360, 360 minutes: a window of 22 h 35 min after the first failure
+    /// (<see cref="RetryWindow"/>), long enough to ride out an overnight D1 outage.
+    /// </summary>
+    public const int MaxAttempts = 10;
 
     /// <summary>The delay after the first failed send. Each later failure doubles it.</summary>
     public static readonly TimeSpan BaseDelay = TimeSpan.FromMinutes(5);
@@ -18,6 +22,10 @@ public static class D1SearchPushRetryPolicy
 
     /// <summary>The most queued documents one retry run sends, oldest first. The rest wait for the next run.</summary>
     public const int MaxRetriesPerRun = 500;
+
+    /// <summary>The time from the first failure to the abandon: the sum of the waits after failures 1 to MaxAttempts - 1.</summary>
+    public static TimeSpan RetryWindow =>
+        TimeSpan.FromTicks(Enumerable.Range(1, MaxAttempts - 1).Sum(n => DelayAfter(n).Ticks));
 
     public static bool IsAbandoned(int attempts) => attempts >= MaxAttempts;
 

@@ -14,6 +14,16 @@ public interface ID1SearchPushRetryStore
     /// <summary>Removes the queued push. A missing item is not an error.</summary>
     Task DeleteAsync(string operation, string documentId, CancellationToken cancellationToken = default);
 
-    /// <summary>Every queued push, pending and abandoned. The set is small (only failed pushes), so it is read whole.</summary>
-    Task<IReadOnlyList<D1SearchPushRetry>> ListAsync(CancellationToken cancellationToken = default);
+    /// <summary>
+    /// At most <paramref name="maxCount"/> pending pushes whose next attempt time is at or before
+    /// <paramref name="nowUtc"/>, oldest next attempt first. The query is bounded in the store, so the queue is never
+    /// read whole.
+    /// </summary>
+    Task<IReadOnlyList<D1SearchPushRetry>> ListDueAsync(DateTime nowUtc, int maxCount, CancellationToken cancellationToken = default);
+
+    /// <summary>The number of queued pushes with the given status.</summary>
+    Task<int> CountAsync(D1SearchPushRetryStatus status, CancellationToken cancellationToken = default);
+
+    /// <summary>Pending pushes whose first failure is at or before <paramref name="cutoffUtc"/>, at most <paramref name="maxCount"/>.</summary>
+    Task<IReadOnlyList<D1SearchPushRetry>> ListPendingFailedBeforeAsync(DateTime cutoffUtc, int maxCount, CancellationToken cancellationToken = default);
 }

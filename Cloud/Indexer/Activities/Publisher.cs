@@ -134,15 +134,17 @@ public class Publisher(
                     nameof(Publisher), result.Upserts, result.Deletes, result.FailedToBuild, result.WritesFailed);
             }
 
-            // #1709: re-send the D1 pushes that failed earlier and are due. The counts are the health signal: any
-            // pending or abandoned push is logged at Warning every hour until it clears.
+            // #1709: re-send the D1 pushes that failed earlier and are due. The counts are logged every hour. A Warning
+            // is only for stale pending pushes (first failure older than the retry window, so the retry job is not
+            // keeping up). An abandoned push is logged once at Error when it is abandoned, so it is not repeated here.
             var retry = await d1SearchPushRetry.RetryDue(CancellationToken.None);
-            if (retry.Ran && (retry.Pending > 0 || retry.Abandoned > 0))
+            if (retry.Ran)
             {
-                logger.LogWarning(
-                    "{class}: D1 search push retry queue: pending {Pending}, abandoned {Abandoned} (this run: due {Due}, " +
-                    "succeeded {Succeeded}, failed {Failed}).",
-                    nameof(Publisher), retry.Pending, retry.Abandoned, retry.Due, retry.Succeeded, retry.Failed);
+                logger.Log(
+                    retry.Stale > 0 ? LogLevel.Warning : LogLevel.Information,
+                    "{class}: D1 search push retry queue: pending {Pending}, abandoned {Abandoned}, stale {Stale} " +
+                    "(this run: due {Due}, succeeded {Succeeded}, failed {Failed}).",
+                    nameof(Publisher), retry.Pending, retry.Abandoned, retry.Stale, retry.Due, retry.Succeeded, retry.Failed);
             }
         }
         catch (Exception ex)
