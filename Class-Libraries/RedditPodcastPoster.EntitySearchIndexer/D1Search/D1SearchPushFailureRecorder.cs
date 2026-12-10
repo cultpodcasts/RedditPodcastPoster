@@ -24,6 +24,15 @@ public static class D1SearchPushRetryPolicy
     /// <summary>The most queued documents one retry run sends, oldest first. The rest wait for the next run.</summary>
     public const int MaxRetriesPerRun = 500;
 
+    /// <summary>
+    /// How long an abandoned push stays queued after its last failure (the one that abandoned it) before the retry job
+    /// clears it (#1711). Seven days, the same retention as committed and discarded staged submissions.
+    /// </summary>
+    public static readonly TimeSpan AbandonedRetention = TimeSpan.FromDays(7);
+
+    /// <summary>The most abandoned pushes one run clears, oldest first. The rest wait for the next hourly run.</summary>
+    public const int MaxAbandonedClearedPerRun = 500;
+
     /// <summary>The minimum time from the first failure to the abandon: the sum of the waits after failures 1 to MaxAttempts - 1. Hourly runs can make it longer.</summary>
     public static TimeSpan RetryWindow =>
         TimeSpan.FromTicks(Enumerable.Range(1, MaxAttempts - 1).Sum(n => DelayAfter(n).Ticks));
