@@ -9,10 +9,19 @@ public interface ID1SearchPushRetryStore
     /// <returns>The queued push, or null when none is queued for that operation and document.</returns>
     Task<D1SearchPushRetry?> GetAsync(string operation, string documentId, CancellationToken cancellationToken = default);
 
-    Task SaveAsync(D1SearchPushRetry record, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Writes the queued push, conditional on its <see cref="D1SearchPushRetry.ETag"/> (#1715): a new item (no ETag) is
+    /// created, an existing one is replaced only if its ETag still matches the one it was read with.
+    /// </summary>
+    /// <returns>True when written; false when another writer changed or created the item first (the caller re-reads).</returns>
+    Task<bool> SaveAsync(D1SearchPushRetry record, CancellationToken cancellationToken = default);
 
-    /// <summary>Removes the queued push. A missing item is not an error.</summary>
-    Task DeleteAsync(string operation, string documentId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Removes the queued push only if its ETag still matches the one it was read with (#1715), so a push re-queued by
+    /// a later failure (a new ETag) is kept. A missing item counts as removed.
+    /// </summary>
+    /// <returns>True when removed or already gone; false when the item changed since it was read and was kept.</returns>
+    Task<bool> DeleteIfUnchangedAsync(D1SearchPushRetry record, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// At most <paramref name="maxCount"/> pending pushes whose next attempt time is at or before

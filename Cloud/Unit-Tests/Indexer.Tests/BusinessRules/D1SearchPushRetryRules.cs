@@ -36,6 +36,12 @@ public class D1SearchPushRetryRules
         _mocker.GetMock<ID1SearchPushRetryStore>()
             .Setup(s => s.ListPendingFailedBeforeAsync(It.IsAny<DateTime>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<D1SearchPushRetry>());
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.SaveAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.DeleteIfUnchangedAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
     }
 
     private D1SearchDocument Document(string id) => new()
@@ -123,7 +129,7 @@ public class D1SearchPushRetryRules
         _mocker.GetMock<ID1SearchPushRetryStore>()
             .Setup(s => s.SaveAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()))
             .Callback<D1SearchPushRetry, CancellationToken>((r, _) => saved = r)
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
         var failure = new D1SearchSyncFailure(id, D1SearchSyncOperation.Upsert, 1, "HTTP 503", _now, "WriterFailed");
 
         // Act
@@ -311,8 +317,9 @@ public class D1SearchPushRetryRules
 
         // Assert
         result.Succeeded.Should().Be(1);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            nameof(D1SearchSyncOperation.Upsert), id, It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.Is<D1SearchPushRetry>(r => r.DocumentId == id && r.Operation == nameof(D1SearchSyncOperation.Upsert)),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -331,8 +338,7 @@ public class D1SearchPushRetryRules
 
         // Assert
         result.Failed.Should().Be(1);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -373,8 +379,9 @@ public class D1SearchPushRetryRules
         result.Succeeded.Should().Be(1);
         _mocker.GetMock<ID1SearchSyncClient>().Verify(s => s.DeleteDocuments(
             It.Is<IReadOnlyCollection<string>>(ids => ids.Single() == id), It.IsAny<CancellationToken>()), Times.Once);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            nameof(D1SearchSyncOperation.Delete), id, It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.Is<D1SearchPushRetry>(r => r.DocumentId == id && r.Operation == nameof(D1SearchSyncOperation.Delete)),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -392,8 +399,7 @@ public class D1SearchPushRetryRules
 
         // Assert
         result.Failed.Should().Be(1);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -414,8 +420,7 @@ public class D1SearchPushRetryRules
         _mocker.GetMock<ID1SearchPushFailureRecorder>().Verify(r => r.RecordAsync(
             It.Is<IReadOnlyCollection<D1SearchSyncFailure>>(f => f.Single().Id == id && f.Single().ErrorClass == "BuildFailed"),
             It.IsAny<CancellationToken>()), Times.Once);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -433,8 +438,9 @@ public class D1SearchPushRetryRules
         await Service().RetryDue(CancellationToken.None);
 
         // Assert
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            nameof(D1SearchSyncOperation.Upsert), id, It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.Is<D1SearchPushRetry>(r => r.DocumentId == id && r.Operation == nameof(D1SearchSyncOperation.Upsert)),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -474,5 +480,130 @@ public class D1SearchPushRetryRules
             _now - D1SearchPushRetryPolicy.RetryWindow,
             It.IsAny<int>(),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A confirmed retry clears a queued push that nobody else touched, using the ETag it was read with, so the queue " +
+        "item is removed once the document is confirmed.")]
+    public async Task confirmed_retry_clears_an_unchanged_queued_push_under_the_etag_it_was_read_with()
+    {
+        // Arrange
+        var id = _fixture.CreateGuid().ToString();
+        var listed = Queued(id, D1SearchSyncOperation.Upsert, 1, _now.AddMinutes(-1));
+        listed.ETag = _fixture.Create<string>();
+        QueueHolds(listed);
+        CatalogueHolds(new D1SearchCandidate(id, Document(id)));
+        SyncConfirms();
+
+        // Act
+        var result = await Service().RetryDue(CancellationToken.None);
+
+        // Assert
+        result.Succeeded.Should().Be(1);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.Is<D1SearchPushRetry>(r => r.DocumentId == id && r.ETag == listed.ETag),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A confirmed retry does not remove a queued push that a later failure re-queued with a new ETag, so the new failure " +
+        "stays queued for the next retry run.")]
+    public async Task confirmed_retry_does_not_remove_a_push_requeued_with_a_new_etag()
+    {
+        // Arrange
+        var id = _fixture.CreateGuid().ToString();
+        var listed = Queued(id, D1SearchSyncOperation.Upsert, 1, _now.AddMinutes(-1));
+        listed.ETag = _fixture.Create<string>();
+        QueueHolds(listed);
+        CatalogueHolds(new D1SearchCandidate(id, Document(id)));
+        SyncConfirms();
+        // The store refuses the delete: the item was re-queued by a failure after this run read it, so it has a new ETag.
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.DeleteIfUnchangedAsync(It.Is<D1SearchPushRetry>(r => r.ETag == listed.ETag), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        // Act
+        var result = await Service().RetryDue(CancellationToken.None);
+
+        // Assert
+        result.Succeeded.Should().Be(0);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.Is<D1SearchPushRetry>(r => r.DocumentId == id && r.ETag == listed.ETag),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A queue update that hits an ETag conflict is retried against the item's current state, so the new failure is " +
+        "counted on top of the other writer's attempts and is not lost.")]
+    public async Task queue_update_that_hits_an_etag_conflict_is_retried_against_the_current_item()
+    {
+        // Arrange
+        var id = _fixture.CreateGuid().ToString();
+        var stale = Queued(id, D1SearchSyncOperation.Upsert, 2, _now.AddMinutes(-1));
+        stale.ETag = _fixture.Create<string>();
+        var current = Queued(id, D1SearchSyncOperation.Upsert, 3, _now.AddMinutes(-1));
+        current.ETag = _fixture.Create<string>();
+        var reads = 0;
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.GetAsync(nameof(D1SearchSyncOperation.Upsert), id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => reads++ == 0 ? stale : current);
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .SetupSequence(s => s.SaveAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false)
+            .ReturnsAsync(true);
+        var failure = new D1SearchSyncFailure(id, D1SearchSyncOperation.Upsert, 1, "HTTP 503", _now, "WriterFailed");
+
+        // Act
+        await Recorder().RecordAsync([failure], CancellationToken.None);
+
+        // Assert
+        current.Attempts.Should().Be(4);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.SaveAsync(
+            It.Is<D1SearchPushRetry>(r => r.ETag == current.ETag && r.Attempts == 4),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ILogger<D1SearchPushFailureRecorder>>().Verify(l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A queue update that keeps hitting an ETag conflict is logged at Warning after its bounded retries and does not throw, " +
+        "so a lost attempt is reported rather than silently dropped.")]
+    public async Task queue_update_that_keeps_conflicting_is_logged_at_warning_after_the_bounded_retries()
+    {
+        // Arrange
+        var id = _fixture.CreateGuid().ToString();
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.GetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                var item = Queued(id, D1SearchSyncOperation.Upsert, 1, _now.AddMinutes(-1));
+                item.ETag = _fixture.Create<string>();
+                return item;
+            });
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.SaveAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        var failure = new D1SearchSyncFailure(id, D1SearchSyncOperation.Upsert, 1, "HTTP 503", _now, "WriterFailed");
+
+        // Act
+        var act = () => Recorder().RecordAsync([failure], CancellationToken.None);
+
+        // Assert
+        await act.Should().NotThrowAsync();
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.SaveAsync(
+            It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(D1SearchPushFailureRecorder.MaxWriteAttempts));
+        _mocker.GetMock<ILogger<D1SearchPushFailureRecorder>>().Verify(l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
     }
 }
