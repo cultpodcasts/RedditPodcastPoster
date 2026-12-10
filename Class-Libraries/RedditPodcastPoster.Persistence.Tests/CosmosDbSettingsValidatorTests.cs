@@ -276,6 +276,25 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("LookUpsContainer");
     }
 
+    [Fact(DisplayName =
+        "A missing LookUps container setting fails at startup with a message naming cosmosdb:LookUpsContainer and dotnet " +
+        "user-secrets (secrets.json), because the D1 push-retry queue (#1709) is stored there and has no default.")]
+    public void Missing_LookUps_container_fails_fast_and_names_the_user_secrets_key()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.LookUpsContainer = string.Empty;
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("cosmosdb:LookUpsContainer");
+        result.FailureMessage.Should().Contain("dotnet user-secrets");
+        result.FailureMessage.Should().Contain("secrets.json");
+    }
+
     [Fact(DisplayName = "Fails when FileKeyClaimsContainer is blank")]
     public void Fails_when_FileKeyClaimsContainer_is_blank()
     {

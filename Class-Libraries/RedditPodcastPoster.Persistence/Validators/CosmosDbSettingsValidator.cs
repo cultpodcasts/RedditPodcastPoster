@@ -106,7 +106,8 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
         if (string.IsNullOrWhiteSpace(options.LookUpsContainer))
         {
             return ValidateOptionsResult.Fail(
-                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.LookUpsContainer)} must not be null or empty (config key: cosmosdb__LookUpsContainer).");
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.LookUpsContainer)} must not be null or empty (config key: cosmosdb__LookUpsContainer). " +
+                "Locally, set cosmosdb:LookUpsContainer in dotnet user-secrets (secrets.json). The D1 push-retry queue (#1709) and the other LookUps singletons are stored in this container, and there is no default.");
         }
 
         if (string.IsNullOrWhiteSpace(options.FileKeyClaimsContainer))
