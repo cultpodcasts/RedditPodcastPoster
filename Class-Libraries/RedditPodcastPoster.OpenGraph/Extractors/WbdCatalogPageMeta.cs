@@ -159,7 +159,9 @@ public static partial class WbdCatalogPageMeta
     /// (e.g. <c>e1d03033-…</c>). Shared with Discovery+ slug-style show-id exclusion.
     /// </summary>
     public static bool IsEpisodeSegment(string segment) =>
-        !string.IsNullOrEmpty(segment) && EpisodeSegmentRegex().IsMatch(segment);
+        !string.IsNullOrEmpty(segment) &&
+        !Guid.TryParse(segment, out _) &&
+        EpisodeSegmentRegex().IsMatch(segment);
 
     /// <summary>Last Guid segment in the path (episode id on WBD watch URLs).</summary>
     public static bool TryGetEpisodeId(Uri url, out string episodeId)
