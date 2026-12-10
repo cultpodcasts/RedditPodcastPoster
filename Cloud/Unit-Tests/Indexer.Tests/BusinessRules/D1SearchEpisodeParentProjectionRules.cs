@@ -116,9 +116,9 @@ public class D1SearchEpisodeParentProjectionRules
             p.YouTubeChannelId = string.Empty;
         });
         var episode = _fixture.CreateStoredEpisode(podcast);
+        // SetPodcastProperties projects blank ids as null, so the episode holds "missing" for both.
         episode.SetPodcastProperties(podcast);
-        episode.PublisherSpotifyId = null;
-        episode.PublisherYouTubeChannelId = null;
+        // A podcast _ts bump with unchanged ids is bookkeeping, as in matching_projection_is_not_behind.
         podcast.Timestamp += 1000;
 
         // Act

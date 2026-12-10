@@ -35,11 +35,9 @@ public static class D1SearchDocuments
             episode.Description,
             episode.Guests,
             episode.Timestamp,
-            NullIfBlank(podcast.SpotifyId),
-            NullIfBlank(podcast.YouTubeChannelId));
+            EpisodePodcastProjectionHydration.NullIfBlank(podcast.SpotifyId),
+            EpisodePodcastProjectionHydration.NullIfBlank(podcast.YouTubeChannelId));
     }
-
-    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     public static D1SearchDocument For(TvShowEpisode episode) =>
         From(CataloguePlayableSearchDocument.For(episode), episode.Description, episode.Guests, episode.Timestamp);

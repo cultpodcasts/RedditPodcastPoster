@@ -219,16 +219,14 @@ public class Episode : Playable
             updated = true;
         }
 
-        var podcastSpotifyId = string.IsNullOrWhiteSpace(podcast.SpotifyId) ? null : podcast.SpotifyId.Trim();
+        var podcastSpotifyId = EpisodePodcastProjectionHydration.NullIfBlank(podcast.SpotifyId);
         if (PublisherSpotifyId != podcastSpotifyId)
         {
             PublisherSpotifyId = podcastSpotifyId;
             updated = true;
         }
 
-        var podcastYouTubeChannelId = string.IsNullOrWhiteSpace(podcast.YouTubeChannelId)
-            ? null
-            : podcast.YouTubeChannelId.Trim();
+        var podcastYouTubeChannelId = EpisodePodcastProjectionHydration.NullIfBlank(podcast.YouTubeChannelId);
         if (PublisherYouTubeChannelId != podcastYouTubeChannelId)
         {
             PublisherYouTubeChannelId = podcastYouTubeChannelId;

@@ -23,17 +23,22 @@ public static class EpisodePodcastProjectionHydration
         ArgumentNullException.ThrowIfNull(podcast);
         ArgumentNullException.ThrowIfNull(episode);
         var nameLag = !string.Equals(episode.PodcastName?.Trim(), podcast.Name.Trim(), StringComparison.Ordinal);
-        var termsLag = !string.Equals(NullIfEmpty(episode.PublisherSearchTerms), NullIfEmpty(podcast.SearchTerms),
+        var termsLag = !string.Equals(NullIfBlank(episode.PublisherSearchTerms), NullIfBlank(podcast.SearchTerms),
             StringComparison.Ordinal);
         var removedLag = episode.ParentRemoved != podcast.Removed;
-        var spotifyLag = !string.Equals(NullIfEmpty(episode.PublisherSpotifyId), NullIfEmpty(podcast.SpotifyId),
+        var spotifyLag = !string.Equals(NullIfBlank(episode.PublisherSpotifyId), NullIfBlank(podcast.SpotifyId),
             StringComparison.Ordinal);
-        var youTubeChannelLag = !string.Equals(NullIfEmpty(episode.PublisherYouTubeChannelId),
-            NullIfEmpty(podcast.YouTubeChannelId), StringComparison.Ordinal);
+        var youTubeChannelLag = !string.Equals(NullIfBlank(episode.PublisherYouTubeChannelId),
+            NullIfBlank(podcast.YouTubeChannelId), StringComparison.Ordinal);
         return new EpisodePodcastProjectionMismatch(nameLag, termsLag, removedLag, spotifyLag, youTubeChannelLag);
     }
 
-    private static string? NullIfEmpty(string? value) =>
+    /// <summary>
+    /// The one rule for an optional denormalised text value: blank is null, otherwise trimmed. Shared by
+    /// <see cref="Episode.SetPodcastProperties"/>, this comparison and the D1 document builder, so the three cannot
+    /// drift (a drift would show as a perpetual "behind" or a missed re-send).
+    /// </summary>
+    public static string? NullIfBlank(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
@@ -46,8 +51,9 @@ public readonly record struct EpisodePodcastProjectionMismatch(
     bool PodcastName,
     bool PublisherSearchTerms,
     bool ParentRemoved,
-    bool PublisherSpotifyId = false,
-    bool PublisherYouTubeChannelId = false)
+    bool PublisherSpotifyId,
+    bool PublisherYouTubeChannelId)
 {
-    public bool Any => PodcastName || PublisherSearchTerms || ParentRemoved || PublisherSpotifyId || PublisherYouTubeChannelId;
+    public bool Any =>
+        PodcastName || PublisherSearchTerms || ParentRemoved || PublisherSpotifyId || PublisherYouTubeChannelId;
 }
