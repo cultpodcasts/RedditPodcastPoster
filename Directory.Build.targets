@@ -49,6 +49,18 @@
   </ItemGroup>
 
   <!--
+    GHSA-jhxf-6qff-p2jg (NU1903, CVE-2026-128145): Microsoft.Bcl.Cryptography 10.0.0 to 10.0.15 is
+    vulnerable; the first patched version is 10.0.16. It enters every project through
+    Microsoft.IdentityModel.Tokens, which still depends on Microsoft.Bcl.Cryptography 10.0.2 in 8.23.0
+    and 8.25.0 (the Auth0 project's JWT packages), so bumping those packages does not clear the advisory.
+    Pin the patched 10.0 release here so every project restores it. The repo has no central package
+    management (Directory.Packages.props), so this is the place to pin.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+  </ItemGroup>
+
+  <!--
     The Functions SDK writes obj/azure_functions/azure_functions.g.csproj and restores it with
     Directory.Build.* imports turned off. That project is capped at net10.0
     (Azure.Functions.Sdk.Inner.props) and DurableTask pulls Microsoft.AspNetCore.WebUtilities
