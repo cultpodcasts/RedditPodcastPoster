@@ -17,6 +17,7 @@ public class EpisodeSearchIndexerService(
     IEpisodeRepository episodeRepository,
     SearchClient searchClient,
     ID1SearchIndexWriter d1Search,
+    ID1SearchSyncClient d1SearchSync,
     ILogger<EpisodeSearchIndexerService> logger) : IEpisodeSearchIndexerService
 {
     public Task<EntitySearchIndexerResponse> IndexEpisode(Guid episodeId, CancellationToken c) =>
@@ -279,7 +280,9 @@ public class EpisodeSearchIndexerService(
             }
         }
 
-        await d1Search.Write(upserts, deletes, c);
+        // Through the sync client, so an unconfirmed push is queued for retry (#1709).
+        await d1SearchSync.UpsertDocuments(upserts, c);
+        await d1SearchSync.DeleteDocuments(deletes, c);
     }
 
     private static IndexerState MapRequestFailedException(RequestFailedException ex) =>

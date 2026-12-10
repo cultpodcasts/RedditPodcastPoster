@@ -274,6 +274,8 @@ public class CosmosDbSettingsValidatorTests
         // Assert
         result.Failed.Should().BeTrue();
         result.FailureMessage.Should().Contain("LookUpsContainer");
+        result.FailureMessage.Should().Contain("dotnet user-secrets");
+        result.FailureMessage.Should().Contain("secrets.json");
     }
 
     [Fact(DisplayName = "Fails when FileKeyClaimsContainer is blank")]

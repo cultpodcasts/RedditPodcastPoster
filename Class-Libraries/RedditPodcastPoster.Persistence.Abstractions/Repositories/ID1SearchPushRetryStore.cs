@@ -1,0 +1,29 @@
+using RedditPodcastPoster.Models.Search;
+
+namespace RedditPodcastPoster.Persistence.Abstractions.Repositories;
+
+/// <summary>Reads, saves and deletes the <see cref="D1SearchPushRetry"/> items (#1709), one per failed D1 push.</summary>
+public interface ID1SearchPushRetryStore
+{
+    /// <param name="operation">The operation name, <c>Upsert</c> or <c>Delete</c>.</param>
+    /// <returns>The queued push, or null when none is queued for that operation and document.</returns>
+    Task<D1SearchPushRetry?> GetAsync(string operation, string documentId, CancellationToken cancellationToken = default);
+
+    Task SaveAsync(D1SearchPushRetry record, CancellationToken cancellationToken = default);
+
+    /// <summary>Removes the queued push. A missing item is not an error.</summary>
+    Task DeleteAsync(string operation, string documentId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// At most <paramref name="maxCount"/> pending pushes whose next attempt time is at or before
+    /// <paramref name="nowUtc"/>, oldest next attempt first. The query is bounded in the store, so the queue is never
+    /// read whole.
+    /// </summary>
+    Task<IReadOnlyList<D1SearchPushRetry>> ListDueAsync(DateTime nowUtc, int maxCount, CancellationToken cancellationToken = default);
+
+    /// <summary>The number of queued pushes with the given status.</summary>
+    Task<int> CountAsync(D1SearchPushRetryStatus status, CancellationToken cancellationToken = default);
+
+    /// <summary>Pending pushes whose first failure is at or before <paramref name="cutoffUtc"/>, at most <paramref name="maxCount"/>.</summary>
+    Task<IReadOnlyList<D1SearchPushRetry>> ListPendingFailedBeforeAsync(DateTime cutoffUtc, int maxCount, CancellationToken cancellationToken = default);
+}

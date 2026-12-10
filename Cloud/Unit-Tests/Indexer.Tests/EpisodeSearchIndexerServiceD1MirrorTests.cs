@@ -37,6 +37,9 @@ public class EpisodeSearchIndexerServiceD1MirrorTests
             e.ParentRemoved = false;
         });
         _mocker.Use(_searchClient);
+        // The push mirror writes through the sync client (#1709), so back it with the same writer mock.
+        _mocker.Use<TimeSpan?>(null);
+        _mocker.Use<ID1SearchSyncClient>(_mocker.CreateInstance<D1SearchSyncClient>());
         _mocker.GetMock<IEpisodeRepository>()
             .Setup(r => r.GetBy(It.IsAny<Expression<Func<Episode, bool>>>()))
             .ReturnsAsync(() => _episode);

@@ -29,6 +29,9 @@ public class D1SearchChangeFeedTests
     {
         _mocker.Use<IOptions<D1SearchOptions>>(Options.Create(new D1SearchOptions()));
         _mocker.Use(TimeProvider.System);
+        // The drip writes through the sync client (#1709), so back it with the same writer mock.
+        _mocker.Use<TimeSpan?>(null);
+        _mocker.Use<ID1SearchSyncClient>(_mocker.CreateInstance<D1SearchSyncClient>());
         var writer = _mocker.GetMock<ID1SearchIndexWriter>();
         writer.SetupGet(w => w.IsActive).Returns(() => _active);
         writer.Setup(w => w.Write(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(),
@@ -71,8 +74,33 @@ public class D1SearchChangeFeedTests
 
         // Assert
         result.Should().BeEquivalentTo(new { Ran = true, Succeeded = true, Upserts = 1, Deletes = 1 });
-        _writes.Single().Upserts.Select(d => d.Id).Should().Equal(live.Id.ToString());
-        _writes.Single().Deletes.Should().Equal(removed.Id.ToString());
+        _writes.SelectMany(w => w.Upserts).Select(d => d.Id).Should().Equal(live.Id.ToString());
+        _writes.SelectMany(w => w.Deletes).Should().Equal(removed.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "A drip write the writer does not confirm is queued for retry through the recorder, so a failed drip document is " +
+        "not left out of search until the next drip (#1709).")]
+    public async Task drip_write_that_is_not_confirmed_is_queued_for_retry()
+    {
+        // Arrange
+        var podcast = Podcast();
+        var live = Episode(podcast, removed: false);
+        _episodes = [live];
+        _mocker.GetMock<ID1SearchIndexWriter>()
+            .Setup(w => w.Write(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(),
+                It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new D1SearchWriteResult(true, false, 0, 0, 0, 0, "HTTP 503"));
+        var sut = _mocker.CreateInstance<D1SearchChangeFeed>();
+
+        // Act
+        var result = await sut.Drip(CancellationToken.None);
+
+        // Assert
+        result.WritesFailed.Should().BeTrue();
+        _mocker.GetMock<ID1SearchPushFailureRecorder>().Verify(r => r.RecordAsync(
+            It.Is<IReadOnlyCollection<D1SearchSyncFailure>>(f => f.Single().Id == live.Id.ToString()),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =
