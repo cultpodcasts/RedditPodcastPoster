@@ -36,6 +36,9 @@ public class D1SearchPushRetryRules
         _mocker.GetMock<ID1SearchPushRetryStore>()
             .Setup(s => s.ListPendingFailedBeforeAsync(It.IsAny<DateTime>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<D1SearchPushRetry>());
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.ListAbandonedFailedBeforeAsync(It.IsAny<DateTime>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<D1SearchPushRetry>());
     }
 
     private D1SearchDocument Document(string id) => new()
@@ -58,6 +61,23 @@ public class D1SearchPushRetryRules
         FirstFailedUtc = nextAttemptUtc.AddHours(-1),
         LastFailedUtc = nextAttemptUtc.AddHours(-1)
     };
+
+    private D1SearchPushRetry Abandoned(string id, DateTime lastFailedUtc) => new()
+    {
+        Id = D1SearchPushRetry.CreateId(nameof(D1SearchSyncOperation.Upsert), id),
+        DocumentId = id,
+        Operation = nameof(D1SearchSyncOperation.Upsert),
+        Attempts = D1SearchPushRetryPolicy.MaxAttempts,
+        Status = D1SearchPushRetryStatus.Abandoned,
+        NextAttemptUtc = lastFailedUtc,
+        FirstFailedUtc = lastFailedUtc.AddDays(-1),
+        LastFailedUtc = lastFailedUtc
+    };
+
+    private void AbandonedHolds(params D1SearchPushRetry[] abandoned) =>
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.ListAbandonedFailedBeforeAsync(It.IsAny<DateTime>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(abandoned.ToList());
 
     private void QueueHolds(params D1SearchPushRetry[] due) =>
         _mocker.GetMock<ID1SearchPushRetryStore>()
@@ -452,6 +472,52 @@ public class D1SearchPushRetryRules
             It.IsAny<DateTime>(),
             D1SearchPushRetryPolicy.MaxRetriesPerRun,
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "An abandoned D1 push-retry item is cleared once it is older than the 7-day retention, and a newer abandoned item is kept.")]
+    public async Task abandoned_push_is_cleared_once_older_than_the_seven_day_retention_and_a_newer_one_is_kept()
+    {
+        // Arrange
+        var expiredId = _fixture.CreateGuid().ToString();
+        var newerId = _fixture.CreateGuid().ToString();
+        AbandonedHolds(
+            Abandoned(expiredId, _now - D1SearchPushRetryPolicy.AbandonedRetention - TimeSpan.FromMinutes(1)),
+            Abandoned(newerId, _now - D1SearchPushRetryPolicy.AbandonedRetention + TimeSpan.FromHours(1)));
+
+        // Act
+        var result = await Service().RetryDue(CancellationToken.None);
+
+        // Assert
+        result.Cleared.Should().Be(1);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
+            nameof(D1SearchSyncOperation.Upsert), expiredId, It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
+            nameof(D1SearchSyncOperation.Upsert), newerId, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "The abandoned-item clear reads at most one bounded page per run, with a cutoff seven days back, and never clears a " +
+        "pending (active) push or an abandoned push inside the retention.")]
+    public async Task abandoned_clear_is_bounded_and_never_touches_an_active_or_recent_push()
+    {
+        // Arrange
+        var pendingId = _fixture.CreateGuid().ToString();
+        var pending = Queued(pendingId, D1SearchSyncOperation.Upsert, 2, _now.AddMinutes(30));
+        var recentId = _fixture.CreateGuid().ToString();
+        AbandonedHolds(Abandoned(recentId, _now - TimeSpan.FromDays(1)), pending);
+
+        // Act
+        var result = await Service().RetryDue(CancellationToken.None);
+
+        // Assert
+        result.Cleared.Should().Be(0);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.ListAbandonedFailedBeforeAsync(
+            _now - D1SearchPushRetryPolicy.AbandonedRetention,
+            D1SearchPushRetryPolicy.MaxAbandonedClearedPerRun,
+            It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =

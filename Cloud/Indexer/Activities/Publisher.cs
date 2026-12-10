@@ -143,8 +143,9 @@ public class Publisher(
                 logger.Log(
                     retry.Stale > 0 ? LogLevel.Warning : LogLevel.Information,
                     "{class}: D1 search push retry queue: pending {Pending}, abandoned {Abandoned}, stale {Stale} " +
-                    "(this run: due {Due}, succeeded {Succeeded}, failed {Failed}).",
-                    nameof(Publisher), retry.Pending, retry.Abandoned, retry.Stale, retry.Due, retry.Succeeded, retry.Failed);
+                    "(this run: due {Due}, succeeded {Succeeded}, failed {Failed}, cleared {Cleared}).",
+                    nameof(Publisher), retry.Pending, retry.Abandoned, retry.Stale, retry.Due, retry.Succeeded, retry.Failed,
+                    retry.Cleared);
             }
         }
         catch (Exception ex)
