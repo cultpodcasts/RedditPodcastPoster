@@ -502,10 +502,10 @@ public class D1SearchPushRetryRules
 
         // Assert
         result.Cleared.Should().Be(1);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            nameof(D1SearchSyncOperation.Upsert), expiredId, It.IsAny<CancellationToken>()), Times.Once);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            nameof(D1SearchSyncOperation.Upsert), newerId, It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.Is<D1SearchPushRetry>(r => r.DocumentId == expiredId), It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.Is<D1SearchPushRetry>(r => r.DocumentId == newerId), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -528,8 +528,8 @@ public class D1SearchPushRetryRules
             _now - D1SearchPushRetryPolicy.AbandonedRetention,
             D1SearchPushRetryPolicy.MaxAbandonedClearedPerRun,
             It.IsAny<CancellationToken>()), Times.Once);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -544,7 +544,7 @@ public class D1SearchPushRetryRules
             Abandoned(failingId, _now - D1SearchPushRetryPolicy.AbandonedRetention - TimeSpan.FromHours(2)),
             Abandoned(clearedId, _now - D1SearchPushRetryPolicy.AbandonedRetention - TimeSpan.FromHours(1)));
         _mocker.GetMock<ID1SearchPushRetryStore>()
-            .Setup(s => s.DeleteAsync(nameof(D1SearchSyncOperation.Upsert), failingId, It.IsAny<CancellationToken>()))
+            .Setup(s => s.DeleteIfUnchangedAsync(It.Is<D1SearchPushRetry>(r => r.DocumentId == failingId), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("HTTP 503"));
 
         // Act
@@ -552,8 +552,8 @@ public class D1SearchPushRetryRules
 
         // Assert
         result.Cleared.Should().Be(1);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
-            nameof(D1SearchSyncOperation.Upsert), clearedId, It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.Is<D1SearchPushRetry>(r => r.DocumentId == clearedId), It.IsAny<CancellationToken>()), Times.Once);
         _mocker.GetMock<ILogger<D1SearchPushRetryService>>().Verify(l => l.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),

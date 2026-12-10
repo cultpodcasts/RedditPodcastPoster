@@ -142,8 +142,11 @@ public sealed class D1SearchPushRetryService(
 
             try
             {
-                await store.DeleteAsync(record.Operation, record.DocumentId, cancellationToken);
-                cleared++;
+                // ETag-conditional (#1715): a record rewritten since it was read is left for a later run.
+                if (await store.DeleteIfUnchangedAsync(record, cancellationToken))
+                {
+                    cleared++;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
