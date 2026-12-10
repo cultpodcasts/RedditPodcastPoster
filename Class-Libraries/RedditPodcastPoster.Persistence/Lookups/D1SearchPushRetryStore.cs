@@ -125,6 +125,16 @@ public sealed class D1SearchPushRetryStore(Container lookUpsContainer) : ID1Sear
         return ReadAll(query, cancellationToken);
     }
 
+    public Task<IReadOnlyList<D1SearchPushRetry>> ListAbandonedFailedBeforeAsync(DateTime cutoffUtc, int maxCount, CancellationToken cancellationToken = default)
+    {
+        var abandoned = D1SearchPushRetryStatus.Abandoned;
+        var query = Queryable()
+            .Where(x => x.Status == abandoned && x.LastFailedUtc <= cutoffUtc)
+            .OrderBy(x => x.LastFailedUtc)
+            .Take(maxCount);
+        return ReadAll(query, cancellationToken);
+    }
+
     private IQueryable<D1SearchPushRetry> Queryable() =>
         lookUpsContainer
             .GetItemLinqQueryable<D1SearchPushRetry>()

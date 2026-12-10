@@ -35,4 +35,10 @@ public interface ID1SearchPushRetryStore
 
     /// <summary>Pending pushes whose first failure is at or before <paramref name="cutoffUtc"/>, at most <paramref name="maxCount"/>.</summary>
     Task<IReadOnlyList<D1SearchPushRetry>> ListPendingFailedBeforeAsync(DateTime cutoffUtc, int maxCount, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Abandoned pushes whose last failure (the one that abandoned them) is at or before <paramref name="cutoffUtc"/>,
+    /// oldest first, at most <paramref name="maxCount"/> (#1711). Bounded like the other queue reads.
+    /// </summary>
+    Task<IReadOnlyList<D1SearchPushRetry>> ListAbandonedFailedBeforeAsync(DateTime cutoffUtc, int maxCount, CancellationToken cancellationToken = default);
 }
