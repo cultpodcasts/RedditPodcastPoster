@@ -338,7 +338,9 @@ public class D1SearchPushRetryRules
 
         // Assert
         result.Failed.Should().Be(1);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.IsAny<D1SearchPushRetry>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -399,7 +401,9 @@ public class D1SearchPushRetryRules
 
         // Assert
         result.Failed.Should().Be(1);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.IsAny<D1SearchPushRetry>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -420,7 +424,9 @@ public class D1SearchPushRetryRules
         _mocker.GetMock<ID1SearchPushFailureRecorder>().Verify(r => r.RecordAsync(
             It.Is<IReadOnlyCollection<D1SearchSyncFailure>>(f => f.Single().Id == id && f.Single().ErrorClass == "BuildFailed"),
             It.IsAny<CancellationToken>()), Times.Once);
-        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.IsAny<D1SearchPushRetry>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =

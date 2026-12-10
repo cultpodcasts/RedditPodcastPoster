@@ -23,7 +23,7 @@ public class D1SearchPushRetryStoreRules
     private static CosmosException CosmosStatus(HttpStatusCode status) =>
         new("synthetic", status, 0, string.Empty, 0);
 
-    private D1SearchPushRetry Queued(string etag)
+    private D1SearchPushRetry Queued(string? etag)
     {
         var operation = "Upsert";
         var documentId = _fixture.CreateGuid().ToString();
