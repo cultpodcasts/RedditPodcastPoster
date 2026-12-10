@@ -130,8 +130,18 @@ public sealed class D1SearchPushRetryService(
                 continue;
             }
 
-            await store.DeleteAsync(record.Operation, record.DocumentId, cancellationToken);
-            cleared++;
+            try
+            {
+                await store.DeleteAsync(record.Operation, record.DocumentId, cancellationToken);
+                cleared++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // One failed delete must not stop the rest of the page: the item stays queued and is retried next run.
+                logger.LogWarning(ex,
+                    "D1 search push retry: could not clear abandoned {Operation} for document {DocumentId}; it will be retried by a later run.",
+                    record.Operation, record.DocumentId);
+            }
         }
 
         return cleared;

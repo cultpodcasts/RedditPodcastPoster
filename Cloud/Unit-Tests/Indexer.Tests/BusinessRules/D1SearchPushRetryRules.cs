@@ -521,6 +521,37 @@ public class D1SearchPushRetryRules
     }
 
     [Fact(DisplayName =
+        "A failed delete of one expired abandoned D1 push-retry item is logged as a Warning, and the next expired item on the " +
+        "same page is still cleared.")]
+    public async Task failed_delete_of_one_expired_abandoned_push_is_logged_and_the_next_one_is_still_cleared()
+    {
+        // Arrange
+        var failingId = _fixture.CreateGuid().ToString();
+        var clearedId = _fixture.CreateGuid().ToString();
+        AbandonedHolds(
+            Abandoned(failingId, _now - D1SearchPushRetryPolicy.AbandonedRetention - TimeSpan.FromHours(2)),
+            Abandoned(clearedId, _now - D1SearchPushRetryPolicy.AbandonedRetention - TimeSpan.FromHours(1)));
+        _mocker.GetMock<ID1SearchPushRetryStore>()
+            .Setup(s => s.DeleteAsync(nameof(D1SearchSyncOperation.Upsert), failingId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("HTTP 503"));
+
+        // Act
+        var result = await Service().RetryDue(CancellationToken.None);
+
+        // Assert
+        result.Cleared.Should().Be(1);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteAsync(
+            nameof(D1SearchSyncOperation.Upsert), clearedId, It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ILogger<D1SearchPushRetryService>>().Verify(l => l.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
         "A pending D1 push whose first failure is older than the retry window is reported as stale, so a retry job that is " +
         "not keeping up is visible.")]
     public async Task pending_push_older_than_the_retry_window_is_reported_as_stale()
