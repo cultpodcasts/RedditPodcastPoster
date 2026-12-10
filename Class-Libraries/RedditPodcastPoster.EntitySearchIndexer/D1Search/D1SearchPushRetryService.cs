@@ -12,6 +12,7 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 /// <param name="Pending">Queued pushes awaiting a retry, after the run.</param>
 /// <param name="Abandoned">Queued pushes past the max attempts, after the run. Reported once per item at Error when abandoned.</param>
 /// <param name="Stale">Pending pushes whose first failure is older than the retry window: the retry job is not keeping up.</param>
+/// <param name="Cleared">Abandoned pushes older than <see cref="D1SearchPushRetryPolicy.AbandonedRetention"/> that this run removed from the queue (#1711).</param>
 public sealed record D1SearchPushRetryResult(
     bool Ran,
     int Due,
@@ -19,9 +20,10 @@ public sealed record D1SearchPushRetryResult(
     int Failed,
     int Pending,
     int Abandoned,
-    int Stale)
+    int Stale,
+    int Cleared = 0)
 {
-    public static D1SearchPushRetryResult Inactive { get; } = new(false, 0, 0, 0, 0, 0, 0);
+    public static D1SearchPushRetryResult Inactive { get; } = new(false, 0, 0, 0, 0, 0, 0, 0);
 }
 
 public interface ID1SearchPushRetryService
@@ -30,8 +32,9 @@ public interface ID1SearchPushRetryService
     /// Re-sends the queued pushes that are due. Each document is decided from its current Cosmos state, not from the
     /// queued operation: an eligible document is upserted, and an excluded or missing one is deleted. A queued item is
     /// cleared when its document's send is confirmed, or when a different send for the same document supersedes it.
-    /// An unconfirmed send stays queued with its attempt count and next attempt time updated. Never throws for a D1
-    /// failure.
+    /// An unconfirmed send stays queued with its attempt count and next attempt time updated. Abandoned items older than
+    /// <see cref="D1SearchPushRetryPolicy.AbandonedRetention"/> are cleared (one bounded page per run). Never throws for a
+    /// D1 failure.
     /// </summary>
     Task<D1SearchPushRetryResult> RetryDue(CancellationToken cancellationToken);
 }
@@ -93,17 +96,55 @@ public sealed class D1SearchPushRetryService(
             succeeded++;
         }
 
+        var cleared = await ClearExpiredAbandoned(now, cancellationToken);
+
         var pending = await store.CountAsync(D1SearchPushRetryStatus.Pending, cancellationToken);
         var abandoned = await store.CountAsync(D1SearchPushRetryStatus.Abandoned, cancellationToken);
         var stale = (await store.ListPendingFailedBeforeAsync(
             now - D1SearchPushRetryPolicy.RetryWindow, StaleCountCap, cancellationToken)).Count;
 
         logger.LogInformation(
-            "D1 search push retry: due {Due}, succeeded {Succeeded}, failed {Failed}; queued pending {Pending}, " +
+            "D1 search push retry: due {Due}, succeeded {Succeeded}, failed {Failed}, cleared {Cleared}; queued pending {Pending}, " +
             "abandoned {Abandoned}, stale {Stale}.",
-            due.Count, succeeded, failed, pending, abandoned, stale);
+            due.Count, succeeded, failed, cleared, pending, abandoned, stale);
 
-        return new D1SearchPushRetryResult(true, due.Count, succeeded, failed, pending, abandoned, stale);
+        return new D1SearchPushRetryResult(true, due.Count, succeeded, failed, pending, abandoned, stale, cleared);
+    }
+
+    /// <summary>
+    /// Removes the abandoned pushes whose last failure is older than <see cref="D1SearchPushRetryPolicy.AbandonedRetention"/>
+    /// (#1711). One bounded page per run: the rest are cleared by later hourly runs. Only abandoned items are ever removed
+    /// here; a pending item, or an abandoned one inside the retention, is kept.
+    /// </summary>
+    private async Task<int> ClearExpiredAbandoned(DateTime now, CancellationToken cancellationToken)
+    {
+        var cutoff = now - D1SearchPushRetryPolicy.AbandonedRetention;
+        var expired = await store.ListAbandonedFailedBeforeAsync(
+            cutoff, D1SearchPushRetryPolicy.MaxAbandonedClearedPerRun, cancellationToken);
+
+        var cleared = 0;
+        foreach (var record in expired)
+        {
+            if (record.Status != D1SearchPushRetryStatus.Abandoned || record.LastFailedUtc > cutoff)
+            {
+                continue;
+            }
+
+            try
+            {
+                await store.DeleteAsync(record.Operation, record.DocumentId, cancellationToken);
+                cleared++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // One failed delete must not stop the rest of the page: the item stays queued and is retried next run.
+                logger.LogWarning(ex,
+                    "D1 search push retry: could not clear abandoned {Operation} for document {DocumentId}; it will be retried by a later run.",
+                    record.Operation, record.DocumentId);
+            }
+        }
+
+        return cleared;
     }
 
     /// <summary>
