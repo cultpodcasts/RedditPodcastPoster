@@ -67,4 +67,64 @@ public class D1SearchEpisodeParentProjectionRules
         blankSame.Should().BeFalse();
         changed.Should().BeTrue();
     }
+
+    [Fact(DisplayName =
+        "An episode is behind when its podcast's Spotify show id changed and the projection was not updated, because " +
+        "D1 carries the live podcast Spotify id on every episode document (#1706).")]
+    public void spotify_id_change_is_behind()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.SpotifyId = "4mhwtKjyV3b5JgS2Ck7yqB");
+        var episode = _fixture.CreateStoredEpisode(podcast);
+        episode.SetPodcastProperties(podcast);
+        podcast.SpotifyId = "1abcdefghijklmnopqrstu";
+
+        // Act
+        var behind = D1SearchEpisodeParentProjection.IsBehind(podcast, episode);
+
+        // Assert
+        behind.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "An episode is behind when its podcast's main YouTube channel id changed, because D1 carries the live channel " +
+        "id on every episode document (#1706).")]
+    public void youtube_channel_id_change_is_behind()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.YouTubeChannelId = "UCabcdefghijklmnopqrstuv");
+        var episode = _fixture.CreateStoredEpisode(podcast);
+        episode.SetPodcastProperties(podcast);
+        podcast.YouTubeChannelId = "UCzyxwvutsrqponmlkjihgfe";
+
+        // Act
+        var behind = D1SearchEpisodeParentProjection.IsBehind(podcast, episode);
+
+        // Assert
+        behind.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "An episode whose projection holds the podcast's current Spotify and YouTube ids is not behind, and a blank id " +
+        "equals a missing one, because a podcast saved without id changes must not make its episodes stale (#1706).")]
+    public void matching_podcast_ids_are_not_behind_and_blank_equals_missing()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p =>
+        {
+            p.SpotifyId = " ";
+            p.YouTubeChannelId = string.Empty;
+        });
+        var episode = _fixture.CreateStoredEpisode(podcast);
+        episode.SetPodcastProperties(podcast);
+        episode.PublisherSpotifyId = null;
+        episode.PublisherYouTubeChannelId = null;
+        podcast.Timestamp += 1000;
+
+        // Act
+        var behind = D1SearchEpisodeParentProjection.IsBehind(podcast, episode);
+
+        // Assert
+        behind.Should().BeFalse();
+    }
 }
