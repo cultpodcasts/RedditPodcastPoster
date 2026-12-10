@@ -4,21 +4,22 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 
 /// <summary>
 /// The D1 search sync client for the write paths that push single-playable changes (#1707). It batches to the
-/// Worker's request limits, retries each batch with backoff, and records a <see cref="D1SearchSyncFailure"/> for each
-/// document that still fails after the last attempt. A D1, network or Auth0 failure is returned as a result, not
-/// thrown; only cancellation of the supplied token propagates.
+/// Worker's request limits and sends each batch once through <see cref="ID1SearchIndexWriter"/>. The writer's own
+/// single retry of a failed request is the only retry layer, so one batch costs at most two HTTP requests. Each batch
+/// send is bounded by a timeout. A batch the writer does not confirm is returned as a <see cref="D1SearchSyncFailure"/>
+/// for each of its documents. A D1, network, Auth0 or timeout failure is returned as a result, not thrown. Only
+/// cancellation of the supplied token and a null argument propagate. Persisting and replaying the failures is #1709.
 /// </summary>
 public interface ID1SearchSyncClient
 {
     /// <summary>
-    /// Upserts the documents. Batches of at most 100; each batch is retried up to <see cref="D1SearchSyncClient.MaxAttempts"/> times.
-    /// Wired: kind transfer and episode reparent. Not wired: drip, reconcile (they keep their own path).
+    /// Upserts the documents in batches of at most 100, each batch sent once. Wired: kind transfer and episode reparent.
+    /// Not wired: drip and reconcile, which keep their own path.
     /// </summary>
     Task<D1SearchSyncResult> UpsertDocuments(IReadOnlyCollection<D1SearchDocument> documents, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes the ids. Batches of at most 1000; each batch is retried up to <see cref="D1SearchSyncClient.MaxAttempts"/> times.
-    /// Wired: kind transfer (removed episodes) only.
+    /// Deletes the ids in batches of at most 1000, each batch sent once. Wired: kind transfer (removed episodes) only.
     /// </summary>
     Task<D1SearchSyncResult> DeleteDocuments(IReadOnlyCollection<string> ids, CancellationToken cancellationToken);
 }
@@ -30,10 +31,10 @@ public enum D1SearchSyncOperation
 }
 
 /// <summary>
-/// One document that still failed after the last attempt. <paramref name="Id"/> is the search id (the playable id),
-/// <paramref name="Attempts"/> is how many sends were made, and <paramref name="Error"/> is the last failure message.
-/// The shape matches the failure record the write paths already return (failureIndexing): the id, the step and the
-/// reason, timestamps in UTC.
+/// One document in a batch the writer did not confirm. <paramref name="Id"/> is the search id (the playable id),
+/// <paramref name="Attempts"/> is how many times the client sent its batch (always
+/// <see cref="D1SearchSyncClient.SendsPerBatch"/>; the writer's retry is inside that send), and
+/// <paramref name="Error"/> is the failure message. <paramref name="FailedAtUtc"/> is in UTC.
 /// </summary>
 public sealed record D1SearchSyncFailure(
     string Id,
@@ -42,9 +43,9 @@ public sealed record D1SearchSyncFailure(
     string Error,
     DateTime FailedAtUtc);
 
-/// <param name="Upserted">Documents the Worker confirmed upserted.</param>
-/// <param name="Deleted">Ids the Worker confirmed deleted.</param>
-/// <param name="Failures">Documents that still failed after retry. Empty when everything succeeded or nothing was sent.</param>
+/// <param name="Upserted">Documents the writer confirmed upserted.</param>
+/// <param name="Deleted">Ids the writer confirmed deleted.</param>
+/// <param name="Failures">Documents whose batch was not confirmed. Empty when everything succeeded or nothing was sent.</param>
 public sealed record D1SearchSyncResult(
     int Upserted,
     int Deleted,
@@ -55,16 +56,23 @@ public sealed record D1SearchSyncResult(
     public static D1SearchSyncResult Empty { get; } = new(0, 0, []);
 }
 
+/// <param name="sendTimeout">The bound on one batch send. Defaults to <see cref="DefaultSendTimeout"/>.</param>
 public sealed class D1SearchSyncClient(
     ID1SearchIndexWriter writer,
     TimeProvider timeProvider,
-    ILogger<D1SearchSyncClient> logger) : ID1SearchSyncClient
+    ILogger<D1SearchSyncClient> logger,
+    TimeSpan? sendTimeout = null) : ID1SearchSyncClient
 {
-    /// <summary>Total sends per batch: the first attempt plus retries.</summary>
-    public const int MaxAttempts = 3;
+    /// <summary>Sends per batch. The client calls the writer once; the writer's own single retry is inside that call.</summary>
+    public const int SendsPerBatch = 1;
 
-    /// <summary>Wait before the first retry; doubles before each later one.</summary>
-    public static readonly TimeSpan BaseRetryDelay = TimeSpan.FromSeconds(2);
+    /// <summary>
+    /// The bound on one batch send. It is shorter than the writer's 30 s HTTP timeout, so a slow D1 cannot hold a
+    /// request for long. A kind transfer runs one bounded send per batch.
+    /// </summary>
+    public static readonly TimeSpan DefaultSendTimeout = TimeSpan.FromSeconds(15);
+
+    private readonly TimeSpan _sendTimeout = sendTimeout ?? DefaultSendTimeout;
 
     public async Task<D1SearchSyncResult> UpsertDocuments(
         IReadOnlyCollection<D1SearchDocument> documents,
@@ -86,17 +94,15 @@ public sealed class D1SearchSyncClient(
         var failures = new List<D1SearchSyncFailure>();
         foreach (var batch in unique.Chunk(D1SearchIndexWriter.MaxUpsertsPerRequest))
         {
-            var ids = batch.Select(d => d.Id).ToArray();
-            var (ok, error, attempts) = await SendWithRetry(
-                () => writer.Write(batch, [], cancellationToken),
-                cancellationToken);
-            if (ok)
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await SendBatch(batch, [], cancellationToken);
+            if (result.Succeeded)
             {
-                upserted += batch.Length;
+                upserted += result.Upserted;
                 continue;
             }
 
-            failures.AddRange(RecordFailures(ids, D1SearchSyncOperation.Upsert, attempts, error));
+            failures.AddRange(RecordFailures(batch.Select(d => d.Id).ToArray(), D1SearchSyncOperation.Upsert, result.Error));
         }
 
         return new D1SearchSyncResult(upserted, 0, failures);
@@ -117,79 +123,59 @@ public sealed class D1SearchSyncClient(
         var failures = new List<D1SearchSyncFailure>();
         foreach (var batch in unique.Chunk(D1SearchIndexWriter.MaxDeletesPerRequest))
         {
-            var (ok, error, attempts) = await SendWithRetry(
-                () => writer.Write([], batch, cancellationToken),
-                cancellationToken);
-            if (ok)
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await SendBatch([], batch, cancellationToken);
+            if (result.Succeeded)
             {
-                deleted += batch.Length;
+                deleted += result.Deleted;
                 continue;
             }
 
-            failures.AddRange(RecordFailures(batch, D1SearchSyncOperation.Delete, attempts, error));
+            failures.AddRange(RecordFailures(batch, D1SearchSyncOperation.Delete, result.Error));
         }
 
         return new D1SearchSyncResult(0, deleted, failures);
     }
 
     /// <summary>
-    /// Sends a batch until the writer reports success or <see cref="MaxAttempts"/> is reached, waiting
-    /// <see cref="BaseRetryDelay"/> doubled before each retry. The writer resolves its own failures to a result, so
-    /// only cancellation propagates.
+    /// Sends one batch through the writer once, bounded by <see cref="_sendTimeout"/>. The writer resolves its own
+    /// failures to a result. An exception (including the timeout) becomes a failed result; only cancellation of the
+    /// caller's token propagates.
     /// </summary>
-    private async Task<(bool Ok, string Error, int Attempts)> SendWithRetry(
-        Func<Task<D1SearchWriteResult>> send,
+    private async Task<D1SearchWriteResult> SendBatch(
+        IReadOnlyCollection<D1SearchDocument> upserts,
+        IReadOnlyCollection<string> deletes,
         CancellationToken cancellationToken)
     {
-        string error = "unknown error";
-        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+        using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        sendCts.CancelAfter(_sendTimeout);
+        try
         {
-            try
-            {
-                var result = await send();
-                if (result.Succeeded)
-                {
-                    return (true, string.Empty, attempt);
-                }
-
-                error = result.Error ?? error;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                error = ex.Message;
-            }
-
-            if (attempt < MaxAttempts)
-            {
-                var delay = TimeSpan.FromTicks(BaseRetryDelay.Ticks << (attempt - 1));
-                logger.LogWarning(
-                    "D1 search sync attempt {Attempt} of {MaxAttempts} failed; retrying in {DelaySeconds}s. {Error}",
-                    attempt, MaxAttempts, delay.TotalSeconds, error);
-                await Task.Delay(delay, timeProvider, cancellationToken);
-            }
+            return await writer.Write(upserts, deletes, sendCts.Token);
         }
-
-        return (false, error, MaxAttempts);
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            var error = sendCts.IsCancellationRequested
+                ? $"D1 send did not finish within {_sendTimeout.TotalSeconds:0}s"
+                : ex.Message;
+            return new D1SearchWriteResult(true, false, 0, 0, 0, 0, error);
+        }
     }
 
     private List<D1SearchSyncFailure> RecordFailures(
-        IReadOnlyCollection<string> ids,
+        IReadOnlyList<string> ids,
         D1SearchSyncOperation operation,
-        int attempts,
-        string error)
+        string? error)
     {
         var failedAt = timeProvider.GetUtcNow().UtcDateTime;
+        var reason = error ?? "unknown error";
         var records = ids
-            .Select(id => new D1SearchSyncFailure(id, operation, attempts, error, failedAt))
+            .Select(id => new D1SearchSyncFailure(id, operation, SendsPerBatch, reason, failedAt))
             .ToList();
-        foreach (var record in records)
-        {
-            logger.LogError(
-                "D1 search sync {Operation} failed for '{Id}' after {Attempts} attempt(s); the document is out of step " +
-                "until a later sync succeeds. {Error}",
-                record.Operation, record.Id, record.Attempts, record.Error);
-        }
-
+        logger.LogError(
+            "D1 search sync {Operation} failed for {Count} document(s) in one batch; they are out of step until a later " +
+            "sync succeeds. Sample ids: {SampleIds}. {Error}",
+            operation, records.Count, string.Join(", ", ids.Take(3)), reason);
         return records;
     }
 }

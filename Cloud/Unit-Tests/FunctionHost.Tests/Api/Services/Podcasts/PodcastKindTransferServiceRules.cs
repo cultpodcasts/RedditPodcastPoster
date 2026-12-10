@@ -878,6 +878,50 @@ public class PodcastKindTransferServiceRules
     }
 
     [Fact(DisplayName =
+        "When the D1 sync throws during a podcast transfer, the transfer is still Accepted and not FailureIndexingPlayables, because D1 is a shadow write after the Azure upload (#1707).")]
+    public async Task d1_exception_does_not_change_transfer_outcome()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+        d1.Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("d1 unavailable"));
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        result.FailureIndexingPlayables.Should().BeFalse();
+        d1.Verify(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the D1 sync returns failures during a podcast transfer, the transfer is still Accepted, because the Azure upload already succeeded and D1 failures are logged and retried later (#1707).")]
+    public async Task d1_failure_result_does_not_change_transfer_outcome()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new D1SearchSyncResult(0, 0,
+                [new D1SearchSyncFailure(episode.Id.ToString(), D1SearchSyncOperation.Upsert, 1, "HTTP 503", DateTime.UtcNow)]));
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        result.FailureIndexingPlayables.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
         "When search swap UploadAsync returns false, transfer is Accepted with FailureIndexingPlayables because dest writes already succeeded.")]
     public async Task search_swap_failure_sets_failure_indexing_playables()
     {

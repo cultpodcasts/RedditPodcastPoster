@@ -70,10 +70,23 @@ public class EpisodePodcastMoveServiceRules
         var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(source);
         _podcasts.Seed(source, target);
         _episodes.Seed(episode);
+        var order = new List<string>();
         IReadOnlyCollection<D1SearchDocument>? pushed = null;
+        _mocker.GetMock<IPlayableSearchDocumentSwap>()
+            .Setup(s => s.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyList<EpisodeSearchRecord>, CancellationToken>((documents, _) =>
+            {
+                _uploadedSearchDocuments = documents;
+                order.Add("azure");
+            })
+            .ReturnsAsync(() => _searchUploadSucceeds);
         _mocker.GetMock<ID1SearchSyncClient>()
             .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
-            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((documents, _) => pushed = documents)
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((documents, _) =>
+            {
+                pushed = documents;
+                order.Add("d1");
+            })
             .ReturnsAsync(D1SearchSyncResult.Empty);
 
         // Act
@@ -81,8 +94,12 @@ public class EpisodePodcastMoveServiceRules
 
         // Assert
         result.Status.Should().Be(EpisodePodcastMoveStatus.Accepted);
-        _uploadedSearchDocuments.Should().ContainSingle();
-        pushed.Should().ContainSingle().Which.Id.Should().Be(episode.Id.ToString());
+        order.Should().Equal("azure", "d1");
+        var uploaded = _uploadedSearchDocuments.Should().ContainSingle().Subject;
+        var pushedDocument = pushed.Should().ContainSingle().Subject;
+        pushedDocument.Id.Should().Be(episode.Id.ToString());
+        pushedDocument.Id.Should().Be(uploaded.Id);
+        pushedDocument.SeriesName.Should().Be(target.Name.Trim());
     }
 
     [Fact(DisplayName =

@@ -741,9 +741,11 @@ public class PodcastKindTransferService(
     private readonly record struct SearchSwapResult(bool Indexed, bool DeleteSourceRows);
 
     /// <summary>
-    /// The D1 mirror of the Azure swap (#1707), run only after the Azure upload succeeded. It uses
-    /// <see cref="CancellationToken.None"/> like the Azure swap, and it never throws: a D1 failure is recorded by the
-    /// client (or logged here) and never changes the transfer outcome, so Azure stays the live index until SP-5.1.
+    /// The D1 mirror of the Azure swap (#1707), run only after the Azure upload succeeded (see <see cref="SwapSearch"/>).
+    /// It uses <see cref="CancellationToken.None"/> like the Azure swap; the client bounds each batch send itself. It
+    /// never throws: a failed upsert or delete is logged here at Error with its failure count, the client's failure
+    /// records are returned to the caller's result (persisting and retrying them is #1709), and the transfer outcome is
+    /// unchanged. Azure stays the live index until SP-5.1.
     /// </summary>
     private async Task SyncD1(
         IReadOnlyList<Episode> episodes,
@@ -763,8 +765,21 @@ public class PodcastKindTransferService(
                     return D1SearchDocuments.From(d, episode.Description, episode.Guests, episode.Timestamp);
                 })
                 .ToArray();
-            await d1SearchSync.UpsertDocuments(upserts, CancellationToken.None);
-            await d1SearchSync.DeleteDocuments(excludedIds, CancellationToken.None);
+            var upsertResult = await d1SearchSync.UpsertDocuments(upserts, CancellationToken.None);
+            if (!upsertResult.Succeeded)
+            {
+                logger.LogError(
+                    "{method}: D1 search upsert failed for {failures} document(s) of podcast kind transfer; the transfer is unaffected. Retry is tracked in #1709.",
+                    nameof(SyncD1), upsertResult.Failures.Count);
+            }
+
+            var deleteResult = await d1SearchSync.DeleteDocuments(excludedIds, CancellationToken.None);
+            if (!deleteResult.Succeeded)
+            {
+                logger.LogError(
+                    "{method}: D1 search delete failed for {failures} removed episode(s) of podcast kind transfer; the transfer is unaffected. Retry is tracked in #1709.",
+                    nameof(SyncD1), deleteResult.Failures.Count);
+            }
         }
         catch (Exception ex)
         {
