@@ -9,8 +9,9 @@ public static class D1SearchPushRetryPolicy
 {
     /// <summary>
     /// Total sends of one document before it is abandoned (the first send counts). With the 5-minute base and the 6-hour
-    /// cap the waits are 5, 10, 20, 40, 80, 160, 320, 360, 360 minutes: a window of 22 h 35 min after the first failure
-    /// (<see cref="RetryWindow"/>), long enough to ride out an overnight D1 outage.
+    /// cap the waits are 5, 10, 20, 40, 80, 160, 320, 360, 360 minutes. Each is a minimum: retries run only in the hourly
+    /// Publisher, so a wait is applied at the next hourly run. The waits sum to a minimum window of 22 h 35 min after the
+    /// first failure (<see cref="RetryWindow"/>), long enough to ride out an overnight D1 outage.
     /// </summary>
     public const int MaxAttempts = 10;
 
@@ -23,13 +24,13 @@ public static class D1SearchPushRetryPolicy
     /// <summary>The most queued documents one retry run sends, oldest first. The rest wait for the next run.</summary>
     public const int MaxRetriesPerRun = 500;
 
-    /// <summary>The time from the first failure to the abandon: the sum of the waits after failures 1 to MaxAttempts - 1.</summary>
+    /// <summary>The minimum time from the first failure to the abandon: the sum of the waits after failures 1 to MaxAttempts - 1. Hourly runs can make it longer.</summary>
     public static TimeSpan RetryWindow =>
         TimeSpan.FromTicks(Enumerable.Range(1, MaxAttempts - 1).Sum(n => DelayAfter(n).Ticks));
 
     public static bool IsAbandoned(int attempts) => attempts >= MaxAttempts;
 
-    /// <summary>The wait after <paramref name="attempts"/> failed sends: 5, 10, 20 ... minutes, capped at <see cref="MaxDelay"/>.</summary>
+    /// <summary>The minimum wait after <paramref name="attempts"/> failed sends: 5, 10, 20 ... minutes, capped at <see cref="MaxDelay"/>. The actual send happens at the next hourly run.</summary>
     public static TimeSpan DelayAfter(int attempts)
     {
         var exponent = Math.Clamp(attempts - 1, 0, 20);
