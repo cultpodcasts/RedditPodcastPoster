@@ -11,6 +11,7 @@ using Api.Models;
 using Api.Services.Podcasts;
 using Api.Services.YouTube;
 using RedditPodcastPoster.Configuration.Options;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -823,6 +824,101 @@ public class PodcastKindTransferServiceRules
         _savedReports.Should().Contain(report => report.Id == kept.Id && !report.Removed);
         _uploadedSearchDocuments.Should().ContainSingle().Which.Id.Should().Be(kept.Id.ToString());
         _deletedSearchIds.Should().ContainSingle().Which.Should().Be(removed.Id);
+    }
+
+    [Fact(DisplayName =
+        "When the Azure upload fails during a podcast transfer, the transfer does not push to D1 and still reports FailureIndexingPlayables (#1707).")]
+    public async Task transfer_does_not_push_to_d1_when_azure_upload_fails()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _searchUploadSucceeds = false;
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.FailureIndexingPlayables.Should().BeTrue();
+        d1.Verify(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A podcast transfer pushes each kept episode to the D1 search index after the Azure write and deletes the removed " +
+        "episode there too, so D1 follows the transfer without waiting for the drip or a reconcile (#1707).")]
+    public async Task transfer_pushes_kept_episodes_to_d1_and_deletes_removed_ones()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var kept = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        var removed = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        removed.Removed = true;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(kept, removed);
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+        IReadOnlyCollection<D1SearchDocument>? pushed = null;
+        IReadOnlyCollection<string>? pushedDeletes = null;
+        d1.Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((documents, _) => pushed = documents)
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        d1.Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => pushedDeletes = ids)
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        pushed.Should().ContainSingle().Which.Id.Should().Be(kept.Id.ToString());
+        pushedDeletes.Should().ContainSingle().Which.Should().Be(removed.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "When the D1 sync throws during a podcast transfer, the transfer is still Accepted and not FailureIndexingPlayables, because D1 is a shadow write after the Azure upload (#1707).")]
+    public async Task d1_exception_does_not_change_transfer_outcome()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+        d1.Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("d1 unavailable"));
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        result.FailureIndexingPlayables.Should().BeFalse();
+        d1.Verify(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the D1 sync returns failures during a podcast transfer, the transfer is still Accepted, because the Azure upload already succeeded and D1 failures are logged and retried later (#1707).")]
+    public async Task d1_failure_result_does_not_change_transfer_outcome()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new D1SearchSyncResult(0, 0,
+                [new D1SearchSyncFailure(episode.Id.ToString(), D1SearchSyncOperation.Upsert, 1, "HTTP 503", DateTime.UtcNow)]));
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        result.FailureIndexingPlayables.Should().BeFalse();
     }
 
     [Fact(DisplayName =

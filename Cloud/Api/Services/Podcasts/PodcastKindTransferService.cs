@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Api.Models;
 using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.EntitySearchIndexer;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Catalogue;
@@ -61,6 +62,7 @@ public class PodcastKindTransferService(
     INewsOrganisationRepository newsOrganisationRepository,
     INewsReportRepository newsReportRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IFileKeyAllocator fileKeyAllocator,
     IParentKindTransferLockStore lockStore,
     IYouTubePlaylistGuard youTubePlaylistGuard,
@@ -738,6 +740,54 @@ public class PodcastKindTransferService(
 
     private readonly record struct SearchSwapResult(bool Indexed, bool DeleteSourceRows);
 
+    /// <summary>
+    /// The D1 mirror of the Azure swap (#1707), run only after the Azure upload succeeded (see <see cref="SwapSearch"/>).
+    /// It uses <see cref="CancellationToken.None"/> like the Azure swap; the client bounds each batch send itself. It
+    /// never throws: a failed upsert or delete is logged here at Error with its failure count, the client's failure
+    /// records are returned to the caller's result (persisting and retrying them is #1709), and the transfer outcome is
+    /// unchanged. Azure stays the live index until SP-5.1.
+    /// </summary>
+    private async Task SyncD1(
+        IReadOnlyList<Episode> episodes,
+        IReadOnlyList<EpisodeSearchRecord> documents,
+        IReadOnlyList<Guid> excluded)
+    {
+        try
+        {
+            var excludedIds = excluded.Select(id => id.ToString()).ToArray();
+            var excludedSet = excludedIds.ToHashSet(StringComparer.Ordinal);
+            var byId = episodes.ToDictionary(e => e.Id.ToString(), StringComparer.Ordinal);
+            var upserts = documents
+                .Where(d => !excludedSet.Contains(d.Id) && byId.ContainsKey(d.Id))
+                .Select(d =>
+                {
+                    var episode = byId[d.Id];
+                    return D1SearchDocuments.From(d, episode.Description, episode.Guests, episode.Timestamp);
+                })
+                .ToArray();
+            var upsertResult = await d1SearchSync.UpsertDocuments(upserts, CancellationToken.None);
+            if (!upsertResult.Succeeded)
+            {
+                logger.LogError(
+                    "{method}: D1 search upsert failed for {failures} document(s) of podcast kind transfer; the transfer is unaffected. Retry is tracked in #1709.",
+                    nameof(SyncD1), upsertResult.Failures.Count);
+            }
+
+            var deleteResult = await d1SearchSync.DeleteDocuments(excludedIds, CancellationToken.None);
+            if (!deleteResult.Succeeded)
+            {
+                logger.LogError(
+                    "{method}: D1 search delete failed for {failures} removed episode(s) of podcast kind transfer; the transfer is unaffected. Retry is tracked in #1709.",
+                    nameof(SyncD1), deleteResult.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{method}: D1 search sync failed for podcast kind transfer; the transfer is unaffected.",
+                nameof(SyncD1));
+        }
+    }
+
     private async Task<SearchSwapResult> SwapSearch(
         Podcast podcast,
         IReadOnlyList<Episode> episodes,
@@ -749,6 +799,11 @@ public class PodcastKindTransferService(
             .ToList();
         var documents = CatalogueSearchDocuments.FromPodcastEpisodes(podcast, episodes, contentKind);
         var uploaded = await searchSwap.UploadAsync(documents, CancellationToken.None);
+        if (uploaded)
+        {
+            await SyncD1(episodes, documents, excluded);
+        }
+
         if (excluded.Count == 0)
         {
             return new SearchSwapResult(uploaded, DeleteSourceRows: true);

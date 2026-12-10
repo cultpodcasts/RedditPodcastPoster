@@ -1,5 +1,6 @@
 using Api.Models;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -29,9 +30,36 @@ public class EpisodePodcastMoveService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ILogger<EpisodePodcastMoveService> logger) : IEpisodePodcastMoveService
 {
+    /// <summary>
+    /// D1 mirror of the Azure upload (#1707), run only after that upload succeeded. It uses <see cref="CancellationToken.None"/>
+    /// so a cancelled request cannot stop the move before the source-row delete; the client bounds each send itself. It
+    /// never throws: a failed D1 push is logged here at Error with its failure count, the client's failure records are
+    /// kept in the result (persisting and retrying them is #1709), and the move outcome is unchanged.
+    /// </summary>
+    private async Task PushD1Async(Podcast target, Episode episode)
+    {
+        try
+        {
+            var result = await d1SearchSync.UpsertDocuments([D1SearchDocuments.For(target, episode)], CancellationToken.None);
+            if (!result.Succeeded)
+            {
+                logger.LogError(
+                    "{method}: D1 search sync failed for episode '{episodeId}' ({failures} failure(s)); the move is unaffected. " +
+                    "Retry is tracked in #1709.",
+                    nameof(MoveAsync), episode.Id, result.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{method}: D1 search sync failed for episode '{episodeId}'; the move is unaffected.",
+                nameof(MoveAsync), episode.Id);
+        }
+    }
+
     public async Task<EpisodePodcastMoveResult> MoveAsync(
         EpisodePodcastMoveCommand command,
         CancellationToken cancellationToken)
@@ -137,6 +165,8 @@ public class EpisodePodcastMoveService(
                     SitePath(target, episode),
                     FailureIndexing: true);
             }
+
+            await PushD1Async(target, episode);
 
             if (await episodeRepository.GetEpisode(command.PodcastId, command.EpisodeId) is not null)
             {
