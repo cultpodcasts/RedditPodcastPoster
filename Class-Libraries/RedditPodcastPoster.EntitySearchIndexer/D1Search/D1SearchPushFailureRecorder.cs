@@ -69,6 +69,13 @@ public sealed class D1SearchPushFailureRecorder(
     ID1SearchPushRetryStore store,
     ILogger<D1SearchPushFailureRecorder> logger) : ID1SearchPushFailureRecorder
 {
+    /// <summary>
+    /// Read-modify-write attempts for one queued item (#1715). Each attempt reads the item again, so a write that lost a
+    /// race with another writer is applied to its current state. After this many conflicts the failure is logged at
+    /// Warning and not recorded.
+    /// </summary>
+    public const int MaxWriteAttempts = 3;
+
     public async Task RecordAsync(IReadOnlyCollection<D1SearchSyncFailure> failures, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(failures);
@@ -90,6 +97,23 @@ public sealed class D1SearchPushFailureRecorder(
     }
 
     private async Task RecordOne(D1SearchSyncFailure failure, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; attempt <= MaxWriteAttempts; attempt++)
+        {
+            if (await TryRecordOnce(failure, cancellationToken))
+            {
+                return;
+            }
+        }
+
+        logger.LogWarning(
+            "D1 search push retry: the queued {Operation} for document {DocumentId} changed on each of {Attempts} " +
+            "writes, so this failure's attempt was not recorded. The retry job still holds the earlier state.",
+            failure.Operation, failure.Id, MaxWriteAttempts);
+    }
+
+    /// <returns>True when the item was written (or the failure was otherwise settled); false on an ETag conflict.</returns>
+    private async Task<bool> TryRecordOnce(D1SearchSyncFailure failure, CancellationToken cancellationToken)
     {
         var operation = failure.Operation.ToString();
         var existing = await store.GetAsync(operation, failure.Id, cancellationToken);
@@ -115,7 +139,10 @@ public sealed class D1SearchPushFailureRecorder(
             : D1SearchPushRetryPolicy.NextAttemptUtc(attempts, failedAt);
         record.Status = abandoned ? D1SearchPushRetryStatus.Abandoned : D1SearchPushRetryStatus.Pending;
 
-        await store.SaveAsync(record, cancellationToken);
+        if (!await store.SaveAsync(record, cancellationToken))
+        {
+            return false;
+        }
 
         if (abandoned && !wasAbandoned)
         {
@@ -124,5 +151,7 @@ public sealed class D1SearchPushFailureRecorder(
                 "it is not retried. Last error ({ErrorClass}): {Error}",
                 operation, failure.Id, attempts, D1SearchPushRetryPolicy.MaxAttempts, failure.ErrorClass, failure.Error);
         }
+
+        return true;
     }
 }
