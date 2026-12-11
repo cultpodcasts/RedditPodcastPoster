@@ -184,7 +184,8 @@ public sealed class StagedSubmissionService(
             return DiscardOutcome.NotFound;
         }
 
-        if (!actor.IsCurator && !string.Equals(current.Submitter.Subject, actor.Subject, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(actor.Subject) ||
+            (!actor.IsCurator && !string.Equals(current.Submitter.Subject, actor.Subject, StringComparison.Ordinal)))
         {
             // Another submitter's item is invisible to a non-curator, as on GET.
             return DiscardOutcome.NotFound;

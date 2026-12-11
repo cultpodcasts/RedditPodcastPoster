@@ -227,6 +227,12 @@ public class StagedSubmissionsController(
     {
         // The service authorises the actor: a submitter discards only their own item, a curator any (another subject's
         // item is NotFound, as on GET), and it records who discarded (#1699).
+        if (string.IsNullOrEmpty(ctx.Subject))
+        {
+            // No subject: the caller can be neither an owner nor recorded as who discarded.
+            return ctx.NotFound();
+        }
+
         var actor = new StagedSubmissionActor(ctx.Subject, IsCurator(ctx));
         var outcome = await stagedSubmissionService.Discard(
             stagedSubmissionId, body?.Reason ?? string.Empty, actor, ct);

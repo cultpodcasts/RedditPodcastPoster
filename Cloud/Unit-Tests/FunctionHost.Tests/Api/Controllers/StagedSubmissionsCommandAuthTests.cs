@@ -331,6 +331,23 @@ public class StagedSubmissionsCommandAuthTests
         result.StatusCode.Should().Be(expected);
     }
 
+    [Fact(DisplayName =
+        "A discard from a caller with no subject is a 404 and discards nothing, because there is no owner to match and no actor to record.")]
+    public async Task discard_with_no_subject_is_not_found()
+    {
+        // Arrange
+        var sut = Build(enabled: true, scopes: ["curate"], subject: null, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var result = await sut.Discard(req.Object, Guid.NewGuid(), Reason("no subject"),
+            req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        VerifyNoDiscard();
+    }
+
     private StagedSubmissionsController Build(bool enabled, string[] scopes, string? subject, bool principalPresent)
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(

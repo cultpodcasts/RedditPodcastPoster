@@ -750,6 +750,26 @@ public class StagedSubmissionServiceRules
         item.DiscardedBy.Should().Be(curator.Subject);
     }
 
+    [Fact(DisplayName = "an actor with a blank subject cannot discard, even as a curator: it is NotFound and nothing is written, because the discarder must be recordable")]
+    public async Task DiscardByBlankSubjectIsNotFound()
+    {
+        // Arrange
+        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        item.ETag = "\"etag-1\"";
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(), new StagedSubmissionActor(" ", true));
+
+        // Assert
+        outcome.Should().Be(DiscardOutcome.NotFound);
+        item.State.Should().Be(StagedSubmissionState.Staged);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Verify(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private StagedSubmissionService Sut(bool enabled = true)
     {
         _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = enabled }));
