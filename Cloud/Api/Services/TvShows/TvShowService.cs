@@ -22,6 +22,36 @@ public class TvShowService(
     INewsOrganisationRepository newsOrganisationRepository,
     ILogger<TvShowService> logger) : ITvShowService
 {
+    public async Task<TvShowListResult> ListByNewsOrganisationAsync(
+        Guid newsOrganisationId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (await newsOrganisationRepository.GetNewsOrganisation(newsOrganisationId) is null)
+            {
+                return new TvShowListResult(TvShowListStatus.OrganisationNotFound);
+            }
+
+            var shows = new List<TvShow>();
+            await foreach (var show in tvShowRepository
+                               .GetAllBy(x => x.NewsOrganisationId == newsOrganisationId)
+                               .WithCancellation(cancellationToken))
+            {
+                shows.Add(show);
+            }
+
+            shows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            return new TvShowListResult(TvShowListStatus.Found, shows);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "{method}: Failed to list TV shows for news organisation '{orgId}'.",
+                nameof(ListByNewsOrganisationAsync), newsOrganisationId);
+            return new TvShowListResult(TvShowListStatus.Failed);
+        }
+    }
+
     public async Task<TvShowGetResult> GetAsync(string identifier, CancellationToken cancellationToken)
     {
         try
