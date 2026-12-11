@@ -789,6 +789,97 @@ public class StagedSubmissionServiceRules
     private static CategorisedItem Categorised(ResolvedNonPodcastServiceItem? resolved) =>
         new(null, null, null, null, null, null, resolved, Service.Other);
 
+    private static readonly Uri[] DiscoveryUrls =
+    [
+        new("https://open.spotify.com/episode/4abcXYZ?si=share"),
+        new("https://podcasts.apple.com/gb/podcast/some-show/id123456?i=1000700000001"),
+        new("https://www.youtube.com/watch?v=abcdefghijk")
+    ];
+
+    [Fact(DisplayName =
+        "staging a discovery result puts every one of its URLs on one document with source Discovery and the discovery result id, and saves nothing else")]
+    public async Task StageDiscoveryKeepsAllUrlsOnOneDocument()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var saved = new List<StagedSubmission>();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
+            .Callback<StagedSubmission>(saved.Add)
+            .Returns(Task.CompletedTask);
+        var sut = Sut();
+        var resultId = _fixture.Create<Guid>();
+
+        // Act
+        var outcome = await sut.StageDiscovery(resultId, DiscoveryUrls, Submitter(), new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        var document = saved.Should().ContainSingle().Subject;
+        document.Source.Should().Be(StagedSubmissionSource.Discovery);
+        document.DiscoveryResultId.Should().Be(resultId);
+        document.SubmittedUrl.Should().Be(DiscoveryUrls[0]);
+        document.NormalisedUrls.Should().HaveCount(3);
+    }
+
+    [Fact(DisplayName =
+        "staging a discovery result is a duplicate when an active staged item already holds any one of its URLs, and writes nothing")]
+    public async Task StageDiscoveryDetectsADuplicateOnAnyUrl()
+    {
+        // Arrange
+        var held = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetActiveByNormalisedUrl(
+                It.Is<string>(u => u.Contains("podcasts.apple.com")), It.IsAny<CancellationToken>()))
+            .Returns(AsyncItems(held));
+        var sut = Sut();
+        var submitter = Submitter();
+
+        // Act
+        var outcome = await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, submitter,
+            new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.StagedByOther);
+        outcome.StagedSubmissionId.Should().Be(held.Id);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "with submitStaging off, staging a discovery result is the immediate submit of its first URL and stages nothing")]
+    public async Task StageDiscoveryWithFlagOffIsTheImmediateSubmit()
+    {
+        // Arrange
+        var sut = Sut(enabled: false);
+
+        // Act
+        var outcome = await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, Submitter(),
+            new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Immediate);
+        _mocker.GetMock<IUrlSubmitter>().Verify(
+            x => x.Submit(DiscoveryUrls[0], It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()), Times.Once);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "staging a discovery result with no URLs is refused as an argument error")]
+    public async Task StageDiscoveryNeedsAUrl()
+    {
+        // Arrange
+        var sut = Sut();
+
+        // Act
+        var act = () => sut.StageDiscovery(_fixture.Create<Guid>(), [], Submitter(), new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
+
     private SubmitResult PlannedResult(string title) => new(
         SubmitResultState.None,
         SubmitResultState.None,

@@ -33,12 +33,43 @@ public sealed class StagedSubmissionService(
     INewsOrganisationRepository newsOrganisations,
     IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
 {
-    public async Task<StageOutcome> Stage(
+    public Task<StageOutcome> Stage(
         Uri url,
         StagedSubmissionSubmitter submitter,
         IndexingContext indexingContext,
         SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default) =>
+        StageCore(url, [url], StagedSubmissionSource.Website, null, submitter, indexingContext, submitOptions,
+            cancellationToken);
+
+    public Task<StageOutcome> StageDiscovery(
+        Guid discoveryResultId,
+        IReadOnlyList<Uri> urls,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
         CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(urls);
+        if (urls.Count == 0)
+        {
+            throw new ArgumentException("A discovery result needs at least one URL to stage.", nameof(urls));
+        }
+
+        // The first URL is the primary one the plan is built from; all of them go on the one document (#1686).
+        return StageCore(urls[0], urls, StagedSubmissionSource.Discovery, discoveryResultId, submitter,
+            indexingContext, submitOptions, cancellationToken);
+    }
+
+    private async Task<StageOutcome> StageCore(
+        Uri url,
+        IReadOnlyList<Uri> allUrls,
+        StagedSubmissionSource source,
+        Guid? discoveryResultId,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(submitter);
@@ -54,8 +85,17 @@ public sealed class StagedSubmissionService(
             return StageOutcome.Rejected(BbcNewsSubmitRejection.Result().RejectionMessage);
         }
 
-        var normalised = StagedSubmissionUrlNormaliser.Normalise(url);
-        var existing = await FindActive(normalised, cancellationToken);
+        var normalisedUrls = allUrls.Select(StagedSubmissionUrlNormaliser.Normalise).Distinct().ToArray();
+        StagedSubmission? existing = null;
+        foreach (var candidate in normalisedUrls)
+        {
+            existing = await FindActive(candidate, cancellationToken);
+            if (existing != null)
+            {
+                break;
+            }
+        }
+
         if (existing != null)
         {
             return string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
@@ -131,9 +171,10 @@ public sealed class StagedSubmissionService(
         {
             Id = Guid.NewGuid(),
             State = StagedSubmissionState.Staged,
-            Source = StagedSubmissionSource.Website,
+            Source = source,
             SubmittedUrl = url,
-            NormalisedUrls = [normalised],
+            NormalisedUrls = normalisedUrls,
+            DiscoveryResultId = discoveryResultId,
             Submitter = submitter,
             Scraped = BuildScraped(planned, signals.MadeAsFilm),
             Guess = ToGuess(guess),
