@@ -1,0 +1,122 @@
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Moq.AutoMock;
+using Api.Models;
+using Api.Services.TvShows;
+using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.TvShows;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Tmdb.Models;
+using Xunit;
+
+namespace FunctionHost.Tests.Api.Services.TvShows;
+
+/// <summary>The curator PATCH of a TV show's belongs-to-news-org facet (#1414 / #1658).</summary>
+public class TvShowNewsOrganisationFacetUpdateRules
+{
+    private readonly DomainTestFixture _fixture = new();
+    private readonly AutoMocker _mocker = new();
+    private readonly SearchCleanupMock _search = new();
+    private TvShow? _saved;
+
+    public TvShowNewsOrganisationFacetUpdateRules()
+    {
+        _mocker.Use(NullLogger<TvShowService>.Instance);
+        _mocker.Use(_search.Cleanup);
+        _mocker.GetMock<ITvShowRepository>().SetupSaveViaReplace(show => _saved = show);
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(r => r.GetByTvShowId(It.IsAny<Guid>()))
+            .Returns(() => new List<TvShowEpisode>().ToAsyncEnumerable());
+        _mocker.GetMock<IIdentityMetadataEnricher>()
+            .Setup(e => e.FetchTvShowAsync(It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((TmdbShowMetadata?)null);
+    }
+
+    private TvShow CreateShow(Guid? facet = null)
+    {
+        var show = new TvShow("Synthetic Dateline") { Id = _fixture.CreateGuid(), NewsOrganisationId = facet };
+        _mocker.GetMock<ITvShowRepository>().Setup(r => r.GetTvShow(show.Id)).ReturnsAsync(show);
+        return show;
+    }
+
+    private void OrganisationExists(Guid id) =>
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(r => r.GetNewsOrganisation(id))
+            .ReturnsAsync(new NewsOrganisation("Synthetic News") { Id = id });
+
+    private Task<TvShowUpdateResult> Update(TvShow show, TvShowChangeRequest change) =>
+        _mocker.CreateInstance<TvShowService>()
+            .UpdateAsync(new TvShowChangeRequestWrapper(show.Id, change), CancellationToken.None);
+
+    [Fact(DisplayName =
+        "PATCH TV show with an existing news organisation id saves it as the show's belongs-to-news-org facet.")]
+    public async Task existing_organisation_is_saved_as_the_facet()
+    {
+        // Arrange
+        var organisationId = _fixture.CreateGuid();
+        OrganisationExists(organisationId);
+        var show = CreateShow();
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest { NewsOrganisationId = organisationId });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Accepted);
+        _saved!.NewsOrganisationId.Should().Be(organisationId);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show with an id that is not a news organisation is a 400 and saves nothing, because a facet must point at a real organisation.")]
+    public async Task unknown_organisation_is_a_bad_request_and_saves_nothing()
+    {
+        // Arrange
+        var missing = _fixture.CreateGuid();
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(r => r.GetNewsOrganisation(missing)).ReturnsAsync((NewsOrganisation?)null);
+        var show = CreateShow();
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest { NewsOrganisationId = missing });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.BadRequest);
+        _saved.Should().BeNull();
+        show.NewsOrganisationId.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show with an empty id clears the facet without looking the organisation up.")]
+    public async Task empty_id_clears_the_facet()
+    {
+        // Arrange
+        var show = CreateShow(_fixture.CreateGuid());
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest { NewsOrganisationId = Guid.Empty });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Accepted);
+        _saved!.NewsOrganisationId.Should().BeNull();
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Verify(r => r.GetNewsOrganisation(It.IsAny<Guid>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show that omits newsOrganisationId keeps the stored facet, because PATCH only changes the fields it is given.")]
+    public async Task omitted_id_keeps_the_facet()
+    {
+        // Arrange
+        var kept = _fixture.CreateGuid();
+        var show = CreateShow(kept);
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest { HashTag = "#Keep" });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Accepted);
+        _saved!.NewsOrganisationId.Should().Be(kept);
+    }
+}

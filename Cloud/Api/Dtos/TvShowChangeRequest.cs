@@ -18,6 +18,13 @@ public class TvShowChangeRequest : ServiceIdsChangeRequest
     public int? TmdbId { get; set; }
 
     /// <summary>
+    /// The news organisation this show belongs to (#1414 / #1658). <c>00000000-0000-0000-0000-000000000000</c> clears;
+    /// an id that is not a news organisation is a 400 and nothing is saved. Omitted leaves it unchanged.
+    /// </summary>
+    [JsonPropertyName("newsOrganisationId")]
+    public Guid? NewsOrganisationId { get; set; }
+
+    /// <summary>
     /// The trailers to keep, in display order, each with an optional new title. Trailers left out are removed;
     /// [] removes all. An id the show does not have is a 400. Trailers are added by POST
     /// episode/.../tvshow-trailer. Send <see cref="ExpectedTrailerIds"/> with this field. A stored trailer whose id is
