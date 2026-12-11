@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
@@ -35,39 +36,52 @@ public class StagedSubmissionsController(
     private static readonly string[] AllowedScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope];
 
     [Function("StagedSubmissionGet")]
-    public Task<HttpResponseData> GetById(
+    public async Task<HttpResponseData> GetById(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "StagedSubmissions/{stagedSubmissionId:guid}")]
         HttpRequestData req,
         Guid stagedSubmissionId,
         FunctionContext _,
         CancellationToken ct
-    ) => HandleRequest(
+    )
+    {
+        // The flag is checked before auth, so with submitStaging off every caller gets the same 404.
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        return await HandleRequest(
             req,
             AllowedScopes,
             (ctx, c) => HandleGet(ctx, stagedSubmissionId, c),
             Unauthorised,
             ct);
+    }
 
     [Function("StagedSubmissionList")]
-    public Task<HttpResponseData> List(
+    public async Task<HttpResponseData> List(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "StagedSubmissions")]
         HttpRequestData req,
         FunctionContext _,
         CancellationToken ct
-    ) => HandleRequest(
+    )
+    {
+        // The flag is checked before auth, so with submitStaging off every caller gets the same 404.
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        return await HandleRequest(
             req,
             AllowedScopes,
             HandleList,
             Unauthorised,
             ct);
+    }
 
     private async Task<HttpResponseData> HandleGet(IHandlerContext ctx, Guid stagedSubmissionId, CancellationToken ct)
     {
-        if (!submitStagingOptions.Value.Enabled)
-        {
-            return ctx.NotFound();
-        }
-
         var submission = await stagedSubmissionService.Get(stagedSubmissionId, ct);
         if (submission is null || !CanRead(ctx, submission))
         {
@@ -79,11 +93,6 @@ public class StagedSubmissionsController(
 
     private async Task<HttpResponseData> HandleList(IHandlerContext ctx, CancellationToken ct)
     {
-        if (!submitStagingOptions.Value.Enabled)
-        {
-            return ctx.NotFound();
-        }
-
         StagedSubmissionState? state = null;
         var stateQuery = ctx.Query("state");
         if (!string.IsNullOrWhiteSpace(stateQuery))
