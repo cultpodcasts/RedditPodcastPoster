@@ -27,6 +27,7 @@ namespace Api.Controllers;
 public class StagedSubmissionsController(
     IStagedSubmissionService stagedSubmissionService,
     IStagedSubmissionCommitter stagedSubmissionCommitter,
+    IStagedSubmissionBulkCommitter stagedSubmissionBulkCommitter,
     IOptions<SubmitStagingOptions> submitStagingOptions,
     IOptions<IndexerOptions> indexerOptions,
     IClientPrincipalFactory clientPrincipalFactory,
@@ -110,6 +111,50 @@ public class StagedSubmissionsController(
             CommitScopes,
             body,
             (ctx, model, c) => HandleCommit(ctx, stagedSubmissionId, ifMatch, model, c),
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
+    /// "Add all high-confidence" (S9, #1686): commits every staged Discovery item with a High-confidence guess and a
+    /// settled kind and parent. Full curators only (<c>curate</c>); a supervised curator's Adds still go to review.
+    /// Answers with each item's outcome; one failure never undoes the others.
+    /// </summary>
+    [Function("StagedSubmissionCommitHighConfidence")]
+    public async Task<HttpResponseData> CommitHighConfidence(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/commit-high-confidence")]
+        HttpRequestData req,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        return await HandleRequest(
+            req,
+            [CuratorScope],
+            async (ctx, c) =>
+            {
+                if (string.IsNullOrWhiteSpace(ctx.Subject))
+                {
+                    return await Unauthorised(ctx, c);
+                }
+
+                var items = await stagedSubmissionBulkCommitter.CommitHighConfidence(
+                    ctx.Subject, CuratorIndexingContext.Create(indexerOptions.Value), c);
+                logger.LogInformation("Bulk staged commit: {Attempted} attempted, {Skipped} left staged.",
+                    items.Count(x => x.Attempted), items.Count(x => !x.Attempted));
+                return await ctx.Json(HttpStatusCode.OK, items.Select(x => new
+                {
+                    StagedSubmissionId = x.StagedSubmissionId,
+                    Outcome = x.Outcome?.Outcome.ToString(),
+                    Skipped = !x.Attempted,
+                    Reason = x.SkippedReason ?? x.Outcome?.Message
+                }).ToArray(), c);
+            },
             Unauthorised,
             ct);
     }
