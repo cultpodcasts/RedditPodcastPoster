@@ -104,15 +104,19 @@ public class UrlSubmitter(
                 }
                 else
                 {
-                    // Same channel-owner rule as discovery (IEpisodeUrlRouter). A staged submit has already routed
-                    // and categorised this URL with the same inputs, so it passes both in (#1697).
-                    var route = submitOptions.Precomputed?.OwnerRoute
+                    // Same channel-owner rule as discovery (IEpisodeUrlRouter). A staged submit may have routed and
+                    // categorised this URL already; that pair is reused only when every input still matches (#1697).
+                    var precomputed = submitOptions.Precomputed is { } pair
+                        && pair.Matches(url, indexingContext, submitOptions)
+                            ? pair
+                            : null;
+                    var route = precomputed?.OwnerRoute
                         ?? await episodeUrlRouter.RouteByOwner(url, indexingContext);
                     owner = route.Owner;
                     podcast = route.Podcast;
                     parent = route.Parent;
                     ownerRouted = true;
-                    precomputedCategorised = submitOptions.Precomputed?.Categorised;
+                    precomputedCategorised = precomputed?.Categorised;
                 }
 
                 if (podcast != null && podcast.IsRemoved())

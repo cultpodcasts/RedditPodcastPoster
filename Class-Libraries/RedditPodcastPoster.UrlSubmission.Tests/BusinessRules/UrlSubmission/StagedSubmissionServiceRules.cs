@@ -310,6 +310,23 @@ public class StagedSubmissionServiceRules
     }
 
     [Fact(DisplayName =
+        "a staged submit with an explicit podcast id categorises without the owner's podcast and passes no precomputed pair, so the submitter routes nothing it would not route unstaged (#1697)")]
+    public async Task ExplicitPodcastStageDoesNotUseTheOwnerRoute()
+    {
+        // Arrange
+        var sut = Sut();
+
+        // Act
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(Guid.NewGuid(), true));
+
+        // Assert
+        _mocker.GetMock<IUrlCategoriser>().Verify(x => x.Categorise(
+            null, It.IsAny<Uri>(), It.IsAny<IndexingContext>(),
+            It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()), Times.Once);
+        _submitCalls.Should().OnlyContain(o => o.Precomputed == null);
+    }
+
+    [Fact(DisplayName =
         "a Netflix series hub is rejected on the stage path by the guess, and nothing is staged")]
     public async Task NetflixSeriesHubIsRejected()
     {

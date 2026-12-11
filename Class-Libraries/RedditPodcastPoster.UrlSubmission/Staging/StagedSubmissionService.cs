@@ -63,17 +63,27 @@ public sealed class StagedSubmissionService(
                 : StageOutcome.ByOther(existing.Id);
         }
 
-        // Route and categorise once (#1697). The categorise takes the owner's podcast, as the submit it hands the
-        // result to would, so the guess and the plan describe the same item.
+        // Route and categorise once for an owner-routed submit (#1697). Only that submit takes its podcast from the
+        // owner route, so only that case passes the route on; every other submit routes and categorises in the submitter.
+        var ownerRouted = IsOwnerRouted(submitOptions);
         var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
         var categorised = await urlCategoriser.Categorise(
-            route.Podcast,
+            ownerRouted ? route.Podcast : null,
             url,
             indexingContext,
             submitOptions.MatchOtherServices,
             submitOptions.PrefetchedMeta,
             forceMetaExtract: submitOptions.RefreshMeta);
-        var precomputed = new SubmitPrecomputed(route, categorised);
+        var precomputed = ownerRouted
+            ? new SubmitPrecomputed(
+                url,
+                indexingContext,
+                submitOptions.MatchOtherServices,
+                submitOptions.PrefetchedMeta,
+                submitOptions.RefreshMeta,
+                route,
+                categorised)
+            : null;
         var signals = SubmitContentClassifier.FromSubmission(url, categorised);
         var resolved = categorised.ResolvedNonPodcastServiceItem;
 
@@ -188,6 +198,15 @@ public sealed class StagedSubmissionService(
         var etag = await repository.TryReplace(current, current.ETag, cancellationToken);
         return etag is null ? DiscardOutcome.Conflict : DiscardOutcome.Discarded;
     }
+
+    /// <summary>
+    /// True when the submitter will route this link by its channel owner: no explicit podcast id or name, and not a
+    /// create-podcast submit. Mirrors the owner-routed branch of <c>UrlSubmitter</c> (#1697).
+    /// </summary>
+    private static bool IsOwnerRouted(SubmitOptions submitOptions) =>
+        !submitOptions.CreatePodcast
+        && submitOptions.PodcastId == null
+        && string.IsNullOrWhiteSpace(submitOptions.PodcastName);
 
     private async Task<StagedSubmission?> FindActive(string normalised, CancellationToken cancellationToken)
     {
