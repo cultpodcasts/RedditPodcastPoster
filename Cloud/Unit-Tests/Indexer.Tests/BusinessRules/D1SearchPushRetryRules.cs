@@ -709,4 +709,54 @@ public class D1SearchPushRetryRules
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
     }
+
+    [Fact(DisplayName =
+        "When most sends in a chunk fail, the retry run stops after that chunk: it sends no further chunk and leaves the " +
+        "rest queued with their attempt counts unchanged (#1716).")]
+    public async Task writer_that_fails_most_of_a_chunk_stops_the_run_and_leaves_the_rest_queued()
+    {
+        // Arrange
+        var due = Enumerable.Range(0, 120).Select(_ => _fixture.CreateGuid().ToString()).ToArray();
+        QueueHolds(due.Select(id => Queued(id, D1SearchSyncOperation.Upsert, 2, _now.AddMinutes(-1))).ToArray());
+        CatalogueHolds(due.Select(id => new D1SearchCandidate(id, Document(id))).ToArray());
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(s => s.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<D1SearchDocument> docs, CancellationToken _) =>
+                new D1SearchSyncResult(0, 0, docs.Select(d =>
+                    new D1SearchSyncFailure(d.Id, D1SearchSyncOperation.Upsert, 1, "HTTP 503", _now, "WriterFailed")).ToList()));
+
+        // Act
+        var result = await Service().RetryDue(CancellationToken.None);
+
+        // Assert
+        result.Due.Should().Be(120);
+        result.Failed.Should().Be(D1SearchPushRetryPolicy.SendChunkSize);
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(s => s.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(c => c.Count == D1SearchPushRetryPolicy.SendChunkSize),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(s => s.UpsertDocuments(
+            It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<ID1SearchPushRetryStore>().Verify(s => s.DeleteIfUnchangedAsync(
+            It.IsAny<D1SearchPushRetry>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A retry run whose sends are confirmed sends every chunk of the due pushes, so a healthy writer is never cut short.")]
+    public async Task healthy_writer_sends_every_chunk_of_the_due_pushes()
+    {
+        // Arrange
+        var due = Enumerable.Range(0, 120).Select(_ => _fixture.CreateGuid().ToString()).ToArray();
+        QueueHolds(due.Select(id => Queued(id, D1SearchSyncOperation.Upsert, 2, _now.AddMinutes(-1))).ToArray());
+        CatalogueHolds(due.Select(id => new D1SearchCandidate(id, Document(id))).ToArray());
+        SyncConfirms();
+
+        // Act
+        var result = await Service().RetryDue(CancellationToken.None);
+
+        // Assert
+        result.Failed.Should().Be(0);
+        result.Succeeded.Should().Be(120);
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(s => s.UpsertDocuments(
+            It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+    }
 }
