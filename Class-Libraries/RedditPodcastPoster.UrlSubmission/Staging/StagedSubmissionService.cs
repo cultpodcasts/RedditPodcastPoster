@@ -200,13 +200,14 @@ public sealed class StagedSubmissionService(
     }
 
     /// <summary>
-    /// True when the submitter will route this link by its channel owner: no explicit podcast id or name, and not a
-    /// create-podcast submit. Mirrors the owner-routed branch of <c>UrlSubmitter</c> (#1697).
+    /// True when the submitter will route this link by its channel owner: no explicit podcast id, name or parent
+    /// target, and not a create-podcast submit. Mirrors the owner-routed branch of <c>UrlSubmitter</c> (#1697).
     /// </summary>
     private static bool IsOwnerRouted(SubmitOptions submitOptions) =>
         !submitOptions.CreatePodcast
         && submitOptions.PodcastId == null
-        && string.IsNullOrWhiteSpace(submitOptions.PodcastName);
+        && string.IsNullOrWhiteSpace(submitOptions.PodcastName)
+        && submitOptions.Parent == null;
 
     private async Task<StagedSubmission?> FindActive(string normalised, CancellationToken cancellationToken)
     {

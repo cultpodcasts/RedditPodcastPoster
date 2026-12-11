@@ -310,6 +310,25 @@ public class StagedSubmissionServiceRules
     }
 
     [Fact(DisplayName =
+        "a staged submit with a parent target categorises without the owner's podcast and passes no precomputed pair, because the submitter sends it to the parent first (#1697)")]
+    public async Task ParentTargetStageDoesNotUseTheOwnerRoute()
+    {
+        // Arrange
+        var sut = Sut();
+        var parent = new CatalogueParentTarget(default, Guid.NewGuid());
+
+        // Act
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true, Parent: parent));
+
+        // Assert
+        _mocker.GetMock<IUrlCategoriser>().Verify(x => x.Categorise(
+            null, It.IsAny<Uri>(), It.IsAny<IndexingContext>(),
+            It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()), Times.Once);
+        _submitCalls.Should().OnlyContain(o => o.Precomputed == null);
+    }
+
+
+    [Fact(DisplayName =
         "a staged submit with an explicit podcast id categorises without the owner's podcast and passes no precomputed pair, so the submitter routes nothing it would not route unstaged (#1697)")]
     public async Task ExplicitPodcastStageDoesNotUseTheOwnerRoute()
     {
