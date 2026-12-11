@@ -1,0 +1,152 @@
+using FluentAssertions;
+using Moq;
+using Moq.AutoMock;
+using RedditPodcastPoster.Models.ContentKinds;
+using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.UrlSubmission.Staging;
+using Xunit;
+
+namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
+
+/// <summary>"Add all high-confidence" (#1211 / S9). All ids and URLs are synthetic.</summary>
+public class StagedSubmissionBulkCommitterRules
+{
+    private readonly AutoMocker _mocker = new();
+    private readonly List<StagedSubmission> _staged = [];
+    private readonly List<(Guid Id, StagedSubmissionDecision Decision)> _commits = [];
+    private readonly HashSet<Guid> _throwOn = [];
+
+    public StagedSubmissionBulkCommitterRules()
+    {
+        _mocker.GetMock<IStagedSubmissionService>()
+            .Setup(s => s.List(StagedSubmissionState.Staged, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _staged);
+        _mocker.GetMock<IStagedSubmissionCommitter>()
+            .Setup(c => c.Commit(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<StagedSubmissionDecision?>(),
+                It.IsAny<string>(), It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, string? _, StagedSubmissionDecision? d, string _, IndexingContext _,
+                CancellationToken _) =>
+            {
+                if (_throwOn.Contains(id))
+                {
+                    throw new InvalidOperationException("synthetic failure");
+                }
+
+                _commits.Add((id, d!));
+                return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed);
+            });
+    }
+
+    private StagedSubmission Item(
+        StagedSubmissionConfidence confidence = StagedSubmissionConfidence.High,
+        ContentKind kind = ContentKind.Episode,
+        StagedSubmissionSource source = StagedSubmissionSource.Discovery,
+        StagedSubmissionParent? parent = null,
+        bool languageHold = false,
+        bool identityCandidates = false)
+    {
+        var item = new StagedSubmission
+        {
+            Id = Guid.NewGuid(),
+            Source = source,
+            SubmittedUrl = new Uri("https://open.spotify.com/episode/synthetic"),
+            Submitter = new StagedSubmissionSubmitter { Subject = "synthetic|curator", Permission = "curate" },
+            Guess = new StagedSubmissionGuess { Kind = kind, Confidence = confidence },
+            ProposedParent = kind == ContentKind.Film
+                ? null
+                : parent ?? new StagedSubmissionParent
+                {
+                    Mode = StagedSubmissionParentMode.Existing, Kind = StagedSubmissionParentKind.Podcast,
+                    Id = Guid.NewGuid()
+                },
+            ETag = "\"e\""
+        };
+        if (languageHold)
+        {
+            item.Scraped.Language = new StagedSubmissionLanguage
+            {
+                Hold = new StagedSubmissionLanguageHold { Code = "xx" }
+            };
+        }
+
+        if (identityCandidates)
+        {
+            item.Scraped.Identity = new StagedSubmissionIdentity
+            {
+                Candidates = [new StagedSubmissionIdentityCandidate { Key = "k", Title = "t", Kind = "podcast", Source = "synthetic" }]
+            };
+        }
+
+        _staged.Add(item);
+        return item;
+    }
+
+    private Task<IReadOnlyList<StagedBulkCommitItem>> Run() =>
+        _mocker.CreateInstance<StagedSubmissionBulkCommitter>()
+            .CommitHighConfidence("curator|1", new IndexingContext(), CancellationToken.None);
+
+    [Fact(DisplayName =
+        "Only High-confidence staged Discovery items with a settled parent commit, using the preselected kind and parent; Medium, Low and Website items stay staged.")]
+    public async Task only_high_confidence_discovery_items_commit()
+    {
+        // Arrange
+        var high = Item();
+        Item(StagedSubmissionConfidence.Medium);
+        Item(StagedSubmissionConfidence.Low);
+        Item(source: StagedSubmissionSource.Website);
+
+        // Act
+        var results = await Run();
+
+        // Assert
+        _commits.Should().ContainSingle().Which.Id.Should().Be(high.Id);
+        _commits[0].Decision.Kind.Should().Be(ContentKind.Episode);
+        _commits[0].Decision.ParentId.Should().Be(high.ProposedParent!.Id);
+        results.Count(r => r.Attempted).Should().Be(1);
+    }
+
+    [Fact(DisplayName =
+        "A film needs no parent and a new-parent draft commits with the draft name, but an ambiguous parent, a language hold or identity candidates stay staged for the curator.")]
+    public async Task settled_items_commit_and_undecided_ones_stay()
+    {
+        // Arrange
+        var film = Item(kind: ContentKind.Film);
+        var draft = Item(parent: new StagedSubmissionParent
+        {
+            Mode = StagedSubmissionParentMode.New, Kind = StagedSubmissionParentKind.Podcast,
+            Draft = new StagedSubmissionParentDraft { Name = " Synthetic Show " }
+        });
+        Item(parent: new StagedSubmissionParent
+            { Mode = StagedSubmissionParentMode.Ambiguous, Kind = StagedSubmissionParentKind.Podcast });
+        Item(languageHold: true);
+        Item(identityCandidates: true);
+
+        // Act
+        await Run();
+
+        // Assert
+        _commits.Select(c => c.Id).Should().BeEquivalentTo([film.Id, draft.Id]);
+        _commits.Single(c => c.Id == draft.Id).Decision.NewParentName.Should().Be("Synthetic Show");
+    }
+
+    [Fact(DisplayName =
+        "A failure committing one item does not stop or undo the others: the rest still commit and the failed item reports a rejected outcome.")]
+    public async Task one_failure_does_not_stop_the_rest()
+    {
+        // Arrange
+        var failing = Item();
+        var fine = Item();
+        _throwOn.Add(failing.Id);
+
+        // Act
+        var results = await Run();
+
+        // Assert
+        _commits.Should().ContainSingle().Which.Id.Should().Be(fine.Id);
+        results.Single(r => r.StagedSubmissionId == failing.Id).Outcome!.Outcome
+            .Should().Be(StagedCommitOutcomeKind.Rejected);
+        results.Single(r => r.StagedSubmissionId == fine.Id).Outcome!.Outcome
+            .Should().Be(StagedCommitOutcomeKind.Committed);
+    }
+}
