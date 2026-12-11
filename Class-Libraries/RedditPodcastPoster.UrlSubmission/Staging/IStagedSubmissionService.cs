@@ -18,6 +18,20 @@ public interface IStagedSubmissionService
         SubmitOptions submitOptions,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Stages one discovery result (S9, #1686): the same plan, guess and gates as <see cref="Stage"/>, built from the
+    /// first URL, with every URL of the result (Spotify, Apple, YouTube) on the one document, <c>source: Discovery</c>
+    /// and the discovery result id kept. An active staged item for any of the URLs is a duplicate. With the flag off it
+    /// is the immediate submit of the first URL.
+    /// </summary>
+    Task<StageOutcome> StageDiscovery(
+        Guid discoveryResultId,
+        IReadOnlyList<Uri> urls,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default);
+
     Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default);
 
     /// <param name="state">When set, only items in this state.</param>
