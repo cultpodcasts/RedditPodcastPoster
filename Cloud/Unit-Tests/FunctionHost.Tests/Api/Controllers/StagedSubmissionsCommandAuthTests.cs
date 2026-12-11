@@ -265,16 +265,16 @@ public class StagedSubmissionsCommandAuthTests
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.Accepted);
         _mocker.GetMock<IStagedSubmissionService>().Verify(
-            s => s.Discard(item.Id, "submitted by mistake", It.IsAny<CancellationToken>()), Times.Once);
+            s => s.Discard(item.Id, "submitted by mistake", new StagedSubmissionActor(Submitter, false), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =
-        "A submitter cannot discard another subject's staged item: 404 and nothing discarded, so its existence is not revealed.")]
+        "A submitter's discard is passed to the service as a non-curator actor, and the service's NotFound for another subject's item is a 404, so existence is not revealed.")]
     public async Task submitter_cannot_discard_another_subjects_item()
     {
         // Arrange
         var item = StagedFor(OtherSubmitter);
-        SetupGet(item);
+        SetupDiscard(DiscardOutcome.NotFound);
         var sut = Build(enabled: true, scopes: ["submit"], subject: Submitter, principalPresent: true);
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
@@ -284,11 +284,12 @@ public class StagedSubmissionsCommandAuthTests
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        VerifyNoDiscard();
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.Discard(item.Id, "not mine", new StagedSubmissionActor(Submitter, false), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =
-        "A curator discards any subject's staged item without a prior read, so the curator queue can clear items.")]
+        "A curator's discard is passed to the service as a curator actor without a prior read, so the curator queue can clear any item.")]
     public async Task curator_discards_any_item()
     {
         // Arrange
@@ -303,6 +304,8 @@ public class StagedSubmissionsCommandAuthTests
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.Discard(id, "duplicate of a catalogue item", new StagedSubmissionActor(Curator, true), It.IsAny<CancellationToken>()), Times.Once);
         _mocker.GetMock<IStagedSubmissionService>().Verify(
             s => s.Get(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -326,6 +329,23 @@ public class StagedSubmissionsCommandAuthTests
 
         // Assert
         result.StatusCode.Should().Be(expected);
+    }
+
+    [Fact(DisplayName =
+        "A discard from a caller with no subject is a 404 and discards nothing, because there is no owner to match and no actor to record.")]
+    public async Task discard_with_no_subject_is_not_found()
+    {
+        // Arrange
+        var sut = Build(enabled: true, scopes: ["curate"], subject: null, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var result = await sut.Discard(req.Object, Guid.NewGuid(), Reason("no subject"),
+            req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        VerifyNoDiscard();
     }
 
     private StagedSubmissionsController Build(bool enabled, string[] scopes, string? subject, bool principalPresent)
@@ -397,7 +417,7 @@ public class StagedSubmissionsCommandAuthTests
 
     private void VerifyNoDiscard() =>
         _mocker.GetMock<IStagedSubmissionService>().Verify(
-            s => s.Discard(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            s => s.Discard(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<StagedSubmissionActor>(), It.IsAny<CancellationToken>()), Times.Never);
 
     private void SetupGet(StagedSubmission? item) =>
         _mocker.GetMock<IStagedSubmissionService>()
@@ -406,7 +426,7 @@ public class StagedSubmissionsCommandAuthTests
 
     private void SetupDiscard(DiscardOutcome outcome) =>
         _mocker.GetMock<IStagedSubmissionService>()
-            .Setup(s => s.Discard(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.Discard(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<StagedSubmissionActor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(outcome);
 
     private static StagedSubmission StagedFor(string subject) => new()
