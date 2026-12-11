@@ -35,6 +35,10 @@ namespace RedditPodcastPoster.UrlSubmission.Models;
 /// it, and skips the post-commit hero promote; an ETag-guarded enrich of an existing catalogue item returns its preview
 /// result with no plan. Defaults to false, and no caller sets it yet, so today's submits are unchanged.
 /// </param>
+/// <param name="Precomputed">
+/// The owner route and categorised item for this URL, already resolved by the caller (#1697). Used only on the
+/// owner-routed branch, so the URL is not routed or categorised a second time. Null when the caller did not resolve them.
+/// </param>
 public record SubmitOptions(
     Guid? PodcastId,
     bool MatchOtherServices,
@@ -60,4 +64,5 @@ public record SubmitOptions(
     Guid? TargetNewsReportId = null,
     ServiceLinkConflictChoice ServiceLinkConflict = ServiceLinkConflictChoice.CreateNew,
     Guid? ServiceLinkConflictEpisodeId = null,
-    bool PlanOnly = false);
+    bool PlanOnly = false,
+    SubmitPrecomputed? Precomputed = null);

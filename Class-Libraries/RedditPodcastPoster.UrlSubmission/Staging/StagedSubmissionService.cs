@@ -63,15 +63,28 @@ public sealed class StagedSubmissionService(
                 : StageOutcome.ByOther(existing.Id);
         }
 
+        // Route and categorise once for an owner-routed submit (#1697). Only that submit takes its podcast from the
+        // owner route, so only that case passes the route on; every other submit routes and categorises in the submitter.
+        var ownerRouted = IsOwnerRouted(submitOptions);
+        var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
         var categorised = await urlCategoriser.Categorise(
-            null,
+            ownerRouted ? route.Podcast : null,
             url,
             indexingContext,
             submitOptions.MatchOtherServices,
             submitOptions.PrefetchedMeta,
             forceMetaExtract: submitOptions.RefreshMeta);
+        var precomputed = ownerRouted
+            ? new SubmitPrecomputed(
+                url,
+                indexingContext,
+                submitOptions.MatchOtherServices,
+                submitOptions.PrefetchedMeta,
+                submitOptions.RefreshMeta,
+                route,
+                categorised)
+            : null;
         var signals = SubmitContentClassifier.FromSubmission(url, categorised);
-        var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
         var resolved = categorised.ResolvedNonPodcastServiceItem;
 
         var publisherMatches = await PublisherMatchesNewsOrganisation(resolved?.Publisher, cancellationToken);
@@ -94,7 +107,10 @@ public sealed class StagedSubmissionService(
             guess,
             await WithNameMatches(evidence, guess, cancellationToken));
 
-        var planned = await urlSubmitter.Submit(url, indexingContext, submitOptions with { PlanOnly = true });
+        var planned = await urlSubmitter.Submit(
+            url,
+            indexingContext,
+            submitOptions with { PlanOnly = true, Precomputed = precomputed });
         if (planned.Rejected)
         {
             return StageOutcome.Rejected(planned.RejectionMessage);
@@ -105,7 +121,10 @@ public sealed class StagedSubmissionService(
         if (!hasPlan && !hasGateHold)
         {
             // Enrich, already-exists or removed: no plan, so the persisting submit runs as today.
-            return StageOutcome.Immediate(await urlSubmitter.Submit(url, indexingContext, submitOptions with { PlanOnly = false }));
+            return StageOutcome.Immediate(await urlSubmitter.Submit(
+                url,
+                indexingContext,
+                submitOptions with { PlanOnly = false, Precomputed = precomputed }));
         }
 
         var submission = new StagedSubmission
@@ -179,6 +198,16 @@ public sealed class StagedSubmissionService(
         var etag = await repository.TryReplace(current, current.ETag, cancellationToken);
         return etag is null ? DiscardOutcome.Conflict : DiscardOutcome.Discarded;
     }
+
+    /// <summary>
+    /// True when the submitter will route this link by its channel owner: no explicit podcast id, name or parent
+    /// target, and not a create-podcast submit. Mirrors the owner-routed branch of <c>UrlSubmitter</c> (#1697).
+    /// </summary>
+    private static bool IsOwnerRouted(SubmitOptions submitOptions) =>
+        !submitOptions.CreatePodcast
+        && submitOptions.PodcastId == null
+        && string.IsNullOrWhiteSpace(submitOptions.PodcastName)
+        && submitOptions.Parent == null;
 
     private async Task<StagedSubmission?> FindActive(string normalised, CancellationToken cancellationToken)
     {
