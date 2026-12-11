@@ -7,22 +7,28 @@ using Api.Configuration;
 using Api.Dtos;
 using Api.Factories;
 using Api.Handlers;
+using Api.Services;
 using Azure.Diagnostics;
+using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api.Controllers;
 
 /// <summary>
-/// Read slice of staged submits (#1685 / S8): GET one item and list items. Behind <c>submitStaging:Enabled</c>; with
-/// the flag off both routes answer 404. Provisional rules until the S8 proposal is shared:
-/// a curator (<c>curate</c> or <c>curate:supervised</c>) reads any item, and <c>mine=true</c> narrows the list to their
-/// own; a submitter (<c>submit</c> only) reads only their own items, and their list is always their own.
-/// Another subject's item is answered as 404, so its existence is not revealed.
+/// Staged submits (#1685 / S8, proposal §4.2): GET one item and list items (#1725), POST commit and POST discard.
+/// Every route is behind <c>submitStaging:Enabled</c>; with the flag off each answers 404 before any auth check.
+/// Provisional rules until the proposal's open points are settled: another subject's item is 404 for a submitter
+/// (never 403); a curator's list defaults to every item (mine off), and a submitter's list is always their own.
+/// Curators (<c>curate</c>, <c>curate:supervised</c>) read any item. A supervised-only commit moves the item to
+/// AwaitingSupervisorReview rather than committing it.
 /// </summary>
 public class StagedSubmissionsController(
     IStagedSubmissionService stagedSubmissionService,
+    IStagedSubmissionCommitter stagedSubmissionCommitter,
     IOptions<SubmitStagingOptions> submitStagingOptions,
+    IOptions<IndexerOptions> indexerOptions,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<StagedSubmissionsController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -33,7 +39,9 @@ public class StagedSubmissionsController(
     private const string SupervisedCuratorScope = "curate:supervised";
     private const string SubmitterScope = "submit";
 
-    private static readonly string[] AllowedScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope];
+    private static readonly string[] ReadScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope];
+    private static readonly string[] CommitScopes = [CuratorScope, SupervisedCuratorScope];
+    private static readonly string[] DiscardScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope];
 
     [Function("StagedSubmissionGet")]
     public async Task<HttpResponseData> GetById(
@@ -52,7 +60,7 @@ public class StagedSubmissionsController(
 
         return await HandleRequest(
             req,
-            AllowedScopes,
+            ReadScopes,
             (ctx, c) => HandleGet(ctx, stagedSubmissionId, c),
             Unauthorised,
             ct);
@@ -74,8 +82,59 @@ public class StagedSubmissionsController(
 
         return await HandleRequest(
             req,
-            AllowedScopes,
+            ReadScopes,
             HandleList,
+            Unauthorised,
+            ct);
+    }
+
+    [Function("StagedSubmissionCommit")]
+    public async Task<HttpResponseData> Commit(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/{stagedSubmissionId:guid}/commit")]
+        HttpRequestData req,
+        Guid stagedSubmissionId,
+        [FromBody] StagedSubmissionCommitRequest? body,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        // The flag is checked before auth, so with submitStaging off every caller gets the same 404.
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        var ifMatch = req.Headers.TryGetValues("If-Match", out var values) ? values.FirstOrDefault() : null;
+        return await HandleRequest(
+            req,
+            CommitScopes,
+            body,
+            (ctx, model, c) => HandleCommit(ctx, stagedSubmissionId, ifMatch, model, c),
+            Unauthorised,
+            ct);
+    }
+
+    [Function("StagedSubmissionDiscard")]
+    public async Task<HttpResponseData> Discard(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/{stagedSubmissionId:guid}/discard")]
+        HttpRequestData req,
+        Guid stagedSubmissionId,
+        [FromBody] StagedSubmissionDiscardRequest? body,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        // The flag is checked before auth, so with submitStaging off every caller gets the same 404.
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        return await HandleRequest(
+            req,
+            DiscardScopes,
+            body,
+            (ctx, model, c) => HandleDiscard(ctx, stagedSubmissionId, model, c),
             Unauthorised,
             ct);
     }
@@ -122,6 +181,160 @@ public class StagedSubmissionsController(
 
         var items = await stagedSubmissionService.List(state, subjectFilter, ct);
         return await ctx.Ok(items.Select(StagedSubmissionDto.From).ToArray(), ct);
+    }
+
+    private async Task<HttpResponseData> HandleCommit(
+        IHandlerContext ctx,
+        Guid stagedSubmissionId,
+        string? ifMatch,
+        StagedSubmissionCommitRequest? body,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(ctx.Subject))
+        {
+            return await Unauthorised(ctx, body, ct);
+        }
+
+        if (string.IsNullOrWhiteSpace(ifMatch))
+        {
+            return await ctx.Json(HttpStatusCode.PreconditionRequired,
+                new { Message = "If-Match with the item's ETag is required." }, ct);
+        }
+
+        if (!TryBuildDecision(body, out var decision, out var error))
+        {
+            return await ctx.BadRequest(new { Message = error }, ct);
+        }
+
+        var indexingContext = CuratorIndexingContext.Create(indexerOptions.Value);
+        // Only a full curator (curate) commits directly; a supervised-only curator's Add goes to supervisor review.
+        var outcome = ctx.HasScope(CuratorScope)
+            ? await stagedSubmissionCommitter.Commit(stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
+            : await stagedSubmissionCommitter.SubmitForSupervisorReview(
+                stagedSubmissionId, ifMatch, ctx.Subject, decision, null, ct);
+
+        logger.LogInformation("Staged commit {StagedSubmissionId} outcome {Outcome}.",
+            stagedSubmissionId, outcome.Outcome);
+
+        return await WriteCommitOutcome(ctx, outcome, ct);
+    }
+
+    private async Task<HttpResponseData> HandleDiscard(
+        IHandlerContext ctx,
+        Guid stagedSubmissionId,
+        StagedSubmissionDiscardRequest? body,
+        CancellationToken ct)
+    {
+        // The service authorises the actor: a submitter discards only their own item, a curator any (another subject's
+        // item is NotFound, as on GET), and it records who discarded (#1699).
+        if (string.IsNullOrEmpty(ctx.Subject))
+        {
+            // No subject: the caller can be neither an owner nor recorded as who discarded.
+            return ctx.NotFound();
+        }
+
+        var actor = new StagedSubmissionActor(ctx.Subject, IsCurator(ctx));
+        var outcome = await stagedSubmissionService.Discard(
+            stagedSubmissionId, body?.Reason ?? string.Empty, actor, ct);
+        return outcome switch
+        {
+            DiscardOutcome.Discarded => ctx.Accepted(),
+            DiscardOutcome.NotFound => ctx.NotFound(),
+            DiscardOutcome.AlreadyFinished => await ctx.Conflict(
+                new { Message = "The staged submission is already committed or discarded." }, ct),
+            DiscardOutcome.ReasonRequired => await ctx.BadRequest(
+                new { Message = "A discard needs a non-blank reason." }, ct),
+            DiscardOutcome.Conflict => await ctx.Json(HttpStatusCode.PreconditionFailed,
+                new { Message = "The item changed while it was being discarded; read it again." }, ct),
+            _ => ctx.InternalError()
+        };
+    }
+
+    private static Task<HttpResponseData> WriteCommitOutcome(
+        IHandlerContext ctx,
+        StagedCommitOutcome outcome,
+        CancellationToken ct)
+    {
+        var status = outcome.Outcome switch
+        {
+            StagedCommitOutcomeKind.Committed or StagedCommitOutcomeKind.AlreadyCommitted
+                or StagedCommitOutcomeKind.AwaitingSupervisorReview => HttpStatusCode.Accepted,
+            StagedCommitOutcomeKind.NotFound => HttpStatusCode.NotFound,
+            StagedCommitOutcomeKind.Conflict => HttpStatusCode.PreconditionFailed,
+            StagedCommitOutcomeKind.InProgress => HttpStatusCode.Conflict,
+            StagedCommitOutcomeKind.NotPermitted => HttpStatusCode.Forbidden,
+            StagedCommitOutcomeKind.Disabled => HttpStatusCode.NotFound,
+            StagedCommitOutcomeKind.Rejected => HttpStatusCode.UnprocessableEntity,
+            StagedCommitOutcomeKind.AlreadyExists or StagedCommitOutcomeKind.NotStaged
+                or StagedCommitOutcomeKind.Cancelled or StagedCommitOutcomeKind.Returned => HttpStatusCode.Conflict,
+            _ => HttpStatusCode.BadRequest
+        };
+
+        var body = new StagedSubmissionCommitOutcomeDto
+        {
+            Outcome = outcome.Outcome.ToString(),
+            Kind = outcome.Kind?.ToString(),
+            ParentId = outcome.ParentId,
+            ChildId = outcome.ChildId,
+            ParentCreated = outcome.ParentCreated,
+            Message = outcome.Message
+        };
+
+        return ctx.Json(status, body, ct);
+    }
+
+    private static bool TryBuildDecision(
+        StagedSubmissionCommitRequest? body,
+        out StagedSubmissionDecision decision,
+        out string error)
+    {
+        decision = new StagedSubmissionDecision();
+        error = string.Empty;
+        if (body is null)
+        {
+            error = "A commit body is required.";
+            return false;
+        }
+
+        if (!Enum.TryParse<ContentKind>(body.Kind, ignoreCase: true, out var kind) || !Enum.IsDefined(kind))
+        {
+            error = "Unknown content kind.";
+            return false;
+        }
+
+        var parent = body.Parent;
+        if (parent is null)
+        {
+            error = "A parent is required: an existing id or a new draft name.";
+            return false;
+        }
+
+        Guid? parentId = null;
+        string? newParentName = null;
+        switch (parent.Mode?.ToLowerInvariant())
+        {
+            case "existing" when parent.Id is { } id:
+                parentId = id;
+                break;
+            case "new" when !string.IsNullOrWhiteSpace(parent.Draft?.Name):
+                newParentName = parent.Draft!.Name!.Trim();
+                break;
+            default:
+                error = "The parent must be mode existing with an id, or mode new with a draft name.";
+                return false;
+        }
+
+        decision = new StagedSubmissionDecision
+        {
+            Kind = kind,
+            ParentId = parentId,
+            NewParentName = newParentName,
+            Language = body.LanguageDecision,
+            Identity = body.IdentityDecision,
+            Title = body.Edits?.Title,
+            Description = body.Edits?.Description
+        };
+        return true;
     }
 
     private static bool CanRead(IHandlerContext ctx, StagedSubmission submission) =>
