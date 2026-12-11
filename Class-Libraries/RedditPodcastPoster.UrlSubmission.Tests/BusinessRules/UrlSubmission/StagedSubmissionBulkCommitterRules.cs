@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using FluentAssertions;
 using Moq;
 using Moq.AutoMock;
@@ -131,7 +132,7 @@ public class StagedSubmissionBulkCommitterRules
     }
 
     [Fact(DisplayName =
-        "A failure committing one item does not stop or undo the others: the rest still commit and the failed item reports a rejected outcome.")]
+        "A failure committing one item does not stop or undo the others: the rest still commit, the failed item reports a rejected outcome, and the failure is logged as an error with its staged id.")]
     public async Task one_failure_does_not_stop_the_rest()
     {
         // Arrange
@@ -146,6 +147,9 @@ public class StagedSubmissionBulkCommitterRules
         _commits.Should().ContainSingle().Which.Id.Should().Be(fine.Id);
         results.Single(r => r.StagedSubmissionId == failing.Id).Outcome!.Outcome
             .Should().Be(StagedCommitOutcomeKind.Rejected);
+        _mocker.GetMock<ILogger<StagedSubmissionBulkCommitter>>().Verify(
+            l => l.Log(LogLevel.Error, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
         results.Single(r => r.StagedSubmissionId == fine.Id).Outcome!.Outcome
             .Should().Be(StagedCommitOutcomeKind.Committed);
     }

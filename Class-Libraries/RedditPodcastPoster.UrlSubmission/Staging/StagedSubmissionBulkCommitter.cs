@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
@@ -27,7 +28,8 @@ public sealed record StagedBulkCommitItem(
 
 public sealed class StagedSubmissionBulkCommitter(
     IStagedSubmissionService stagedSubmissionService,
-    IStagedSubmissionCommitter stagedSubmissionCommitter) : IStagedSubmissionBulkCommitter
+    IStagedSubmissionCommitter stagedSubmissionCommitter,
+    ILogger<StagedSubmissionBulkCommitter> logger) : IStagedSubmissionBulkCommitter
 {
     public async Task<IReadOnlyList<StagedBulkCommitItem>> CommitHighConfidence(
         string actorSubject,
@@ -51,8 +53,9 @@ public sealed class StagedSubmissionBulkCommitter(
                     item.Id, item.ETag, decision, actorSubject, indexingContext, cancellationToken);
                 results.Add(new StagedBulkCommitItem(item.Id, true, outcome));
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                logger.LogError(ex, "Bulk staged commit failed for {StagedSubmissionId}; the others continue.", item.Id);
                 results.Add(new StagedBulkCommitItem(item.Id, true,
                     StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, "The commit failed; it can be retried.")));
             }
