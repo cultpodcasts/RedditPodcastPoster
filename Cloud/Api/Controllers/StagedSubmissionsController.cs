@@ -225,17 +225,17 @@ public class StagedSubmissionsController(
         StagedSubmissionDiscardRequest? body,
         CancellationToken ct)
     {
-        if (!IsCurator(ctx))
+        // The service authorises the actor: a submitter discards only their own item, a curator any (another subject's
+        // item is NotFound, as on GET), and it records who discarded (#1699).
+        if (string.IsNullOrEmpty(ctx.Subject))
         {
-            // A submitter may discard only their own item; another subject's item is 404, as on GET.
-            var existing = await stagedSubmissionService.Get(stagedSubmissionId, ct);
-            if (existing is null || !CanRead(ctx, existing))
-            {
-                return ctx.NotFound();
-            }
+            // No subject: the caller can be neither an owner nor recorded as who discarded.
+            return ctx.NotFound();
         }
 
-        var outcome = await stagedSubmissionService.Discard(stagedSubmissionId, body?.Reason ?? string.Empty, ct);
+        var actor = new StagedSubmissionActor(ctx.Subject, IsCurator(ctx));
+        var outcome = await stagedSubmissionService.Discard(
+            stagedSubmissionId, body?.Reason ?? string.Empty, actor, ct);
         return outcome switch
         {
             DiscardOutcome.Discarded => ctx.Accepted(),
