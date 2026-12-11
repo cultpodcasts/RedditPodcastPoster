@@ -53,6 +53,17 @@ public sealed class TvShow : Publisher, ITvCanonical, IHasYouTubeIndexingSetting
     public List<TvShowTrailer>? Trailers { get; set; }
 
     /// <summary>
+    /// The news organisation this programme belongs to (the "belongs to news org" facet, #1414 / #1658, for example
+    /// Dateline under NBC News). The show keeps its own kind: it stays a <see cref="TvShow"/>, not a
+    /// <see cref="News.NewsShow"/>, and a hub for the organisation lists it by this facet. Optional: a show without
+    /// one is unchanged, and the property is omitted from the document when null.
+    /// </summary>
+    [JsonPropertyName("newsOrganisationId")]
+    [JsonPropertyOrder(160)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? NewsOrganisationId { get; set; }
+
+    /// <summary>
     /// Episode-discovery settings kept from the migrated podcast (JSON <c>indexing</c>). When
     /// <see cref="CatalogueIndexingSource.IsAutoIndexed"/>, the hourly indexer finds new playables.
     /// Omitted when unset.
