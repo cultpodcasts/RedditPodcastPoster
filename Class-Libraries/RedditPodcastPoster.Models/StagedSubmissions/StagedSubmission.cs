@@ -121,6 +121,12 @@ public sealed class StagedSubmission : CosmosSelector
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DiscardReason { get; set; }
 
+    /// <summary>Auth0 subject of whoever discarded the item (the submitter, or a curator for another submitter's item). Omitted until discarded (#1699).</summary>
+    [JsonPropertyName("discardedBy")]
+    [JsonPropertyOrder(161)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DiscardedBy { get; set; }
+
     /// <summary>
     /// Cosmos per-item TTL in seconds from the last write. Must serialise as <c>ttl</c>, the only name Cosmos honours.
     /// The container has <c>defaultTtl: -1</c>, so only items that set it expire.

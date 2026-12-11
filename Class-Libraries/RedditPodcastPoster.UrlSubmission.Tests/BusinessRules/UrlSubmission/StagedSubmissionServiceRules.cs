@@ -610,7 +610,8 @@ public class StagedSubmissionServiceRules
     public async Task DiscardRecordsReasonAndFinishes()
     {
         // Arrange
-        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        var subject = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
         item.ETag = "\"etag-1\"";
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
@@ -621,12 +622,13 @@ public class StagedSubmissionServiceRules
         var reason = _fixture.Create<string>();
 
         // Act
-        var outcome = await sut.Discard(item.Id, $"  {reason}  ");
+        var outcome = await sut.Discard(item.Id, $"  {reason}  ", new StagedSubmissionActor(subject, false));
 
         // Assert
         outcome.Should().Be(DiscardOutcome.Discarded);
         item.State.Should().Be(StagedSubmissionState.Discarded);
         item.DiscardReason.Should().Be(reason);
+        item.DiscardedBy.Should().Be(subject);
         StagedSubmissionTtl.SecondsFor(item.State).Should().Be(7 * 24 * 60 * 60);
     }
 
@@ -637,7 +639,7 @@ public class StagedSubmissionServiceRules
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(_fixture.Create<Guid>(), "   ");
+        var outcome = await sut.Discard(_fixture.Create<Guid>(), "   ", AnyActor());
 
         // Assert
         outcome.Should().Be(DiscardOutcome.ReasonRequired);
@@ -649,14 +651,15 @@ public class StagedSubmissionServiceRules
     public async Task DiscardRefusesFinishedItem()
     {
         // Arrange
-        var committed = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Committed);
+        var subject = _fixture.Create<string>();
+        var committed = StagedItem(subject, StagedSubmissionState.Committed);
         committed.ETag = "\"etag-1\"";
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.GetById(committed.Id, It.IsAny<CancellationToken>())).ReturnsAsync(committed);
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(committed.Id, _fixture.Create<string>());
+        var outcome = await sut.Discard(committed.Id, _fixture.Create<string>(), new StagedSubmissionActor(subject, false));
 
         // Assert
         outcome.Should().Be(DiscardOutcome.AlreadyFinished);
@@ -675,7 +678,7 @@ public class StagedSubmissionServiceRules
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(_fixture.Create<Guid>(), _fixture.Create<string>());
+        var outcome = await sut.Discard(_fixture.Create<Guid>(), _fixture.Create<string>(), AnyActor());
 
         // Assert
         outcome.Should().Be(DiscardOutcome.NotFound);
@@ -685,7 +688,8 @@ public class StagedSubmissionServiceRules
     public async Task DiscardConflictWhenChangedConcurrently()
     {
         // Arrange
-        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        var subject = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
         item.ETag = "\"etag-1\"";
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
@@ -694,10 +698,56 @@ public class StagedSubmissionServiceRules
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(item.Id, _fixture.Create<string>());
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(), new StagedSubmissionActor(subject, false));
 
         // Assert
         outcome.Should().Be(DiscardOutcome.Conflict);
+    }
+
+    private StagedSubmissionActor AnyActor() => new(_fixture.Create<string>(), false);
+
+    [Fact(DisplayName = "a submitter cannot discard another subject's item: it is NotFound and nothing is written, so the item's existence is not revealed")]
+    public async Task DiscardByAnotherSubmitterIsNotFound()
+    {
+        // Arrange
+        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        item.ETag = "\"etag-1\"";
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        var sut = Sut();
+        var someoneElse = new StagedSubmissionActor(_fixture.Create<string>(), false);
+
+        // Act
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(), someoneElse);
+
+        // Assert
+        outcome.Should().Be(DiscardOutcome.NotFound);
+        item.State.Should().Be(StagedSubmissionState.Staged);
+        item.DiscardedBy.Should().BeNull();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Verify(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "a curator can discard another submitter's item, and the curator is recorded as who discarded it")]
+    public async Task CuratorDiscardIsRecordedAsTheActor()
+    {
+        // Arrange
+        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        item.ETag = "\"etag-1\"";
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.TryReplace(item, "\"etag-1\"", It.IsAny<CancellationToken>())).ReturnsAsync("\"etag-2\"");
+        var sut = Sut();
+        var curator = new StagedSubmissionActor(_fixture.Create<string>(), true);
+
+        // Act
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(), curator);
+
+        // Assert
+        outcome.Should().Be(DiscardOutcome.Discarded);
+        item.State.Should().Be(StagedSubmissionState.Discarded);
+        item.DiscardedBy.Should().Be(curator.Subject);
     }
 
     private StagedSubmissionService Sut(bool enabled = true)
