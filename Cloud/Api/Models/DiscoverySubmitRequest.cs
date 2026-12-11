@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.StagedSubmissions;
 namespace Api.Models;
 
 public class DiscoverySubmitRequest
@@ -20,4 +21,11 @@ public class DiscoverySubmitRequest
 
     /// <summary>Discovery result id to candidate key when <see cref="KindDecisions"/> is <c>select</c>.</summary>
     public Dictionary<Guid, string>? SelectedKindKeys { get; set; }
+
+    /// <summary>
+    /// Who the staged documents are attributed to when <c>submitStaging</c> is on (S9, #1686): the curating caller, or
+    /// for a supervisor apply the supervised curator who submitted. Set by the host, never by the client. Null:
+    /// nothing can be staged for this request.
+    /// </summary>
+    public StagedSubmissionSubmitter? StagingSubmitter { get; set; }
 }

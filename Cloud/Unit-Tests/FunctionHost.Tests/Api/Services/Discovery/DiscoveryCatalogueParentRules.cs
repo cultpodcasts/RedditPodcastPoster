@@ -109,7 +109,7 @@ public class DiscoveryCatalogueParentRules
         _submitResult = new DiscoverySubmitResult(DiscoverySubmitResultState.CreatedEpisode,
             ContentKind: SubmitClassification.NewsReport, PlayableId: episode.Id, ParentId: organisation.Id,
             CatalogueSearchSource: new CatalogueSearchSource(transient, episode, CatalogueParentKind.NewsOrganisation));
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.SubmitAsync(request, CancellationToken.None);
@@ -134,7 +134,7 @@ public class DiscoveryCatalogueParentRules
         var film = new Film("Synthetic Film " + _fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
         _submitResult = new DiscoverySubmitResult(DiscoverySubmitResultState.CreatedEpisode,
             ContentKind: SubmitClassification.Film, PlayableId: film.Id, FilmSearchSource: film);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.SubmitAsync(request, CancellationToken.None);
@@ -156,7 +156,7 @@ public class DiscoveryCatalogueParentRules
         var podcast = _fixture.CreatePodcast();
         var episode = _fixture.CreateStoredEpisode(podcast);
         _submitResult = new DiscoverySubmitResult(DiscoverySubmitResultState.CreatedEpisode, episode);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.SubmitAsync(request, CancellationToken.None);

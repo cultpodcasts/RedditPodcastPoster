@@ -57,7 +57,7 @@ public class DiscoveryCurationPreflightExpensiveSkipRules
         _mocker.GetMock<IDiscoveryResultsService>()
             .Setup(s => s.GetDiscoveryResult(It.IsAny<DiscoverySubmitRequest>()))
             .ReturnsAsync([result]);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         await sut.SubmitAsync(

@@ -4,6 +4,7 @@ using Api.Dtos;
 using Api.Dtos.Extensions;
 using Api.Models;
 using Api.Services.Discovery;
+using RedditPodcastPoster.Models.StagedSubmissions;
 
 namespace Api.Handlers.Discovery;
 
@@ -21,6 +22,11 @@ public class PostDiscoveryCurationHandler(
         {
             return await Hold(ctx, model, c);
         }
+
+        // With submitStaging on, the staged documents are attributed to the curating caller (S9, #1686).
+        model.StagingSubmitter = string.IsNullOrWhiteSpace(ctx.Subject)
+            ? null
+            : new StagedSubmissionSubmitter { Subject = ctx.Subject, Permission = DiscoveryPermissions.Curate };
 
         var result = await discoveryCurationSubmitService.SubmitAsync(model, c);
 

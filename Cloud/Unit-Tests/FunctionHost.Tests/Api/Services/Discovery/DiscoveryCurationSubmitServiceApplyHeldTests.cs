@@ -44,7 +44,7 @@ public class DiscoveryCurationSubmitServiceApplyHeldTests
     {
         // Arrange
         var request = Request();
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.ApplyHeldAsync(request, CancellationToken.None);
@@ -77,7 +77,7 @@ public class DiscoveryCurationSubmitServiceApplyHeldTests
             .Setup(s => s.IndexEpisodes(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
             .Callback((IEnumerable<Guid> _, CancellationToken ct) => indexToken = ct)
             .ReturnsAsync(new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse());
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.ApplyHeldAsync(request, client.Token);
@@ -95,7 +95,7 @@ public class DiscoveryCurationSubmitServiceApplyHeldTests
         // Arrange
         var request = Request();
         _unclaimed = [request.DiscoveryResultsDocumentIds[0]];
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.ApplyHeldAsync(request, CancellationToken.None);
@@ -114,7 +114,7 @@ public class DiscoveryCurationSubmitServiceApplyHeldTests
         // Arrange
         var request = Request();
         _throwOnLookup = true;
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.ApplyHeldAsync(request, CancellationToken.None);
