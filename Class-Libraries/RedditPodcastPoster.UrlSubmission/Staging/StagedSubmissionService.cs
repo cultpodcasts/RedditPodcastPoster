@@ -170,7 +170,8 @@ public sealed class StagedSubmissionService(
         return items;
     }
 
-    public async Task<DiscardOutcome> Discard(Guid id, string reason, CancellationToken cancellationToken = default)
+    public async Task<DiscardOutcome> Discard(
+        Guid id, string reason, StagedSubmissionActor actor, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(reason))
         {
@@ -180,6 +181,13 @@ public sealed class StagedSubmissionService(
         var current = await repository.GetById(id, cancellationToken);
         if (current is null)
         {
+            return DiscardOutcome.NotFound;
+        }
+
+        if (string.IsNullOrWhiteSpace(actor.Subject) ||
+            (!actor.IsCurator && !string.Equals(current.Submitter.Subject, actor.Subject, StringComparison.Ordinal)))
+        {
+            // Another submitter's item is invisible to a non-curator, as on GET.
             return DiscardOutcome.NotFound;
         }
 
@@ -195,6 +203,7 @@ public sealed class StagedSubmissionService(
 
         current.State = StagedSubmissionState.Discarded;
         current.DiscardReason = reason.Trim();
+        current.DiscardedBy = actor.Subject;
         var etag = await repository.TryReplace(current, current.ETag, cancellationToken);
         return etag is null ? DiscardOutcome.Conflict : DiscardOutcome.Discarded;
     }

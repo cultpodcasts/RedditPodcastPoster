@@ -215,4 +215,24 @@ public class StagedSubmissionSerializationRules
         json["scraped"]!["identity"]!["target"]!.GetValue<string>().Should().Be("Film");
         read.Should().BeEquivalentTo(item, o => o.Excluding(x => x.ETag));
     }
+
+    [Fact(DisplayName =
+        "A discarded staged item writes discardedBy and round-trips it, and an item that was not discarded omits it, because the actor is recorded only on a discard (#1699).")]
+    public void discarded_by_is_written_only_when_set()
+    {
+        // Arrange
+        var active = CreateStagedSubmission();
+        var discarded = CreateStagedSubmission();
+        discarded.DiscardedBy = _fixture.Create<string>();
+
+        // Act
+        var activeJson = JsonSerializer.SerializeToNode(active, _options)!.AsObject();
+        var discardedJson = JsonSerializer.SerializeToNode(discarded, _options)!.AsObject();
+        var read = discardedJson.Deserialize<StagedSubmission>(_options)!;
+
+        // Assert
+        activeJson.ContainsKey("discardedBy").Should().BeFalse();
+        discardedJson["discardedBy"]!.GetValue<string>().Should().Be(discarded.DiscardedBy);
+        read.DiscardedBy.Should().Be(discarded.DiscardedBy);
+    }
 }
