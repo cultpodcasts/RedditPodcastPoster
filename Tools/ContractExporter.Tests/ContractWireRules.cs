@@ -51,6 +51,8 @@ public class ContractWireRules
                 "ServiceDto",
                 "ServiceLinkDto",
                 "ServiceUrlsDto",
+                "StagedSubmissionDto",
+                "StagedSubmissionReturnDto",
                 "SubjectMatchDto",
                 "SubjectMatchSourceDto",
                 "SubmitUrlResponseIdentityCandidateBody",
