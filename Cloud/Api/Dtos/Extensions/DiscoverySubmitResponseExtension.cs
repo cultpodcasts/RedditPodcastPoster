@@ -17,7 +17,8 @@ public static class DiscoverySubmitResponseExtension
                 PodcastId = x.PodcastId,
                 Message = x.Message,
                 Error = x.Error,
-                ContentKind = x.ContentKind
+                ContentKind = x.ContentKind,
+                StagedSubmissionId = x.StagedSubmissionId
             }).ToArray(),
             SearchIndexerState = outcome.SearchIndexer.ToDto(),
             LanguageDecisionsRequired = outcome.LanguageDecisionsRequired is { Count: > 0 } holds

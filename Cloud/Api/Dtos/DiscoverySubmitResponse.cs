@@ -141,5 +141,10 @@ public class DiscoverySubmitResponse
         [JsonPropertyName("contentKind")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? ContentKind { get; set; }
+
+        /// <summary>The staged submission this item became (S9, message <c>Staged</c>). Omitted when ingested.</summary>
+        [JsonPropertyName("stagedSubmissionId")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Guid? StagedSubmissionId { get; set; }
     }
 }

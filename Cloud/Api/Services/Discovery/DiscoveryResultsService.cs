@@ -265,7 +265,8 @@ public class DiscoveryResultsService(
         {
             DiscoveryResultState.Accepted => new DiscoverySubmitOutcomeItem(result.Id,
                 DiscoverySubmitOutcomeState.Accepted,
-                result.AcceptedPodcastId, result.AcceptedEpisodeId, null, result.EpisodeName, result.ShowName),
+                result.AcceptedPodcastId, result.AcceptedEpisodeId, null, result.EpisodeName, result.ShowName,
+                result.AcceptedStagedSubmissionId),
             DiscoveryResultState.AcceptError => new DiscoverySubmitOutcomeItem(result.Id,
                 DiscoverySubmitOutcomeState.AcceptError,
                 result.AcceptedPodcastId, result.AcceptedEpisodeId, result.AcceptError, result.EpisodeName,
@@ -298,6 +299,7 @@ public class DiscoveryResultsService(
         result.AcceptError = null;
         result.AcceptedPodcastId = outcome.PodcastId;
         result.AcceptedEpisodeId = outcome.EpisodeId;
+        result.AcceptedStagedSubmissionId = outcome.StagedSubmissionId;
     }
 
     private static void StampAcceptError(DiscoveryResult result, DiscoverySubmitItemOutcome? outcome)
@@ -305,6 +307,7 @@ public class DiscoveryResultsService(
         result.State = DiscoveryResultState.AcceptError;
         result.AcceptedPodcastId = outcome?.PodcastId;
         result.AcceptedEpisodeId = outcome?.EpisodeId;
+        result.AcceptedStagedSubmissionId = null;
         result.AcceptError = outcome?.Error ?? outcome?.Message;
     }
 
@@ -313,6 +316,7 @@ public class DiscoveryResultsService(
         result.State = DiscoveryResultState.Rejected;
         result.AcceptedPodcastId = null;
         result.AcceptedEpisodeId = null;
+        result.AcceptedStagedSubmissionId = null;
         result.AcceptError = null;
     }
 
