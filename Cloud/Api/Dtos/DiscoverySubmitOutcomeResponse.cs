@@ -32,4 +32,9 @@ public class DiscoverySubmitOutcomeItemDto
 
     [JsonPropertyName("showName")]
     public string? ShowName { get; set; }
+
+    /// <summary>The staged submission this result became (S9). Omitted when it was ingested immediately.</summary>
+    [JsonPropertyName("stagedSubmissionId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? StagedSubmissionId { get; set; }
 }
