@@ -182,6 +182,12 @@ public sealed class StagedSubmissionCommitter(
         }
 
         var kind = current.Decision?.Kind;
+        current.Returns.Add(new StagedSubmissionReturn
+        {
+            ReturnedBySubject = approverSubject,
+            ReturnedAt = DateTime.UtcNow,
+            Reason = reason.Trim(),
+        });
         current.State = StagedSubmissionState.Staged;
         current.Decision = null;
         var written = await repository.TryReplace(current, current.ETag, cancellationToken);
