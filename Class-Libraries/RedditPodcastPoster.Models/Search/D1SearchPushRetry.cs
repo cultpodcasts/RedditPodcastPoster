@@ -69,6 +69,14 @@ public sealed class D1SearchPushRetry : CosmosSelector
     [JsonPropertyOrder(18)]
     public DateTime NextAttemptUtc { get; set; }
 
+    /// <summary>
+    /// The Cosmos ETag the item was read with (#1715). A save or a delete is conditional on it, so a write made by
+    /// another writer after the read is detected rather than overwritten. Null for an item not yet written.
+    /// </summary>
+    [JsonPropertyName("_etag")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ETag { get; set; }
+
     /// <summary>The deterministic item id for an operation and document id (MD5 of the pair, as a Guid).</summary>
     public static Guid CreateId(string operation, string documentId)
     {

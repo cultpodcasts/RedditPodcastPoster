@@ -92,8 +92,18 @@ public sealed class D1SearchPushRetryService(
             }
 
             // Confirmed, or superseded by the send decided from current state (which is itself queued if it failed).
-            await store.DeleteAsync(record.Operation, record.DocumentId, cancellationToken);
-            succeeded++;
+            // Conditional on the ETag this run read: an item re-queued by a later failure since then is kept (#1715).
+            if (await store.DeleteIfUnchangedAsync(record, cancellationToken))
+            {
+                succeeded++;
+            }
+            else
+            {
+                logger.LogInformation(
+                    "D1 search push retry: {Operation} for document {DocumentId} was re-queued during this run; " +
+                    "the new queued push is kept for the next run.",
+                    record.Operation, record.DocumentId);
+            }
         }
 
         var cleared = await ClearExpiredAbandoned(now, cancellationToken);
@@ -132,8 +142,11 @@ public sealed class D1SearchPushRetryService(
 
             try
             {
-                await store.DeleteAsync(record.Operation, record.DocumentId, cancellationToken);
-                cleared++;
+                // ETag-conditional (#1715): a record rewritten since it was read is left for a later run.
+                if (await store.DeleteIfUnchangedAsync(record, cancellationToken))
+                {
+                    cleared++;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
