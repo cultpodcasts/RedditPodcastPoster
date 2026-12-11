@@ -25,6 +25,13 @@ public static class D1SearchPushRetryPolicy
     public const int MaxRetriesPerRun = 500;
 
     /// <summary>
+    /// The sends per chunk in a retry run. After a chunk where more than half of its sends fail, the run stops sending
+    /// (the writer is down) and the rest stay queued untouched, so a long outage does not add a Cosmos write per send
+    /// (#1716).
+    /// </summary>
+    public const int SendChunkSize = 50;
+
+    /// <summary>
     /// How long an abandoned push stays queued after its last failure (the one that abandoned it) before the retry job
     /// clears it (#1711). Seven days, the same retention as committed and discarded staged submissions.
     /// </summary>

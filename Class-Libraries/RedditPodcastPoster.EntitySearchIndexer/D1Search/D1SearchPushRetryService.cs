@@ -68,9 +68,10 @@ public sealed class D1SearchPushRetryService(
         var sentOperation = new Dictionary<string, D1SearchSyncOperation>(StringComparer.Ordinal);
         var buildFailedIds = new HashSet<string>(StringComparer.Ordinal);
 
+        var deferred = 0;
         if (due.Count > 0)
         {
-            await Send(due, now, sentOperation, buildFailedIds, failedSends, cancellationToken);
+            deferred = await Send(due, now, sentOperation, buildFailedIds, failedSends, cancellationToken);
         }
 
         var succeeded = 0;
@@ -80,6 +81,12 @@ public sealed class D1SearchPushRetryService(
             if (buildFailedIds.Contains(record.DocumentId))
             {
                 failed++;
+                continue;
+            }
+
+            if (!sentOperation.ContainsKey(record.DocumentId))
+            {
+                // Not sent: the run stopped before this document's chunk (#1716). Left queued, attempt count unchanged.
                 continue;
             }
 
@@ -104,6 +111,14 @@ public sealed class D1SearchPushRetryService(
                     "the new queued push is kept for the next run.",
                     record.Operation, record.DocumentId);
             }
+        }
+
+        if (deferred > 0)
+        {
+            logger.LogWarning(
+                "D1 search push retry: the writer failed most of a batch; {Deferred} due pushes were not sent this run " +
+                "and stay queued for the next run.",
+                deferred);
         }
 
         var cleared = await ClearExpiredAbandoned(now, cancellationToken);
@@ -165,7 +180,12 @@ public sealed class D1SearchPushRetryService(
     /// with the operation decided for each id, <paramref name="failedSends"/> with the sends not confirmed, and
     /// <paramref name="buildFailedIds"/> with the ids that could not be built (recorded here as failed attempts).
     /// </summary>
-    private async Task Send(
+    /// <summary>
+    /// Sends the due documents in chunks of <see cref="D1SearchPushRetryPolicy.SendChunkSize"/>. After a chunk where more
+    /// than half of its sends fail, the run stops and the rest are not sent (#1716). Returns how many due documents were
+    /// not sent, so the caller leaves them queued untouched.
+    /// </summary>
+    private async Task<int> Send(
         IReadOnlyList<D1SearchPushRetry> due,
         DateTime now,
         Dictionary<string, D1SearchSyncOperation> sentOperation,
@@ -174,6 +194,31 @@ public sealed class D1SearchPushRetryService(
         CancellationToken cancellationToken)
     {
         var ids = due.Select(r => r.DocumentId).Distinct(StringComparer.Ordinal).ToArray();
+        for (var offset = 0; offset < ids.Length; offset += D1SearchPushRetryPolicy.SendChunkSize)
+        {
+            var chunk = ids.Skip(offset).Take(D1SearchPushRetryPolicy.SendChunkSize).ToArray();
+            var failedBefore = failedSends.Count;
+            var attempted = await SendChunk(chunk, due, now, sentOperation, buildFailedIds, failedSends, cancellationToken);
+            var failed = failedSends.Count - failedBefore;
+            if (attempted > 0 && failed * 2 > attempted)
+            {
+                return ids.Length - offset - chunk.Length;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>Sends one chunk and returns how many documents were sent (build failures are not sends).</summary>
+    private async Task<int> SendChunk(
+        IReadOnlyCollection<string> ids,
+        IReadOnlyList<D1SearchPushRetry> due,
+        DateTime now,
+        Dictionary<string, D1SearchSyncOperation> sentOperation,
+        HashSet<string> buildFailedIds,
+        HashSet<(D1SearchSyncOperation Operation, string Id)> failedSends,
+        CancellationToken cancellationToken)
+    {
         var candidates = new Dictionary<string, D1SearchCandidate>(StringComparer.Ordinal);
         await foreach (var candidate in catalogue.ReadByIds(ids, cancellationToken))
         {
@@ -238,5 +283,7 @@ public sealed class D1SearchPushRetryService(
                 failedSends.Add((failure.Operation, failure.Id));
             }
         }
+
+        return documents.Count + deleteIds.Count;
     }
 }
