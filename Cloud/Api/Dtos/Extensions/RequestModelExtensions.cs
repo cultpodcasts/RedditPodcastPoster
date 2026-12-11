@@ -143,6 +143,7 @@ public static class RequestModelExtensions
             ImdbId = request.ImdbId,
             TvdbId = request.TvdbId,
             TmdbId = request.TmdbId,
+            NewsOrganisationId = request.NewsOrganisationId,
             Trailers = request.Trailers?
                 .Select(trailer => new Models.TvShowTrailerChange(trailer.Id, trailer.Title))
                 .ToArray(),

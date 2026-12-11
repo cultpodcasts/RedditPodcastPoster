@@ -10,6 +10,7 @@ public static class TvShowExtension
             ImdbId = show.ImdbId,
             TvdbId = show.TvdbId,
             TmdbId = show.TmdbId,
+            NewsOrganisationId = show.NewsOrganisationId,
             Trailers = show.Trailers is { Count: > 0 } trailers
                 ? trailers.Select(trailer => new TvShowTrailerDto
                 {
