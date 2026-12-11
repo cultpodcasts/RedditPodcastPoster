@@ -103,6 +103,14 @@ public sealed class StagedSubmission : CosmosSelector
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionDecision? Decision { get; set; }
 
+    /// <summary>
+    /// Every supervisor return, oldest first (#1702). Kept after the item goes back to Staged, so the submitter and the
+    /// supervisor can see why it came back. Empty until an item is returned.
+    /// </summary>
+    [JsonPropertyName("returns")]
+    [JsonPropertyOrder(146)]
+    public List<StagedSubmissionReturn> Returns { get; set; } = [];
+
     /// <summary>Written when Add is confirmed. <c>null</c> until then.</summary>
     [JsonPropertyName("commit")]
     [JsonPropertyOrder(150)]
