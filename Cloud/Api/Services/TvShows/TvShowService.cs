@@ -19,6 +19,7 @@ public class TvShowService(
     IYouTubePlaylistGuard youTubePlaylistGuard,
     IChannelWideYouTubeClaimGuard channelWideYouTubeClaimGuard,
     IIdentityMetadataEnricher identityMetadata,
+    INewsOrganisationRepository newsOrganisationRepository,
     ILogger<TvShowService> logger) : ITvShowService
 {
     public async Task<TvShowGetResult> GetAsync(string identifier, CancellationToken cancellationToken)
@@ -77,6 +78,15 @@ public class TvShowService(
                 return new TvShowUpdateResult(TvShowUpdateStatus.BadRequest, idError);
             }
 
+            // The belongs-to-news-org facet (#1414): an unknown organisation is a 400 before anything is applied.
+            if (request.Change.NewsOrganisationId is { } facetId && facetId != Guid.Empty &&
+                await newsOrganisationRepository.GetNewsOrganisation(facetId) is null)
+            {
+                return new TvShowUpdateResult(
+                    TvShowUpdateStatus.BadRequest,
+                    $"newsOrganisationId '{facetId}' is not a news organisation.");
+            }
+
             // The keep-list is checked against the stored show before anything is applied, so a 400 or 409 writes nothing.
             // The save loop checks again against the show that wins the ETag race (a trailer attached in the gap).
             if (!TvShowTrailerChangeApplier.TryValidate(show, request.Change.Trailers, out var trailerError))
@@ -96,6 +106,11 @@ public class TvShowService(
                 request.Change.ImdbId,
                 request.Change.TmdbId,
                 request.Change.TvdbId);
+            if (request.Change.NewsOrganisationId is { } newFacet)
+            {
+                show.NewsOrganisationId = newFacet == Guid.Empty ? null : newFacet;
+            }
+
             var playlistCheck = await youTubePlaylistGuard.Check(
                 show.Indexing?.YouTubePlaylistId,
                 request.Change.YouTubePlaylistId,
