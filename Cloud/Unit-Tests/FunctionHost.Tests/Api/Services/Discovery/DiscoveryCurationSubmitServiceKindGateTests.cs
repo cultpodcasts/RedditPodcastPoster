@@ -76,7 +76,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         var candidate = Candidate(DiscoveryKindKeys.Film(_fixture.Create<Guid>()));
         _suggestion = new DiscoveryKindHold("film", result.EpisodeName!, [candidate]);
         ArrangeResults(result);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var submitted = await sut.SubmitAsync(Request(result), CancellationToken.None);
@@ -101,7 +101,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         // Arrange
         var result = Result();
         ArrangeResults(result);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var submitted = await sut.SubmitAsync(Request(result, "continue"), CancellationToken.None);
@@ -125,7 +125,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         // Arrange
         var result = Result();
         ArrangeResults(result);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var submitted = await sut.SubmitAsync(Request(result, "cancel"), CancellationToken.None);
@@ -151,7 +151,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         var result = Result();
         var filmId = _fixture.Create<Guid>();
         ArrangeResults(result);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var submitted = await sut.SubmitAsync(
@@ -181,7 +181,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         var organisationId = _fixture.Create<Guid>();
         var reportId = _fixture.Create<Guid>();
         ArrangeResults(result);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var submitted = await sut.SubmitAsync(
@@ -209,7 +209,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         // Arrange
         var result = Result();
         ArrangeResults(result);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var submitted = await sut.SubmitAsync(Request(result, "select"), CancellationToken.None);
@@ -225,7 +225,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         // Arrange
         var result = Result();
         ArrangeResults(result);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var submitted = await sut.SubmitAsync(
@@ -243,7 +243,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         var result = Result();
         _suggestion = null;
         ArrangeResults(result);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var submitted = await sut.SubmitAsync(Request(result), CancellationToken.None);

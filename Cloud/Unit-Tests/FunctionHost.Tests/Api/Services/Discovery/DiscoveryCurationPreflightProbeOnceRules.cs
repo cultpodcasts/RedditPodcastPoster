@@ -60,7 +60,7 @@ public class DiscoveryCurationPreflightProbeOnceRules
         var hold = new CatalogueIdentityHold("Film", _fixture.Create<string>(),
             [new CatalogueAuthorityCandidate(_fixture.Create<string>(), _fixture.Create<string>(), 2020, "Film", "Tmdb", 1, null)]);
         _probe = new DiscoverySubmitResult(DiscoverySubmitResultState.IdentityDecisionRequired, IdentityHold: hold);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.PreflightAsync(request, CancellationToken.None);
@@ -78,7 +78,7 @@ public class DiscoveryCurationPreflightProbeOnceRules
     {
         // Arrange
         var (request, _) = ArrangeItems(3);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var preflight = await sut.PreflightAsync(request, CancellationToken.None);

@@ -56,6 +56,29 @@ public class PostDiscoveryCurationHandlerTests
             s => s.SubmitAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact(DisplayName =
+        "A curate caller's submit carries the caller as the staging submitter (subject and curate permission), so a staged discovery item is attributed to them (S9, #1686).")]
+    public async Task curate_submit_carries_the_staging_submitter()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        _submitResult = new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Failed);
+        DiscoverySubmitRequest? seen = null;
+        _mocker.GetMock<IDiscoveryCurationSubmitService>()
+            .Setup(s => s.SubmitAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<DiscoverySubmitRequest, CancellationToken>((request, _) => seen = request)
+            .ReturnsAsync(() => _submitResult);
+        var sut = _mocker.CreateInstance<PostDiscoveryCurationHandler>();
+
+        // Act
+        await sut.Handle(Context(subject, "curate"), new DiscoverySubmitRequest(), CancellationToken.None);
+
+        // Assert
+        seen!.StagingSubmitter.Should().NotBeNull();
+        seen.StagingSubmitter!.Subject.Should().Be(subject);
+        seen.StagingSubmitter.Permission.Should().Be("curate");
+    }
+
     [Theory(DisplayName =
         "INVARIANT: A curate:supervised caller can never reach the apply path that marks reports Processed, even when also holding curate, because only a supervisor may promote reports.")]
     [InlineData("curate:supervised")]

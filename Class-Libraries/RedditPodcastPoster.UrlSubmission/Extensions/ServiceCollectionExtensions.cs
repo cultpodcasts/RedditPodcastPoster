@@ -52,6 +52,7 @@ public static class ServiceCollectionExtensions
             .AddScoped<IStagedSubmissionCommitWriter, StagedSubmissionCommitWriter>()
             .AddScoped<IStagedSubmissionPostCommit, StagedSubmissionPostCommit>()
             .AddScoped<IStagedSubmissionCommitter, StagedSubmissionCommitter>()
+            .AddScoped<IStagedSubmissionBulkCommitter, StagedSubmissionBulkCommitter>()
             .AddUrlMembershipLookup()
             .AddScoped<IPodcastService, PodcastService>()
             .AddSingleton<IDescriptionHelper, DescriptionHelper>()

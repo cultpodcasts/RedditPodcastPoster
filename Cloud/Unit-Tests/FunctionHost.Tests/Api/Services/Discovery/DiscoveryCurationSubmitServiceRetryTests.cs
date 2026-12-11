@@ -44,7 +44,7 @@ public class DiscoveryCurationSubmitServiceRetryTests
             .Setup(s => s.Submit(It.Is<DiscoveryResult>(r => r.Id == bad.Id), It.IsAny<IndexingContext>(),
                 It.IsAny<SubmitOptions>()))
             .ThrowsAsync(new InvalidOperationException(reason));
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.RetryItemsAsync(
@@ -75,7 +75,7 @@ public class DiscoveryCurationSubmitServiceRetryTests
         // Arrange
         var (report, ok, _) = ArrangeProcessedReport();
         report.State = DiscoveryResultsDocumentState.PendingSupervisor;
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.RetryItemsAsync(

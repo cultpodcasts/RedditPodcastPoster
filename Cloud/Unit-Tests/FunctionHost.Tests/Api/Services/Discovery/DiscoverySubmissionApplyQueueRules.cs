@@ -250,6 +250,34 @@ public class DiscoverySubmissionApplyQueueRules
         _replaced.Last().Status.Should().Be(DiscoverySubmissionStatus.Pending);
     }
 
+    [Fact(DisplayName =
+        "A supervisor apply stages on behalf of the supervised curator who submitted (their subject, curate:supervised, supervised, the captured supervisors), not the supervisor, so the staged item is the submitter's (S9, #1686).")]
+    public async Task apply_carries_the_supervised_submitter_for_staging()
+    {
+        // Arrange
+        ArrangeHeld(2);
+        var supervisor = Supervisor();
+        _submission!.SupervisorSubjects = [supervisor.Subject];
+        DiscoverySubmitRequest? preflightRequest = null;
+        _mocker.GetMock<IDiscoveryCurationSubmitService>()
+            .Setup(s => s.PreflightAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<DiscoverySubmitRequest, CancellationToken>((request, _) => preflightRequest = request)
+            .ReturnsAsync(() => _preflight);
+        var sut = _mocker.CreateInstance<DiscoverySubmissionReviewService>();
+
+        // Act
+        await sut.Apply(_submission.Id, new DiscoverySubmissionApplyRequest { ETag = _submission.ETag! },
+            supervisor, CancellationToken.None);
+
+        // Assert
+        var submitter = preflightRequest!.StagingSubmitter;
+        submitter.Should().NotBeNull();
+        submitter!.Subject.Should().Be(_submission.SubmitterSubject);
+        submitter.Permission.Should().Be("curate:supervised");
+        submitter.Supervised.Should().BeTrue();
+        submitter.SupervisorSubjects.Should().Equal(_submission.SupervisorSubjects);
+    }
+
     private DiscoveryCurationSubmitResult Created(DiscoverySubmitRequest request)
     {
         _ingested.Add(request);

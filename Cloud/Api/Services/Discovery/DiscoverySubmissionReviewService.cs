@@ -1,6 +1,7 @@
 using Api.Models;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Services.Discovery;
@@ -233,6 +234,7 @@ public class DiscoverySubmissionReviewService(
         {
             DiscoveryResultsDocumentIds = submission.DiscoveryResultsDocumentIds,
             ResultIds = finalSet,
+            StagingSubmitter = StagingSubmitterFor(submission),
             LanguageDecisions = request.LanguageDecisions,
             IdentityDecisions = request.IdentityDecisions,
             SelectedIdentityKeys = request.SelectedIdentityKeys,
@@ -257,6 +259,19 @@ public class DiscoverySubmissionReviewService(
     /// Records an apply's result: a decision hold or a report conflict restores <paramref name="previousStatus"/>;
     /// otherwise the item outcomes and Applied / PartiallyApplied / ApplyFailed.
     /// </summary>
+    /// <summary>
+    /// Who a staged document from this submission is attributed to when <c>submitStaging</c> is on (S9, #1686): the
+    /// supervised curator who submitted, with the supervisors captured on the hold, so the staged item is theirs and a
+    /// supervisor reviews it as for any supervised submit.
+    /// </summary>
+    private static StagedSubmissionSubmitter StagingSubmitterFor(DiscoverySubmission submission) => new()
+    {
+        Subject = submission.SubmitterSubject,
+        Permission = "curate:supervised",
+        Supervised = true,
+        SupervisorSubjects = submission.SupervisorSubjects
+    };
+
     private async Task<DiscoverySubmissionCommandResult> CompleteApply(DiscoverySubmission submission,
         string claimedETag, int historyAtClaim, Guid[] finalSet, DiscoverySubmissionStatus previousStatus,
         SupervisionCaller caller, DiscoveryCurationSubmitResult result, CancellationToken terminal)
@@ -415,6 +430,7 @@ public class DiscoverySubmissionReviewService(
         {
             DiscoveryResultsDocumentIds = submission.DiscoveryResultsDocumentIds,
             ResultIds = toRetry,
+            StagingSubmitter = StagingSubmitterFor(submission),
             LanguageDecisions = request.LanguageDecisions,
             IdentityDecisions = request.IdentityDecisions,
             SelectedIdentityKeys = request.SelectedIdentityKeys,
@@ -600,6 +616,7 @@ public class DiscoverySubmissionReviewService(
         {
             DiscoveryResultsDocumentIds = submission.DiscoveryResultsDocumentIds,
             ResultIds = resultIds,
+            StagingSubmitter = StagingSubmitterFor(submission),
             LanguageDecisions = message.LanguageDecisions,
             IdentityDecisions = message.IdentityDecisions,
             SelectedIdentityKeys = message.SelectedIdentityKeys,
