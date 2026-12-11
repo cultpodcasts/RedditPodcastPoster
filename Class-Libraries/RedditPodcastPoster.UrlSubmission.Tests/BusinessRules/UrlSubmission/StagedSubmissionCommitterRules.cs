@@ -624,6 +624,27 @@ public class StagedSubmissionCommitterRules
         _writeCalls.Should().Be(0);
     }
 
+    [Fact(DisplayName = "a supervisor's return keeps who returned the item, when (UTC), and the trimmed reason, so the submitter can see why it came back (#1702)")]
+    public async Task ReturnKeepsWhoWhenAndWhy()
+    {
+        // Arrange
+        var supervisor = _fixture.Create<string>();
+        _document = AwaitingReview(supervisors: [supervisor]);
+        _document.Returns = [];
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+        var before = DateTime.UtcNow;
+
+        // Act
+        await sut.ReturnSupervisorReview(_document.Id, null, supervisor, "  Wrong parent  ");
+
+        // Assert
+        var entry = _document.Returns.Should().ContainSingle().Subject;
+        entry.ReturnedBySubject.Should().Be(supervisor);
+        entry.Reason.Should().Be("Wrong parent");
+        entry.ReturnedAt.Kind.Should().Be(DateTimeKind.Utc);
+        entry.ReturnedAt.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+    }
+
     [Fact(DisplayName = "returning an item needs a reason")]
     public async Task ReturnNeedsReason()
     {
