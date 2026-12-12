@@ -334,7 +334,7 @@ public class StagedSubmissionCommitterRules
         _document.Commit.Should().BeNull();
     }
 
-    [Fact(DisplayName = "a refusal after a new parent was written keeps the Committing lease so a retry resumes under the same parent id")]
+    [Fact(DisplayName = "a refusal after a new parent was written keeps the Committing lease so a retry resumes under the same parent id, and the outcome reports that parent id as created")]
     public async Task RefusalAfterParentWriteKeepsLease()
     {
         // Arrange
@@ -347,6 +347,8 @@ public class StagedSubmissionCommitterRules
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);
+        outcome.ParentCreated.Should().BeTrue();
+        outcome.ParentId.Should().Be(_document.Commit!.ParentId);
         _document.State.Should().Be(StagedSubmissionState.Committing);
         _document.Commit.Should().NotBeNull();
     }
