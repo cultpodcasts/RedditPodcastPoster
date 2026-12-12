@@ -187,4 +187,22 @@ public class DiscoveryPlusUrlMatcherRules
         episode.Should().BeFalse();
         hub.Should().BeTrue();
     }
+
+    [Fact(DisplayName =
+        "A discovery+ /show/{uuid} hub whose UUID starts with e plus digits and a hyphen is still a hub, " +
+        "because a GUID segment is never an episode segment (e.g. e1234567-…).")]
+    public void show_hub_whose_uuid_starts_with_e_digits_is_still_hub()
+    {
+        // Arrange
+        const string showId = "e1234567-89ab-cdef-0123-456789abcdef";
+        var hub = new Uri($"https://www.discoveryplus.com/show/{showId}");
+
+        // Act
+        var episode = DiscoveryPlusUrlMatcher.IsEpisodePath(hub);
+        var isHub = DiscoveryPlusUrlMatcher.IsShowHub(hub);
+
+        // Assert
+        episode.Should().BeFalse();
+        isHub.Should().BeTrue();
+    }
 }

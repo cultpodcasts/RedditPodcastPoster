@@ -292,6 +292,60 @@ public class StagedSubmissionServiceRules
     }
 
     [Fact(DisplayName =
+        "staging a link categorises and routes it once, and the PlanOnly submit reuses that categorisation and owner route (#1697)")]
+    public async Task StageCategorisesOnceAndHandsTheResultToThePlan()
+    {
+        // Arrange
+        var sut = Sut();
+
+        // Act
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        _mocker.GetMock<IUrlCategoriser>().Verify(x => x.Categorise(
+            It.IsAny<Podcast?>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>(),
+            It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()), Times.Once);
+        _mocker.GetMock<IEpisodeUrlRouter>().Verify(x => x.RouteByOwner(It.IsAny<Uri>(), It.IsAny<IndexingContext>()), Times.Once);
+        _submitCalls.Should().Contain(o => o.PlanOnly && o.Precomputed != null);
+    }
+
+    [Fact(DisplayName =
+        "a staged submit with a parent target categorises without the owner's podcast and passes no precomputed pair, because the submitter sends it to the parent first (#1697)")]
+    public async Task ParentTargetStageDoesNotUseTheOwnerRoute()
+    {
+        // Arrange
+        var sut = Sut();
+        var parent = new CatalogueParentTarget(default, Guid.NewGuid());
+
+        // Act
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true, Parent: parent));
+
+        // Assert
+        _mocker.GetMock<IUrlCategoriser>().Verify(x => x.Categorise(
+            null, It.IsAny<Uri>(), It.IsAny<IndexingContext>(),
+            It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()), Times.Once);
+        _submitCalls.Should().OnlyContain(o => o.Precomputed == null);
+    }
+
+
+    [Fact(DisplayName =
+        "a staged submit with an explicit podcast id categorises without the owner's podcast and passes no precomputed pair, so the submitter routes nothing it would not route unstaged (#1697)")]
+    public async Task ExplicitPodcastStageDoesNotUseTheOwnerRoute()
+    {
+        // Arrange
+        var sut = Sut();
+
+        // Act
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(Guid.NewGuid(), true));
+
+        // Assert
+        _mocker.GetMock<IUrlCategoriser>().Verify(x => x.Categorise(
+            null, It.IsAny<Uri>(), It.IsAny<IndexingContext>(),
+            It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()), Times.Once);
+        _submitCalls.Should().OnlyContain(o => o.Precomputed == null);
+    }
+
+    [Fact(DisplayName =
         "a Netflix series hub is rejected on the stage path by the guess, and nothing is staged")]
     public async Task NetflixSeriesHubIsRejected()
     {
@@ -556,7 +610,8 @@ public class StagedSubmissionServiceRules
     public async Task DiscardRecordsReasonAndFinishes()
     {
         // Arrange
-        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        var subject = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
         item.ETag = "\"etag-1\"";
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
@@ -567,12 +622,13 @@ public class StagedSubmissionServiceRules
         var reason = _fixture.Create<string>();
 
         // Act
-        var outcome = await sut.Discard(item.Id, $"  {reason}  ");
+        var outcome = await sut.Discard(item.Id, $"  {reason}  ", new StagedSubmissionActor(subject, false));
 
         // Assert
         outcome.Should().Be(DiscardOutcome.Discarded);
         item.State.Should().Be(StagedSubmissionState.Discarded);
         item.DiscardReason.Should().Be(reason);
+        item.DiscardedBy.Should().Be(subject);
         StagedSubmissionTtl.SecondsFor(item.State).Should().Be(7 * 24 * 60 * 60);
     }
 
@@ -583,7 +639,7 @@ public class StagedSubmissionServiceRules
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(_fixture.Create<Guid>(), "   ");
+        var outcome = await sut.Discard(_fixture.Create<Guid>(), "   ", AnyActor());
 
         // Assert
         outcome.Should().Be(DiscardOutcome.ReasonRequired);
@@ -595,14 +651,15 @@ public class StagedSubmissionServiceRules
     public async Task DiscardRefusesFinishedItem()
     {
         // Arrange
-        var committed = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Committed);
+        var subject = _fixture.Create<string>();
+        var committed = StagedItem(subject, StagedSubmissionState.Committed);
         committed.ETag = "\"etag-1\"";
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.GetById(committed.Id, It.IsAny<CancellationToken>())).ReturnsAsync(committed);
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(committed.Id, _fixture.Create<string>());
+        var outcome = await sut.Discard(committed.Id, _fixture.Create<string>(), new StagedSubmissionActor(subject, false));
 
         // Assert
         outcome.Should().Be(DiscardOutcome.AlreadyFinished);
@@ -621,7 +678,7 @@ public class StagedSubmissionServiceRules
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(_fixture.Create<Guid>(), _fixture.Create<string>());
+        var outcome = await sut.Discard(_fixture.Create<Guid>(), _fixture.Create<string>(), AnyActor());
 
         // Assert
         outcome.Should().Be(DiscardOutcome.NotFound);
@@ -631,7 +688,8 @@ public class StagedSubmissionServiceRules
     public async Task DiscardConflictWhenChangedConcurrently()
     {
         // Arrange
-        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        var subject = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
         item.ETag = "\"etag-1\"";
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
@@ -640,10 +698,76 @@ public class StagedSubmissionServiceRules
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(item.Id, _fixture.Create<string>());
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(), new StagedSubmissionActor(subject, false));
 
         // Assert
         outcome.Should().Be(DiscardOutcome.Conflict);
+    }
+
+    private StagedSubmissionActor AnyActor() => new(_fixture.Create<string>(), false);
+
+    [Fact(DisplayName = "a submitter cannot discard another subject's item: it is NotFound and nothing is written, so the item's existence is not revealed")]
+    public async Task DiscardByAnotherSubmitterIsNotFound()
+    {
+        // Arrange
+        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        item.ETag = "\"etag-1\"";
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        var sut = Sut();
+        var someoneElse = new StagedSubmissionActor(_fixture.Create<string>(), false);
+
+        // Act
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(), someoneElse);
+
+        // Assert
+        outcome.Should().Be(DiscardOutcome.NotFound);
+        item.State.Should().Be(StagedSubmissionState.Staged);
+        item.DiscardedBy.Should().BeNull();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Verify(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "a curator can discard another submitter's item, and the curator is recorded as who discarded it")]
+    public async Task CuratorDiscardIsRecordedAsTheActor()
+    {
+        // Arrange
+        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        item.ETag = "\"etag-1\"";
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.TryReplace(item, "\"etag-1\"", It.IsAny<CancellationToken>())).ReturnsAsync("\"etag-2\"");
+        var sut = Sut();
+        var curator = new StagedSubmissionActor(_fixture.Create<string>(), true);
+
+        // Act
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(), curator);
+
+        // Assert
+        outcome.Should().Be(DiscardOutcome.Discarded);
+        item.State.Should().Be(StagedSubmissionState.Discarded);
+        item.DiscardedBy.Should().Be(curator.Subject);
+    }
+
+    [Fact(DisplayName = "an actor with a blank subject cannot discard, even as a curator: it is NotFound and nothing is written, because the discarder must be recordable")]
+    public async Task DiscardByBlankSubjectIsNotFound()
+    {
+        // Arrange
+        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        item.ETag = "\"etag-1\"";
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(), new StagedSubmissionActor(" ", true));
+
+        // Assert
+        outcome.Should().Be(DiscardOutcome.NotFound);
+        item.State.Should().Be(StagedSubmissionState.Staged);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Verify(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private StagedSubmissionService Sut(bool enabled = true)
@@ -664,6 +788,97 @@ public class StagedSubmissionServiceRules
 
     private static CategorisedItem Categorised(ResolvedNonPodcastServiceItem? resolved) =>
         new(null, null, null, null, null, null, resolved, Service.Other);
+
+    private static readonly Uri[] DiscoveryUrls =
+    [
+        new("https://open.spotify.com/episode/4abcXYZ?si=share"),
+        new("https://podcasts.apple.com/gb/podcast/some-show/id123456?i=1000700000001"),
+        new("https://www.youtube.com/watch?v=abcdefghijk")
+    ];
+
+    [Fact(DisplayName =
+        "staging a discovery result puts every one of its URLs on one document with source Discovery and the discovery result id, and saves nothing else")]
+    public async Task StageDiscoveryKeepsAllUrlsOnOneDocument()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var saved = new List<StagedSubmission>();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
+            .Callback<StagedSubmission>(saved.Add)
+            .Returns(Task.CompletedTask);
+        var sut = Sut();
+        var resultId = _fixture.Create<Guid>();
+
+        // Act
+        var outcome = await sut.StageDiscovery(resultId, DiscoveryUrls, Submitter(), new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        var document = saved.Should().ContainSingle().Subject;
+        document.Source.Should().Be(StagedSubmissionSource.Discovery);
+        document.DiscoveryResultId.Should().Be(resultId);
+        document.SubmittedUrl.Should().Be(DiscoveryUrls[0]);
+        document.NormalisedUrls.Should().HaveCount(3);
+    }
+
+    [Fact(DisplayName =
+        "staging a discovery result is a duplicate when an active staged item already holds any one of its URLs, and writes nothing")]
+    public async Task StageDiscoveryDetectsADuplicateOnAnyUrl()
+    {
+        // Arrange
+        var held = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetActiveByNormalisedUrl(
+                It.Is<string>(u => u.Contains("podcasts.apple.com")), It.IsAny<CancellationToken>()))
+            .Returns(AsyncItems(held));
+        var sut = Sut();
+        var submitter = Submitter();
+
+        // Act
+        var outcome = await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, submitter,
+            new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.StagedByOther);
+        outcome.StagedSubmissionId.Should().Be(held.Id);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "with submitStaging off, staging a discovery result is the immediate submit of its first URL and stages nothing")]
+    public async Task StageDiscoveryWithFlagOffIsTheImmediateSubmit()
+    {
+        // Arrange
+        var sut = Sut(enabled: false);
+
+        // Act
+        var outcome = await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, Submitter(),
+            new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Immediate);
+        _mocker.GetMock<IUrlSubmitter>().Verify(
+            x => x.Submit(DiscoveryUrls[0], It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()), Times.Once);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "staging a discovery result with no URLs is refused as an argument error")]
+    public async Task StageDiscoveryNeedsAUrl()
+    {
+        // Arrange
+        var sut = Sut();
+
+        // Act
+        var act = () => sut.StageDiscovery(_fixture.Create<Guid>(), [], Submitter(), new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
 
     private SubmitResult PlannedResult(string title) => new(
         SubmitResultState.None,

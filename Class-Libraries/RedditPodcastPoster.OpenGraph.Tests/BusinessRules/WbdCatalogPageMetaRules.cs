@@ -217,6 +217,22 @@ public class WbdCatalogPageMetaRules
     }
 
     /// <summary>Little-endian first group yields a D-string starting with <c>e1</c>.</summary>
+    [Fact(DisplayName =
+        "WbdCatalogPageMeta does not treat a show UUID made of e plus all digits before its first hyphen " +
+        "(e.g. e1234567-…) as an episode path segment, so /show/{uuid} hubs stay hubs.")]
+    public void show_uuid_of_e_plus_digits_then_hyphen_is_not_episode_path()
+    {
+        // Arrange
+        const string showId = "e1234567-89ab-cdef-0123-456789abcdef";
+        var hub = new Uri($"https://www.discoveryplus.com/show/{showId}");
+
+        // Act
+        var hubIsEpisode = WbdCatalogPageMeta.IsEpisodePath(hub);
+
+        // Assert
+        hubIsEpisode.Should().BeFalse();
+    }
+
     private static Guid GuidStartingWithE1Digit() =>
         new([0x33, 0x30, 0xd0, 0xe1, 0x8c, 0xad, 0x9a, 0x4b, 0x93, 0x05, 0x20, 0x42, 0xfe, 0xdc, 0x75, 0x0c]);
 }

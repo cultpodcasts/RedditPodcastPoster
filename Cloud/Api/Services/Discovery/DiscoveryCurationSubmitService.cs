@@ -17,6 +17,9 @@ using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.UrlSubmission.Submitters;
+using Microsoft.Extensions.Options;
+using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.UrlSubmission.Staging;
 using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 
 namespace Api.Services.Discovery;
@@ -30,6 +33,8 @@ public class DiscoveryCurationSubmitService(
     IPodcastService podcastService,
     ILookupRepository lookupRepository,
     IDiscoveryKindSuggester discoveryKindSuggester,
+    IStagedSubmissionService stagedSubmissionService,
+    IOptions<SubmitStagingOptions> submitStagingOptions,
     ILogger<DiscoveryCurationSubmitService> logger) : IDiscoveryCurationSubmitService
 {
     public async Task<DiscoveryCurationSubmitResult> SubmitAsync(
@@ -42,6 +47,13 @@ public class DiscoveryCurationSubmitService(
         DiscoverySubmitRequest request,
         CancellationToken cancellationToken)
     {
+        if (submitStagingOptions.Value.Enabled)
+        {
+            // Flag on: language, identity and kind are decided on the staged document in the Add dialog (S9, #1686),
+            // so discovery asks nothing up front. A cancelled item is still dropped by the ingest.
+            return null;
+        }
+
         var hadResultIds = request.ResultIds.Length > 0;
         request = WithoutCancelled(request);
         if (hadResultIds && request.ResultIds.Length == 0)
@@ -236,6 +248,14 @@ public class DiscoveryCurationSubmitService(
             try
             {
                 var submitOptions = CreateOptions(request, discoveryResult, supportedLanguageCodes, probe: false);
+                if (submitStagingOptions.Value.Enabled)
+                {
+                    // Flag on: staged documents only, never a catalogue write from this path.
+                    submitResults.Add(await StageResult(discoveryResult, request.StagingSubmitter, indexingContext,
+                        submitOptions, erroredResults));
+                    continue;
+                }
+
                 var result = await discoveryUrlSubmitter.Submit(discoveryResult, indexingContext, submitOptions);
                 if (result.LanguageHold is { Code: { Length: > 0 } })
                 {
@@ -283,6 +303,64 @@ public class DiscoveryCurationSubmitService(
         }
 
         return erroredResults.ToArray();
+    }
+
+    /// <summary>
+    /// Stages one discovery result: every Spotify / Apple / YouTube URL on one staged document, the discovery result id
+    /// kept. The item outcome is <c>Staged</c> with the staged id, so the discovery UI can link to Resume. A result
+    /// whose URLs an active staged item already holds links to that item instead of staging a second one.
+    /// </summary>
+    private async Task<DiscoverySubmitItemOutcome> StageResult(
+        DiscoveryResult discoveryResult,
+        StagedSubmissionSubmitter? submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        List<Guid> erroredResults)
+    {
+        if (submitter == null)
+        {
+            // Flag on but nobody to attribute the staged document to: an error, never an immediate ingest.
+            erroredResults.Add(discoveryResult.Id);
+            return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.Error, "Staging needs the submitting curator's subject.");
+        }
+
+        Uri[] urls =
+        [
+            .. new Uri?[] { discoveryResult.Urls.Spotify, discoveryResult.Urls.Apple, discoveryResult.Urls.YouTube }
+                .Where(url => url != null)
+                .Select(url => url!)
+        ];
+        if (urls.Length == 0)
+        {
+            erroredResults.Add(discoveryResult.Id);
+            return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.Error, "The discovery result has no URLs to stage.");
+        }
+
+        var staged = await stagedSubmissionService.StageDiscovery(
+            discoveryResult.Id, urls, submitter, indexingContext, submitOptions with
+            {
+                CreationSource = EpisodeCreationSource.Discovery
+            });
+        switch (staged.Kind)
+        {
+            case StageOutcomeKind.Staged or StageOutcomeKind.AlreadyStaged or StageOutcomeKind.StagedByOther:
+                return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                    DiscoverySubmitItemOutcomeMessages.Staged, StagedSubmissionId: staged.StagedSubmissionId);
+            case StageOutcomeKind.Immediate when staged.ImmediateResult is { } immediate:
+                // Enrich, already-exists or removed: no plan to stage, so the submit ran as it does today.
+                return new DiscoverySubmitItemOutcome(discoveryResult.Id,
+                    immediate.Episode?.Id ?? immediate.PlayableId,
+                    immediate.Episode?.PodcastId,
+                    immediate.EpisodeResult.ToString(),
+                    ContentKind: immediate.ContentKind);
+            default:
+                erroredResults.Add(discoveryResult.Id);
+                return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                    DiscoverySubmitItemOutcomeMessages.Error,
+                    staged.RejectionMessage ?? $"The discovery result could not be staged ({staged.Kind}).");
+        }
     }
 
     /// <summary>
@@ -503,7 +581,8 @@ public class DiscoveryCurationSubmitService(
             IdentityDecisions = request.IdentityDecisions,
             SelectedIdentityKeys = request.SelectedIdentityKeys,
             KindDecisions = request.KindDecisions,
-            SelectedKindKeys = request.SelectedKindKeys
+            SelectedKindKeys = request.SelectedKindKeys,
+            StagingSubmitter = request.StagingSubmitter
         };
     }
 

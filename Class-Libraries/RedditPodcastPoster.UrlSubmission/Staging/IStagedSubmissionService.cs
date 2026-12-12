@@ -18,6 +18,20 @@ public interface IStagedSubmissionService
         SubmitOptions submitOptions,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Stages one discovery result (S9, #1686): the same plan, guess and gates as <see cref="Stage"/>, built from the
+    /// first URL, with every URL of the result (Spotify, Apple, YouTube) on the one document, <c>source: Discovery</c>
+    /// and the discovery result id kept. An active staged item for any of the URLs is a duplicate. With the flag off it
+    /// is the immediate submit of the first URL.
+    /// </summary>
+    Task<StageOutcome> StageDiscovery(
+        Guid discoveryResultId,
+        IReadOnlyList<Uri> urls,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default);
+
     Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default);
 
     /// <param name="state">When set, only items in this state.</param>
@@ -27,8 +41,13 @@ public interface IStagedSubmissionService
         string? submitterSubject,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Discards an active item with a reason; the item then lives for the finished 7-day ttl.</summary>
-    Task<DiscardOutcome> Discard(Guid id, string reason, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Discards an active item with a reason; the item then lives for the finished 7-day ttl. Only the submitter, or a
+    /// curator for another submitter's item, may discard: anyone else gets <see cref="DiscardOutcome.NotFound"/>, so the
+    /// existence of another subject's item is not revealed (#1699). The actor is recorded on the item.
+    /// </summary>
+    Task<DiscardOutcome> Discard(
+        Guid id, string reason, StagedSubmissionActor actor, CancellationToken cancellationToken = default);
 }
 
 public enum StageOutcomeKind
@@ -86,3 +105,6 @@ public enum DiscardOutcome
     /// <summary>The item changed while it was being discarded; read it again.</summary>
     Conflict
 }
+
+/// <summary>Who is acting on a staged item: their Auth0 subject, and whether they hold a curator scope.</summary>
+public sealed record StagedSubmissionActor(string Subject, bool IsCurator);

@@ -33,12 +33,43 @@ public sealed class StagedSubmissionService(
     INewsOrganisationRepository newsOrganisations,
     IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
 {
-    public async Task<StageOutcome> Stage(
+    public Task<StageOutcome> Stage(
         Uri url,
         StagedSubmissionSubmitter submitter,
         IndexingContext indexingContext,
         SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default) =>
+        StageCore(url, [url], StagedSubmissionSource.Website, null, submitter, indexingContext, submitOptions,
+            cancellationToken);
+
+    public Task<StageOutcome> StageDiscovery(
+        Guid discoveryResultId,
+        IReadOnlyList<Uri> urls,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
         CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(urls);
+        if (urls.Count == 0)
+        {
+            throw new ArgumentException("A discovery result needs at least one URL to stage.", nameof(urls));
+        }
+
+        // The first URL is the primary one the plan is built from; all of them go on the one document (#1686).
+        return StageCore(urls[0], urls, StagedSubmissionSource.Discovery, discoveryResultId, submitter,
+            indexingContext, submitOptions, cancellationToken);
+    }
+
+    private async Task<StageOutcome> StageCore(
+        Uri url,
+        IReadOnlyList<Uri> allUrls,
+        StagedSubmissionSource source,
+        Guid? discoveryResultId,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(submitter);
@@ -54,8 +85,17 @@ public sealed class StagedSubmissionService(
             return StageOutcome.Rejected(BbcNewsSubmitRejection.Result().RejectionMessage);
         }
 
-        var normalised = StagedSubmissionUrlNormaliser.Normalise(url);
-        var existing = await FindActive(normalised, cancellationToken);
+        var normalisedUrls = allUrls.Select(StagedSubmissionUrlNormaliser.Normalise).Distinct().ToArray();
+        StagedSubmission? existing = null;
+        foreach (var candidate in normalisedUrls)
+        {
+            existing = await FindActive(candidate, cancellationToken);
+            if (existing != null)
+            {
+                break;
+            }
+        }
+
         if (existing != null)
         {
             return string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
@@ -63,15 +103,28 @@ public sealed class StagedSubmissionService(
                 : StageOutcome.ByOther(existing.Id);
         }
 
+        // Route and categorise once for an owner-routed submit (#1697). Only that submit takes its podcast from the
+        // owner route, so only that case passes the route on; every other submit routes and categorises in the submitter.
+        var ownerRouted = IsOwnerRouted(submitOptions);
+        var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
         var categorised = await urlCategoriser.Categorise(
-            null,
+            ownerRouted ? route.Podcast : null,
             url,
             indexingContext,
             submitOptions.MatchOtherServices,
             submitOptions.PrefetchedMeta,
             forceMetaExtract: submitOptions.RefreshMeta);
+        var precomputed = ownerRouted
+            ? new SubmitPrecomputed(
+                url,
+                indexingContext,
+                submitOptions.MatchOtherServices,
+                submitOptions.PrefetchedMeta,
+                submitOptions.RefreshMeta,
+                route,
+                categorised)
+            : null;
         var signals = SubmitContentClassifier.FromSubmission(url, categorised);
-        var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
         var resolved = categorised.ResolvedNonPodcastServiceItem;
 
         var publisherMatches = await PublisherMatchesNewsOrganisation(resolved?.Publisher, cancellationToken);
@@ -94,7 +147,10 @@ public sealed class StagedSubmissionService(
             guess,
             await WithNameMatches(evidence, guess, cancellationToken));
 
-        var planned = await urlSubmitter.Submit(url, indexingContext, submitOptions with { PlanOnly = true });
+        var planned = await urlSubmitter.Submit(
+            url,
+            indexingContext,
+            submitOptions with { PlanOnly = true, Precomputed = precomputed });
         if (planned.Rejected)
         {
             return StageOutcome.Rejected(planned.RejectionMessage);
@@ -105,16 +161,20 @@ public sealed class StagedSubmissionService(
         if (!hasPlan && !hasGateHold)
         {
             // Enrich, already-exists or removed: no plan, so the persisting submit runs as today.
-            return StageOutcome.Immediate(await urlSubmitter.Submit(url, indexingContext, submitOptions with { PlanOnly = false }));
+            return StageOutcome.Immediate(await urlSubmitter.Submit(
+                url,
+                indexingContext,
+                submitOptions with { PlanOnly = false, Precomputed = precomputed }));
         }
 
         var submission = new StagedSubmission
         {
             Id = Guid.NewGuid(),
             State = StagedSubmissionState.Staged,
-            Source = StagedSubmissionSource.Website,
+            Source = source,
             SubmittedUrl = url,
-            NormalisedUrls = [normalised],
+            NormalisedUrls = normalisedUrls,
+            DiscoveryResultId = discoveryResultId,
             Submitter = submitter,
             Scraped = BuildScraped(planned, signals.MadeAsFilm),
             Guess = ToGuess(guess),
@@ -151,7 +211,8 @@ public sealed class StagedSubmissionService(
         return items;
     }
 
-    public async Task<DiscardOutcome> Discard(Guid id, string reason, CancellationToken cancellationToken = default)
+    public async Task<DiscardOutcome> Discard(
+        Guid id, string reason, StagedSubmissionActor actor, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(reason))
         {
@@ -161,6 +222,13 @@ public sealed class StagedSubmissionService(
         var current = await repository.GetById(id, cancellationToken);
         if (current is null)
         {
+            return DiscardOutcome.NotFound;
+        }
+
+        if (string.IsNullOrWhiteSpace(actor.Subject) ||
+            (!actor.IsCurator && !string.Equals(current.Submitter.Subject, actor.Subject, StringComparison.Ordinal)))
+        {
+            // Another submitter's item is invisible to a non-curator, as on GET.
             return DiscardOutcome.NotFound;
         }
 
@@ -176,9 +244,20 @@ public sealed class StagedSubmissionService(
 
         current.State = StagedSubmissionState.Discarded;
         current.DiscardReason = reason.Trim();
+        current.DiscardedBy = actor.Subject;
         var etag = await repository.TryReplace(current, current.ETag, cancellationToken);
         return etag is null ? DiscardOutcome.Conflict : DiscardOutcome.Discarded;
     }
+
+    /// <summary>
+    /// True when the submitter will route this link by its channel owner: no explicit podcast id, name or parent
+    /// target, and not a create-podcast submit. Mirrors the owner-routed branch of <c>UrlSubmitter</c> (#1697).
+    /// </summary>
+    private static bool IsOwnerRouted(SubmitOptions submitOptions) =>
+        !submitOptions.CreatePodcast
+        && submitOptions.PodcastId == null
+        && string.IsNullOrWhiteSpace(submitOptions.PodcastName)
+        && submitOptions.Parent == null;
 
     private async Task<StagedSubmission?> FindActive(string normalised, CancellationToken cancellationToken)
     {

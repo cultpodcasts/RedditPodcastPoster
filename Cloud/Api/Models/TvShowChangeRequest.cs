@@ -8,6 +8,9 @@ public class TvShowChangeRequest : ServiceIdsChange
 
     public int? TmdbId { get; set; }
 
+    /// <summary>Null leaves the facet unchanged; <see cref="Guid.Empty"/> clears it; any other id must be a news organisation.</summary>
+    public Guid? NewsOrganisationId { get; set; }
+
     public TvShowTrailerChange[]? Trailers { get; set; }
 
     /// <summary>

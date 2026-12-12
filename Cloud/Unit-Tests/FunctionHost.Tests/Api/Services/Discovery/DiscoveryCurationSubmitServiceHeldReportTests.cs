@@ -30,7 +30,7 @@ public class DiscoveryCurationSubmitServiceHeldReportTests
         // Arrange
         var documentId = _fixture.Create<Guid>();
         _unclaimed = [documentId];
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.SubmitAsync(
@@ -62,7 +62,7 @@ public class DiscoveryCurationSubmitServiceHeldReportTests
             .Setup(s => s.GetDiscoveryResult(It.IsAny<DiscoverySubmitRequest>()))
             .Callback(() => order.Add("fetch"))
             .ReturnsAsync([]);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         await sut.SubmitAsync(new DiscoverySubmitRequest { DiscoveryResultsDocumentIds = [_fixture.Create<Guid>()] },
@@ -91,7 +91,7 @@ public class DiscoveryCurationSubmitServiceHeldReportTests
 
                 return Task.FromResult<IEnumerable<RedditPodcastPoster.Models.Discovery.DiscoveryResult>>([]);
             });
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.SubmitAsync(new DiscoverySubmitRequest { DiscoveryResultsDocumentIds = documentIds },
@@ -116,7 +116,7 @@ public class DiscoveryCurationSubmitServiceHeldReportTests
             .Setup(s => s.MarkAsProcessed(It.IsAny<Guid[]>(), It.IsAny<Guid[]>(), It.IsAny<Guid[]>(),
                 It.IsAny<IReadOnlyList<DiscoverySubmitItemOutcome>>()))
             .ThrowsAsync(new InvalidOperationException());
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var result = await sut.SubmitAsync(new DiscoverySubmitRequest { DiscoveryResultsDocumentIds = documentIds },

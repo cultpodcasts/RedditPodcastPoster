@@ -103,6 +103,14 @@ public sealed class StagedSubmission : CosmosSelector
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionDecision? Decision { get; set; }
 
+    /// <summary>
+    /// Every supervisor return, oldest first (#1702). Kept after the item goes back to Staged, so the submitter and the
+    /// supervisor can see why it came back. Empty until an item is returned.
+    /// </summary>
+    [JsonPropertyName("returns")]
+    [JsonPropertyOrder(146)]
+    public List<StagedSubmissionReturn> Returns { get; set; } = [];
+
     /// <summary>Written when Add is confirmed. <c>null</c> until then.</summary>
     [JsonPropertyName("commit")]
     [JsonPropertyOrder(150)]
@@ -112,6 +120,12 @@ public sealed class StagedSubmission : CosmosSelector
     [JsonPropertyOrder(160)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DiscardReason { get; set; }
+
+    /// <summary>Auth0 subject of whoever discarded the item (the submitter, or a curator for another submitter's item). Omitted until discarded (#1699).</summary>
+    [JsonPropertyName("discardedBy")]
+    [JsonPropertyOrder(161)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DiscardedBy { get; set; }
 
     /// <summary>
     /// Cosmos per-item TTL in seconds from the last write. Must serialise as <c>ttl</c>, the only name Cosmos honours.

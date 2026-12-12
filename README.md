@@ -77,6 +77,12 @@ dotnet run --project Console-Apps/MigrateConfig -- secrets path-to-secrets.json
 
 Use colon notation in user-secrets; Azure uses `__` instead of `:`.
 
+**`cosmosdb:LookUpsContainer` is required for local runs.** It has no default. The D1 push-retry queue (#1709) and the other LookUps singletons are stored in this container, so a Cloud or console host with the value missing fails at startup, with a message that names the key. Set it in dotnet user-secrets (secrets.json):
+
+```
+dotnet user-secrets set "cosmosdb:LookUpsContainer" "LookUps" --project Cloud/Indexer/Indexer.csproj
+```
+
 ```json
 {
   "cosmosdb:Endpoint": "https://xxxx.documents.azure.com:443/",

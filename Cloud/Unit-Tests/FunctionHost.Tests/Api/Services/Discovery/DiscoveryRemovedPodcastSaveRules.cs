@@ -52,7 +52,7 @@ public class DiscoveryRemovedPodcastSaveRules
         _mocker.GetMock<IDiscoveryResultsService>()
             .Setup(s => s.GetDiscoveryResult(It.IsAny<DiscoverySubmitRequest>()))
             .ReturnsAsync([result]);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var outcome = await sut.SubmitAsync(
@@ -88,7 +88,7 @@ public class DiscoveryRemovedPodcastSaveRules
                 It.Is<Podcast>(p => p.Id == show.Id), result.Urls.YouTube!, It.IsAny<IndexingContext>(),
                 It.IsAny<string?>()))
             .ReturnsAsync(true);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var outcome = await sut.SubmitAsync(
@@ -120,7 +120,7 @@ public class DiscoveryRemovedPodcastSaveRules
                 It.Is<Podcast>(p => p.Id == show.Id), result.Urls.YouTube!, It.IsAny<IndexingContext>(),
                 It.IsAny<string?>()))
             .ReturnsAsync(false);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var outcome = await sut.SubmitAsync(
@@ -179,7 +179,7 @@ public class DiscoveryRemovedPodcastSaveRules
         _mocker.GetMock<IDiscoveryResultsService>()
             .Setup(s => s.GetDiscoveryResult(It.IsAny<DiscoverySubmitRequest>()))
             .ReturnsAsync([result]);
-        var sut = _mocker.CreateInstance<DiscoveryCurationSubmitService>();
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
         var outcome = await sut.SubmitAsync(

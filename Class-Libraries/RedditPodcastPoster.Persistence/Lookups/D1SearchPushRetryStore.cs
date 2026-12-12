@@ -22,8 +22,11 @@ public sealed class D1SearchPushRetryStore(Container lookUpsContainer) : ID1Sear
         var id = D1SearchPushRetry.CreateId(operation, documentId).ToString();
         try
         {
-            return await lookUpsContainer.ReadItemAsync<D1SearchPushRetry>(
+            var response = await lookUpsContainer.ReadItemAsync<D1SearchPushRetry>(
                 id, new PartitionKey(id), cancellationToken: cancellationToken);
+            var item = response.Resource;
+            item.ETag = response.ETag;
+            return item;
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
@@ -31,24 +34,68 @@ public sealed class D1SearchPushRetryStore(Container lookUpsContainer) : ID1Sear
         }
     }
 
-    public async Task SaveAsync(D1SearchPushRetry record, CancellationToken cancellationToken = default)
+    public async Task<bool> SaveAsync(D1SearchPushRetry record, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(record);
         var id = record.Id.ToString();
-        await lookUpsContainer.UpsertItemAsync(record, new PartitionKey(id), cancellationToken: cancellationToken);
+        var partition = new PartitionKey(id);
+        try
+        {
+            if (string.IsNullOrEmpty(record.ETag))
+            {
+                // A new queue item: the create fails if another writer created it first.
+                await lookUpsContainer.CreateItemAsync(record, partition, cancellationToken: cancellationToken);
+            }
+            else
+            {
+                await lookUpsContainer.ReplaceItemAsync(
+                    record,
+                    id,
+                    partition,
+                    new ItemRequestOptions { IfMatchEtag = record.ETag },
+                    cancellationToken);
+            }
+
+            return true;
+        }
+        catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
+                                             or HttpStatusCode.Conflict
+                                             or HttpStatusCode.NotFound)
+        {
+            // Changed, created or removed since it was read: the caller re-reads and decides again.
+            return false;
+        }
     }
 
-    public async Task DeleteAsync(string operation, string documentId, CancellationToken cancellationToken = default)
+    public async Task<bool> DeleteIfUnchangedAsync(D1SearchPushRetry record, CancellationToken cancellationToken = default)
     {
-        var id = D1SearchPushRetry.CreateId(operation, documentId).ToString();
+        ArgumentNullException.ThrowIfNull(record);
+        if (string.IsNullOrEmpty(record.ETag))
+        {
+            throw new ArgumentException(
+                "The queued push must carry the ETag it was read with, so the delete cannot remove a newer item.",
+                nameof(record));
+        }
+
+        var id = record.Id.ToString();
         try
         {
             await lookUpsContainer.DeleteItemAsync<D1SearchPushRetry>(
-                id, new PartitionKey(id), cancellationToken: cancellationToken);
+                id,
+                new PartitionKey(id),
+                new ItemRequestOptions { IfMatchEtag = record.ETag },
+                cancellationToken);
+            return true;
         }
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
             // Already gone: nothing to clear.
+            return true;
+        }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
+        {
+            // Re-queued by a later failure since it was read: the newer item stays queued.
+            return false;
         }
     }
 
@@ -74,6 +121,16 @@ public sealed class D1SearchPushRetryStore(Container lookUpsContainer) : ID1Sear
         var query = Queryable()
             .Where(x => x.Status == pending && x.FirstFailedUtc <= cutoffUtc)
             .OrderBy(x => x.FirstFailedUtc)
+            .Take(maxCount);
+        return ReadAll(query, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<D1SearchPushRetry>> ListAbandonedFailedBeforeAsync(DateTime cutoffUtc, int maxCount, CancellationToken cancellationToken = default)
+    {
+        var abandoned = D1SearchPushRetryStatus.Abandoned;
+        var query = Queryable()
+            .Where(x => x.Status == abandoned && x.LastFailedUtc <= cutoffUtc)
+            .OrderBy(x => x.LastFailedUtc)
             .Take(maxCount);
         return ReadAll(query, cancellationToken);
     }
