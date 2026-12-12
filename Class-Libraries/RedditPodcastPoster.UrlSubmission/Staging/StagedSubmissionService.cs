@@ -189,7 +189,6 @@ public sealed class StagedSubmissionService(
             return await ExistingOrBusy(normalisedUrls, submitter, cancellationToken);
         }
 
-        var staged = false;
         try
         {
             var raced = await FindActiveAny(normalisedUrls, cancellationToken);
@@ -199,15 +198,15 @@ public sealed class StagedSubmissionService(
             }
 
             await repository.Save(submission);
-            staged = true;
             return StageOutcome.Staged(submission.Id);
         }
         finally
         {
-            if (!staged)
-            {
-                await claimStore.Release(normalisedUrls, submission.Id, cancellationToken);
-            }
+            // The claim is a lease around "look, then save", so it is released on every exit (best effort, never
+            // throws). After a successful save that is safe: the staged document is saved before the release, so a
+            // call that wins the claim afterwards finds it in its re-look, and a discard then re-stage is not
+            // refused for the rest of the lease.
+            await claimStore.Release(normalisedUrls, submission.Id, cancellationToken);
         }
     }
 
@@ -291,7 +290,7 @@ public sealed class StagedSubmissionService(
         var existing = await FindActiveAny(normalisedUrls, cancellationToken);
         return existing != null
             ? OutcomeFor(existing, submitter)
-            : StageOutcome.Rejected("This link is being staged by another request right now; try again shortly.");
+            : StageOutcome.Rejected("This link is claimed by another staging request, or one that finished moments ago; try again in a minute or two.");
     }
 
     private async Task<StagedSubmission?> FindActiveAny(

@@ -30,33 +30,43 @@ public sealed class StagedSubmissionClaimStore(
         IReadOnlyCollection<string> normalisedUrls, Guid stagedId, CancellationToken cancellationToken = default)
     {
         var made = new List<string>();
-        // A stable order means two staging calls over overlapping URL sets cannot each hold half of them.
-        foreach (var url in normalisedUrls.Distinct().OrderBy(x => x, StringComparer.Ordinal))
+        try
         {
-            var id = ClaimIdFor(url);
-            try
+            // A stable order means two staging calls over overlapping URL sets cannot each hold half of them.
+            foreach (var url in normalisedUrls.Distinct().OrderBy(x => x, StringComparer.Ordinal))
             {
-                await claimsContainer.CreateItemAsync(
-                    new StagedSubmissionClaim { Id = id, StagedSubmissionId = stagedId, TimeToLiveSeconds = LeaseSeconds },
-                    new PartitionKey(id),
-                    cancellationToken: cancellationToken);
-                made.Add(url);
-            }
-            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
-            {
-                if (await HeldBy(id, stagedId, cancellationToken))
+                var id = ClaimIdFor(url);
+                try
                 {
-                    continue;
+                    await claimsContainer.CreateItemAsync(
+                        new StagedSubmissionClaim { Id = id, StagedSubmissionId = stagedId, TimeToLiveSeconds = LeaseSeconds },
+                        new PartitionKey(id),
+                        cancellationToken: cancellationToken);
+                    made.Add(url);
                 }
+                catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+                {
+                    if (await HeldBy(id, stagedId, cancellationToken))
+                    {
+                        continue;
+                    }
 
-                logger.LogInformation("Staging claim for {ClaimId} is held by another call; releasing {Count} made.",
-                    id, made.Count);
-                await Release(made, stagedId, cancellationToken);
-                return false;
+                    logger.LogInformation("Staging claim for {ClaimId} is held by another call; releasing {Count} made.",
+                        id, made.Count);
+                    await Release(made, stagedId, cancellationToken);
+                    return false;
+                }
             }
-        }
 
-        return true;
+            return true;
+        }
+        catch (Exception)
+        {
+            // Any other failure (throttling, timeout, missing container) must not leave the claims made so far
+            // blocking other calls for the whole lease. Release is best effort and never throws.
+            await Release(made, stagedId, CancellationToken.None);
+            throw;
+        }
     }
 
     public async Task Release(
@@ -78,6 +88,12 @@ public sealed class StagedSubmissionClaimStore(
             catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {
                 // Already expired or released.
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A claim is only a lease: a failed release must never change the staging outcome. It expires.
+                logger.LogWarning(ex, "Could not release staging claim {ClaimId}; it will expire after {Seconds}s.",
+                    id, LeaseSeconds);
             }
         }
     }

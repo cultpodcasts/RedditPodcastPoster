@@ -130,4 +130,44 @@ public class StagedSubmissionClaimStoreRules
             StagedSubmissionClaimStore.ClaimIdFor(other), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
             It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact(DisplayName =
+        "A failure other than a 409 on a later URL releases the claims already made and rethrows, so a partial claim never blocks other calls for the lease.")]
+    public async Task non_conflict_failure_releases_made_claims_and_rethrows()
+    {
+        // Arrange
+        const string first = "https://example.test/1";
+        const string second = "https://example.test/2";
+        var ordered = new[] { first, second }.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        Create(ordered[0]);
+        Create(ordered[1], Status(HttpStatusCode.TooManyRequests));
+        Read(ordered[0], _mine);
+
+        // Act
+        var act = () => Store.TryClaim([first, second], _mine);
+
+        // Assert
+        (await act.Should().ThrowAsync<CosmosException>()).Which.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        _mocker.GetMock<Container>().Verify(c => c.DeleteItemAsync<StagedSubmissionClaimStore.StagedSubmissionClaim>(
+            StagedSubmissionClaimStore.ClaimIdFor(ordered[0]), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "Release is best effort: a throttled or failing read or delete is logged and swallowed, so cleanup can never change the staging outcome.")]
+    public async Task release_failure_is_swallowed()
+    {
+        // Arrange
+        const string url = "https://example.test/throttled";
+        _mocker.GetMock<Container>().Setup(c => c.ReadItemAsync<StagedSubmissionClaimStore.StagedSubmissionClaim>(
+                StagedSubmissionClaimStore.ClaimIdFor(url), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(Status(HttpStatusCode.ServiceUnavailable));
+
+        // Act
+        var act = () => Store.Release([url], _mine);
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
 }
