@@ -49,6 +49,7 @@ public static class SubmitUrlServices
             .AddSubjectServices()
             .AddCachedSubjectProvider()
             .AddTextSanitiser()
+            .AddScoped<SubmitUrlStager>()
             .AddScoped<SubmitUrlProcessor>()
             .AddEpisodeSearchIndexerService()
             .AddNonPodcastScrapers()
