@@ -127,6 +127,12 @@ public class CosmosDbContainerFactory(
         return GetContainer(cosmosDbSettings.IndexPreviewHandoffsContainer, "cosmosdb:IndexPreviewHandoffsContainer");
     }
 
+    public Container CreateStagedSubmissionClaimsContainer()
+    {
+        return GetContainer(
+            cosmosDbSettings.StagedSubmissionClaimsContainer, "cosmosdb:StagedSubmissionClaimsContainer");
+    }
+
     public Container CreateStagedSubmissionsContainer()
     {
         return GetContainer(cosmosDbSettings.StagedSubmissionsContainer, "cosmosdb:StagedSubmissionsContainer");

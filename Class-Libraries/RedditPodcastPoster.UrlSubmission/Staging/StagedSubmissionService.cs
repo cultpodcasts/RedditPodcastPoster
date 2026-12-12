@@ -31,6 +31,7 @@ public sealed class StagedSubmissionService(
     IPodcastRepository podcasts,
     ITvShowRepository tvShows,
     INewsOrganisationRepository newsOrganisations,
+    IStagedSubmissionClaimStore claimStore,
     IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
 {
     public Task<StageOutcome> Stage(
@@ -181,8 +182,32 @@ public sealed class StagedSubmissionService(
             ProposedParent = proposedParent is null ? null : ToParent(proposedParent),
             Owner = ToOwner(route.Owner)
         };
-        await repository.Save(submission);
-        return StageOutcome.Staged(submission.Id);
+        // Atomic against a concurrent stage of the same link (#1698): claim every normalised URL with a conditional
+        // create, then look again. A call that lost the claim, or finds an active item now, returns that item.
+        if (!await claimStore.TryClaim(normalisedUrls, submission.Id, cancellationToken))
+        {
+            return await ExistingOrBusy(normalisedUrls, submitter, cancellationToken);
+        }
+
+        try
+        {
+            var raced = await FindActiveAny(normalisedUrls, cancellationToken);
+            if (raced != null)
+            {
+                return OutcomeFor(raced, submitter);
+            }
+
+            await repository.Save(submission);
+            return StageOutcome.Staged(submission.Id);
+        }
+        finally
+        {
+            // The claim is a lease around "look, then save", so it is released on every exit (best effort, never
+            // throws). After a successful save that is safe: the staged document is saved before the release, so a
+            // call that wins the claim afterwards finds it in its re-look, and a discard then re-stage is not
+            // refused for the rest of the lease.
+            await claimStore.Release(normalisedUrls, submission.Id, cancellationToken);
+        }
     }
 
     public Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default) =>
@@ -258,6 +283,35 @@ public sealed class StagedSubmissionService(
         && submitOptions.PodcastId == null
         && string.IsNullOrWhiteSpace(submitOptions.PodcastName)
         && submitOptions.Parent == null;
+
+    private async Task<StageOutcome> ExistingOrBusy(
+        IReadOnlyCollection<string> normalisedUrls, StagedSubmissionSubmitter submitter, CancellationToken cancellationToken)
+    {
+        var existing = await FindActiveAny(normalisedUrls, cancellationToken);
+        return existing != null
+            ? OutcomeFor(existing, submitter)
+            : StageOutcome.Rejected("This link is claimed by another staging request, or one that finished moments ago; try again in a minute or two.");
+    }
+
+    private async Task<StagedSubmission?> FindActiveAny(
+        IReadOnlyCollection<string> normalisedUrls, CancellationToken cancellationToken)
+    {
+        foreach (var candidate in normalisedUrls)
+        {
+            var found = await FindActive(candidate, cancellationToken);
+            if (found != null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static StageOutcome OutcomeFor(StagedSubmission existing, StagedSubmissionSubmitter submitter) =>
+        string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
+            ? StageOutcome.AlreadyStaged(existing.Id)
+            : StageOutcome.ByOther(existing.Id);
 
     private async Task<StagedSubmission?> FindActive(string normalised, CancellationToken cancellationToken)
     {

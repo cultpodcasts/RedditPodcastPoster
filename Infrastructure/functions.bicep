@@ -299,6 +299,7 @@ var cosmosdb= {
     cosmosdb__ParentKindTransferJobsContainer: 'ParentKindTransferJobs'
     cosmosdb__IndexPreviewHandoffsContainer: 'IndexPreviewHandoffs'
     cosmosdb__StagedSubmissionsContainer: 'StagedSubmissions'
+    cosmosdb__StagedSubmissionClaimsContainer: 'StagedSubmissionClaims'
     cosmosdb__UseGateway: 'false'
 }
 

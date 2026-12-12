@@ -386,6 +386,37 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("cosmosdb__StagedSubmissionsContainer");
     }
 
+    [Fact(DisplayName =
+        "Succeeds when StagedSubmissionClaimsContainer is not configured and defaults to StagedSubmissionClaims, " +
+        "because the claim code ships before the app setting exists (#1698).")]
+    public void Succeeds_when_StagedSubmissionClaimsContainer_is_not_configured()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.StagedSubmissionClaimsContainer.Should().Be("StagedSubmissionClaims");
+    }
+
+    [Fact(DisplayName = "Fails when StagedSubmissionClaimsContainer is set to blank")]
+    public void Fails_when_StagedSubmissionClaimsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.StagedSubmissionClaimsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("cosmosdb__StagedSubmissionClaimsContainer");
+    }
+
     [Fact(DisplayName = "Fails when IndexPreviewHandoffsContainer is blank")]
     public void Fails_when_IndexPreviewHandoffsContainer_is_blank()
     {

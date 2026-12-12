@@ -164,6 +164,10 @@ public static class ServiceCollectionExtensions
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateStagedSubmissionsContainer(),
                         s.GetService<TimeProvider>() ?? TimeProvider.System,
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<StagedSubmissionRepository>>()))
+                .AddSingleton<IStagedSubmissionClaimStore>(s =>
+                    new StagedSubmissionClaimStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateStagedSubmissionClaimsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<StagedSubmissionClaimStore>>()))
                 .AddSingleton<IParentKindTransferJobStore>(s =>
                     new ParentKindTransferJobStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentKindTransferJobsContainer(),
