@@ -20,7 +20,7 @@ using FunctionHost.Tests.Api;
 
 namespace FunctionHost.Tests.Api.Controllers;
 
-/// <summary>Supervisor approve and return routes (#1685 / S8, provisional paths and scopes).</summary>
+/// <summary>Supervisor approve and return routes (#1685 / S8).</summary>
 public class StagedSubmissionsSupervisorAuthTests
 {
     private const string ETag = "\"etag-1\"";
