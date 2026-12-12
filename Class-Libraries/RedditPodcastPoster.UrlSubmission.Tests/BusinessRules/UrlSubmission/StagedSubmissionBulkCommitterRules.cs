@@ -17,6 +17,8 @@ public class StagedSubmissionBulkCommitterRules
     private readonly List<StagedSubmission> _staged = [];
     private readonly List<(Guid Id, StagedSubmissionDecision Decision)> _commits = [];
     private readonly HashSet<Guid> _throwOn = [];
+    private Guid? _parentCreatedFor;
+    private Guid _createdParentId;
 
     public StagedSubmissionBulkCommitterRules()
     {
@@ -35,7 +37,10 @@ public class StagedSubmissionBulkCommitterRules
                 }
 
                 _commits.Add((id, d!));
-                return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed);
+                return id == _parentCreatedFor
+                    ? new StagedCommitOutcome(StagedCommitOutcomeKind.Committed, ParentId: _createdParentId,
+                        ParentCreated: true)
+                    : StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed);
             });
     }
 
@@ -129,6 +134,73 @@ public class StagedSubmissionBulkCommitterRules
         // Assert
         _commits.Select(c => c.Id).Should().BeEquivalentTo([film.Id, draft.Id]);
         _commits.Single(c => c.Id == draft.Id).Decision.NewParentName.Should().Be("Synthetic Show");
+    }
+
+    [Fact(DisplayName =
+        "One bulk call commits at most MaxPerCall items; the rest stay staged and are reported as left for the next call, so a large backlog cannot run past the timeout.")]
+    public async Task one_call_is_capped()
+    {
+        // Arrange
+        for (var i = 0; i < StagedSubmissionBulkCommitter.MaxPerCall + 2; i++)
+        {
+            Item();
+        }
+
+        // Act
+        var results = await Run();
+
+        // Assert
+        _commits.Should().HaveCount(StagedSubmissionBulkCommitter.MaxPerCall);
+        results.Where(r => !r.Attempted).Should().HaveCount(2)
+            .And.OnlyContain(r => r.SkippedReason == StagedSubmissionBulkCommitter.LeftForNextCall);
+    }
+
+    [Fact(DisplayName =
+        "Only a Committed or AlreadyCommitted outcome counts as Succeeded; a refused or conflicting attempt is attempted but not a success.")]
+    public void succeeded_means_committed()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+
+        // Act
+        var committed = new StagedBulkCommitItem(id, true, StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed));
+        var already = new StagedBulkCommitItem(id, true, StagedCommitOutcome.Of(StagedCommitOutcomeKind.AlreadyCommitted));
+        var refused = new StagedBulkCommitItem(id, true, StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotPermitted));
+        var conflict = new StagedBulkCommitItem(id, true, StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict));
+        var skipped = new StagedBulkCommitItem(id, false, SkippedReason: "x");
+
+        // Assert
+        committed.Succeeded.Should().BeTrue();
+        already.Succeeded.Should().BeTrue();
+        refused.Succeeded.Should().BeFalse();
+        conflict.Succeeded.Should().BeFalse();
+        skipped.Succeeded.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "Two items proposing the same new parent name share one parent: the first creates it, and the second commits to that parent id instead of creating a duplicate.")]
+    public async Task duplicate_new_parent_names_share_one_parent()
+    {
+        // Arrange
+        var created = Guid.NewGuid();
+        StagedSubmissionParent Draft(string name) => new()
+        {
+            Mode = StagedSubmissionParentMode.New, Kind = StagedSubmissionParentKind.Podcast,
+            Draft = new StagedSubmissionParentDraft { Name = name }
+        };
+        var first = Item(parent: Draft("Synthetic Show"));
+        var second = Item(parent: Draft(" synthetic show "));
+        _parentCreatedFor = first.Id;
+        _createdParentId = created;
+
+        // Act
+        await Run();
+
+        // Assert
+        _commits.Single(c => c.Id == first.Id).Decision.NewParentName.Should().Be("Synthetic Show");
+        var secondDecision = _commits.Single(c => c.Id == second.Id).Decision;
+        secondDecision.ParentId.Should().Be(created);
+        secondDecision.NewParentName.Should().BeNull();
     }
 
     [Fact(DisplayName =

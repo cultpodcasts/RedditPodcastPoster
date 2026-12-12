@@ -24,13 +24,24 @@ public sealed record StagedBulkCommitItem(
     Guid StagedSubmissionId,
     bool Attempted,
     StagedCommitOutcome? Outcome = null,
-    string? SkippedReason = null);
+    string? SkippedReason = null)
+{
+    /// <summary>True only when the item is now committed; a refused or conflicting attempt is not a success.</summary>
+    public bool Succeeded => Outcome?.Outcome is StagedCommitOutcomeKind.Committed
+        or StagedCommitOutcomeKind.AlreadyCommitted;
+}
 
 public sealed class StagedSubmissionBulkCommitter(
     IStagedSubmissionService stagedSubmissionService,
     IStagedSubmissionCommitter stagedSubmissionCommitter,
     ILogger<StagedSubmissionBulkCommitter> logger) : IStagedSubmissionBulkCommitter
 {
+    /// <summary>
+    /// The most items one call commits, so a large backlog cannot run past the Functions timeout. The rest stay staged
+    /// and are reported as left for the next call; calling again continues.
+    /// </summary>
+    public const int MaxPerCall = 50;
+
     public async Task<IReadOnlyList<StagedBulkCommitItem>> CommitHighConfidence(
         string actorSubject,
         IndexingContext indexingContext,
@@ -38,6 +49,8 @@ public sealed class StagedSubmissionBulkCommitter(
     {
         var staged = await stagedSubmissionService.List(StagedSubmissionState.Staged, null, cancellationToken);
         var results = new List<StagedBulkCommitItem>();
+        // Two items proposing the same new parent must share the one parent the first creates (not make two).
+        var createdParents = new Dictionary<(StagedSubmissionParentKind, string), Guid>();
         foreach (var item in staged.Where(x => x.Source == StagedSubmissionSource.Discovery))
         {
             var decision = TryBuildDecision(item, out var skipped);
@@ -47,11 +60,29 @@ public sealed class StagedSubmissionBulkCommitter(
                 continue;
             }
 
+            if (decision.ParentId is null && decision.NewParentName is { } newName && decision.ParentKind is { } newKind
+                && createdParents.TryGetValue((newKind, newName.ToLowerInvariant()), out var sharedParent))
+            {
+                decision.ParentId = sharedParent;
+                decision.NewParentName = null;
+            }
+
+            if (results.Count(x => x.Attempted) >= MaxPerCall)
+            {
+                results.Add(new StagedBulkCommitItem(item.Id, false, SkippedReason: LeftForNextCall));
+                continue;
+            }
+
             try
             {
                 var outcome = await stagedSubmissionCommitter.Commit(
                     item.Id, item.ETag, decision, actorSubject, indexingContext, cancellationToken);
                 results.Add(new StagedBulkCommitItem(item.Id, true, outcome));
+                if (outcome is { ParentCreated: true, ParentId: { } createdId }
+                    && item.ProposedParent is { Mode: StagedSubmissionParentMode.New, Draft: { } draft })
+                {
+                    createdParents[(item.ProposedParent.Kind, draft.Name.Trim().ToLowerInvariant())] = createdId;
+                }
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -63,6 +94,8 @@ public sealed class StagedSubmissionBulkCommitter(
 
         return results;
     }
+
+    public const string LeftForNextCall = "Left for the next call (per-call limit).";
 
     private static StagedSubmissionDecision? TryBuildDecision(StagedSubmission item, out string? skippedReason)
     {
