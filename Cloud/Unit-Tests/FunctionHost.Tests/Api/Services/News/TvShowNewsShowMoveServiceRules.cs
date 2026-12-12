@@ -283,6 +283,29 @@ public class TvShowNewsShowMoveServiceRules
     }
 
     [Fact(DisplayName =
+        "A TV show is never parented by a news organisation; a show that belongs to one is a NewsShow: moving a TV show creates a NewsShow under the target organisation, and the source TvShow serialises with no newsOrganisationId key.")]
+    public async Task move_creates_news_show_under_target_org_and_source_tv_show_has_no_organisation_key()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+        var options = new RedditPodcastPoster.Persistence.Providers.JsonSerializerOptionsProvider()
+            .GetJsonSerializerOptions();
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Accepted);
+        var newsShow = _newsShows.Should().ContainSingle().Subject;
+        newsShow.Id.Should().Be(result.NewsShowId!.Value);
+        newsShow.NewsOrganisationId.Should().Be(organisation.Id);
+        var sourceJson = System.Text.Json.JsonSerializer.SerializeToNode(show, options)!.AsObject();
+        sourceJson.ContainsKey("newsOrganisationId").Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
         "The news show keeps the TV show's discovery indexing and latestReleased, so the hourly indexer keeps finding new playables.")]
     public async Task news_show_keeps_tv_indexing_and_latest_released()
     {

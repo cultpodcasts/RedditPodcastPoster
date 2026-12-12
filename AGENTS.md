@@ -80,6 +80,7 @@ Every behaviour change in those areas **MUST** ship with a `BusinessRules/**` te
 
 ## Domain conventions
 
+- A TV show is never parented by a news organisation; a show that belongs to one is a NewsShow (Jon, 12 Dec 2026).
 - A parent's title regex (podcast `TitleRegex`, or a news organisation's / TV show's `indexing.titleRegex` on a post projection) is only compiled via `Podcast.CreateTitleRegex` (`Podcast.TitleFlags`, case-insensitive) — display DTOs, homepage and social posts alike (#1378).
 - Podcast `DescriptionRegex` is only compiled via `DescriptionRegexTokens.Create` (tokens `{episode-title}`, `{podcast-name}`, 2s match timeout); see [docs/description-regex-tokens.md](docs/description-regex-tokens.md).
 - YouTube episode images are chosen only by `YouTubeThumbnailResolver` (success status + taller than the 90px placeholder) and are never cleared; recent `maxresdefault`/`hq720` images are re-checked hourly by the Indexer `YouTubeThumbnailRecheck` activity. See [docs/youtube-thumbnails.md](docs/youtube-thumbnails.md).

@@ -16,7 +16,6 @@ namespace Api.Controllers;
 public class NewsOrganisationController(
     IGetNewsOrganisationHandler getNewsOrganisationHandler,
     IGetNewsOrganisationShowsHandler getNewsOrganisationShowsHandler,
-    IGetNewsOrganisationTvShowsHandler getNewsOrganisationTvShowsHandler,
     IPostNewsOrganisationHandler postNewsOrganisationHandler,
     ICatalogueRenameHandler catalogueRenameHandler,
     ICatalogueIndexHandler catalogueIndexHandler,
@@ -53,14 +52,6 @@ public class NewsOrganisationController(
         Guid newsOrganisationId,
         CancellationToken ct) =>
         HandleRequest(req, ["curate"], newsOrganisationId, getNewsOrganisationShowsHandler.Handle, Unauthorised, ct);
-
-    [Function("NewsOrganisationTvShowsGet")]
-    public Task<HttpResponseData> GetTvShows(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "newsorganisation/{newsOrganisationId:guid}/tvshows")]
-        HttpRequestData req,
-        Guid newsOrganisationId,
-        CancellationToken ct) =>
-        HandleRequest(req, ["curate"], newsOrganisationId, getNewsOrganisationTvShowsHandler.Handle, Unauthorised, ct);
 
     [Function("NewsOrganisationPatch")]
     public Task<HttpResponseData> Patch(
