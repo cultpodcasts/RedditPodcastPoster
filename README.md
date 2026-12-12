@@ -109,6 +109,7 @@ dotnet user-secrets set "cosmosdb:LookUpsContainer" "LookUps" --project Cloud/In
   "cosmosdb:ParentKindTransferJobsContainer": "ParentKindTransferJobs",
   "cosmosdb:IndexPreviewHandoffsContainer": "IndexPreviewHandoffs",
   "cosmosdb:StagedSubmissionsContainer": "StagedSubmissions",
+  "cosmosdb:StagedSubmissionClaimsContainer": "StagedSubmissionClaims",
   "cosmosdb:UseGateway": false,
 
   // TitleCasingRules container (PK /language) is defined in Infrastructure/cosmos-db.bicep

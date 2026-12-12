@@ -310,6 +310,33 @@ resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sq
   }
 }
 
+// Short-lived per-URL claims that make staging a link atomic (#1698): a conditional create before the staged
+// document is saved (409 = another call holds the link). Items carry a short per-item `ttl`; defaultTtl -1 turns
+// per-item TTL on. TTL needs indexing, so the policy is consistent with every path excluded: claims are only point-read, created and
+// deleted by id. Kept out of backups, DatabasePublisher and search. Idempotent on re-provision.
+resource stagedSubmissionClaimsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'StagedSubmissionClaims'
+  properties: {
+    resource: {
+      id: 'StagedSubmissionClaims'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+      indexingPolicy: {
+        indexingMode: 'consistent'
+        automatic: true
+        excludedPaths: [
+          { path: '/*' }
+        ]
+      }
+    }
+    options: {}
+  }
+}
+
 // Staged submits (#1211 / #1679): one doc per pending submit (partition /id). Opt-in TTL
 // (defaultTtl -1): the repository sets per-item ttl from state (pending 14 days, committed /
 // discarded 7 days). The account is Serverless (capacityMode: Serverless) and every other

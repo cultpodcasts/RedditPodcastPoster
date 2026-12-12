@@ -49,6 +49,9 @@ public class StagedSubmissionServiceRules
         _mocker.GetMock<IEpisodeUrlRouter>()
             .Setup(x => x.RouteByOwner(It.IsAny<Uri>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync(new EpisodeUrlRoute(null, null, null));
+        _mocker.GetMock<IStagedSubmissionClaimStore>()
+            .Setup(x => x.TryClaim(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
             .Returns(Task.CompletedTask);
@@ -878,6 +881,179 @@ public class StagedSubmissionServiceRules
 
         // Assert
         await act.Should().ThrowAsync<ArgumentException>();
+    }
+
+    private void ClaimResult(bool won) =>
+        _mocker.GetMock<IStagedSubmissionClaimStore>()
+            .Setup(x => x.TryClaim(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(won);
+
+    [Fact(DisplayName =
+        "When the claim on the link is held by a concurrent stage, the call returns the item that call staged and saves nothing, so one link never gets two staged items (#1698).")]
+    public async Task lost_claim_returns_the_concurrent_item()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        var other = StagedItem(subject, StagedSubmissionState.Staged);
+        ClaimResult(false);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .SetupSequence(x => x.GetActiveByNormalisedUrl(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(AsyncItems<StagedSubmission>())
+            .Returns(AsyncItems(other));
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult("t"));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(Url, new StagedSubmissionSubmitter { Subject = subject, Permission = "curate" },
+            new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.AlreadyStaged);
+        outcome.StagedSubmissionId.Should().Be(other.Id);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the claim is held and no staged item exists yet, the call is rejected as busy rather than staging a second item.")]
+    public async Task lost_claim_with_nothing_found_is_busy()
+    {
+        // Arrange
+        ClaimResult(false);
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult("t"));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "After winning the claim the service looks again, and an item staged by a concurrent call between the first look and the claim is returned instead of saving a duplicate.")]
+    public async Task item_staged_between_look_and_claim_is_returned()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        var raced = StagedItem(subject, StagedSubmissionState.Staged);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .SetupSequence(x => x.GetActiveByNormalisedUrl(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(AsyncItems<StagedSubmission>())
+            .Returns(AsyncItems(raced));
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult("t"));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(Url, new StagedSubmissionSubmitter { Subject = subject, Permission = "curate" },
+            new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.StagedSubmissionId.Should().Be(raced.Id);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+        _mocker.GetMock<IStagedSubmissionClaimStore>().Verify(x => x.Release(
+            It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A claim made for a staged item that fails to save is released, so the link can be staged again at once.")]
+    public async Task failed_save_releases_the_claim()
+    {
+        // Arrange
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
+            .ThrowsAsync(new InvalidOperationException("synthetic"));
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult("t"));
+        var sut = Sut();
+
+        // Act
+        var act = () => sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        _mocker.GetMock<IStagedSubmissionClaimStore>().Verify(x => x.Release(
+            It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A successful stage releases its claim after the save, so discarding and re-staging the link is not refused for the rest of the lease.")]
+    public async Task successful_stage_releases_the_claim_after_saving()
+    {
+        // Arrange
+        var order = new List<string>();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
+            .Callback<StagedSubmission>(_ => order.Add("save"))
+            .Returns(Task.CompletedTask);
+        _mocker.GetMock<IStagedSubmissionClaimStore>()
+            .Setup(x => x.Release(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add("release"))
+            .Returns(Task.CompletedTask);
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult("t"));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        order.Should().Equal("save", "release");
+    }
+
+    [Fact(DisplayName =
+        "Staging a discovery result claims every one of its normalised URLs for the new staged id, so a concurrent stage of any of them is excluded.")]
+    public async Task discovery_set_claims_all_urls()
+    {
+        // Arrange
+        IReadOnlyCollection<string>? claimed = null;
+        Guid claimedFor = default;
+        _mocker.GetMock<IStagedSubmissionClaimStore>()
+            .Setup(x => x.TryClaim(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, Guid, CancellationToken>((urls, id, _) =>
+            {
+                claimed = urls;
+                claimedFor = id;
+            })
+            .ReturnsAsync(true);
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult("t"));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, Submitter(), new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        claimed.Should().BeEquivalentTo(DiscoveryUrls.Select(StagedSubmissionUrlNormaliser.Normalise));
+        claimedFor.Should().Be(outcome.StagedSubmissionId!.Value);
+    }
+
+    [Fact(DisplayName =
+        "With submitStaging off the claim store is never touched, so the immediate path costs no claim reads or writes.")]
+    public async Task flag_off_never_touches_the_claim_store()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult("t"));
+        var sut = Sut(enabled: false);
+
+        // Act
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        _mocker.GetMock<IStagedSubmissionClaimStore>().VerifyNoOtherCalls();
     }
 
     private SubmitResult PlannedResult(string title) => new(
