@@ -35,5 +35,14 @@ public class CosmosDbSettings
 
     public const string DefaultStagedSubmissionsContainer = "StagedSubmissions";
 
+    /// <summary>
+    /// Short-lived per-URL claims that make staging a link atomic (#1698): a conditional create before the staged
+    /// document is saved. Defaults like <see cref="StagedSubmissionsContainer"/>; kept out of backups, DatabasePublisher
+    /// and search. Created by Bicep, never by the application.
+    /// </summary>
+    public string StagedSubmissionClaimsContainer { get; set; } = DefaultStagedSubmissionClaimsContainer;
+
+    public const string DefaultStagedSubmissionClaimsContainer = "StagedSubmissionClaims";
+
     public bool? UseGateway { get; set; }
 }

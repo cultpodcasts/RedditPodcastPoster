@@ -25,4 +25,5 @@ public interface ICosmosDbContainerFactory
     Container CreateParentKindTransferJobsContainer();
     Container CreateIndexPreviewHandoffsContainer();
     Container CreateStagedSubmissionsContainer();
+    Container CreateStagedSubmissionClaimsContainer();
 }
