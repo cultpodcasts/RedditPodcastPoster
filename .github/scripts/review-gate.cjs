@@ -7,9 +7,15 @@
 // review text at all): a head is acceptable only when a trusted account (OWNER / MEMBER /
 // COLLABORATOR) has posted a PR issue comment or a PR review whose body, as RENDERED, says
 //     Acceptable to merge on head <full 40-char head sha>
-// together with substantive review text (at least MIN_REVIEW_CHARS characters of other
-// rendered text). "Rendered" means HTML comments, hidden HTML, link-reference definitions,
-// quoted (`>`) lines, fenced / indented code blocks and inline code spans are removed first.
+// ON ITS OWN LINE (only a heading / list / emphasis prefix and a trailing full stop allowed, so
+// "NOT acceptable to merge on head <sha>" is no verdict), together with substantive review text
+// (at least MIN_REVIEW_CHARS characters and MIN_REVIEW_WORDS distinct words of other rendered
+// text; entities decoded, URLs ignored). "Rendered" means HTML comments (an unclosed `<!--`
+// hides the rest), link-reference definitions, quoted (`>`) lines, fenced / indented code
+// blocks, inline code spans and image syntax are removed, and links reduced to their text.
+// Fail closed: a body with raw HTML beyond a small allow-list (no attributes but href / open;
+// so no hidden, aria-hidden, style, <style>, <textarea>, <template>, unclosed tags) has no
+// verdict at all and the status says so.
 // The hidden marker `<!-- review-gate: acceptable sha=... -->` NEVER passes the gate on its
 // own; the status stays red and its description says what is missing. An Approve review with
 // no such visible text is likewise not enough.
@@ -54,11 +60,17 @@ const LABEL = 'review-acceptable';
 const STATUS_CONTEXT = 'review-gate';
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const MARKER_RE = /<!--\s*review-gate:\s*(acceptable|changes-requested)\s+sha=([0-9a-fA-F]{40})\s*-->/gi;
-const ACCEPT_RE = /\bAcceptable to merge on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
+// The verdict must be its OWN line: only a markdown heading / list / emphasis prefix before it and
+// emphasis / a full stop after it. "This is NOT acceptable to merge on head <sha>" is not a verdict.
+const ACCEPT_RE = /^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,3}[.)][ \t]+)?[*_]{0,3}[ \t]*Acceptable to merge on head[ \t]+([0-9a-f]{40})[*_]{0,3}[ \t]*[.!]?[ \t]*$/gim;
+// Loose form, used only to report / withdraw on a body that is not safely renderable.
+const LOOSE_ACCEPT_RE = /\bAcceptable to merge on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
 const CHANGES_RE = /\bChanges requested on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
 // Characters of rendered review text (verdict phrase, whitespace and markdown punctuation
 // excluded) a verdict body needs before it counts as a review rather than a stamp.
 const MIN_REVIEW_CHARS = 200;
+// ...and at least this many DISTINCT words of 3+ letters, so repeated filler does not count.
+const MIN_REVIEW_WORDS = 25;
 const MAX_DESCRIPTION = 140;
 
 // Drop quoted lines (`> ...`), fenced code blocks (``` or ~~~), 4-space/tab indented code
@@ -106,26 +118,80 @@ function stripQuotedAndFenced(body) {
   return stripInlineCodeSpans(stripIndentedCodeBlocks(kept.join('\n')));
 }
 
-// What a reader of the PR page actually sees (approximately): no HTML comments, no elements
-// carrying the `hidden` attribute, no raw tags (their attributes are invisible), no link
-// reference definitions (`[x]: <> "text"` renders nothing), and none of the quoted / code
-// forms above.
-function renderedText(body) {
-  if (typeof body !== 'string' || body.length === 0) return '';
-  const visible = body
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<([a-z][a-z0-9]*)\b[^>]*\shidden\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<\/?[a-z][^>]*>/gi, '')
-    .replace(/^\s{0,3}\[[^\]\n]+\]:.*$/gm, '');
-  return stripQuotedAndFenced(visible);
+// Raw HTML that renders no hidden text: no attributes (except href on <a>, open on <details>).
+// Anything else (hidden, aria-hidden, style, <style>, <script>, <textarea>, <template>, <img>,
+// unknown or unterminated tags) makes the whole body unrenderable: fail closed, no verdict.
+const SAFE_TAGS = new Set(['details', 'summary', 'br', 'hr', 'b', 'i', 'strong', 'em', 'code', 'kbd', 'sub', 'sup',
+  'p', 'div', 'span', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+const SAFE_ATTRS = { a: new Set(['href']), details: new Set(['open']) };
+const AUTOLINK_RE = /<[a-z][a-z0-9+.-]{1,31}:[^\s<>]*>/iy;
+const TAG_RE = /<(\/?)([a-z][a-z0-9]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/iy;
+const ATTR_RE = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
+
+// Remove safe tags and autolinks (keeping their text). Returns null when any other tag-like
+// construct appears.
+function stripSafeHtml(text) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const lt = text.indexOf('<', i);
+    if (lt === -1) { out += text.slice(i); break; }
+    out += text.slice(i, lt);
+    if (!/[a-z\/!?]/i.test(text[lt + 1] || '')) { out += '<'; i = lt + 1; continue; }
+    AUTOLINK_RE.lastIndex = lt;
+    if (AUTOLINK_RE.test(text)) { i = AUTOLINK_RE.lastIndex; continue; }
+    TAG_RE.lastIndex = lt;
+    const m = TAG_RE.exec(text);
+    if (!m) return null;
+    const name = m[2].toLowerCase();
+    if (!SAFE_TAGS.has(name)) return null;
+    const allowed = SAFE_ATTRS[name] || new Set();
+    for (const a of m[3].matchAll(ATTR_RE)) {
+      if (m[1] || !allowed.has(a[1].toLowerCase())) return null;
+    }
+    i = TAG_RE.lastIndex;
+  }
+  return out;
 }
 
+// What a reader of the PR page actually sees (approximately): no HTML comments (an unclosed
+// `<!--` hides the rest of the body), no raw HTML beyond SAFE_TAGS (else unsafe: no text at
+// all), no link reference definitions, image syntax removed and links reduced to their text,
+// and none of the quoted / code forms above. Returns { text, unsafe }.
+function renderParts(body) {
+  if (typeof body !== 'string' || body.length === 0) return { text: '', unsafe: false };
+  const base = stripQuotedAndFenced(body
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .replace(/^\s{0,3}\[[^\]\n]+\]:.*$/gm, ''));
+  const safe = stripSafeHtml(base);
+  if (safe === null) return { text: '', unsafe: true };
+  const text = safe
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/!\[[^\]]*\]\[[^\]]*\]/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
+  return { text, unsafe: false };
+}
+
+const renderedText = (body) => renderParts(body).text;
+
+const NAMED_ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", ensp: ' ', emsp: ' ', thinsp: ' ' };
+function decodeEntities(text) {
+  return text.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]{1,8}));/g, (all, dec, hex, name) => {
+    if (name) return NAMED_ENTITIES[name.toLowerCase()] ?? ' ';
+    const cp = dec ? Number(dec) : parseInt(hex, 16);
+    return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' ';
+  });
+}
+
+// Does the rendered text, besides the verdict phrase, look like a review rather than a stamp?
 function substantiveLength(rendered) {
-  return rendered
-    .replace(ACCEPT_RE, '')
-    .replace(CHANGES_RE, '')
-    .replace(/[\s*_#>\-|~[\]()!=+:.,;]/g, '')
-    .length;
+  const text = decodeEntities(rendered.replace(ACCEPT_RE, '').replace(CHANGES_RE, ''))
+    .replace(/https?:\/\/\S+/gi, ' ');
+  const words = text.match(/[\p{L}\p{N}]+/gu) || [];
+  const distinct = new Set(words.filter((w) => /^\p{L}{3,}$/u.test(w)).map((w) => w.toLowerCase()));
+  return distinct.size >= MIN_REVIEW_WORDS ? words.join('').length : 0;
 }
 
 function parseMarkers(body) {
@@ -154,6 +220,7 @@ function analyze(entries) {
   const hiddenOnly = new Set();
   const thin = new Set();
   const bareApprove = new Set();
+  const unsafe = new Set();
   for (const e of trusted) {
     const body = typeof e.body === 'string' ? e.body : '';
     const found = new Map();
@@ -165,7 +232,13 @@ function analyze(entries) {
       if (m.verdict === 'changes-requested') note(m.sha, 'changes-requested');
       else hiddenOnly.add(m.sha);
     }
-    const rendered = renderedText(body);
+    const { text: rendered, unsafe: unrenderable } = renderParts(body);
+    if (unrenderable) {
+      // Hidden or unsupported HTML: never a verdict; a withdrawal is honoured (fails safe).
+      const loose = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+      for (const m of loose.matchAll(LOOSE_ACCEPT_RE)) unsafe.add(m[1].toLowerCase());
+      for (const m of loose.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
+    }
     for (const m of rendered.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
     const substantive = substantiveLength(rendered) >= MIN_REVIEW_CHARS;
     for (const m of rendered.matchAll(ACCEPT_RE)) {
@@ -180,7 +253,7 @@ function analyze(entries) {
     }
     for (const [sha, verdict] of found) bySha.set(sha, { verdict, fromReview: e.kind === 'review' });
   }
-  return { bySha, hiddenOnly, thin, bareApprove };
+  return { bySha, hiddenOnly, thin, bareApprove, unsafe };
 }
 
 // Latest trusted verdict for headSha: { verdict: 'acceptable' | 'changes-requested' | null,
@@ -190,13 +263,14 @@ function latestVerdict(entries, headSha) {
   const sha = String(headSha || '').toLowerCase();
   const a = analyze(entries);
   const hit = a.bySha.get(sha);
-  const others = [...a.bySha.keys(), ...a.hiddenOnly, ...a.thin].some((s) => s !== sha);
+  const others = [...a.bySha.keys(), ...a.hiddenOnly, ...a.thin, ...a.unsafe].some((s) => s !== sha);
   return {
     verdict: hit ? hit.verdict : null,
     fromReview: hit ? hit.fromReview : false,
     staleMarker: others,
     hiddenOnly: a.hiddenOnly.has(sha),
     thin: a.thin.has(sha),
+    unsafe: a.unsafe.has(sha),
     bareApprove: a.bareApprove.has(sha),
   };
 }
@@ -257,6 +331,12 @@ function evaluate({ labels, headSha, entries, pushed, carry }) {
   }
   if (v.verdict === 'acceptable') {
     return { state: 'failure', description: truncate(`${short} marked acceptable but label ${LABEL} is missing`) };
+  }
+  if (v.unsafe) {
+    return {
+      state: 'failure',
+      description: truncate(`Review for ${short} uses hidden or unsupported HTML; post plain markdown with the verdict on its own line`),
+    };
   }
   if (v.thin) {
     return {
@@ -449,7 +529,7 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
 }
 
 module.exports = {
-  LABEL, STATUS_CONTEXT, MARKER_RE, ACCEPT_RE, CHANGES_RE, MIN_REVIEW_CHARS,
+  LABEL, STATUS_CONTEXT, MARKER_RE, ACCEPT_RE, CHANGES_RE, MIN_REVIEW_CHARS, MIN_REVIEW_WORDS,
   stripQuotedAndFenced, renderedText, parseMarkers, analyze, latestVerdict, latestVerdictsBySha,
   headVerdict, evaluate, commentEntries, reviewEntries, shouldRemoveLabel, resolveCarry,
   prNumberFromContext, run,

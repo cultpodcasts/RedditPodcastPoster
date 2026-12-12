@@ -675,6 +675,79 @@ test('visible rule: quoted, fenced, indented and inline-code verdicts are ignore
   assert.match(r.description, /requested changes/);
 });
 
+// ---- Fail-closed rendering (reviewer findings on PR #1755) ----
+const PHRASE = `Acceptable to merge on head ${SHA}`;
+const FILLER = REVIEW_TEXT;
+
+test('fail-closed: hidden constructs that are unclosed, nested or attribute-hidden never carry a verdict', () => {
+  const bodies = {
+    'unclosed html comment swallows the rest': `<!--\n${FILLER}\n${PHRASE}`,
+    'unclosed hidden div': `<div hidden>\n${FILLER}\n${PHRASE}`,
+    'nested hidden div closes early': `<div hidden><div>x</div>${PHRASE}\n${FILLER}</div>`,
+    'aria-hidden paragraph': `<p aria-hidden="true">\n${FILLER}\n${PHRASE}\n</p>`,
+    'style element': `<style>\n${FILLER}\n${PHRASE}\n</style>`,
+    'textarea element': `<textarea>\n${FILLER}\n${PHRASE}\n</textarea>`,
+    'template element': `<template>\n${FILLER}\n${PHRASE}\n</template>`,
+    'inline style attribute': `<span style="display:none">\n${FILLER}\n${PHRASE}</span>`,
+    'unterminated tag': `${FILLER}\n<div hidden\n${PHRASE}`,
+  };
+  for (const [name, body] of Object.entries(bodies)) {
+    assert.equal(g.latestVerdict([e(body)], SHA).verdict, null, name);
+    assert.equal(gate([e(body)]).state, 'failure', name);
+  }
+  const r = gate([e(bodies['unclosed hidden div'])]);
+  assert.match(r.description, /hidden or unsupported HTML/);
+  assert.ok(r.description.length <= 140);
+});
+
+test('fail-closed: an unclosed html comment hides everything after it, so review text there does not count', () => {
+  assert.equal(g.renderedText('before\n<!-- never closed\nafter').includes('after'), false);
+  assert.equal(gate([e(`${PHRASE}\n<!-- ${FILLER}`)]).state, 'failure');
+});
+
+test('verdict line: a negated or embedded sentence is not a verdict', () => {
+  for (const body of [
+    `${FILLER}\n\nThis is NOT acceptable to merge on head ${SHA}.`,
+    `${FILLER}\n\nNot yet. Acceptable to merge on head ${SHA} only after the threads are fixed.`,
+    `${FILLER}\n\nI will say Acceptable to merge on head ${SHA} later.`,
+    `${FILLER}\n\nNOT Acceptable to merge on head ${SHA}`,
+  ]) assert.equal(gate([e(body)]).state, 'failure', body);
+});
+
+test('verdict line: heading, list and emphasis prefixes on its own line still count', () => {
+  for (const line of [`**${PHRASE}**`, `# ${PHRASE}`, `- ${PHRASE}`, `1. ${PHRASE}.`, `_${PHRASE}_`, `  ${PHRASE}  `]) {
+    assert.equal(gate([e(`${FILLER}\n\n${line}\n`)]).state, 'success', line);
+  }
+});
+
+test('image alt text and link destinations are not review text or a verdict', () => {
+  assert.equal(gate([e(`${FILLER}\n\n![${PHRASE}](x.png)`)]).state, 'failure');
+  assert.equal(gate([e(`${FILLER}\n\n![${PHRASE}][ref]\n\n[ref]: x.png`)]).state, 'failure');
+  assert.equal(gate([e(`${PHRASE}\n\n![${FILLER}](x.png)`)]).state, 'failure');
+  assert.equal(gate([e(`${PHRASE}\n\n[ok](${'https://example.com/'.padEnd(400, 'a')} "${FILLER}")`)]).state, 'failure');
+  assert.equal(g.renderedText('see [the docs](https://x.test/very/long) now').trim(), 'see the docs now');
+});
+
+test('review text floor: character padding and entity padding do not make a stamp substantive', () => {
+  assert.equal(gate([e(`${'a'.repeat(300)}\n\n${PHRASE}`)]).state, 'failure');
+  assert.equal(gate([e(`${'&nbsp;'.repeat(60)}\n\n${PHRASE}`)]).state, 'failure');
+  assert.equal(gate([e(`${'word '.repeat(80)}\n\n${PHRASE}`)]).state, 'failure');
+  assert.match(gate([e(`${'a'.repeat(300)}\n\n${PHRASE}`)]).description, /no review text/);
+});
+
+test('a normal formatted review (headings, bullets, bold, links, details) still passes', () => {
+  const review = [
+    '## Review of the gate change', '',
+    'I read the diff and the touched files, then ran the unit tests and checked the workflow against the docs.', '',
+    '- **P1** fail-closed rendering: fixed in [review-gate.cjs](.github/scripts/review-gate.cjs), see <https://github.com/o/r/pull/1>',
+    '- *Nit*: padding floor, ticketed as <b>follow-up</b>', '',
+    '<details><summary>Evidence</summary>', '', 'All threads resolved; CI is green on this head and nothing else is outstanding.', '', '</details>', '',
+    `**${PHRASE}**`, '', `<!-- review-gate: acceptable sha=${SHA} -->`,
+  ].join('\n');
+  assert.equal(gate([e(review)]).state, 'success');
+  assert.equal(g.latestVerdict([e(review)], SHA).verdict, 'acceptable');
+});
+
 test('visible rule: only trusted accounts count', () => {
   for (const association of ['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', null]) {
     assert.equal(gate([e(visible(), undefined, association)]).state, 'failure', String(association));
