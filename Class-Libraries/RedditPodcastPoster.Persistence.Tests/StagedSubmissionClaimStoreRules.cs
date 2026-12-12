@@ -34,7 +34,8 @@ public class StagedSubmissionClaimStoreRules
 
     private void Read(string url, Guid? heldBy)
     {
-        var response = new Mock<ItemResponse<StagedSubmissionClaimStore.StagedSubmissionClaim>>();
+        // One response per read, so two claims held by different ids do not share a Resource.
+        var response = new AutoMocker().GetMock<ItemResponse<StagedSubmissionClaimStore.StagedSubmissionClaim>>();
         var setup = _mocker.GetMock<Container>().Setup(c => c.ReadItemAsync<StagedSubmissionClaimStore.StagedSubmissionClaim>(
             StagedSubmissionClaimStore.ClaimIdFor(url), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
             It.IsAny<CancellationToken>()));
