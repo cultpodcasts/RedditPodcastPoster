@@ -8,29 +8,37 @@
 # GITHUB_TOKEN), not "any source". When the published status is not success, the job
 # fails (`core.setFailed`) so the Actions check run is red to match the commit status.
 #
-# Pass rule (see .github/scripts/review-gate.cjs) — any of:
-#   - Approve path (#1563): latest trusted (OWNER/MEMBER/COLLABORATOR) PR review for the
-#     head SHA is APPROVED, and label `review-acceptable` is present (the workflow
-#     auto-adds the label on Approve). A trusted CHANGES_REQUESTED review for that SHA
-#     fails the gate.
-#   - Marker path: the PR has label `review-acceptable`, AND the latest trusted marker
-#     for the head SHA, in a PR issue comment (ordered by created_at; quoted `>` lines
-#     and fenced code ignored), is
-#       <!-- review-gate: acceptable sha=<full 40-char head sha> -->
-#     (`changes-requested` instead of `acceptable` fails it).
-#   - Carry (#1555): a head with no Approve/marker of its own also passes when it is a
+# Pass rule (see .github/scripts/review-gate.cjs). The verdict must be VISIBLE: a trusted
+# (OWNER/MEMBER/COLLABORATOR) PR issue comment or PR review whose body, as rendered, says
+#   Acceptable to merge on head <full 40-char head sha>
+# ON ITS OWN LINE (a heading / list / emphasis prefix is fine; a sentence around it is not),
+# plus substantive review text (200+ characters and 25+ distinct words besides the verdict
+# line). HTML comments (an unclosed one hides the rest), link-reference definitions, quoted
+# lines, code, image syntax and link destinations are not rendered text and are ignored. A
+# body with raw HTML beyond a small allow-list (hidden / aria-hidden / style / <style> /
+# <textarea> / <template> / unclosed tags) fails closed: no verdict. Put any `<...>` text
+# (generics, placeholders) in backticks. The hidden marker
+# `<!-- review-gate: acceptable sha=... -->` and an Approve
+# with no such text NEVER pass on their own: the status stays red and its description says
+# what is missing (PR #1746 went green on a hidden marker with no review at all). Passing
+# also needs label `review-acceptable`. The latest trusted verdict per head SHA wins; any of
+# a CHANGES_REQUESTED review, the hidden marker `changes-requested`, or visible text
+# "Changes requested on head <sha>" withdraws (changes-requested beats acceptable inside
+# one body). Any of:
+#   - Visible verdict for the head SHA + label `review-acceptable` (the workflow auto-adds
+#     the label when the visible verdict arrives in a PR review).
+#   - Carry (#1555): a head with no verdict of its own also passes when it is a
 #     chain of PURE merge-from-base commits (two parents, second parent on the base
 #     branch, merge delta a subset of the base side, tip matches main on every
 #     main-touched path; .github/scripts/merge-only-tip.cjs) on top of a commit whose
-#     latest trusted marker is `acceptable` (walked via first parents, at most 10 hops;
-#     a `changes-requested` marker on the way blocks it). Filename overlap with main is
-#     allowed when those checks hold, so stacked PRs can sync main without a re-mark.
-#     The `review-acceptable` label is kept. Rebases, feature commits, evil or divergent
-#     merges and unverifiable listings do not carry. An API error during the walk fails
-#     the status but keeps the label, so a re-run can heal it.
+#     latest trusted verdict is a visible `acceptable` (walked via first parents, at most
+#     10 hops; a changes-requested verdict on the way blocks it). Filename overlap with
+#     main is allowed when those checks hold, so stacked PRs can sync main without a
+#     re-review. The `review-acceptable` label is kept. Rebases, feature commits, evil or
+#     divergent merges and unverifiable listings do not carry. An API error during the
+#     walk fails the status but keeps the label, so a re-run can heal it.
 # The label is removed on a new push (synchronize) unless it is carried, and on any run
-# where it is present without an acceptable Approve/marker for the head SHA and nothing
-# is carried.
+# where it is present without an acceptable verdict for the head SHA and nothing is carried.
 #
 # Triggers run this file and the script from the default branch only (checkout ref is
 # the default branch; persist-credentials is false), so a PR cannot edit the gate to
@@ -49,7 +57,8 @@
 # and "Governing execution of GitHub Actions workflows". Agents must not change
 # repo or org Actions settings.
 # Comment bodies are only parsed in JavaScript, never interpolated into a shell or an
-# expression. Approve/Changes Requested use the review *state*, not the review body.
+# expression. Only a review's CHANGES_REQUESTED state is read as such; an Approve counts
+# only through the visible text in its body.
 # Labels on PRs need `pull-requests: write` (`issues: write` is not enough). A 403 on
 # removeLabel used to abort the job before a status was published (#1519). A failed
 # removal is non-fatal: the script logs a warning and still publishes the status, which
@@ -69,7 +78,7 @@ on:
   issue_comment:
     types: [created, edited, deleted]
   pull_request_review:
-    types: [submitted, dismissed]
+    types: [submitted, edited, dismissed]
 
 permissions:
   contents: read
