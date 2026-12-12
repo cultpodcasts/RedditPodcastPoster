@@ -30,6 +30,18 @@ public sealed class D1SearchDocument
     [JsonPropertyName("spotifyId")] public string? SpotifyId { get; init; }
     [JsonPropertyName("appleId")] public string? AppleId { get; init; }
     [JsonPropertyName("podcastAppleId")] public string? PodcastAppleId { get; init; }
+
+    /// <summary>
+    /// The parent podcast's Spotify show id (column <c>podcast_spotify_id</c>). The Api schema must accept it before
+    /// this is sent (#1706).
+    /// </summary>
+    [JsonPropertyName("podcastSpotifyId")] public string? PodcastSpotifyId { get; init; }
+
+    /// <summary>
+    /// The parent podcast's main YouTube channel id (column <c>podcast_youtube_id</c>). The Api schema must accept it
+    /// before this is sent (#1706).
+    /// </summary>
+    [JsonPropertyName("podcastYouTubeId")] public string? PodcastYouTubeId { get; init; }
     [JsonPropertyName("youtubeId")] public string? YoutubeId { get; init; }
     [JsonPropertyName("bbc")] public string? Bbc { get; init; }
     [JsonPropertyName("internetArchive")] public string? InternetArchive { get; init; }
