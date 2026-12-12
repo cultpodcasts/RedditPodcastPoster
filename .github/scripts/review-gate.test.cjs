@@ -735,6 +735,14 @@ test('review text floor: character padding and entity padding do not make a stam
   assert.match(gate([e(`${'a'.repeat(300)}\n\n${PHRASE}`)]).description, /no review text/);
 });
 
+test('angle-bracket text: backticked generics and placeholders are fine, bare ones fail closed', () => {
+  const body = (t) => `${FILLER}\n\n${t}\n\n**${PHRASE}**`;
+  assert.equal(gate([e(body('Uses \`Task<T>\` and \`<n>\`.'))]).state, 'success');
+  const bare = gate([e(body('Uses Task<T> and <n>.'))]);
+  assert.equal(bare.state, 'failure');
+  assert.match(bare.description, /hidden or unsupported HTML/);
+});
+
 test('a normal formatted review (headings, bullets, bold, links, details) still passes', () => {
   const review = [
     '## Review of the gate change', '',

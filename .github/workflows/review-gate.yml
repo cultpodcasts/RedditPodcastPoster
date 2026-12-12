@@ -16,7 +16,9 @@
 # line). HTML comments (an unclosed one hides the rest), link-reference definitions, quoted
 # lines, code, image syntax and link destinations are not rendered text and are ignored. A
 # body with raw HTML beyond a small allow-list (hidden / aria-hidden / style / <style> /
-# <textarea> / <template> / unclosed tags) fails closed: no verdict. The hidden marker `<!-- review-gate: acceptable sha=... -->` and an Approve
+# <textarea> / <template> / unclosed tags) fails closed: no verdict. Put any `<...>` text
+# (generics, placeholders) in backticks. The hidden marker
+# `<!-- review-gate: acceptable sha=... -->` and an Approve
 # with no such text NEVER pass on their own: the status stays red and its description says
 # what is missing (PR #1746 went green on a hidden marker with no review at all). Passing
 # also needs label `review-acceptable`. The latest trusted verdict per head SHA wins; any of
