@@ -16,6 +16,7 @@ public class SubmitUrlProcessor(
     IUrlSubmitter urlSubmitter,
     IEpisodeRepository episodeRepository,
     IEpisodeSearchIndexerService episodeSearchIndexer,
+    SubmitUrlStager submitUrlStager,
     HttpClient httpClient,
     IInternetArchivePlayListProvider internetArchivePlayListProvider,
     ILogger<SubmitUrlProcessor> logger)
@@ -31,6 +32,11 @@ public class SubmitUrlProcessor(
         {
             throw new InvalidOperationException(
                 "Provide a url/file positional argument, or one or more --episode-id values with -r.");
+        }
+
+        if (request.Stage)
+        {
+            submitUrlStager.Validate(request);
         }
 
         var indexOptions = new IndexingContext { SkipPodcastDiscovery = false };
@@ -77,6 +83,22 @@ public class SubmitUrlProcessor(
 
         foreach (var url in urls)
         {
+            if (request.Stage)
+            {
+                logger.LogInformation("Staging '{url}'.", url);
+                await submitUrlStager.Stage(
+                    new Uri(url, UriKind.Absolute),
+                    new SubmitOptions(
+                        request.PodcastId,
+                        request.MatchOtherServices,
+                        true,
+                        request.CreatePodcast,
+                        request.PodcastName),
+                    indexOptions,
+                    CancellationToken.None);
+                continue;
+            }
+
             logger.LogInformation("Ingesting '{url}'.", url);
             // -r / RefreshMeta: Program registers overwrite enricher via
             // AddUrlSubmission(useRefreshMetaEnricher); this flag only forces known-URL meta extract.
