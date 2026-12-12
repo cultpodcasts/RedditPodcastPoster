@@ -8,6 +8,7 @@ using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission;
 using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Staging;
 using RedditPodcastPoster.UrlSubmission.Submitters;
 
 namespace SubmitUrl;
@@ -86,7 +87,7 @@ public class SubmitUrlProcessor(
             if (request.Stage)
             {
                 logger.LogInformation("Staging '{url}'.", url);
-                await submitUrlStager.Stage(
+                var outcome = await submitUrlStager.Stage(
                     new Uri(url, UriKind.Absolute),
                     new SubmitOptions(
                         request.PodcastId,
@@ -96,6 +97,14 @@ public class SubmitUrlProcessor(
                         request.PodcastName),
                     indexOptions,
                     CancellationToken.None);
+                // Staged / AlreadyStaged / StagedByOther / Rejected: nothing was persisted. Immediate (enrich,
+                // already-exists) was already persisted by the non-plan submit, so it gets the same post-submit
+                // handling as a normal submit (identity-hold notice, search indexing).
+                if (outcome.Kind == StageOutcomeKind.Immediate && outcome.ImmediateResult is { } immediate)
+                {
+                    HandleSubmitResult(url, immediate, updatedEpisodeIds);
+                }
+
                 continue;
             }
 
@@ -113,14 +122,7 @@ public class SubmitUrlProcessor(
                     request.PodcastName,
                     RefreshMeta: request.RefreshMeta));
             logger.LogInformation(result.ToString());
-            if (SubmitUrlIdentityHoldNotice.From(result) is { } identityHoldNotice)
-            {
-                logger.LogWarning("{IdentityHoldNotice} url='{Url}'", identityHoldNotice, url);
-            }
-            if (SubmitUrlIndexableEpisodeId.From(result) is { } episodeId)
-            {
-                updatedEpisodeIds.Add(episodeId);
-            }
+            HandleSubmitResult(url, result, updatedEpisodeIds);
         }
 
         updatedEpisodeIds = updatedEpisodeIds.Distinct().ToList();
@@ -139,6 +141,19 @@ public class SubmitUrlProcessor(
             {
                 logger.LogError(e, "Failure indexing changes.");
             }
+        }
+    }
+
+    private void HandleSubmitResult(string url, SubmitResult result, List<Guid> updatedEpisodeIds)
+    {
+        if (SubmitUrlIdentityHoldNotice.From(result) is { } identityHoldNotice)
+        {
+            logger.LogWarning("{IdentityHoldNotice} url='{Url}'", identityHoldNotice, url);
+        }
+
+        if (SubmitUrlIndexableEpisodeId.From(result) is { } episodeId)
+        {
+            updatedEpisodeIds.Add(episodeId);
         }
     }
 

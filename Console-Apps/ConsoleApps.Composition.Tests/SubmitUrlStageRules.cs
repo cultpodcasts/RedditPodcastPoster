@@ -20,7 +20,7 @@ public class SubmitUrlStageRules
     private SubmitUrlStager Build(bool enabled) => new(_staging.Object,
         Options.Create(new SubmitStagingOptions { Enabled = enabled }), NullLogger<SubmitUrlStager>.Instance);
 
-    private static SubmitOptions Options0() => new(null, false);
+    private static SubmitOptions NoPodcastSubmitOptions() => new(null, false);
 
     private void StageReturns(StageOutcome outcome) =>
         _staging.Setup(s => s.Stage(It.IsAny<Uri>(), It.IsAny<StagedSubmissionSubmitter>(),
@@ -83,7 +83,7 @@ public class SubmitUrlStageRules
         sut.Validate(new SubmitUrlRequest { Stage = true });
 
         // Act
-        var outcome = await sut.Stage(Url, Options0(), new IndexingContext(), CancellationToken.None);
+        var outcome = await sut.Stage(Url, NoPodcastSubmitOptions(), new IndexingContext(), CancellationToken.None);
 
         // Assert
         outcome.Kind.Should().Be(StageOutcomeKind.Staged);
@@ -106,7 +106,7 @@ public class SubmitUrlStageRules
         var sut = Build(enabled: true);
 
         // Act
-        var outcome = await sut.Stage(Url, Options0(), new IndexingContext(), CancellationToken.None);
+        var outcome = await sut.Stage(Url, NoPodcastSubmitOptions(), new IndexingContext(), CancellationToken.None);
 
         // Assert
         outcome.Kind.Should().Be(kind);
