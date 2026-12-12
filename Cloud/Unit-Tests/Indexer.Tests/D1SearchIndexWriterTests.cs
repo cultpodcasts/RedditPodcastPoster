@@ -323,11 +323,11 @@ public class D1SearchIndexWriterTests
         _handler.Paths.Should().BeEmpty();
     }
 
-    private D1SearchDocument OwnedDocument(string organisationId)
+    private D1SearchDocument OwnedDocument(Guid organisationId)
     {
         var episode = new RedditPodcastPoster.Models.TvShows.TvShowEpisode(_fixture.CreateTitle())
             { Id = _fixture.CreateGuid() };
-        return D1SearchDocuments.For(episode, Guid.Parse(organisationId));
+        return D1SearchDocuments.For(episode, organisationId);
     }
 
     [Fact(DisplayName =
@@ -337,7 +337,7 @@ public class D1SearchIndexWriterTests
     {
         // Arrange
         _options.SendNewsOrganisationId.Should().BeFalse();
-        var owned = OwnedDocument(_fixture.CreateGuid().ToString());
+        var owned = OwnedDocument(_fixture.CreateGuid());
         var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
 
         // Act
@@ -357,7 +357,7 @@ public class D1SearchIndexWriterTests
         var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
 
         // Act
-        await sut.Load(_fixture.CreateGuid().ToString(), [OwnedDocument(_fixture.CreateGuid().ToString())], CancellationToken.None);
+        await sut.Load(_fixture.CreateGuid().ToString(), [OwnedDocument(_fixture.CreateGuid())], CancellationToken.None);
 
         // Assert
         _handler.Bodies.Single().GetProperty("upserts").EnumerateArray()
@@ -371,7 +371,7 @@ public class D1SearchIndexWriterTests
     {
         // Arrange
         _options.SendNewsOrganisationId = true;
-        var organisationId = _fixture.CreateGuid().ToString();
+        var organisationId = _fixture.CreateGuid();
         var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
 
         // Act
@@ -379,7 +379,7 @@ public class D1SearchIndexWriterTests
 
         // Assert
         var upserts = _handler.Bodies.Single().GetProperty("upserts").EnumerateArray().ToArray();
-        upserts[0].GetProperty("newsOrganisationId").GetString().Should().Be(organisationId);
+        upserts[0].GetProperty("newsOrganisationId").GetString().Should().Be(organisationId.ToString());
         upserts[1].TryGetProperty("newsOrganisationId", out _).Should().BeFalse();
     }
 
