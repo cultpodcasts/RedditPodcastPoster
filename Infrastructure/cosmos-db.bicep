@@ -319,6 +319,29 @@ resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sq
 // submitter, pending-list createdAt / source). Scraped / guess / commit / owner payloads are
 // excluded so large descriptions and identity candidates are not written into the index.
 // Idempotent: a second provision of the same resource and properties is a no-op.
+// Short-lived per-URL claims that make staging a link atomic (#1698): a conditional create before the staged
+// document is saved (409 = another call holds the link). Items carry a short per-item `ttl`; defaultTtl -1 turns
+// per-item TTL on. Kept out of backups, DatabasePublisher and search. Idempotent on re-provision.
+resource stagedSubmissionClaimsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'StagedSubmissionClaims'
+  properties: {
+    resource: {
+      id: 'StagedSubmissionClaims'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+      indexingPolicy: {
+        indexingMode: 'none'
+        automatic: false
+      }
+    }
+    options: {}
+  }
+}
+
 resource stagedSubmissionsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'StagedSubmissions'

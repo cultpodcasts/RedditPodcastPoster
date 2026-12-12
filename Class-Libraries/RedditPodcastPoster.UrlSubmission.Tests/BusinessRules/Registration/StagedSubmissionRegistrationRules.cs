@@ -37,6 +37,7 @@ public class StagedSubmissionRegistrationRules
         services.AddSingleton(Mock.Of<IUrlCategoriser>());
         services.AddSingleton(Mock.Of<IEpisodeUrlRouter>());
         services.AddSingleton(Mock.Of<IStagedSubmissionRepository>());
+        services.AddSingleton(Mock.Of<IStagedSubmissionClaimStore>());
         services.AddSingleton(Mock.Of<IPodcastRepository>());
         services.AddSingleton(Mock.Of<ITvShowRepository>());
         services.AddSingleton(Mock.Of<INewsOrganisationRepository>());
@@ -66,6 +67,7 @@ public class StagedSubmissionRegistrationRules
         services.AddSingleton(Mock.Of<IUrlCategoriser>());
         services.AddSingleton(Mock.Of<IEpisodeUrlRouter>());
         services.AddSingleton(Mock.Of<IStagedSubmissionRepository>());
+        services.AddSingleton(Mock.Of<IStagedSubmissionClaimStore>());
         services.AddSingleton(Mock.Of<IPodcastRepository>());
         services.AddSingleton(Mock.Of<IEpisodeRepository>());
         services.AddSingleton(Mock.Of<IFilmRepository>());

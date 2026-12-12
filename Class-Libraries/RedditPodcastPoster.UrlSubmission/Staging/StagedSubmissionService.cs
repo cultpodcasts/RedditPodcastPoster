@@ -31,6 +31,7 @@ public sealed class StagedSubmissionService(
     IPodcastRepository podcasts,
     ITvShowRepository tvShows,
     INewsOrganisationRepository newsOrganisations,
+    IStagedSubmissionClaimStore claimStore,
     IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
 {
     public Task<StageOutcome> Stage(
@@ -181,8 +182,33 @@ public sealed class StagedSubmissionService(
             ProposedParent = proposedParent is null ? null : ToParent(proposedParent),
             Owner = ToOwner(route.Owner)
         };
-        await repository.Save(submission);
-        return StageOutcome.Staged(submission.Id);
+        // Atomic against a concurrent stage of the same link (#1698): claim every normalised URL with a conditional
+        // create, then look again. A call that lost the claim, or finds an active item now, returns that item.
+        if (!await claimStore.TryClaim(normalisedUrls, submission.Id, cancellationToken))
+        {
+            return await ExistingOrBusy(normalisedUrls, submitter, cancellationToken);
+        }
+
+        var staged = false;
+        try
+        {
+            var raced = await FindActiveAny(normalisedUrls, cancellationToken);
+            if (raced != null)
+            {
+                return OutcomeFor(raced, submitter);
+            }
+
+            await repository.Save(submission);
+            staged = true;
+            return StageOutcome.Staged(submission.Id);
+        }
+        finally
+        {
+            if (!staged)
+            {
+                await claimStore.Release(normalisedUrls, submission.Id, cancellationToken);
+            }
+        }
     }
 
     public Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default) =>
@@ -258,6 +284,35 @@ public sealed class StagedSubmissionService(
         && submitOptions.PodcastId == null
         && string.IsNullOrWhiteSpace(submitOptions.PodcastName)
         && submitOptions.Parent == null;
+
+    private async Task<StageOutcome> ExistingOrBusy(
+        IReadOnlyCollection<string> normalisedUrls, StagedSubmissionSubmitter submitter, CancellationToken cancellationToken)
+    {
+        var existing = await FindActiveAny(normalisedUrls, cancellationToken);
+        return existing != null
+            ? OutcomeFor(existing, submitter)
+            : StageOutcome.Rejected("This link is being staged by another request right now; try again shortly.");
+    }
+
+    private async Task<StagedSubmission?> FindActiveAny(
+        IReadOnlyCollection<string> normalisedUrls, CancellationToken cancellationToken)
+    {
+        foreach (var candidate in normalisedUrls)
+        {
+            var found = await FindActive(candidate, cancellationToken);
+            if (found != null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static StageOutcome OutcomeFor(StagedSubmission existing, StagedSubmissionSubmitter submitter) =>
+        string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
+            ? StageOutcome.AlreadyStaged(existing.Id)
+            : StageOutcome.ByOther(existing.Id);
 
     private async Task<StagedSubmission?> FindActive(string normalised, CancellationToken cancellationToken)
     {
