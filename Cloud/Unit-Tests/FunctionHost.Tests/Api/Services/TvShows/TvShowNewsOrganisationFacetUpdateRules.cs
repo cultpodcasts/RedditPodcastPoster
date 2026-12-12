@@ -130,6 +130,11 @@ public class TvShowNewsOrganisationFacetUpdateRules
         var organisationId = _fixture.CreateGuid();
         OrganisationExists(organisationId);
         var show = CreateShow();
+        TvShow? savedWhenPushed = null;
+        _mocker.GetMock<ID1SearchTvShowRepush>()
+            .Setup(r => r.Repush(It.IsAny<TvShow>(), It.IsAny<CancellationToken>()))
+            .Callback(() => savedWhenPushed = _saved)
+            .ReturnsAsync(D1SearchTvShowRepushResult.Empty);
 
         // Act
         var result = await Update(show, new TvShowChangeRequest { NewsOrganisationId = organisationId });
@@ -140,6 +145,7 @@ public class TvShowNewsOrganisationFacetUpdateRules
             r => r.Repush(It.Is<TvShow>(s => s.Id == show.Id && s.NewsOrganisationId == organisationId),
                 It.IsAny<CancellationToken>()),
             Times.Once);
+        savedWhenPushed.Should().BeSameAs(_saved, "the push runs after the save, never before it");
     }
 
     [Fact(DisplayName =
@@ -211,6 +217,65 @@ public class TvShowNewsOrganisationFacetUpdateRules
         await Update(show, new TvShowChangeRequest { NewsOrganisationId = missing });
 
         // Assert
+        _mocker.GetMock<ID1SearchTvShowRepush>().Verify(
+            r => r.Repush(It.IsAny<TvShow>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show that sets its news organisation and removes the show in the same request does not re-push, " +
+        "because its episodes are not indexed and the cascade deletes them.")]
+    public async Task removing_the_show_skips_the_repush()
+    {
+        // Arrange
+        var organisationId = _fixture.CreateGuid();
+        OrganisationExists(organisationId);
+        var show = CreateShow();
+
+        // Act
+        await Update(show, new TvShowChangeRequest { NewsOrganisationId = organisationId, Removed = true });
+
+        // Assert
+        _mocker.GetMock<ID1SearchTvShowRepush>().Verify(
+            r => r.Repush(It.IsAny<TvShow>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show whose D1 re-push is cancelled after the save is still accepted, because the change is saved.")]
+    public async Task a_cancelled_repush_still_accepts_the_saved_change()
+    {
+        // Arrange
+        var organisationId = _fixture.CreateGuid();
+        OrganisationExists(organisationId);
+        var show = CreateShow();
+        _mocker.GetMock<ID1SearchTvShowRepush>()
+            .Setup(r => r.Repush(It.IsAny<TvShow>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest { NewsOrganisationId = organisationId });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Accepted);
+        _saved!.NewsOrganisationId.Should().Be(organisationId);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show whose save never wins the ETag race is not saved and does not re-push to D1.")]
+    public async Task an_unsaved_change_does_not_repush()
+    {
+        // Arrange
+        var organisationId = _fixture.CreateGuid();
+        OrganisationExists(organisationId);
+        var show = CreateShow();
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.TryReplace(It.IsAny<TvShow>(), It.IsAny<string>()))
+            .ReturnsAsync(false);
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest { NewsOrganisationId = organisationId });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Failed);
         _mocker.GetMock<ID1SearchTvShowRepush>().Verify(
             r => r.Repush(It.IsAny<TvShow>(), It.IsAny<CancellationToken>()), Times.Never);
     }

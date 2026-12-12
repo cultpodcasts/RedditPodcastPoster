@@ -323,6 +323,66 @@ public class D1SearchIndexWriterTests
         _handler.Paths.Should().BeEmpty();
     }
 
+    private D1SearchDocument OwnedDocument(string organisationId)
+    {
+        var episode = new RedditPodcastPoster.Models.TvShows.TvShowEpisode(_fixture.CreateTitle())
+            { Id = _fixture.CreateGuid() };
+        return D1SearchDocuments.For(episode, Guid.Parse(organisationId));
+    }
+
+    [Fact(DisplayName =
+        "While d1Search:SendNewsOrganisationId is off (the default) no upsert leaves with newsOrganisationId, because " +
+        "the Worker 400s the whole batch on a field its schema does not know yet (#1414).")]
+    public async Task news_organisation_id_is_stripped_while_the_gate_is_off()
+    {
+        // Arrange
+        _options.SendNewsOrganisationId.Should().BeFalse();
+        var owned = OwnedDocument(_fixture.CreateGuid().ToString());
+        var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
+
+        // Act
+        await sut.Write([owned, Document()], [], CancellationToken.None);
+
+        // Assert
+        _handler.Bodies.Single().GetProperty("upserts").EnumerateArray()
+            .Select(d => d.TryGetProperty("newsOrganisationId", out _)).Should().OnlyContain(has => !has);
+        owned.NewsOrganisationId.Should().NotBeNull("the caller's document is not mutated");
+    }
+
+    [Fact(DisplayName =
+        "A rebuild load also strips newsOrganisationId while the gate is off.")]
+    public async Task rebuild_load_strips_the_facet_while_the_gate_is_off()
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
+
+        // Act
+        await sut.Load(_fixture.CreateGuid().ToString(), [OwnedDocument(_fixture.CreateGuid().ToString())], CancellationToken.None);
+
+        // Assert
+        _handler.Bodies.Single().GetProperty("upserts").EnumerateArray()
+            .Select(d => d.TryGetProperty("newsOrganisationId", out _)).Should().OnlyContain(has => !has);
+    }
+
+    [Fact(DisplayName =
+        "With d1Search:SendNewsOrganisationId on, the writer sends newsOrganisationId for a document that has one and " +
+        "leaves the field out of a document that has none, so unowned documents are unchanged on the wire.")]
+    public async Task news_organisation_id_is_sent_when_the_gate_is_on_and_omitted_when_null()
+    {
+        // Arrange
+        _options.SendNewsOrganisationId = true;
+        var organisationId = _fixture.CreateGuid().ToString();
+        var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
+
+        // Act
+        await sut.Write([OwnedDocument(organisationId), Document()], [], CancellationToken.None);
+
+        // Assert
+        var upserts = _handler.Bodies.Single().GetProperty("upserts").EnumerateArray().ToArray();
+        upserts[0].GetProperty("newsOrganisationId").GetString().Should().Be(organisationId);
+        upserts[1].TryGetProperty("newsOrganisationId", out _).Should().BeFalse();
+    }
+
     private D1SearchOptions Configured() => new()
     {
         Enabled = true,

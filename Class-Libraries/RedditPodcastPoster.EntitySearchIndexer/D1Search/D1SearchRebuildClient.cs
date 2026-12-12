@@ -110,7 +110,7 @@ public sealed partial class D1SearchIndexWriter
             throw new ArgumentException($"At most {MaxUpsertsPerRequest} documents per load request.", nameof(documents));
         }
 
-        var body = new LoadBody(rebuildId, documents.ToArray());
+        var body = new LoadBody(rebuildId, ApplyNewsOrganisationGate(documents).ToArray());
         return await WithRetry(
             () => SendOnce<D1SearchRebuildLoadOutcome>(HttpMethod.Post, $"{RebuildRoute}/docs", body, cancellationToken),
             cancellationToken);

@@ -234,12 +234,22 @@ public class TvShowService(
                 return notSaved;
             }
 
-            if (facetChanged)
+            if (facetChanged && !show.IsRemoved())
             {
                 // #1414: no episode _ts changes, so the D1 drip would never re-send these episodes. Re-push them now.
                 // The change is already saved and the push never throws; a batch D1 does not confirm is queued for
-                // the retry job (#1709), so the PATCH is 202 either way.
-                await d1SearchTvShowRepush.Repush(show, cancellationToken);
+                // the retry job (#1709), so the PATCH is 202 either way. A removed show (or one this PATCH removes)
+                // is skipped: its episodes are not indexed and the cascade below deletes them. Two concurrent facet
+                // PATCHes are last-write-wins in D1 (equal modifiedAt); only a rebuild repairs a mismatch.
+                try
+                {
+                    await d1SearchTvShowRepush.Repush(show, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    logger.LogWarning("{method}: D1 facet re-push for '{id}' was cancelled; the change is saved.",
+                        nameof(UpdateAsync), show.Id);
+                }
             }
 
             if (!request.Change.ChangesChildProjection)

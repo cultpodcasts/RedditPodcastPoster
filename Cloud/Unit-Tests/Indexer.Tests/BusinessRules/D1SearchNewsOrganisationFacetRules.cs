@@ -1,6 +1,4 @@
 using System.Linq.Expressions;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -23,11 +21,6 @@ namespace Indexer.Tests.BusinessRules;
 /// </summary>
 public class D1SearchNewsOrganisationFacetRules
 {
-    private static readonly JsonSerializerOptions WireJson = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
     private readonly List<TvShowEpisode> _tvEpisodes = [];
@@ -72,9 +65,9 @@ public class D1SearchNewsOrganisationFacetRules
     }
 
     [Fact(DisplayName =
-        "A TV episode of a show with no owning organisation has no newsOrganisationId, and the field is left out of " +
-        "the JSON, so documents are byte-for-byte unchanged until a show has an organisation.")]
-    public void unowned_tv_episode_omits_the_field_from_the_json()
+        "A TV episode of a show with no owning organisation (or an empty id) has no newsOrganisationId; the writer " +
+        "rules assert the field is then omitted from the wire JSON.")]
+    public void unowned_tv_episode_has_no_organisation()
     {
         // Arrange
         var episode = TvEpisode(_fixture.CreateGuid());
@@ -82,12 +75,10 @@ public class D1SearchNewsOrganisationFacetRules
         // Act
         var unowned = D1SearchDocuments.For(episode);
         var emptyId = D1SearchDocuments.For(episode, Guid.Empty);
-        var json = JsonSerializer.Serialize(unowned, WireJson);
 
         // Assert
         unowned.NewsOrganisationId.Should().BeNull();
         emptyId.NewsOrganisationId.Should().BeNull();
-        json.Should().NotContain("newsOrganisationId");
     }
 
     [Fact(DisplayName =

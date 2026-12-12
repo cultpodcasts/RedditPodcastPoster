@@ -26,10 +26,18 @@ public sealed class D1SearchDocument
     /// for every other document: podcast episodes, films, TV episodes of an unowned show, and news reports (a report
     /// already has its organisation as its own parent, so no facet is needed). D1 only: the Azure
     /// <c>EpisodeSearchRecord</c> does not carry it. The Worker rejects an unknown field, so the Api <c>searchIndexDocSchema</c>
-    /// must accept it before any document carries it; because null is omitted, documents are unchanged until a show has
-    /// an organisation.
+    /// must accept it before any document carries it. Because the facet already exists on shows, that is enforced at
+    /// runtime: the writer strips this field unless <c>d1Search:SendNewsOrganisationId</c> is true (default false).
     /// </summary>
-    [JsonPropertyName("newsOrganisationId")] public string? NewsOrganisationId { get; init; }
+    [JsonPropertyName("newsOrganisationId")] public string? NewsOrganisationId { get; internal set; }
+
+    /// <summary>A copy without <see cref="NewsOrganisationId"/>, used by the writer while the deploy gate is off.</summary>
+    internal D1SearchDocument WithoutNewsOrganisationId()
+    {
+        var copy = (D1SearchDocument)MemberwiseClone();
+        copy.NewsOrganisationId = null;
+        return copy;
+    }
     [JsonPropertyName("description")] public string? Description { get; init; }
 
     /// <summary>ISO-8601 with a zone; the Worker stores it as UTC.</summary>

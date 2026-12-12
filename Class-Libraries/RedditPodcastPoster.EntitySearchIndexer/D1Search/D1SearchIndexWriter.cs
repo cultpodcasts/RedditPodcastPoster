@@ -81,7 +81,8 @@ public sealed partial class D1SearchIndexWriter(
             return D1SearchWriteResult.Skipped;
         }
 
-        var (upsertList, deleteList) = Normalise(upserts, deletes);
+        var (normalisedUpserts, deleteList) = Normalise(upserts, deletes);
+        var upsertList = ApplyNewsOrganisationGate(normalisedUpserts);
         if (upsertList.Count == 0 && deleteList.Count == 0)
         {
             return D1SearchWriteResult.Skipped;
@@ -127,6 +128,15 @@ public sealed partial class D1SearchIndexWriter(
         logger.LogInformation("D1 search inventory: {Count} document(s).", inventory.Count);
         return inventory;
     }
+
+    /// <summary>
+    /// The #1414 deploy gate: unless <c>d1Search:SendNewsOrganisationId</c> is true, no document leaves with
+    /// <c>newsOrganisationId</c>, because the Worker 400s the whole batch on a field it does not know.
+    /// </summary>
+    internal IReadOnlyList<D1SearchDocument> ApplyNewsOrganisationGate(IReadOnlyList<D1SearchDocument> documents) =>
+        _connection.SendNewsOrganisationId || documents.All(d => d.NewsOrganisationId is null)
+            ? documents
+            : documents.Select(d => d.NewsOrganisationId is null ? d : d.WithoutNewsOrganisationId()).ToArray();
 
     private async Task<D1SearchWriteResult> Send(
         IReadOnlyList<D1SearchDocument> upserts,

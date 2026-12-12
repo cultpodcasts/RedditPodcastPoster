@@ -16,6 +16,16 @@ public sealed class D1SearchOptions
     /// </summary>
     public bool Enabled { get; set; }
 
+    /// <summary>
+    /// Deploy gate for the belongs-to-news-org facet (#1414), <b>off by default</b>. The Worker answers 400 for a whole
+    /// batch (up to 100 mixed documents) when one document carries a field its schema does not know, so
+    /// <c>newsOrganisationId</c> must not be sent until the Api <c>searchIndexDocSchema</c> accepts it. While false the
+    /// writer strips the field from every document it sends (drip, retry, reconcile, push mirror, rebuild load) and
+    /// the TV show facet re-push is skipped (Information log). Enable only after the Api companion (schema field, D1
+    /// migration, filter) is deployed. Section key <c>d1Search:SendNewsOrganisationId</c>.
+    /// </summary>
+    public bool SendNewsOrganisationId { get; set; }
+
     public string ClientId { get; set; } = string.Empty;
     public string ClientSecret { get; set; } = string.Empty;
 

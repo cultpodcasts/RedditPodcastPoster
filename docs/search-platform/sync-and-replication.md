@@ -88,17 +88,28 @@ flowchart LR
   description, `guests` and `modifiedAt` (= `_ts` × 1000) are added (SP-0.3). Eligibility
   (`D1SearchEligibility`) is Azure's: removed episode or podcast, denormalised `parentRemoved`, removed film.
 - **Belongs-to-news-org facet (#1414, D1 only):** `D1SearchDocument.newsOrganisationId` is the owning organisation of
-  a TV episode's show (`TvShow.NewsOrganisationId`), sent as a GUID string **only** for a TV episode whose show has
-  one. It is null, and so omitted from the JSON, for podcast episodes, films, TV episodes of an unowned show and news
+  a TV episode's show (`TvShow.NewsOrganisationId`), a GUID string set **only** for a TV episode whose show has one.
+  It is null, and so omitted from the JSON, for podcast episodes, films, TV episodes of an unowned show and news
   reports (a report already has its organisation as its own parent). The Azure `EpisodeSearchRecord` does not carry
   it, so there is no Azure schema change. `D1SearchCatalogue` reads the parent show once per show per read (drip,
   reconcile, rebuild, retry-by-id), never per episode. A curator PATCH that sets or clears the facet changes no episode
   `_ts`, so `TvShowService` re-pushes the show's eligible episodes synchronously through `ID1SearchTvShowRepush` (the
   sync client, so an unconfirmed batch is queued for the retry job, which rebuilds the document with the current
-  facet); the PATCH stays a 202 whatever the push does, and a show above 300 episodes logs a Warning. If the
-  episodes cannot even be read the error is logged and D1 keeps the old facet until a reconcile or rebuild.
-  **Deploy order:** the Worker rejects unknown fields (400), so the Api `searchIndexDocSchema` (and the D1 column)
-  must be live before this RPP change is deployed; until a show is given an organisation no document carries the field.
+  facet). The re-push is skipped when the show is removed or the same PATCH removes it. The PATCH stays a 202 whatever
+  the push does; a show above 300 episodes logs a Warning. Two concurrent facet PATCHes are last-write-wins in D1.
+  - **Deploy gate `d1Search:SendNewsOrganisationId` (default false).** The Worker 400s the **whole** batch (up to 100
+    mixed documents) when one document carries a field its schema does not know, and the facet already exists on
+    shows. While the option is off the writer strips `newsOrganisationId` from every document it sends (drip, retry,
+    reconcile, push mirror, rebuild load) and the facet re-push is skipped with an Information log. Enabling order:
+    (1) deploy the Api companion (`searchIndexDocSchema` field, D1 migration, filter; an upsert with the field omitted
+    must write NULL on conflict, because clearing the facet relies on it); (2) set `d1Search:SendNewsOrganisationId` to
+    true; (3) run a full rebuild (or re-save each owned show's facet), because documents sent while the gate was off
+    carry no facet and no episode `_ts` moved.
+  - **Recovery limit.** The reconcile does **not** detect facet drift: it flags a document stale only when its stored
+    `modifiedAt` is older than the playable's `_ts` (or for a podcast parent change), and a facet change moves no
+    episode `_ts`. After a re-push that could not read, build or send (`NotSent`), after a retry item abandoned after
+    10 sends, or after the gate was off, only a full rebuild repairs D1, and nothing alerts the curator beyond the Error
+    log. Drift detection is a follow-up ticket.
 - **Never breaks Azure:** the writer catches every D1, network and Auth0 failure, logs it at Error with the
   status and the Worker's message, and returns it. The Publisher guards the drip again. Azure results are
   returned unchanged.

@@ -24,19 +24,21 @@ public interface ID1SearchTvShowRepush
 
 /// <param name="Episodes">Eligible episodes sent (removed or parent-removed episodes are not in the index and are skipped).</param>
 /// <param name="Failed">Documents the Worker did not confirm; each is queued for the retry job.</param>
-/// <param name="ReadFailed">
-/// The show's episodes could not be read, so nothing was sent and nothing could be queued (no ids). The facet then only
-/// reaches D1 through a reconcile or rebuild; the error is logged.
+/// <param name="NotSent">
+/// The episodes could not be read, a document could not be built, or the send threw, so the push did not happen and
+/// nothing could be queued for the retry job. The reconcile does <b>not</b> repair this: a facet change moves no episode
+/// <c>_ts</c>, so only a full rebuild fixes D1 until facet drift is detected (follow-up ticket); the error is logged.
 /// </param>
-public sealed record D1SearchTvShowRepushResult(int Episodes, int Failed, bool ReadFailed = false)
+public sealed record D1SearchTvShowRepushResult(int Episodes, int Failed, bool NotSent = false)
 {
-    public bool Succeeded => Failed == 0 && !ReadFailed;
+    public bool Succeeded => Failed == 0 && !NotSent;
     public static D1SearchTvShowRepushResult Empty { get; } = new(0, 0);
 }
 
 public sealed class D1SearchTvShowRepush(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     ID1SearchSyncClient syncClient,
+    D1SearchConnection connection,
     ILogger<D1SearchTvShowRepush> logger) : ID1SearchTvShowRepush
 {
     /// <summary>A show with more episodes than this still re-pushes synchronously, with a Warning (#1414 design call).</summary>
@@ -45,6 +47,15 @@ public sealed class D1SearchTvShowRepush(
     public async Task<D1SearchTvShowRepushResult> Repush(TvShow show, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(show);
+        if (!connection.SendNewsOrganisationId)
+        {
+            // Deploy gate off (#1414): the writer would strip the field, so sending would only rewrite unchanged documents.
+            logger.LogInformation(
+                "D1 search facet re-push skipped for TV show '{ShowId}': d1Search:SendNewsOrganisationId is off.",
+                show.Id);
+            return D1SearchTvShowRepushResult.Empty;
+        }
+
         try
         {
             var documents = new List<D1SearchDocument>();
@@ -84,10 +95,10 @@ public sealed class D1SearchTvShowRepush(
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex,
-                "D1 search facet re-push: could not read or send the episodes of TV show '{ShowId}'; the change is saved " +
-                "but D1 keeps the old newsOrganisationId until a reconcile or rebuild (#1414).",
+                "D1 search facet re-push: could not read, build or send the episodes of TV show '{ShowId}'; the change is saved " +
+                "but D1 keeps the old newsOrganisationId until a full rebuild (reconcile does not detect it) (#1414).",
                 show.Id);
-            return new D1SearchTvShowRepushResult(0, 0, ReadFailed: true);
+            return new D1SearchTvShowRepushResult(0, 0, NotSent: true);
         }
     }
 }

@@ -14,7 +14,7 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 public interface ID1SearchSyncClient
 {
     /// <summary>
-    /// Upserts the documents in batches of at most 100, each batch sent once. Wired: kind transfer and episode reparent.
+    /// Upserts the documents in batches of at most 100, each batch sent once. Wired: kind transfer, episode reparent and the TV show news-organisation facet re-push (#1414).
     /// Not wired: drip and reconcile, which keep their own path.
     /// </summary>
     Task<D1SearchSyncResult> UpsertDocuments(IReadOnlyCollection<D1SearchDocument> documents, CancellationToken cancellationToken);

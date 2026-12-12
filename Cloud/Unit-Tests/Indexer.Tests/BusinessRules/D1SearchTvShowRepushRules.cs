@@ -1,5 +1,7 @@
 using FluentAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Auth0.Configuration;
+using RedditPodcastPoster.EdgeApi.Configuration;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
@@ -15,11 +17,20 @@ public class D1SearchTvShowRepushRules
 {
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
+    private readonly D1SearchOptions _options;
     private List<D1SearchDocument> _sent = [];
 
     public D1SearchTvShowRepushRules()
     {
-        _mocker.Use(NullLogger<D1SearchTvShowRepush>.Instance);
+        _options = new D1SearchOptions { SendNewsOrganisationId = true };
+        _mocker.Use(new D1SearchConnection(
+            _options,
+            new ApiOptions { Endpoint = new Uri("https://api.example.test/") },
+            new Auth0Options
+            {
+                Domain = "auth.example.test", Audience = "https://api.example.test/",
+                ClientId = "client-id", ClientSecret = "client-secret"
+            }));
         _mocker.GetMock<ID1SearchSyncClient>()
             .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
             .Callback((IReadOnlyCollection<D1SearchDocument> docs, CancellationToken _) => _sent = docs.ToList())
@@ -101,7 +112,7 @@ public class D1SearchTvShowRepushRules
     }
 
     [Fact(DisplayName =
-        "A Cosmos failure reading the show's episodes is returned as ReadFailed and never thrown, so the curator's " +
+        "A Cosmos failure reading the show's episodes is returned as NotSent and never thrown, so the curator's " +
         "saved change is not lost.")]
     public async Task read_failure_is_reported_not_thrown()
     {
@@ -116,9 +127,88 @@ public class D1SearchTvShowRepushRules
         var result = await sut.Repush(show, CancellationToken.None);
 
         // Assert
-        result.ReadFailed.Should().BeTrue();
+        result.NotSent.Should().BeTrue();
         _mocker.GetMock<ID1SearchSyncClient>().Verify(
             c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "While d1Search:SendNewsOrganisationId is off the facet re-push does nothing, not even reading the episodes, " +
+        "because the writer would strip the field and the documents would be rewritten unchanged.")]
+    public async Task repush_is_skipped_while_the_gate_is_off()
+    {
+        // Arrange
+        _options.SendNewsOrganisationId = false;
+        var show = Show(_fixture.CreateGuid());
+        var sut = _mocker.CreateInstance<D1SearchTvShowRepush>();
+
+        // Act
+        var result = await sut.Repush(show, CancellationToken.None);
+
+        // Assert
+        result.Should().Be(D1SearchTvShowRepushResult.Empty);
+        _mocker.GetMock<ITvShowEpisodeRepository>().Verify(r => r.GetByTvShowId(It.IsAny<Guid>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A show with no eligible episodes returns Empty without calling the sync client.")]
+    public async Task empty_show_does_not_call_the_sync_client()
+    {
+        // Arrange
+        var show = Show(_fixture.CreateGuid());
+        Episodes(show, Episode(show, removed: true));
+        var sut = _mocker.CreateInstance<D1SearchTvShowRepush>();
+
+        // Act
+        var result = await sut.Repush(show, CancellationToken.None);
+
+        // Assert
+        result.Should().Be(D1SearchTvShowRepushResult.Empty);
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(
+            c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A show with more than 300 eligible episodes still re-pushes all of them and logs a Warning.")]
+    public async Task large_show_logs_a_warning_and_still_pushes()
+    {
+        // Arrange
+        var show = Show(_fixture.CreateGuid());
+        Episodes(show, Enumerable.Range(0, D1SearchTvShowRepush.LargeShowThreshold + 1)
+            .Select(_ => Episode(show)).ToArray());
+        var sut = _mocker.CreateInstance<D1SearchTvShowRepush>();
+
+        // Act
+        await sut.Repush(show, CancellationToken.None);
+
+        // Assert
+        _sent.Should().HaveCount(D1SearchTvShowRepush.LargeShowThreshold + 1);
+        _mocker.GetMock<ILogger<D1SearchTvShowRepush>>().Verify(
+            l => l.Log(LogLevel.Warning, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A cancelled token propagates out of the re-push instead of being reported as NotSent, because only " +
+        "cancellation may escape.")]
+    public async Task cancellation_propagates()
+    {
+        // Arrange
+        var show = Show(_fixture.CreateGuid());
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(r => r.GetByTvShowId(show.Id))
+            .Throws(new OperationCanceledException(cts.Token));
+        var sut = _mocker.CreateInstance<D1SearchTvShowRepush>();
+
+        // Act
+        var act = () => sut.Repush(show, cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
     }
 }

@@ -38,6 +38,8 @@ public sealed class D1SearchConnection
     public string Audience => _auth0.Audience ?? string.Empty;
     public string ClientId => _d1Search.ClientId;
     public string ClientSecret => _d1Search.ClientSecret;
+    /// <summary>The <c>d1Search:SendNewsOrganisationId</c> deploy gate (#1414); see <see cref="D1SearchOptions"/>.</summary>
+    public bool SendNewsOrganisationId => _d1Search.SendNewsOrganisationId;
     public int RetryDelayMilliseconds => _d1Search.RetryDelayMilliseconds;
 
     /// <summary>Endpoint, Auth0 domain and audience, and the writer client id and secret are all present.</summary>
