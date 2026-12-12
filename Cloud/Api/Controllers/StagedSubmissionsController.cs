@@ -165,8 +165,7 @@ public class StagedSubmissionsController(
 
     /// <summary>
     /// A supervisor approves an item a supervised curator Added (it is AwaitingSupervisorReview): runs the normal commit
-    /// with the stored decision (S8, #1685). Provisional route and scopes (supervise or admin, never curate:supervised)
-    /// until Jon settles them. Needs <c>If-Match</c>; answers a command outcome.
+    /// with the stored decision (S8, #1685). Route and scopes (supervise or admin, never curate:supervised). Needs <c>If-Match</c>; answers a command outcome.
     /// </summary>
     [Function("StagedSubmissionApprove")]
     public async Task<HttpResponseData> Approve(
@@ -211,7 +210,7 @@ public class StagedSubmissionsController(
 
     /// <summary>
     /// A supervisor sends an AwaitingSupervisorReview item back to Staged with a reason, clearing the stored decision
-    /// (S8, #1685). Provisional route and scopes as for approve. Needs <c>If-Match</c> and a non-blank reason.
+    /// (S8, #1685). Route and scopes as for approve. Needs <c>If-Match</c> and a non-blank reason.
     /// </summary>
     [Function("StagedSubmissionReturn")]
     public async Task<HttpResponseData> Return(
