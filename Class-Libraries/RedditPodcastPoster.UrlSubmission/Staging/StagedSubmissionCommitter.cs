@@ -335,7 +335,8 @@ public sealed class StagedSubmissionCommitter(
                 return await Discard(current, etagAfterAllocation, result.ExistingId, allocation!.ParentId, cancellationToken);
             case StagedCommitWriteOutcome.Rejected when result.ParentCreated:
                 // A new parent was already written under its pre-allocated id: keep the lease so a retry resumes it.
-                return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, result.Message);
+                return new StagedCommitOutcome(StagedCommitOutcomeKind.Rejected, allocation!.Kind, allocation.ParentId, allocation.ChildId,
+                    ParentCreated: true, Message: result.Message);
             case StagedCommitWriteOutcome.Rejected:
                 return await Revert(current, etagAfterAllocation, result.Message, fromApproval, cancellationToken);
         }
