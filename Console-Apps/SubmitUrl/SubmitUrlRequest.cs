@@ -45,6 +45,10 @@ public class SubmitUrlRequest
     [Option('c', "create-podcast", Default = false, HelpText = "Create new podcast")]
     public bool CreatePodcast { get; set; }
 
+    [Option('s', "stage", Required = false, Default = false,
+        HelpText = "Stage each url as a staged submission for review instead of persisting (needs submitStaging:Enabled)")]
+    public bool Stage { get; set; }
+
     [Option('r', "refresh-meta", Required = false, Default = false,
         HelpText = "Overwrite title/description/release/length/image on an existing matched episode from freshly extracted meta")]
     public bool RefreshMeta { get; set; }
