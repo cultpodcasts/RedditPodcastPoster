@@ -41,6 +41,7 @@ public class StagedSubmissionsController(
     private const string SubmitterScope = "submit";
 
     private static readonly string[] ReadScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope];
+    private static readonly string[] SupervisorScopes = ["supervise", "admin"];
     private static readonly string[] CommitScopes = [CuratorScope, SupervisedCuratorScope];
     private static readonly string[] DiscardScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope];
 
@@ -154,6 +155,104 @@ public class StagedSubmissionsController(
                     Skipped = !x.Attempted,
                     Reason = x.SkippedReason ?? x.Outcome?.Message
                 }).ToArray(), c);
+            },
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
+    /// A supervisor approves an item a supervised curator Added (it is AwaitingSupervisorReview): runs the normal commit
+    /// with the stored decision (S8, #1685). Provisional route and scopes (supervise or admin, never curate:supervised)
+    /// until Jon settles them. Needs <c>If-Match</c>; answers a command outcome.
+    /// </summary>
+    [Function("StagedSubmissionApprove")]
+    public async Task<HttpResponseData> Approve(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/{stagedSubmissionId:guid}/approve")]
+        HttpRequestData req,
+        Guid stagedSubmissionId,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        var ifMatch = req.Headers.TryGetValues("If-Match", out var values) ? values.FirstOrDefault() : null;
+        return await HandleRequest(
+            req,
+            SupervisorScopes,
+            async (ctx, c) =>
+            {
+                if (!IsSupervisor(ctx) || string.IsNullOrWhiteSpace(ctx.Subject))
+                {
+                    return await Unauthorised(ctx, c);
+                }
+
+                if (string.IsNullOrWhiteSpace(ifMatch))
+                {
+                    return await ctx.Json(HttpStatusCode.PreconditionRequired,
+                        new { Message = "If-Match with the item's ETag is required." }, c);
+                }
+
+                var outcome = await stagedSubmissionCommitter.ApproveSupervisorReview(
+                    stagedSubmissionId, ifMatch, ctx.Subject, CuratorIndexingContext.Create(indexerOptions.Value), c);
+                logger.LogInformation("Staged approve {StagedSubmissionId} outcome {Outcome}.",
+                    stagedSubmissionId, outcome.Outcome);
+                return await WriteCommitOutcome(ctx, outcome, c);
+            },
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
+    /// A supervisor sends an AwaitingSupervisorReview item back to Staged with a reason, clearing the stored decision
+    /// (S8, #1685). Provisional route and scopes as for approve. Needs <c>If-Match</c> and a non-blank reason.
+    /// </summary>
+    [Function("StagedSubmissionReturn")]
+    public async Task<HttpResponseData> Return(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/{stagedSubmissionId:guid}/return")]
+        HttpRequestData req,
+        Guid stagedSubmissionId,
+        [FromBody] StagedSubmissionDiscardRequest? body,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        var ifMatch = req.Headers.TryGetValues("If-Match", out var values) ? values.FirstOrDefault() : null;
+        return await HandleRequest(
+            req,
+            SupervisorScopes,
+            body,
+            async (ctx, model, c) =>
+            {
+                if (!IsSupervisor(ctx) || string.IsNullOrWhiteSpace(ctx.Subject))
+                {
+                    return await Unauthorised(ctx, model, c);
+                }
+
+                if (string.IsNullOrWhiteSpace(ifMatch))
+                {
+                    return await ctx.Json(HttpStatusCode.PreconditionRequired,
+                        new { Message = "If-Match with the item's ETag is required." }, c);
+                }
+
+                if (string.IsNullOrWhiteSpace(model?.Reason))
+                {
+                    return await ctx.BadRequest(new { Message = "A return needs a non-blank reason." }, c);
+                }
+
+                var outcome = await stagedSubmissionCommitter.ReturnSupervisorReview(
+                    stagedSubmissionId, ifMatch, ctx.Subject, model.Reason, c);
+                logger.LogInformation("Staged return {StagedSubmissionId} outcome {Outcome}.",
+                    stagedSubmissionId, outcome.Outcome);
+                return await WriteCommitOutcome(ctx, outcome, c);
             },
             Unauthorised,
             ct);
@@ -302,8 +401,10 @@ public class StagedSubmissionsController(
     {
         var status = outcome.Outcome switch
         {
+            // Returned is the success of a supervisor return (the committer only produces it from that command).
             StagedCommitOutcomeKind.Committed or StagedCommitOutcomeKind.AlreadyCommitted
-                or StagedCommitOutcomeKind.AwaitingSupervisorReview => HttpStatusCode.Accepted,
+                or StagedCommitOutcomeKind.AwaitingSupervisorReview or StagedCommitOutcomeKind.Returned
+                => HttpStatusCode.Accepted,
             StagedCommitOutcomeKind.NotFound => HttpStatusCode.NotFound,
             StagedCommitOutcomeKind.Conflict => HttpStatusCode.PreconditionFailed,
             StagedCommitOutcomeKind.InProgress => HttpStatusCode.Conflict,
@@ -311,7 +412,7 @@ public class StagedSubmissionsController(
             StagedCommitOutcomeKind.Disabled => HttpStatusCode.NotFound,
             StagedCommitOutcomeKind.Rejected => HttpStatusCode.UnprocessableEntity,
             StagedCommitOutcomeKind.AlreadyExists or StagedCommitOutcomeKind.NotStaged
-                or StagedCommitOutcomeKind.Cancelled or StagedCommitOutcomeKind.Returned => HttpStatusCode.Conflict,
+                or StagedCommitOutcomeKind.Cancelled => HttpStatusCode.Conflict,
             _ => HttpStatusCode.BadRequest
         };
 
@@ -386,6 +487,10 @@ public class StagedSubmissionsController(
         IsCurator(ctx)
         || (!string.IsNullOrEmpty(ctx.Subject)
             && string.Equals(submission.Submitter.Subject, ctx.Subject, StringComparison.Ordinal));
+
+    /// <summary>A supervisor (supervise or admin); a curate:supervised caller never is, even holding supervise.</summary>
+    private static bool IsSupervisor(IHandlerContext ctx) =>
+        !ctx.HasScope(SupervisedCuratorScope) && (ctx.HasScope("supervise") || ctx.HasScope("admin"));
 
     private static bool IsCurator(IHandlerContext ctx) =>
         ctx.HasScope(CuratorScope) || ctx.HasScope(SupervisedCuratorScope);
