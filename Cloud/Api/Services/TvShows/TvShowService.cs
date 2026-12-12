@@ -4,6 +4,7 @@ using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -20,6 +21,7 @@ public class TvShowService(
     IChannelWideYouTubeClaimGuard channelWideYouTubeClaimGuard,
     IIdentityMetadataEnricher identityMetadata,
     INewsOrganisationRepository newsOrganisationRepository,
+    ID1SearchTvShowRepush d1SearchTvShowRepush,
     ILogger<TvShowService> logger) : ITvShowService
 {
     public async Task<TvShowListResult> ListByNewsOrganisationAsync(
@@ -136,10 +138,13 @@ public class TvShowService(
                 request.Change.ImdbId,
                 request.Change.TmdbId,
                 request.Change.TvdbId);
+            var previousFacet = show.NewsOrganisationId;
             if (request.Change.NewsOrganisationId is { } newFacet)
             {
                 show.NewsOrganisationId = newFacet == Guid.Empty ? null : newFacet;
             }
+
+            var facetChanged = show.NewsOrganisationId != previousFacet;
 
             var playlistCheck = await youTubePlaylistGuard.Check(
                 show.Indexing?.YouTubePlaylistId,
@@ -227,6 +232,14 @@ public class TvShowService(
             if (await SaveKeepingAttachedTrailers(show, request.Change) is { } notSaved)
             {
                 return notSaved;
+            }
+
+            if (facetChanged)
+            {
+                // #1414: no episode _ts changes, so the D1 drip would never re-send these episodes. Re-push them now.
+                // The change is already saved and the push never throws; a batch D1 does not confirm is queued for
+                // the retry job (#1709), so the PATCH is 202 either way.
+                await d1SearchTvShowRepush.Repush(show, cancellationToken);
             }
 
             if (!request.Change.ChangesChildProjection)

@@ -12,6 +12,8 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 /// D1 search documents, built from the <b>same</b> push-path documents Azure gets
 /// (<see cref="PodcastEpisodeExtensions.ToEpisodeSearchRecord"/>, <see cref="CataloguePlayableSearchDocument"/>), so the
 /// field rules (images, service ids, <c>svc</c>, language, film trailers and AKAs, identity ids) live in one place.
+/// One field has no Azure counterpart at all: <c>newsOrganisationId</c> (#1414), the owning organisation of a TV
+/// episode's show, passed in by the caller because the episode does not carry it.
 /// Only three things differ, all decided for D1 (SP-0.3, 16 Nov 2026): the description is the full text, not the
 /// Azure cut; guests are indexed; and <c>modifiedAt</c> is the playable's own Cosmos <c>_ts</c> in milliseconds.
 /// For a podcast episode that is the <b>episode's</b> <c>_ts</c>, never the podcast's: every stored D1 document was
@@ -31,8 +33,18 @@ public static class D1SearchDocuments
         return From(record, episode.Description, episode.Guests, episode.Timestamp);
     }
 
-    public static D1SearchDocument For(TvShowEpisode episode) =>
-        From(CataloguePlayableSearchDocument.For(episode), episode.Description, episode.Guests, episode.Timestamp);
+    /// <summary>
+    /// A TV episode's document. <paramref name="newsOrganisationId"/> is the owning organisation of the episode's show
+    /// (<c>TvShow.NewsOrganisationId</c>, #1414), which the episode itself does not carry; null (or an empty id) when the
+    /// show has none. Callers resolve it from the parent show, once per show, never per episode.
+    /// </summary>
+    public static D1SearchDocument For(TvShowEpisode episode, Guid? newsOrganisationId = null) =>
+        From(
+            CataloguePlayableSearchDocument.For(episode),
+            episode.Description,
+            episode.Guests,
+            episode.Timestamp,
+            newsOrganisationId);
 
     public static D1SearchDocument For(NewsReport report) =>
         From(CataloguePlayableSearchDocument.For(report), report.Description, report.Guests, report.Timestamp);
@@ -48,7 +60,8 @@ public static class D1SearchDocuments
         EpisodeSearchRecord record,
         string? fullDescription,
         IEnumerable<string>? guests,
-        long cosmosTimestampSeconds)
+        long cosmosTimestampSeconds,
+        Guid? newsOrganisationId = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         var guestList = guests?.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).ToArray();
@@ -60,6 +73,7 @@ public static class D1SearchDocuments
             SeriesName = record.SeriesName ?? record.PodcastName,
             NewsShowId = record.NewsShowId,
             NewsShowName = record.NewsShowName,
+            NewsOrganisationId = newsOrganisationId is { } org && org != Guid.Empty ? org.ToString() : null,
             Description = fullDescription?.Trim() ?? string.Empty,
             Release = record.Release,
             Duration = record.Duration,

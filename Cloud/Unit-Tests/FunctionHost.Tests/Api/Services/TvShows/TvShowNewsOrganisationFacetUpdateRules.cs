@@ -5,6 +5,7 @@ using Moq.AutoMock;
 using Api.Models;
 using Api.Services.TvShows;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.TvShows;
@@ -118,5 +119,99 @@ public class TvShowNewsOrganisationFacetUpdateRules
         // Assert
         result.Status.Should().Be(TvShowUpdateStatus.Accepted);
         _saved!.NewsOrganisationId.Should().Be(kept);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show that sets its news organisation re-pushes the show's episodes to D1 synchronously after the save, " +
+        "because no episode _ts changes and the drip would never send them.")]
+    public async Task changing_the_facet_repushes_the_shows_episodes()
+    {
+        // Arrange
+        var organisationId = _fixture.CreateGuid();
+        OrganisationExists(organisationId);
+        var show = CreateShow();
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest { NewsOrganisationId = organisationId });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Accepted);
+        _mocker.GetMock<ID1SearchTvShowRepush>().Verify(
+            r => r.Repush(It.Is<TvShow>(s => s.Id == show.Id && s.NewsOrganisationId == organisationId),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show that clears its news organisation re-pushes the show's episodes so D1 drops the facet.")]
+    public async Task clearing_the_facet_repushes_the_shows_episodes()
+    {
+        // Arrange
+        var show = CreateShow(_fixture.CreateGuid());
+
+        // Act
+        await Update(show, new TvShowChangeRequest { NewsOrganisationId = Guid.Empty });
+
+        // Assert
+        _mocker.GetMock<ID1SearchTvShowRepush>().Verify(
+            r => r.Repush(It.Is<TvShow>(s => s.NewsOrganisationId == null), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show that leaves its news organisation unchanged, or does not mention it, does not re-push to D1.")]
+    public async Task unchanged_facet_does_not_repush()
+    {
+        // Arrange
+        var kept = _fixture.CreateGuid();
+        OrganisationExists(kept);
+        var show = CreateShow(kept);
+
+        // Act
+        await Update(show, new TvShowChangeRequest { NewsOrganisationId = kept });
+        await Update(show, new TvShowChangeRequest { HashTag = "#Keep" });
+
+        // Assert
+        _mocker.GetMock<ID1SearchTvShowRepush>().Verify(
+            r => r.Repush(It.IsAny<TvShow>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show whose D1 re-push fails is still accepted and the facet is saved, because the push failure is " +
+        "queued for the retry job and must never lose the curator's change.")]
+    public async Task a_failed_repush_does_not_lose_the_change()
+    {
+        // Arrange
+        var organisationId = _fixture.CreateGuid();
+        OrganisationExists(organisationId);
+        var show = CreateShow();
+        _mocker.GetMock<ID1SearchTvShowRepush>()
+            .Setup(r => r.Repush(It.IsAny<TvShow>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new D1SearchTvShowRepushResult(3, 3));
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest { NewsOrganisationId = organisationId });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Accepted);
+        _saved!.NewsOrganisationId.Should().Be(organisationId);
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV show with an unknown news organisation is refused before the save and does not re-push to D1.")]
+    public async Task refused_change_does_not_repush()
+    {
+        // Arrange
+        var missing = _fixture.CreateGuid();
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(r => r.GetNewsOrganisation(missing)).ReturnsAsync((NewsOrganisation?)null);
+        var show = CreateShow();
+
+        // Act
+        await Update(show, new TvShowChangeRequest { NewsOrganisationId = missing });
+
+        // Assert
+        _mocker.GetMock<ID1SearchTvShowRepush>().Verify(
+            r => r.Repush(It.IsAny<TvShow>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

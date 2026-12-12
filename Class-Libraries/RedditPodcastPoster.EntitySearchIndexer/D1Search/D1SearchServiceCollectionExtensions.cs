@@ -29,6 +29,7 @@ public static class D1SearchServiceCollectionExtensions
         services.TryAddSingleton<ID1SearchRebuildClient>(s => s.GetRequiredService<D1SearchIndexWriter>());
         services.TryAddSingleton<ID1SearchPushFailureRecorder, D1SearchPushFailureRecorder>();
         services.TryAddSingleton<ID1SearchSyncClient, D1SearchSyncClient>();
+        services.TryAddScoped<ID1SearchTvShowRepush, D1SearchTvShowRepush>();
         services.TryAddScoped<ID1SearchPushRetryService, D1SearchPushRetryService>();
         services.TryAddScoped<ID1SearchCatalogue, D1SearchCatalogue>();
         services.TryAddScoped<ID1SearchChangeFeed, D1SearchChangeFeed>();

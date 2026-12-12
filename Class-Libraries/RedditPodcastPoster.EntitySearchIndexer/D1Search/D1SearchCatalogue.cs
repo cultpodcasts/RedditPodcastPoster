@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
@@ -79,6 +80,7 @@ public sealed class D1SearchCatalogue(
     IEpisodeRepository episodeRepository,
     IPodcastRepository podcastRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
+    ITvShowRepository tvShowRepository,
     INewsReportRepository newsReportRepository,
     IFilmRepository filmRepository,
     ILogger<D1SearchCatalogue> logger) : ID1SearchCatalogue
@@ -195,6 +197,7 @@ public sealed class D1SearchCatalogue(
             .Distinct()
             .ToList();
         var podcasts = new Dictionary<Guid, Podcast?>();
+        var tvShowOrganisations = new Dictionary<Guid, Guid?>();
         var yielded = new HashSet<string>(StringComparer.Ordinal);
         foreach (var chunk in guids.Chunk(ReadByIdsChunkSize))
         {
@@ -216,9 +219,7 @@ public sealed class D1SearchCatalogue(
                                    .WithCancellation(cancellationToken))
                 {
                     found.Add(episode.Id);
-                    yield return D1SearchEligibility.ShouldExclude(episode)
-                        ? new D1SearchCandidate(episode.Id.ToString(), null, TimestampSeconds: episode.Timestamp)
-                        : Build(episode.Id, () => D1SearchDocuments.For(episode), episode.Timestamp);
+                    yield return await CandidateForTvEpisode(episode, tvShowOrganisations, cancellationToken);
                 }
 
                 wanted.RemoveAll(found.Contains);
@@ -257,6 +258,7 @@ public sealed class D1SearchCatalogue(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var podcasts = new Dictionary<Guid, Podcast?>();
+        var tvShowOrganisations = new Dictionary<Guid, Guid?>();
         var yielded = new HashSet<string>(StringComparer.Ordinal);
 
         await foreach (var episode in episodeRepository.GetAllBy(e => e.Timestamp >= sinceTs)
@@ -288,11 +290,8 @@ public sealed class D1SearchCatalogue(
         await foreach (var episode in tvShowEpisodeRepository.GetAllBy(e => e.Timestamp >= sinceTs)
                            .WithCancellation(cancellationToken))
         {
-            var id = episode.Id.ToString();
-            yielded.Add(id);
-            yield return D1SearchEligibility.ShouldExclude(episode)
-                ? new D1SearchCandidate(id, null, TimestampSeconds: episode.Timestamp)
-                : Build(episode.Id, () => D1SearchDocuments.For(episode), episode.Timestamp);
+            yielded.Add(episode.Id.ToString());
+            yield return await CandidateForTvEpisode(episode, tvShowOrganisations, cancellationToken);
         }
 
         await foreach (var report in newsReportRepository.GetAllBy(r => r.Timestamp >= sinceTs)
@@ -314,6 +313,32 @@ public sealed class D1SearchCatalogue(
                 ? new D1SearchCandidate(id, null, TimestampSeconds: film.Timestamp)
                 : Build(film.Id, () => D1SearchDocuments.For(film), film.Timestamp);
         }
+    }
+
+    /// <summary>
+    /// A TV episode's candidate. Its document carries the owning news organisation of its show (#1414), read from the
+    /// parent <c>TvShow</c> once per show per read (<paramref name="tvShowOrganisations"/> is that cache; an episode
+    /// whose show is missing, or has no organisation, caches null). An excluded episode needs no parent read.
+    /// </summary>
+    private async Task<D1SearchCandidate> CandidateForTvEpisode(
+        TvShowEpisode episode,
+        Dictionary<Guid, Guid?> tvShowOrganisations,
+        CancellationToken cancellationToken)
+    {
+        var id = episode.Id.ToString();
+        if (D1SearchEligibility.ShouldExclude(episode))
+        {
+            return new D1SearchCandidate(id, null, TimestampSeconds: episode.Timestamp);
+        }
+
+        if (!tvShowOrganisations.TryGetValue(episode.TvShowId, out var organisationId))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            organisationId = (await tvShowRepository.GetTvShow(episode.TvShowId))?.NewsOrganisationId;
+            tvShowOrganisations[episode.TvShowId] = organisationId;
+        }
+
+        return Build(episode.Id, () => D1SearchDocuments.For(episode, organisationId), episode.Timestamp);
     }
 
     private async Task<D1SearchCandidate> CandidateForEpisode(

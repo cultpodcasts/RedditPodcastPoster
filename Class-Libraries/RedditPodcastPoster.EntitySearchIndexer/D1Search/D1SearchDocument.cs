@@ -19,6 +19,17 @@ public sealed class D1SearchDocument
     [JsonPropertyName("newsShowId")] public string? NewsShowId { get; init; }
     /// <summary>Denormalised show name (searchable). Null for non-news kinds and desk reports.</summary>
     [JsonPropertyName("newsShowName")] public string? NewsShowName { get; init; }
+    /// <summary>
+    /// Belongs-to-news-organisation facet (#1414), for <c>/news/{org}/{show}</c> hubs: the id of the news organisation
+    /// that owns the TV show of a TV episode (<c>TvShow.NewsOrganisationId</c>), as a lower-case GUID string. One rule:
+    /// it is set <b>only</b> for a TV episode whose show has an owning organisation, and is null (omitted from the JSON)
+    /// for every other document: podcast episodes, films, TV episodes of an unowned show, and news reports (a report
+    /// already has its organisation as its own parent, so no facet is needed). D1 only: the Azure
+    /// <c>EpisodeSearchRecord</c> does not carry it. The Worker rejects an unknown field, so the Api <c>searchIndexDocSchema</c>
+    /// must accept it before any document carries it; because null is omitted, documents are unchanged until a show has
+    /// an organisation.
+    /// </summary>
+    [JsonPropertyName("newsOrganisationId")] public string? NewsOrganisationId { get; init; }
     [JsonPropertyName("description")] public string? Description { get; init; }
 
     /// <summary>ISO-8601 with a zone; the Worker stores it as UTC.</summary>
