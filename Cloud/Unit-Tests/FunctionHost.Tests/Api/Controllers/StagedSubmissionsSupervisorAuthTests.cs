@@ -154,9 +154,66 @@ public class StagedSubmissionsSupervisorAuthTests
         VerifyNothingDecided();
     }
 
+    [Theory(DisplayName =
+        "Only a supervisor (supervise or admin) may return an item: a plain curator, a submitter, and a curate:supervised caller even holding supervise are refused and nothing is returned.")]
+    [InlineData("curate")]
+    [InlineData("submit")]
+    [InlineData("curate:supervised", "supervise")]
+    [InlineData("curate:supervised", "admin")]
+    public async Task non_supervisor_cannot_return(params string[] scopes)
+    {
+        // Arrange
+        var sut = Build(true, scopes, "other|2");
+        var req = Request();
+
+        // Act
+        var result = await sut.Return(req.Object, Guid.NewGuid(),
+            new StagedSubmissionDiscardRequest { Reason = "wrong parent" }, req.Object.FunctionContext,
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        VerifyNothingDecided();
+    }
+
     [Fact(DisplayName =
-        "A return needs a non-blank reason (400) and a supervisor; with both the committer returns the item once with that reason.")]
-    public async Task return_needs_a_reason_and_a_supervisor()
+        "A return without If-Match answers 428 and returns nothing, because the supervisor must name the ETag they saw.")]
+    public async Task return_without_if_match_is_428()
+    {
+        // Arrange
+        var sut = Build(true, ["supervise"], "sup|1");
+        var req = Request(ifMatch: false);
+
+        // Act
+        var result = await sut.Return(req.Object, Guid.NewGuid(),
+            new StagedSubmissionDiscardRequest { Reason = "wrong parent" }, req.Object.FunctionContext,
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.PreconditionRequired);
+        VerifyNothingDecided();
+    }
+
+    [Fact(DisplayName =
+        "A return with a blank reason answers 400 and returns nothing.")]
+    public async Task return_with_blank_reason_is_400()
+    {
+        // Arrange
+        var sut = Build(true, ["supervise"], "sup|1");
+        var req = Request();
+
+        // Act
+        var result = await sut.Return(req.Object, Guid.NewGuid(), new StagedSubmissionDiscardRequest { Reason = " " },
+            req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        VerifyNothingDecided();
+    }
+
+    [Fact(DisplayName =
+        "A supervisor returns an item with its ETag and a reason: the committer returns it once as that subject with that reason and the answer is 202.")]
+    public async Task supervisor_returns_with_reason()
     {
         // Arrange
         var sut = Build(true, ["supervise"], "sup|1");
@@ -164,16 +221,11 @@ public class StagedSubmissionsSupervisorAuthTests
         var id = Guid.NewGuid();
 
         // Act
-        var blankReq = Request();
-        var okReq = Request();
-        var blank = await sut.Return(blankReq.Object, id, new StagedSubmissionDiscardRequest { Reason = " " },
-            blankReq.Object.FunctionContext, CancellationToken.None);
-        var ok = await sut.Return(okReq.Object, id, new StagedSubmissionDiscardRequest { Reason = "wrong parent" },
-            okReq.Object.FunctionContext, CancellationToken.None);
+        var result = await sut.Return(req.Object, id, new StagedSubmissionDiscardRequest { Reason = "wrong parent" },
+            req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
-        blank.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        ok.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        result.StatusCode.Should().Be(HttpStatusCode.Accepted);
         _mocker.GetMock<IStagedSubmissionCommitter>().Verify(c => c.ReturnSupervisorReview(id, ETag, "sup|1",
             "wrong parent", It.IsAny<CancellationToken>()), Times.Once);
     }
