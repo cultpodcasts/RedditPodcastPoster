@@ -1,42 +1,50 @@
 'use strict';
 // review-gate (cultpodcasts/RedditPodcastPoster#1507, #1563): publish a commit status
 // `review-gate` on a PR's head SHA. It passes when the PR has the `review-acceptable`
-// label AND any of:
+// label AND the latest trusted verdict for the head SHA is a VISIBLE one.
 //
-//   1. Approve path (#1563): latest trusted (OWNER / MEMBER / COLLABORATOR) PR review
-//      for the current head SHA is APPROVED (workflow auto-adds the label). A trusted
-//      CHANGES_REQUESTED review for that SHA fails the gate.
-//   2. Marker path: latest trusted issue-comment marker for the head SHA says acceptable:
-//        <!-- review-gate: acceptable sha=<full 40-char head sha> -->
-//        <!-- review-gate: changes-requested sha=<full 40-char head sha> -->
-//   3. Carry path (#1555): merge-from-base-only tip above an acceptable anchor + label.
+// VISIBLE verdict rule (Jon, Dec 2026, after PR #1746 went green on a hidden marker with no
+// review text at all): a head is acceptable only when a trusted account (OWNER / MEMBER /
+// COLLABORATOR) has posted a PR issue comment or a PR review whose body, as RENDERED, says
+//     Acceptable to merge on head <full 40-char head sha>
+// together with substantive review text (at least MIN_REVIEW_CHARS characters of other
+// rendered text). "Rendered" means HTML comments, hidden HTML, link-reference definitions,
+// quoted (`>`) lines, fenced / indented code blocks and inline code spans are removed first.
+// The hidden marker `<!-- review-gate: acceptable sha=... -->` NEVER passes the gate on its
+// own; the status stays red and its description says what is missing. An Approve review with
+// no such visible text is likewise not enough.
 //
-// Markers in review bodies are ignored as verdict text (Approve/Changes Requested use
-// the review *state*, not the body). Markers on quoted (`>`) lines, inside fenced or
-// indented code blocks, or inside inline code spans are ignored. Comments are ordered
-// by created_at, so editing an old comment does not make its marker the latest.
+// Withdrawing is fail-safe, so any of these makes the head red (the latest verdict per SHA
+// wins, ordered by created_at / submitted_at; inside one body changes-requested beats
+// acceptable):
+//   - a trusted CHANGES_REQUESTED review for the head SHA,
+//   - the marker `<!-- review-gate: changes-requested sha=<sha> -->` (hidden is fine here),
+//   - visible text "Changes requested on head <sha>".
+//
+// Carry path (#1555): merge-from-base-only tip above an acceptable anchor + label. The anchor's
+// acceptable verdict must itself be a visible one (same rule as above).
+//
 // The label is removed on a new push (`synchronize`, unless carried: see CARRY below) and on
-// ANY run where it is present but the head has no acceptable Approve/marker and nothing
-// is carried (so a dropped push run self-heals; the reviewer Approves or posts the marker
-// first, then the label is present). Removing a PR label needs `pull-requests: write`.
+// ANY run where it is present but the head has no acceptable verdict and nothing is carried
+// (so a dropped push run self-heals). Removing a PR label needs `pull-requests: write`.
 // A non-404 failure (e.g. 403) is logged as a warning and is not fatal: the status is still
 // published, and is never success when the label is stale or the verdict is missing
-// (cultpodcasts/RedditPodcastPoster#1519).
-// CARRY (cultpodcasts/RedditPodcastPoster#1555): a head with no marker/Approve of its own
-// still passes when it is a chain of PURE merge-from-base commits (see merge-only-tip.cjs)
-// on top of a commit whose latest trusted marker is `acceptable`. The walk follows first
-// parents, at most MAX_HOPS hops, and stops at the nearest commit with a trusted marker:
-// `acceptable` carries, `changes-requested` blocks. The label is kept in that case (no
-// human re-mark). Filename overlap with main is allowed when the tip absorbs main cleanly
-// (delta subset of the base side and tip matches main on every main-touched path). Rebases,
-// feature commits, evil or divergent merges, an unverifiable listing or an API error do not
-// carry: the label is removed on a push as before (an API error keeps the label but fails the
-// status, so a re-run can heal it).
-// The chain is recomputed from live PR state on every run; no extra marker is written.
+// (cultpodcasts/RedditPodcastPoster#1519). A visible acceptable verdict that arrives in a PR
+// review auto-adds the label; one posted as a comment needs the reviewer to add it.
+// CARRY (cultpodcasts/RedditPodcastPoster#1555): a head with no verdict of its own still
+// passes when it is a chain of PURE merge-from-base commits (see merge-only-tip.cjs) on top
+// of a commit whose latest trusted verdict is `acceptable`. The walk follows first parents, at
+// most MAX_HOPS hops, and stops at the nearest commit with a trusted verdict: `acceptable`
+// carries, `changes-requested` blocks. The label is kept in that case (no human re-mark).
+// Filename overlap with main is allowed when the tip absorbs main cleanly (delta subset of the
+// base side and tip matches main on every main-touched path). Rebases, feature commits, evil or
+// divergent merges, an unverifiable listing or an API error do not carry: the label is removed
+// on a push as before (an API error keeps the label but fails the status, so a re-run can heal
+// it). The chain is recomputed from live PR state on every run; no extra marker is written.
 // After publishing the commit status, a non-success state fails the Actions job
 // (`core.setFailed`) so the check run is red when the status is red (#1563).
-// Comment bodies are only matched against MARKER_RE here; they are never passed to a shell
-// or a workflow expression. This is a process interlock, not a security boundary: every
+// Comment and review bodies are only matched against the regexes here; they are never passed to
+// a shell or a workflow expression. This is a process interlock, not a security boundary: every
 // agent and Jon post as the same OWNER account.
 // Mirrored across RedditPodcastPoster, Api and website. Tests: review-gate.test.cjs.
 
@@ -46,6 +54,11 @@ const LABEL = 'review-acceptable';
 const STATUS_CONTEXT = 'review-gate';
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const MARKER_RE = /<!--\s*review-gate:\s*(acceptable|changes-requested)\s+sha=([0-9a-fA-F]{40})\s*-->/gi;
+const ACCEPT_RE = /\bAcceptable to merge on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
+const CHANGES_RE = /\bChanges requested on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
+// Characters of rendered review text (verdict phrase, whitespace and markdown punctuation
+// excluded) a verdict body needs before it counts as a review rather than a stamp.
+const MIN_REVIEW_CHARS = 200;
 const MAX_DESCRIPTION = 140;
 
 // Drop quoted lines (`> ...`), fenced code blocks (``` or ~~~), 4-space/tab indented code
@@ -93,6 +106,28 @@ function stripQuotedAndFenced(body) {
   return stripInlineCodeSpans(stripIndentedCodeBlocks(kept.join('\n')));
 }
 
+// What a reader of the PR page actually sees (approximately): no HTML comments, no elements
+// carrying the `hidden` attribute, no raw tags (their attributes are invisible), no link
+// reference definitions (`[x]: <> "text"` renders nothing), and none of the quoted / code
+// forms above.
+function renderedText(body) {
+  if (typeof body !== 'string' || body.length === 0) return '';
+  const visible = body
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<([a-z][a-z0-9]*)\b[^>]*\shidden\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/^\s{0,3}\[[^\]\n]+\]:.*$/gm, '');
+  return stripQuotedAndFenced(visible);
+}
+
+function substantiveLength(rendered) {
+  return rendered
+    .replace(ACCEPT_RE, '')
+    .replace(CHANGES_RE, '')
+    .replace(/[\s*_#>\-|~[\]()!=+:.,;]/g, '')
+    .length;
+}
+
 function parseMarkers(body) {
   if (typeof body !== 'string' || body.length === 0) return [];
   const out = [];
@@ -102,75 +137,86 @@ function parseMarkers(body) {
   return out;
 }
 
-// entries: [{ at: created_at ISO string, association, body }]. Returns 'acceptable' | 'changes-requested' | null
-// for the latest trusted marker naming headSha; also whether any trusted marker names another SHA.
-function latestVerdict(entries, headSha) {
-  const sha = String(headSha || '').toLowerCase();
-  const trusted = (entries || [])
-    .filter((e) => TRUSTED_ASSOCIATIONS.has(String(e.association || '').toUpperCase()))
-    .map((e, i) => ({ ...e, i, t: Date.parse(e.at) || 0 }))
-    .sort((a, b) => a.t - b.t || a.i - b.i);
-  let verdict = null;
-  let staleMarker = false;
-  for (const e of trusted) {
-    for (const m of parseMarkers(e.body)) {
-      if (m.sha === sha) verdict = m.verdict;
-      else staleMarker = true;
-    }
-  }
-  return { verdict, staleMarker };
-}
+const isTrusted = (association) => TRUSTED_ASSOCIATIONS.has(String(association || '').toUpperCase());
 
-// Latest trusted PR review for headSha: APPROVED → 'acceptable', CHANGES_REQUESTED →
-// 'changes-requested'. Ignores COMMENTED / PENDING / DISMISSED and reviews whose commit_id
-// is not the current head. Ordered by submitted_at.
-function latestReviewVerdict(reviews, headSha) {
-  const sha = String(headSha || '').toLowerCase();
-  const trusted = (reviews || [])
-    .filter((r) => TRUSTED_ASSOCIATIONS.has(String(r.author_association || '').toUpperCase()))
-    .filter((r) => {
-      const state = String(r.state || '').toUpperCase();
-      return state === 'APPROVED' || state === 'CHANGES_REQUESTED';
-    })
-    .filter((r) => String(r.commit_id || '').toLowerCase() === sha)
-    .map((r, i) => ({ ...r, i, t: Date.parse(r.submitted_at) || 0 }))
-    .sort((a, b) => a.t - b.t || a.i - b.i);
-  if (trusted.length === 0) return null;
-  const state = String(trusted[trusted.length - 1].state || '').toUpperCase();
-  return state === 'APPROVED' ? 'acceptable' : 'changes-requested';
-}
-
-// Latest trusted verdict per SHA (same ordering and parsing as latestVerdict), as a Map.
-function latestVerdictsBySha(entries) {
+// entries: [{ at, association, body, kind?: 'comment'|'review', state?, commitId? }] (see
+// commentEntries / reviewEntries). Returns what the trusted entries establish, per SHA:
+//   bySha        Map sha -> { verdict: 'acceptable' | 'changes-requested', fromReview } (latest wins)
+//   hiddenOnly   shas that only have a hidden `acceptable` marker somewhere (never a verdict)
+//   thin         shas with a visible "Acceptable to merge on head" whose body lacks review text
+//   bareApprove  head shas of APPROVED reviews that carry no visible acceptable verdict
+function analyze(entries) {
   const trusted = (entries || [])
-    .filter((e) => TRUSTED_ASSOCIATIONS.has(String(e.association || '').toUpperCase()))
+    .filter((e) => isTrusted(e.association))
     .map((e, i) => ({ ...e, i, t: Date.parse(e.at) || 0 }))
     .sort((a, b) => a.t - b.t || a.i - b.i);
   const bySha = new Map();
+  const hiddenOnly = new Set();
+  const thin = new Set();
+  const bareApprove = new Set();
   for (const e of trusted) {
-    for (const m of parseMarkers(e.body)) bySha.set(m.sha, m.verdict);
+    const body = typeof e.body === 'string' ? e.body : '';
+    const found = new Map();
+    // changes-requested beats acceptable for the same SHA inside one body.
+    const note = (sha, verdict) => {
+      if (found.get(sha) !== 'changes-requested') found.set(sha, verdict);
+    };
+    for (const m of parseMarkers(body)) {
+      if (m.verdict === 'changes-requested') note(m.sha, 'changes-requested');
+      else hiddenOnly.add(m.sha);
+    }
+    const rendered = renderedText(body);
+    for (const m of rendered.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
+    const substantive = substantiveLength(rendered) >= MIN_REVIEW_CHARS;
+    for (const m of rendered.matchAll(ACCEPT_RE)) {
+      if (substantive) note(m[1].toLowerCase(), 'acceptable');
+      else thin.add(m[1].toLowerCase());
+    }
+    if (e.kind === 'review' && e.commitId) {
+      const commit = String(e.commitId).toLowerCase();
+      const state = String(e.state || '').toUpperCase();
+      if (state === 'CHANGES_REQUESTED') note(commit, 'changes-requested');
+      else if (state === 'APPROVED' && found.get(commit) !== 'acceptable') bareApprove.add(commit);
+    }
+    for (const [sha, verdict] of found) bySha.set(sha, { verdict, fromReview: e.kind === 'review' });
   }
-  return bySha;
+  return { bySha, hiddenOnly, thin, bareApprove };
+}
+
+// Latest trusted verdict for headSha: { verdict: 'acceptable' | 'changes-requested' | null,
+// fromReview, staleMarker (a trusted verdict or marker names another SHA), hiddenOnly, thin,
+// bareApprove } — the last three explain a null verdict.
+function latestVerdict(entries, headSha) {
+  const sha = String(headSha || '').toLowerCase();
+  const a = analyze(entries);
+  const hit = a.bySha.get(sha);
+  const others = [...a.bySha.keys(), ...a.hiddenOnly, ...a.thin].some((s) => s !== sha);
+  return {
+    verdict: hit ? hit.verdict : null,
+    fromReview: hit ? hit.fromReview : false,
+    staleMarker: others,
+    hiddenOnly: a.hiddenOnly.has(sha),
+    thin: a.thin.has(sha),
+    bareApprove: a.bareApprove.has(sha),
+  };
+}
+
+// Latest trusted verdict per SHA, as a Map sha -> verdict string (used by the carry walk).
+function latestVerdictsBySha(entries) {
+  const out = new Map();
+  for (const [sha, v] of analyze(entries).bySha) out.set(sha, v.verdict);
+  return out;
 }
 
 function truncate(s) {
   return s.length <= MAX_DESCRIPTION ? s : `${s.slice(0, MAX_DESCRIPTION - 1)}…`;
 }
 
-// Combined head verdict: Approve path wins over markers when present for this SHA
-// (Approve clears a prior changes-requested marker; Changes Requested blocks a marker).
-function headVerdict({ entries, headSha, reviewVerdict }) {
-  if (reviewVerdict === 'changes-requested' || reviewVerdict === 'acceptable') {
-    return { verdict: reviewVerdict, staleMarker: false, fromReview: true };
-  }
-  const m = latestVerdict(entries, headSha);
-  return { verdict: m.verdict, staleMarker: m.staleMarker, fromReview: false };
-}
+const headVerdict = ({ entries, headSha }) => latestVerdict(entries, headSha);
 
 // Pure decision. labels: string[]; pushed: true when this run is for a new push.
 // carry: result of the merge-from-base chain walk (see resolveCarry), or null when not attempted.
-// reviewVerdict: from latestReviewVerdict, or null.
-function evaluate({ labels, headSha, entries, pushed, carry, reviewVerdict }) {
+function evaluate({ labels, headSha, entries, pushed, carry }) {
   const short = String(headSha || '').slice(0, 7);
   const hasLabel = (labels || []).includes(LABEL);
   if (carry && carry.ok) {
@@ -191,61 +237,93 @@ function evaluate({ labels, headSha, entries, pushed, carry, reviewVerdict }) {
     if (carry && carry.reason) {
       return {
         state: 'failure',
-        description: truncate(`New commits (${short}) not carried: ${carry.reason}; reviewer must re-mark and re-add ${LABEL}`),
+        description: truncate(`New commits (${short}) not carried: ${carry.reason}; reviewer must re-review and re-add ${LABEL}`),
       };
     }
     return {
       state: 'failure',
-      description: truncate(`New commits (${short}): review needed; reviewer must re-mark this SHA acceptable and re-add ${LABEL}`),
+      description: truncate(`New commits (${short}): review needed; reviewer must post a visible acceptable review for this SHA and re-add ${LABEL}`),
     };
   }
-  const { verdict, staleMarker, fromReview } = headVerdict({ entries, headSha, reviewVerdict });
-  if (verdict === 'acceptable' && hasLabel) {
+  const v = headVerdict({ entries, headSha });
+  if (v.verdict === 'acceptable' && hasLabel) {
     return {
       state: 'success',
-      description: truncate(fromReview
-        ? `Reviewer approved ${short}`
-        : `Reviewer marked ${short} acceptable`),
+      description: truncate(v.fromReview ? `Reviewer approved ${short} (visible review)` : `Visible review: acceptable to merge on ${short}`),
     };
   }
-  if (verdict === 'changes-requested') {
+  if (v.verdict === 'changes-requested') {
     return { state: 'failure', description: truncate(`Reviewer requested changes on ${short}`) };
   }
-  if (verdict === 'acceptable') {
+  if (v.verdict === 'acceptable') {
     return { state: 'failure', description: truncate(`${short} marked acceptable but label ${LABEL} is missing`) };
   }
-  if (staleMarker) {
-    return { state: 'failure', description: truncate(`Review marker is for an older commit; ${short} not reviewed yet`) };
+  if (v.thin) {
+    return {
+      state: 'failure',
+      description: truncate(`Acceptable comment for ${short} has no review text (need ${MIN_REVIEW_CHARS}+ chars): say what was reviewed`),
+    };
+  }
+  if (v.hiddenOnly) {
+    return {
+      state: 'failure',
+      description: truncate(`Hidden marker for ${short} is not enough: post a visible "Acceptable to merge on head <full sha>" review comment`),
+    };
+  }
+  if (v.bareApprove) {
+    return {
+      state: 'failure',
+      description: truncate(`Approve on ${short} has no visible "Acceptable to merge on head <full sha>" review text`),
+    };
+  }
+  if (v.staleMarker) {
+    return { state: 'failure', description: truncate(`Review verdict is for an older commit; ${short} not reviewed yet`) };
   }
   return {
     state: 'failure',
-    description: truncate(`Awaiting review-implement-pr: no acceptable marker for ${short}${hasLabel ? '' : ` and no ${LABEL} label`}`),
+    description: truncate(`Awaiting review-implement-pr: no visible "Acceptable to merge on head" review for ${short}${hasLabel ? '' : ` and no ${LABEL} label`}`),
   };
 }
 
-// Issue comments only; ordered by created_at (an edit changes content, not conversation order).
+// Issue comments; ordered by created_at (an edit changes content, not conversation order).
 function commentEntries(comments) {
-  return (comments || []).map((c) => ({ at: c.created_at, association: c.author_association, body: c.body }));
+  return (comments || []).map((c) => ({
+    kind: 'comment', at: c.created_at, association: c.author_association, body: c.body,
+  }));
 }
 
-// Remove the label on a new push, or whenever it is present without an acceptable
-// Approve/marker for the current head SHA. State-based, so a push run replaced in the
-// concurrency queue self-heals. A carried acceptance keeps the label; so does an
-// unverifiable carry (API error), which fails the status instead so a re-run can heal it.
-function shouldRemoveLabel({ labels, headSha, entries, pushed, carry, reviewVerdict }) {
+// PR reviews, ordered by submitted_at. Dismissed / pending reviews are dropped entirely
+// (a dismissal withdraws the review). A review's body counts like a comment body; its state
+// can only withdraw (CHANGES_REQUESTED on that commit), never clear the gate by itself.
+function reviewEntries(reviews) {
+  return (reviews || [])
+    .filter((r) => {
+      const state = String(r.state || '').toUpperCase();
+      return state === 'APPROVED' || state === 'CHANGES_REQUESTED' || state === 'COMMENTED';
+    })
+    .map((r) => ({
+      kind: 'review', at: r.submitted_at, association: r.author_association, body: r.body,
+      state: r.state, commitId: r.commit_id,
+    }));
+}
+
+// Remove the label on a new push, or whenever it is present without an acceptable verdict
+// for the current head SHA. State-based, so a push run replaced in the concurrency queue
+// self-heals. A carried acceptance keeps the label; so does an unverifiable carry (API
+// error), which fails the status instead so a re-run can heal it.
+function shouldRemoveLabel({ labels, headSha, entries, pushed, carry }) {
   if (!(labels || []).includes(LABEL)) return false;
   if (carry && (carry.ok || carry.apiError)) return false;
   if (pushed) return true;
-  return headVerdict({ entries, headSha, reviewVerdict }).verdict !== 'acceptable';
+  return headVerdict({ entries, headSha }).verdict !== 'acceptable';
 }
 
-// Walk merge-from-base hops from the head to the nearest commit with a trusted marker.
-// Only attempted when the head has no Approve/marker of its own and the label is present
-// (without the label there is nothing to carry). Resolves the walk result, or null when
-// not attempted.
-async function resolveCarry({ github, owner, repo, baseRef, headSha, labels, entries, reviewVerdict, walk = walkMergeOnlyChain }) {
+// Walk merge-from-base hops from the head to the nearest commit with a trusted verdict.
+// Only attempted when the head has no verdict of its own and the label is present (without
+// the label there is nothing to carry). Resolves the walk result, or null when not attempted.
+async function resolveCarry({ github, owner, repo, baseRef, headSha, labels, entries, walk = walkMergeOnlyChain }) {
   if (!(labels || []).includes(LABEL)) return null;
-  if (headVerdict({ entries, headSha, reviewVerdict }).verdict !== null) return null;
+  if (headVerdict({ entries, headSha }).verdict !== null) return null;
   const bySha = latestVerdictsBySha(entries);
   const classify = (sha) => {
     const v = bySha.get(String(sha).toLowerCase());
@@ -293,19 +371,18 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
   const comments = await github.paginate(github.rest.issues.listComments, {
     owner, repo, issue_number: number, per_page: 100,
   });
-  const entries = commentEntries(comments);
-
   const reviews = await github.paginate(github.rest.pulls.listReviews, {
     owner, repo, pull_number: number, per_page: 100,
   });
-  const reviewVerdict = latestReviewVerdict(reviews, headSha);
+  const entries = [...commentEntries(comments), ...reviewEntries(reviews)];
 
-  // Approve path: ensure the label exists before evaluate so Approve alone clears the gate.
-  if (reviewVerdict === 'acceptable' && !labels.includes(LABEL)) {
+  // Review path: a visible acceptable verdict posted as a PR review auto-adds the label.
+  const head = headVerdict({ entries, headSha });
+  if (!pushed && head.verdict === 'acceptable' && head.fromReview && !labels.includes(LABEL)) {
     try {
       await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [LABEL] });
       labels = [...labels, LABEL];
-      core.info(`Added ${LABEL}: trusted Approve for ${headSha}.`);
+      core.info(`Added ${LABEL}: trusted visible acceptable review for ${headSha}.`);
     } catch (err) {
       const reason = err.message || String(err);
       const msg = `Failed to add ${LABEL} (${err.status || 'error'}): ${reason}. Publishing review-gate status anyway.`;
@@ -315,7 +392,7 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
   }
 
   const carry = await resolveCarry({
-    github, owner, repo, baseRef: pr.base && pr.base.ref, headSha, labels, entries, reviewVerdict, walk,
+    github, owner, repo, baseRef: pr.base && pr.base.ref, headSha, labels, entries, walk,
   });
   if (carry) {
     core.info(carry.ok
@@ -324,7 +401,7 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
   }
 
   let removalFailed = false;
-  if (shouldRemoveLabel({ labels, headSha, entries, pushed, carry, reviewVerdict })) {
+  if (shouldRemoveLabel({ labels, headSha, entries, pushed, carry })) {
     try {
       await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name: LABEL });
       core.info(`Removed ${LABEL}: ${pushed ? 'new push' : 'no acceptable verdict'} for ${headSha}.`);
@@ -342,9 +419,9 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
     }
   }
 
-  let result = evaluate({ labels, headSha, entries, pushed, carry, reviewVerdict });
+  let result = evaluate({ labels, headSha, entries, pushed, carry });
   // A failed removal must never pass the gate: the label is still stale, or the
-  // marker is missing. evaluate() already fails in those cases; this is a guard.
+  // verdict is missing. evaluate() already fails in those cases; this is a guard.
   if (removalFailed && result.state === 'success') {
     result = {
       state: 'failure',
@@ -372,7 +449,8 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
 }
 
 module.exports = {
-  LABEL, STATUS_CONTEXT, MARKER_RE, stripQuotedAndFenced, parseMarkers, latestVerdict, latestVerdictsBySha,
-  latestReviewVerdict, headVerdict, evaluate, commentEntries, shouldRemoveLabel, resolveCarry,
+  LABEL, STATUS_CONTEXT, MARKER_RE, ACCEPT_RE, CHANGES_RE, MIN_REVIEW_CHARS,
+  stripQuotedAndFenced, renderedText, parseMarkers, analyze, latestVerdict, latestVerdictsBySha,
+  headVerdict, evaluate, commentEntries, reviewEntries, shouldRemoveLabel, resolveCarry,
   prNumberFromContext, run,
 };

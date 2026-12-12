@@ -8,7 +8,11 @@ const { createRepo } = require('./git-graph-fake.cjs');
 
 const SHA = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
-const ok = (sha = SHA) => `Summary: acceptable\n<!-- review-gate: acceptable sha=${sha} -->`;
+const REVIEW_TEXT = 'Reviewed the diff and the touched files: the decision logic is pure and covered by tests, '
+  + 'the workflow still runs from the default branch, and the docs match the behaviour. No must-fix items remain; the two nits are ticketed and the inline threads are resolved.';
+const visible = (sha = SHA) => `${REVIEW_TEXT}\n\n**Acceptable to merge on head ${sha}**`;
+const ok = (sha = SHA) => `${visible(sha)}\n<!-- review-gate: acceptable sha=${sha} -->`;
+const hidden = (sha = SHA) => `<!-- review-gate: acceptable sha=${sha} -->`;
 const no = (sha = SHA) => `<!-- review-gate: changes-requested sha=${sha} -->`;
 const quote = (s) => s.split('\n').map((l) => `> ${l}`).join('\n');
 const e = (body, at = '2026-11-21T18:00:00Z', association = 'OWNER') => ({ body, at, association });
@@ -235,60 +239,60 @@ test('run: posts success status on head sha from an issue comment', async () => 
   assert.deepEqual(calls.removed, []);
 });
 
-const rev = (state, commit_id = SHA, submitted_at = '2026-11-21T18:00:00Z', author_association = 'OWNER') =>
-  ({ state, commit_id, submitted_at, author_association });
+const rev = (state, commit_id = SHA, submitted_at = '2026-11-21T18:00:00Z', author_association = 'OWNER', body = '') =>
+  ({ state, commit_id, submitted_at, author_association, body });
 
-test('latestReviewVerdict: Approve/Changes Requested for head only; ignores COMMENTED and other SHAs', () => {
-  assert.equal(g.latestReviewVerdict([rev('APPROVED')], SHA), 'acceptable');
-  assert.equal(g.latestReviewVerdict([rev('CHANGES_REQUESTED')], SHA), 'changes-requested');
-  assert.equal(g.latestReviewVerdict([rev('COMMENTED')], SHA), null);
-  assert.equal(g.latestReviewVerdict([rev('APPROVED', OLD)], SHA), null);
-  assert.equal(g.latestReviewVerdict([
-    rev('CHANGES_REQUESTED', SHA, '2026-11-21T18:00:00Z'),
-    rev('APPROVED', SHA, '2026-11-21T19:00:00Z'),
-  ], SHA), 'acceptable');
-  assert.equal(g.latestReviewVerdict([rev('APPROVED', SHA, undefined, 'NONE')], SHA), null);
+test('reviewEntries: dismissed and pending reviews are dropped', () => {
+  const r = g.reviewEntries([rev('APPROVED'), rev('DISMISSED'), rev('PENDING'), rev('CHANGES_REQUESTED'), rev('COMMENTED')]);
+  assert.deepEqual(r.map((x) => x.state), ['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED']);
 });
 
-test('evaluate: trusted Approve for head + label passes', () => {
-  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries: [], reviewVerdict: 'acceptable' });
+test('evaluate: an Approve review with no visible review text does not pass', () => {
+  const entries = g.reviewEntries([rev('APPROVED')]);
+  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries });
+  assert.equal(r.state, 'failure');
+  assert.match(r.description, /Approve on .* no visible/);
+});
+
+test('evaluate: an Approve review whose body says Acceptable to merge on head, with review text, passes', () => {
+  const entries = g.reviewEntries([rev('APPROVED', SHA, undefined, 'OWNER', visible())]);
+  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries });
   assert.equal(r.state, 'success');
   assert.match(r.description, /approved/);
 });
 
-test('evaluate: trusted Changes Requested for head fails even with an acceptable marker', () => {
-  const r = g.evaluate({
-    labels: LABELLED, headSha: SHA, entries: [e(ok())], reviewVerdict: 'changes-requested',
-  });
+test('evaluate: Changes Requested for head fails even with a visible acceptable comment', () => {
+  const entries = [e(ok(), '2026-11-21T18:00:00Z'), ...g.reviewEntries([rev('CHANGES_REQUESTED', SHA, '2026-11-21T19:00:00Z')])];
+  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /requested changes/);
 });
 
-test('evaluate: Approve for head clears a prior changes-requested marker', () => {
-  const r = g.evaluate({
-    labels: LABELLED, headSha: SHA, entries: [e(no())], reviewVerdict: 'acceptable',
-  });
-  assert.equal(r.state, 'success');
+test('evaluate: a later visible acceptable review clears an earlier Changes Requested', () => {
+  const entries = g.reviewEntries([
+    rev('CHANGES_REQUESTED', SHA, '2026-11-21T18:00:00Z'),
+    rev('APPROVED', SHA, '2026-11-21T19:00:00Z', 'OWNER', visible()),
+  ]);
+  assert.equal(g.evaluate({ labels: LABELLED, headSha: SHA, entries }).state, 'success');
 });
 
-test('evaluate: marker path still works when there is no review verdict', () => {
-  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok())], reviewVerdict: null });
-  assert.equal(r.state, 'success');
-  assert.match(r.description, /marked/);
+test('evaluate: untrusted reviewers never pass the gate', () => {
+  const entries = g.reviewEntries([rev('APPROVED', SHA, undefined, 'NONE', visible())]);
+  assert.equal(g.evaluate({ labels: LABELLED, headSha: SHA, entries }).state, 'failure');
 });
 
-test('shouldRemoveLabel: Approve for head keeps the label; Changes Requested removes it', () => {
+test('shouldRemoveLabel: a visible acceptable review keeps the label; Changes Requested removes it', () => {
   assert.equal(g.shouldRemoveLabel({
-    labels: LABELLED, headSha: SHA, entries: [], reviewVerdict: 'acceptable',
+    labels: LABELLED, headSha: SHA, entries: g.reviewEntries([rev('APPROVED', SHA, undefined, 'OWNER', visible())]),
   }), false);
   assert.equal(g.shouldRemoveLabel({
-    labels: LABELLED, headSha: SHA, entries: [e(ok())], reviewVerdict: 'changes-requested',
+    labels: LABELLED, headSha: SHA, entries: [e(ok()), ...g.reviewEntries([rev('CHANGES_REQUESTED', SHA, '2026-11-21T19:00:00Z')])],
   }), true);
 });
 
-test('run: Approve for head auto-adds label and posts success', async () => {
+test('run: a visible acceptable Approve for head auto-adds label and posts success', async () => {
   const { github, calls } = fakeGithub({
-    labels: [], comments: [], reviews: [rev('APPROVED')],
+    labels: [], comments: [], reviews: [rev('APPROVED', SHA, undefined, 'OWNER', visible())],
   });
   const r = await g.run({
     github, core, context: ctx('pull_request_review', 'submitted', { pull_request: { number: 1 } }),
@@ -428,10 +432,10 @@ test('comments are ordered by created_at: editing an older acceptable does not o
   assert.deepEqual(g.commentEntries([c('x', 'C', 'OWNER', 'U')]).map((e) => e.at), ['C']);
 });
 
-test('multiple markers in one body: the last one wins', () => {
-  const body = `${ok()}\n${no()}`;
-  assert.equal(g.latestVerdict([e(body)], SHA).verdict, 'changes-requested');
-  assert.equal(g.latestVerdict([e(`${no()}\n${ok()}`)], SHA).verdict, 'acceptable');
+test('one body naming both verdicts for the head: changes-requested wins', () => {
+  assert.equal(g.latestVerdict([e(`${ok()}\n${no()}`)], SHA).verdict, 'changes-requested');
+  assert.equal(g.latestVerdict([e(`${no()}\n${ok()}`)], SHA).verdict, 'changes-requested');
+  assert.equal(g.latestVerdict([e(ok())], SHA).verdict, 'acceptable');
 });
 
 test('quoted and fenced markers are ignored', () => {
@@ -610,6 +614,140 @@ test('run (real walker): a changes-requested marker on the anchor blocks the car
   assert.equal(r.state, 'failure');
   assert.deepEqual(calls.removed, ['review-acceptable']);
 });
+
+// ---- Visible verdict rule (PR #1746: green on a hidden marker with no review text) ----
+const gate = (entries, extra = {}) => g.evaluate({ labels: LABELLED, headSha: SHA, entries, ...extra });
+
+test('visible rule: the hidden marker alone keeps the status red and says what is missing', () => {
+  const r = gate([e(hidden())]);
+  assert.equal(r.state, 'failure');
+  assert.match(r.description, /Hidden marker/);
+  assert.match(r.description, /Acceptable to merge on head/);
+  assert.ok(r.description.length <= 140);
+});
+
+test('visible rule: a marker plus a stamp-only phrase (no review text) stays red', () => {
+  const r = gate([e(`Acceptable to merge on head ${SHA}\n${hidden()}`)]);
+  assert.equal(r.state, 'failure');
+  assert.match(r.description, /no review text/);
+});
+
+test('visible rule: a visible comment with review text passes, with or without a hidden marker', () => {
+  assert.equal(gate([e(visible())]).state, 'success');
+  assert.equal(gate([e(ok())]).state, 'success');
+  assert.match(gate([e(visible())]).description, /Visible review/);
+});
+
+test('visible rule: the phrase needs the full 40-char sha of the head', () => {
+  assert.equal(gate([e(visible(OLD))]).state, 'failure');
+  assert.match(gate([e(visible(OLD))]).description, /older commit/);
+  assert.equal(gate([e(`${REVIEW_TEXT}\n\nAcceptable to merge on head ${SHA.slice(0, 7)}`)]).state, 'failure');
+  assert.equal(gate([e(`${REVIEW_TEXT}\n\nAcceptable to merge on head ${SHA}a`)]).state, 'failure');
+  assert.equal(gate([e(`${REVIEW_TEXT}\n\nacceptable to MERGE on HEAD ${SHA.toUpperCase()}`)]).state, 'success');
+});
+
+test('visible rule: text only a marker-reader sees does not count (html comments, hidden html, reference links)', () => {
+  const phrase = `Acceptable to merge on head ${SHA}`;
+  for (const body of [
+    `${REVIEW_TEXT}\n<!-- ${phrase} -->`,
+    `${REVIEW_TEXT}\n<div hidden>${phrase}</div>`,
+    `${REVIEW_TEXT}\n<img alt="${phrase}" src="x">`,
+    `${REVIEW_TEXT}\n[//]: # (${phrase})`,
+    `${REVIEW_TEXT}\n[note]: <> "${phrase}"`,
+  ]) assert.equal(gate([e(body)]).state, 'failure', body);
+  // review text hidden in an html comment does not make a stamp substantive
+  assert.equal(gate([e(`<!-- ${REVIEW_TEXT} -->\nAcceptable to merge on head ${SHA}`)]).state, 'failure');
+});
+
+test('visible rule: quoted, fenced, indented and inline-code verdicts are ignored', () => {
+  const phrase = `Acceptable to merge on head ${SHA}`;
+  for (const body of [
+    `${REVIEW_TEXT}\n\n${quote(phrase)}`,
+    `${REVIEW_TEXT}\n\n\`\`\`\n${phrase}\n\`\`\``,
+    `${REVIEW_TEXT}\n\n~~~\n${phrase}\n~~~`,
+    `${REVIEW_TEXT}\n\n    ${phrase}`,
+    `${REVIEW_TEXT}\n\nPost \`${phrase}\` when ready.`,
+  ]) assert.equal(gate([e(body)]).state, 'failure', body);
+  // quoting an old acceptable after a changes-requested must not flip the gate back
+  const r = gate([e(visible(), '2026-11-21T18:00:00Z'), e(no(), '2026-11-21T19:00:00Z'),
+    e(quote(visible()), '2026-11-21T20:00:00Z')]);
+  assert.equal(r.state, 'failure');
+  assert.match(r.description, /requested changes/);
+});
+
+test('visible rule: only trusted accounts count', () => {
+  for (const association of ['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', null]) {
+    assert.equal(gate([e(visible(), undefined, association)]).state, 'failure', String(association));
+  }
+  for (const association of ['OWNER', 'MEMBER', 'COLLABORATOR']) {
+    assert.equal(gate([e(visible(), undefined, association)]).state, 'success', association);
+  }
+});
+
+test('visible rule: the label is still required', () => {
+  const r = g.evaluate({ labels: [], headSha: SHA, entries: [e(visible())] });
+  assert.equal(r.state, 'failure');
+  assert.match(r.description, /label/);
+});
+
+test('visible rule: changes-requested wins, as a hidden marker, visible text, or a review state', () => {
+  const later = '2026-11-21T19:00:00Z';
+  for (const withdrawal of [e(no(), later), e(`Changes requested on head ${SHA}: see threads`, later),
+    ...g.reviewEntries([rev('CHANGES_REQUESTED', SHA, later)]).map((x) => [x])]) {
+    const entries = Array.isArray(withdrawal) ? [e(visible()), ...withdrawal] : [e(visible()), withdrawal];
+    const r = gate(entries);
+    assert.equal(r.state, 'failure');
+    assert.match(r.description, /requested changes/);
+  }
+  // a later visible acceptable beats an earlier withdrawal; latest per head wins
+  assert.equal(gate([e(no(), '2026-11-21T18:00:00Z'), e(visible(), '2026-11-21T19:00:00Z')]).state, 'success');
+});
+
+test('visible rule: a dismissed Changes Requested no longer withdraws', () => {
+  const entries = [e(visible()), ...g.reviewEntries([rev('DISMISSED', SHA, '2026-11-21T19:00:00Z')])];
+  assert.equal(gate(entries).state, 'success');
+});
+
+test('visible rule: the carry anchor must be a visible verdict', async () => {
+  let classify;
+  const walk = async (a) => { classify = a.classify; return carryOk(); };
+  const base = { github: {}, owner: 'o', repo: 'r', baseRef: 'main', headSha: SHA, labels: LABELLED, walk };
+  await g.resolveCarry({ ...base, entries: [e(hidden(OLD))] });
+  assert.equal(classify(OLD), null);
+  await g.resolveCarry({ ...base, entries: [e(visible(OLD))] });
+  assert.equal(classify(OLD), 'stop');
+  // a hidden-marker-only head has no verdict of its own, so carry is still attempted
+  assert.equal((await g.resolveCarry({ ...base, entries: [e(hidden()), e(visible(OLD))] })).ok, true);
+});
+
+test('visible rule (run): a hidden marker alone posts a failure status and fails the job', async () => {
+  const { github, calls } = fakeGithub({ labels: LABELLED, comments: [c(hidden())] });
+  const failures = [];
+  const r = await g.run({ github, core: { info() {}, setFailed(m) { failures.push(m); } }, context: commentCtx() });
+  assert.equal(r.state, 'failure');
+  assert.equal(calls.statuses[0].state, 'failure');
+  assert.match(calls.statuses[0].description, /Hidden marker/);
+  assert.deepEqual(calls.removed, ['review-acceptable']);
+  assert.equal(failures.length, 1);
+});
+
+test('visible rule (run): a visible comment posts success', async () => {
+  const { github, calls } = fakeGithub({ labels: LABELLED, comments: [c(visible())] });
+  const r = await g.run({ github, core, context: commentCtx() });
+  assert.equal(r.state, 'success');
+  assert.equal(calls.statuses[0].state, 'success');
+});
+
+test('visible rule (run): the carry rule is unchanged for a visible anchor', async () => {
+  const { github, calls } = fakeGithub({ labels: LABELLED, comments: [c(visible(OLD))] });
+  const r = await g.run({ github, core, context: pushCtx(), walk: walkOk });
+  assert.equal(r.state, 'success');
+  assert.deepEqual(calls.removed, []);
+  const hiddenAnchor = fakeGithub({ labels: LABELLED, comments: [c(hidden(OLD))] });
+  const r2 = await g.run({ github: hiddenAnchor.github, core, context: pushCtx() });
+  assert.equal(r2.state, 'failure');
+});
+
 // Static guards on the workflow so the P1/P2 fixes can't regress.
 const workflow = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'review-gate.yml'), 'utf8');
 const code = workflow.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
@@ -619,6 +757,7 @@ test('workflow: pull_request_target + issue_comment + pull_request_review; no pl
   assert.match(on, /^  pull_request_target:/m);
   assert.match(on, /^  issue_comment:/m);
   assert.match(on, /^  pull_request_review:/m);
+  assert.match(on, /pull_request_review:\s*\n\s+types:\s*\[submitted, edited, dismissed\]/);
   assert.doesNotMatch(on, /^  pull_request:/m);
 });
 
