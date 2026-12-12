@@ -18,6 +18,7 @@ public class StagedSubmissionBulkCommitterRules
     private readonly List<(Guid Id, StagedSubmissionDecision Decision)> _commits = [];
     private readonly HashSet<Guid> _throwOn = [];
     private Guid? _parentCreatedFor;
+    private Guid? _rejectedWithParentFor;
     private Guid _createdParentId;
 
     public StagedSubmissionBulkCommitterRules()
@@ -37,6 +38,12 @@ public class StagedSubmissionBulkCommitterRules
                 }
 
                 _commits.Add((id, d!));
+                if (id == _rejectedWithParentFor)
+                {
+                    return new StagedCommitOutcome(StagedCommitOutcomeKind.Rejected, ParentId: _createdParentId,
+                        ParentCreated: true, Message: "synthetic refusal");
+                }
+
                 return id == _parentCreatedFor
                     ? new StagedCommitOutcome(StagedCommitOutcomeKind.Committed, ParentId: _createdParentId,
                         ParentCreated: true)
@@ -87,6 +94,13 @@ public class StagedSubmissionBulkCommitterRules
         _staged.Add(item);
         return item;
     }
+
+    private static StagedSubmissionParent NewParent(
+        string name, StagedSubmissionParentKind kind = StagedSubmissionParentKind.Podcast) => new()
+    {
+        Mode = StagedSubmissionParentMode.New, Kind = kind,
+        Draft = new StagedSubmissionParentDraft { Name = name }
+    };
 
     private Task<IReadOnlyList<StagedBulkCommitItem>> Run() =>
         _mocker.CreateInstance<StagedSubmissionBulkCommitter>()
@@ -224,5 +238,86 @@ public class StagedSubmissionBulkCommitterRules
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
         results.Single(r => r.StagedSubmissionId == fine.Id).Outcome!.Outcome
             .Should().Be(StagedCommitOutcomeKind.Committed);
+    }
+
+    [Fact(DisplayName =
+        "A first commit refused after its new parent was written still shares that parent: the second item with the same name commits to the written parent id, so no duplicate parent is made.")]
+    public async Task refused_first_commit_with_written_parent_is_shared()
+    {
+        // Arrange
+        var created = Guid.NewGuid();
+        var first = Item(parent: NewParent("Synthetic Show"));
+        var second = Item(parent: NewParent("synthetic show"));
+        _rejectedWithParentFor = first.Id;
+        _createdParentId = created;
+
+        // Act
+        await Run();
+
+        // Assert
+        var secondDecision = _commits.Single(c => c.Id == second.Id).Decision;
+        secondDecision.ParentId.Should().Be(created);
+        secondDecision.NewParentName.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "A first commit that throws reports no created parent, so a second item with the same new-parent name creates its own parent (known residual, pinned until the committer reports the parent on failure).")]
+    public async Task thrown_first_commit_does_not_share_a_parent()
+    {
+        // Arrange
+        var first = Item(parent: NewParent("Synthetic Show"));
+        var second = Item(parent: NewParent("Synthetic Show"));
+        _throwOn.Add(first.Id);
+
+        // Act
+        await Run();
+
+        // Assert
+        var secondDecision = _commits.Single(c => c.Id == second.Id).Decision;
+        secondDecision.ParentId.Should().BeNull();
+        secondDecision.NewParentName.Should().Be("Synthetic Show");
+    }
+
+    [Fact(DisplayName =
+        "Items that are skipped (not High confidence) do not use up the per-call cap: MaxPerCall committable items after skipped ones are all attempted.")]
+    public async Task skipped_items_do_not_consume_the_cap()
+    {
+        // Arrange
+        for (var i = 0; i < 10; i++)
+        {
+            Item(StagedSubmissionConfidence.Low);
+        }
+
+        for (var i = 0; i < StagedSubmissionBulkCommitter.MaxPerCall; i++)
+        {
+            Item();
+        }
+
+        // Act
+        var results = await Run();
+
+        // Assert
+        _commits.Should().HaveCount(StagedSubmissionBulkCommitter.MaxPerCall);
+        results.Count(r => r.Attempted).Should().Be(StagedSubmissionBulkCommitter.MaxPerCall);
+        results.Should().NotContain(r => r.SkippedReason == StagedSubmissionBulkCommitter.LeftForNextCall);
+    }
+
+    [Fact(DisplayName =
+        "The same new-parent name under different parent kinds is not shared: each kind creates its own parent.")]
+    public async Task same_name_under_different_kinds_is_not_shared()
+    {
+        // Arrange
+        var podcast = Item(parent: NewParent("Synthetic Show"));
+        var tv = Item(parent: NewParent("Synthetic Show", StagedSubmissionParentKind.TvShow));
+        _parentCreatedFor = podcast.Id;
+        _createdParentId = Guid.NewGuid();
+
+        // Act
+        await Run();
+
+        // Assert
+        var tvDecision = _commits.Single(c => c.Id == tv.Id).Decision;
+        tvDecision.ParentId.Should().BeNull();
+        tvDecision.NewParentName.Should().Be("Synthetic Show");
     }
 }

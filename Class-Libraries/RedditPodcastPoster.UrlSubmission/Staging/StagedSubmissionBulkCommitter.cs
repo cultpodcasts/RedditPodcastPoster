@@ -42,6 +42,9 @@ public sealed class StagedSubmissionBulkCommitter(
     /// </summary>
     public const int MaxPerCall = 50;
 
+    /// <summary>The skip reason for items beyond <see cref="MaxPerCall"/>.</summary>
+    public const string LeftForNextCall = "Left for the next call (per-call limit).";
+
     public async Task<IReadOnlyList<StagedBulkCommitItem>> CommitHighConfidence(
         string actorSubject,
         IndexingContext indexingContext,
@@ -49,8 +52,12 @@ public sealed class StagedSubmissionBulkCommitter(
     {
         var staged = await stagedSubmissionService.List(StagedSubmissionState.Staged, null, cancellationToken);
         var results = new List<StagedBulkCommitItem>();
-        // Two items proposing the same new parent must share the one parent the first creates (not make two).
-        var createdParents = new Dictionary<(StagedSubmissionParentKind, string), Guid>();
+        // Two items proposing the same new parent must share the one parent the first creates (not make two). A parent
+        // is shared once a commit reports it created, including a refusal after the parent was written (the parent
+        // exists under its pre-allocated id and the first item's retry resumes onto it). A throw reports nothing, so
+        // a same-name item after a thrown commit still creates its own parent (residual, see the rules test).
+        var createdParents = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var attempted = 0;
         foreach (var item in staged.Where(x => x.Source == StagedSubmissionSource.Discovery))
         {
             var decision = TryBuildDecision(item, out var skipped);
@@ -60,28 +67,28 @@ public sealed class StagedSubmissionBulkCommitter(
                 continue;
             }
 
-            if (decision.ParentId is null && decision.NewParentName is { } newName && decision.ParentKind is { } newKind
-                && createdParents.TryGetValue((newKind, newName.ToLowerInvariant()), out var sharedParent))
+            var newParentKey = NewParentKey(decision);
+            if (newParentKey != null && createdParents.TryGetValue(newParentKey, out var sharedParent))
             {
                 decision.ParentId = sharedParent;
                 decision.NewParentName = null;
             }
 
-            if (results.Count(x => x.Attempted) >= MaxPerCall)
+            if (attempted >= MaxPerCall)
             {
                 results.Add(new StagedBulkCommitItem(item.Id, false, SkippedReason: LeftForNextCall));
                 continue;
             }
 
+            attempted++;
             try
             {
                 var outcome = await stagedSubmissionCommitter.Commit(
                     item.Id, item.ETag, decision, actorSubject, indexingContext, cancellationToken);
                 results.Add(new StagedBulkCommitItem(item.Id, true, outcome));
-                if (outcome is { ParentCreated: true, ParentId: { } createdId }
-                    && item.ProposedParent is { Mode: StagedSubmissionParentMode.New, Draft: { } draft })
+                if (newParentKey != null && outcome is { ParentCreated: true, ParentId: { } createdId })
                 {
-                    createdParents[(item.ProposedParent.Kind, draft.Name.Trim().ToLowerInvariant())] = createdId;
+                    createdParents[newParentKey] = createdId;
                 }
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -95,7 +102,11 @@ public sealed class StagedSubmissionBulkCommitter(
         return results;
     }
 
-    public const string LeftForNextCall = "Left for the next call (per-call limit).";
+    /// <summary>The one key a new parent is shared under (kind + trimmed name, case-insensitive); null when the decision names no new parent.</summary>
+    private static string? NewParentKey(StagedSubmissionDecision decision) =>
+        decision is { ParentId: null, ParentKind: { } kind, NewParentName: { } name }
+            ? $"{kind}|{name.Trim()}"
+            : null;
 
     private static StagedSubmissionDecision? TryBuildDecision(StagedSubmission item, out string? skippedReason)
     {
