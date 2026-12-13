@@ -38,6 +38,10 @@ namespace Api.Services.News;
 /// the old <c>/tv/...</c> URLs reach the news show. It is written before any TV row is deleted: a failed write returns
 /// Failed with the TV rows kept, so a re-send resumes (a delete first would leave nothing to resume). The write is an
 /// idempotent KV put of the same value. A redirect that would loop is refused before anything is created.</item>
+/// <item>Repoint every earlier <c>tv/*</c> rename key whose value is the old TV show name to the same news value
+/// (#1774), so <c>tv/A</c> → <c>B</c> becomes <c>tv/A</c> → <c>news/{organisation}/{show}</c>, one hop for the list and
+/// item URLs. Also before any TV row is deleted; a failure returns Failed with the TV rows kept, and a re-run writes
+/// nothing more.</item>
 /// <item>Delete each TV episode row, then the TV show document (best effort).</item>
 /// <item>Delete short-link records for the migrated reports (best effort).</item>
 /// </list>
@@ -401,6 +405,14 @@ public class TvShowNewsShowMoveService(
                     Error: "The tv redirect could not be written. TV show rows kept; re-send to resume");
             }
 
+            // A chain tv/A -> {old name} would be two hops (and its item URLs 404): repoint it at the news value (#1774).
+            if (!await TryRepointChain(redirect))
+            {
+                return new TvShowNewsShowMoveResult(
+                    TvShowNewsShowMoveStatus.Failed,
+                    Error: "The earlier tv redirects could not be repointed. TV show rows kept; re-send to resume");
+            }
+
             foreach (var episode in episodes)
             {
                 await tvShowEpisodeRepository.Delete(show.Id, episode.Id);
@@ -447,6 +459,21 @@ public class TvShowNewsShowMoveService(
         }
 
         return false;
+    }
+
+    private async Task<bool> TryRepointChain(CatalogueRedirect redirect)
+    {
+        try
+        {
+            await redirectService.RepointTvRedirects(redirect);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "{method}: Failed to repoint tv redirects that point at '{oldName}'. TV rows kept.",
+                nameof(MoveAsync), redirect.OldName);
+            return false;
+        }
     }
 
     private async Task<HashSet<Guid>> ExcludedOwnerIdsForIndexingCheck(
