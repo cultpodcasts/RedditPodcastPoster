@@ -28,6 +28,9 @@ public static class ServiceCollectionExtensions
                 ;
         }
 
+        public IServiceCollection AddDiscoveryReviewNotifications() =>
+            services.BindConfiguration<DiscoveryReviewNotificationsOptions>(DiscoveryReviewNotificationsOptions.SectionName);
+
         public IServiceCollection AddPushSubscriptions()
         {
             return services
