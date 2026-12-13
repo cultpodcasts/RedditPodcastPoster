@@ -82,7 +82,10 @@ public class PodcastKindTransferJobUpdater(
             {
                 PodcastKindTransferStatus.Accepted or PodcastKindTransferStatus.Incomplete => null,
                 PodcastKindTransferStatus.NotFound => "Podcast not found.",
-                PodcastKindTransferStatus.Conflict => "Transfer conflict.",
+                // A redirect refusal (#1787) carries its curator-facing message; the sibling-parent conflict does not.
+                PodcastKindTransferStatus.Conflict => result.Error ?? "Transfer conflict.",
+                PodcastKindTransferStatus.ServiceUnavailable or PodcastKindTransferStatus.BadRequest =>
+                    result.Error ?? "Unexpected transfer status.",
                 PodcastKindTransferStatus.InvalidTarget => "Invalid target kind.",
                 PodcastKindTransferStatus.Failed => "Transfer failed.",
                 _ => "Unexpected transfer status."

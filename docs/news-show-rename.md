@@ -47,7 +47,35 @@ renaming A to B (writes `newsshow/A` -> `B`) and later creating a new show named
   runs the same read and, when it throws, its catch returns Failed (500) and changes nothing; create differs only in giving a
   retryable 503 so the curator knows to resend.
 - The command's success shape is unchanged (empty-ack style 202 with id/name/organisation).
-- Not covered: organisation, TV show and film creation have the same gap with their own kinds (`news/`, `tv/`, `film/`); see #1768 follow-up.
+- Organisation, TV show and film creation have the same gap with their own kinds: see the next section (#1787).
+
+## Creating a news organisation, TV show or film whose name is a live redirect source (#1787)
+
+Same rule as the news show create above, for the other catalogue kinds, through one shared guard
+(`ICatalogueNameRedirectGuard.Check(kind, name)` in `Api.Services.Catalogue`, over `IRedirectService.FindLiveCatalogueRedirect`).
+No creation site builds a key itself, so the rename loop guard and every create read the KV the same way (key compared ignoring case).
+
+| Kind | Blocking key | Notes |
+|------|--------------|-------|
+| News organisation | `news/{name}` | Only `news/` keys block: a podcast key, `newsshow/`, `tv/` or `film/` key of the same name does not. |
+| TV show | `tv/{name}` | `TvShow` renames and `TvShowToNewsShow` redirects share the `tv/` key space, so the one key covers both (later slice). |
+| Film | `film/{name}` | Later slice. |
+
+Per site the order is: existing-name match first (an existing item of that name is joined or reported, so a resume that relies on
+it keeps working and never reads the KV), then the redirect check, then file key allocation and save. A blocked name refuses with
+the message `The name '{name}' is a live redirect source ('{key}' -> '{target}') ...`; an unreadable KV refuses with a retryable
+message (fail safe, nothing written). How a refusal is reported depends on the caller:
+
+- Move to news (`POST episode/{podcastId}/{episodeId}/news`, `POST podcast/{podcastId}/news`, `createOrganisation`): **409** with the
+  move body plus `error`, and `redirectKey` / `redirectTarget` when blocked, or `retryable: true` when the store could not be read.
+  Naming an existing organisation (by name or id) never reads the store.
+- Podcast kind transfer to news (queued): the job ends **Failed** and its failure reason is the message (result status Conflict, code
+  `redirect-conflict`, or ServiceUnavailable, code `redirect-check-unavailable`). A resumed transfer (the destination organisation
+  already exists under the podcast id) does not check, so it is never blocked.
+
+Slices: news organisation (this change), then TV show and film in separate PRs. The URL-submit parent creation
+(`CatalogueKindSubmitter`, `CatalogueParentFromOwnerCreator` in `RedditPodcastPoster.UrlSubmission`) is not covered: those run in hosts
+(Discovery, Indexer) that do not register the redirect service, and need their own ticket.
 
 ## TV show moved to a news show: the `tv/{old}` redirect (#1770)
 
