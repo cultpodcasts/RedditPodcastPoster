@@ -102,6 +102,22 @@ public class SitemapBuilderRules
     }
 
     [Fact(DisplayName =
+        "A podcast hub URL is built from the trimmed name, byte-identical to the site's own podcast links (the website trims podcastName in catalogue-links.ts and RPP trims the slug before PlayablePath).")]
+    public void PodcastNameTrimmedLikeTheSite()
+    {
+        // Arrange
+        var padded = Pod("  Cult Pod \t");
+
+        // Act
+        var files = SitemapBuilder.Build([padded], [], [], Origin);
+
+        // Assert
+        AllHubLocs(files).Should().Equal(
+            Origin + RedditPodcastPoster.UrlShortening.Extensions.CatalogueShortId.PodcastHubPath("Cult Pod"));
+        AllHubLocs(files).Single().Should().Be("https://cultpodcasts.com/podcast/Cult%20Pod");
+    }
+
+    [Fact(DisplayName =
         "lastmod is the parent's latest release as a UTC date (yyyy-MM-dd), never the generation time, and is omitted from the index when no chunk has one.")]
     public void LastModIsUtcDate()
     {

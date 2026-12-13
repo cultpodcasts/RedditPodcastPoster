@@ -115,6 +115,25 @@ public class SitemapPublisherRules
         _deleted.Should().Equal("sitemap/sitemap-hubs-17.xml", "sitemap/sitemap-hubs-2.xml");
     }
 
+    [Fact(DisplayName =
+        "When a chunk put fails, the publish fails, the index is not written and no stale chunk is deleted, so the live index never lists a missing chunk.")]
+    public async Task FailedChunkPutLeavesIndexAndStaleUntouched()
+    {
+        // Arrange
+        _existing.Add(Obj("sitemap/sitemap-hubs-9.xml"));
+        _s3.Setup(c => c.PutObjectAsync(
+                It.Is<PutObjectRequest>(r => r.Key == "sitemap/sitemap-hubs-1.xml"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AmazonS3Exception("synthetic put failure"));
+
+        // Act
+        var act = () => Create().PublishSitemap();
+
+        // Assert
+        await act.Should().ThrowAsync<AmazonS3Exception>();
+        _puts.Should().BeEmpty();
+        _deleted.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "With no hubs nothing is written or deleted and the publish fails, so a failed read cannot wipe the live sitemap.")]
     public async Task NoHubsRefused()
     {
