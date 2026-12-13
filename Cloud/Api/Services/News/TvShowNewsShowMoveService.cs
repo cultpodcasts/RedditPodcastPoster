@@ -2,6 +2,8 @@ using Api.Models;
 using Api.Services.Catalogue;
 using Api.Services.YouTube;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.CloudflareRedirect.Services;
 using RedditPodcastPoster.EntitySearchIndexer;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
@@ -32,6 +34,10 @@ namespace Api.Services.News;
 /// <item>Swap each eligible search document under the same id to ContentKind NewsReport and delete excluded report
 /// ids from search. On failure the TV rows are kept.</item>
 /// <item>Re-read each report; if one is gone (a concurrent delete), stop with the TV rows kept.</item>
+/// <item>Write the Cloudflare KV redirect <c>tv/{old TV show name}</c> → <c>news/{organisation}/{show}</c> (#1770), so
+/// the old <c>/tv/...</c> URLs reach the news show. It is written before any TV row is deleted: a failed write returns
+/// Failed with the TV rows kept, so a re-send resumes (a delete first would leave nothing to resume). The write is an
+/// idempotent KV put of the same value. A redirect that would loop is refused before anything is created.</item>
 /// <item>Delete each TV episode row, then the TV show document (best effort).</item>
 /// <item>Delete short-link records for the migrated reports (best effort).</item>
 /// </list>
@@ -51,6 +57,7 @@ public class TvShowNewsShowMoveService(
     IPlayableSearchDocumentSwap searchSwap,
     IShortnerService shortnerService,
     IParentIndexingLockStore indexingLockStore,
+    IRedirectService redirectService,
     TimeProvider timeProvider,
     ILogger<TvShowNewsShowMoveService> logger) : ITvShowNewsShowMoveService
 {
@@ -178,6 +185,26 @@ public class TvShowNewsShowMoveService(
                     return new TvShowNewsShowMoveResult(
                         TvShowNewsShowMoveStatus.Conflict, show.Id, Error: claimConflict.Message);
                 }
+            }
+
+            if (organisation.Name.Contains('/') || name.Contains('/'))
+            {
+                return new TvShowNewsShowMoveResult(
+                    TvShowNewsShowMoveStatus.BadRequest,
+                    show.Id,
+                    Error: "The news organisation and news show names cannot contain '/': the site's /news/{organisation}/{show} route cannot address them");
+            }
+
+            var redirect = CatalogueRedirect.TvShowToNewsShow(show.Name, organisation.Name.Trim(), name);
+            if (!await redirectService.IsCatalogueRedirectSafe(redirect))
+            {
+                logger.LogWarning(
+                    "{method}: Redirect '{key}' -> '{value}' would loop; move refused, nothing written.",
+                    nameof(MoveAsync), redirect.Key, redirect.NewName);
+                return new TvShowNewsShowMoveResult(
+                    TvShowNewsShowMoveStatus.Conflict,
+                    show.Id,
+                    Error: $"A redirect already starts at '{redirect.NewKey}'. Nothing was moved");
             }
 
             var created = await newsShowService.CreateAsync(
@@ -365,6 +392,15 @@ public class TvShowNewsShowMoveService(
                 }
             }
 
+            // The redirect uses the saved show's name (a resumed show keeps its own); written before any TV row is deleted.
+            redirect = CatalogueRedirect.TvShowToNewsShow(show.Name, organisation.Name.Trim(), newsShow.Name.Trim());
+            if (!await TryWriteRedirect(redirect))
+            {
+                return new TvShowNewsShowMoveResult(
+                    TvShowNewsShowMoveStatus.Failed,
+                    Error: "The tv redirect could not be written. TV show rows kept; re-send to resume");
+            }
+
             foreach (var episode in episodes)
             {
                 await tvShowEpisodeRepository.Delete(show.Id, episode.Id);
@@ -389,6 +425,28 @@ public class TvShowNewsShowMoveService(
                 nameof(MoveAsync), command.TvShowId);
             return new TvShowNewsShowMoveResult(TvShowNewsShowMoveStatus.Failed, command.TvShowId);
         }
+    }
+
+    private async Task<bool> TryWriteRedirect(CatalogueRedirect redirect)
+    {
+        try
+        {
+            if (await redirectService.CreateCatalogueRedirect(redirect))
+            {
+                return true;
+            }
+
+            logger.LogError(
+                "{method}: Redirect '{key}' -> '{value}' was refused as unsafe. TV rows kept.",
+                nameof(MoveAsync), redirect.Key, redirect.NewName);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{method}: Failed to write redirect '{key}' -> '{value}'. TV rows kept.",
+                nameof(MoveAsync), redirect.Key, redirect.NewName);
+        }
+
+        return false;
     }
 
     private async Task<HashSet<Guid>> ExcludedOwnerIdsForIndexingCheck(

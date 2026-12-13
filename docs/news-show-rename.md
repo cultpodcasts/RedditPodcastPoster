@@ -30,3 +30,27 @@ source is refused (400) and nothing is changed. So renaming A to B and then B ba
 exists. Remove the stale key from KV by hand first (no automatic clean-up, as for the other kinds).
 
 The website reads `newsshow/{old}` to redirect `/news/{org}/{old}[/...]` (cultpodcasts website, #1414 S1).
+
+# TV show moved to a news show: the `tv/{old}` redirect (#1770)
+
+`TvShowNewsShowMoveService` (`POST tvshow/{id}/newsshow`) writes one KV redirect so old `/tv/...` URLs reach the news show:
+
+| | |
+|---|---|
+| Kind | `CatalogueRedirectKind.TvShowToNewsShow` (built by `CatalogueRedirect.TvShowToNewsShow`) |
+| Key | `tv/{old TV show name}` (the stored TV show name, raw) |
+| Value | `news/{organisation name}/{news show name}` (raw display names, no percent-encoding; neither may contain `/`) |
+| Website | `kv-redirect.ts` (`movedToNews`): `/tv/{old}` goes to `/news/{org}/{show}`, `/tv/{old}/{id}` to `/news/{org}/{show}/{id}` with the TV episode short id re-prefixed as a news report id, query kept |
+
+The key shares the `tv/` space with a TV rename (`CatalogueRedirectKind.TvShow`, bare value). Its loop guard looks at the
+value, `news/{org}/{show}`: refused when that is already a redirect source.
+
+Order, inside the move: the loop guard and the `/` name check run before anything is created (Conflict / BadRequest, nothing
+written). The write happens after the news reports exist, search is swapped and the reports are re-read, and **before any TV
+row is deleted**. If the write fails or is refused the move returns Failed with every TV row kept, so a re-send resumes (a
+write after the TV show was deleted could not be retried: the re-send would find no TV show). The KV put is idempotent, so a
+re-send, or a re-send after a completed move, leaves one identical key. A refused move writes no redirect. A TV show has no
+parent organisation (one that belongs to an organisation is a NewsShow), so the organisation in the value is the move's
+target organisation.
+
+This must land before the #1646 Panorama batch; no per-show-in-organisation keys are written, and nothing is added to Azure.

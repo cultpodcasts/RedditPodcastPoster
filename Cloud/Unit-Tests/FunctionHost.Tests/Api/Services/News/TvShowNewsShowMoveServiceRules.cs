@@ -7,6 +7,8 @@ using Api.Services.Catalogue;
 using Api.Services.News;
 using Api.Services.YouTube;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.CloudflareRedirect.Services;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -46,6 +48,10 @@ public class TvShowNewsShowMoveServiceRules
     private ChannelWideYouTubeClaimConflict? _channelWideConflict;
     private IReadOnlySet<Guid>? _lastServiceIdsExcluded;
     private IReadOnlySet<Guid>? _lastChannelWideExcluded;
+    private readonly List<CatalogueRedirect> _redirects = [];
+    private bool _redirectSafe = true;
+    private bool _redirectWriteThrows;
+    private bool _redirectWriteRefused;
 
     public TvShowNewsShowMoveServiceRules()
     {
@@ -207,6 +213,28 @@ public class TvShowNewsShowMoveServiceRules
             .Setup(s => s.Delete(It.IsAny<PodcastEpisode>()))
             .Callback<PodcastEpisode>(target => _shortLinkDeletes.Add(target.Episode.Id))
             .ReturnsAsync(() => new DeleteResult(true));
+        _mocker.GetMock<IRedirectService>()
+            .Setup(r => r.IsCatalogueRedirectSafe(It.IsAny<CatalogueRedirect>()))
+            .ReturnsAsync(() => _redirectSafe);
+        _mocker.GetMock<IRedirectService>()
+            .Setup(r => r.CreateCatalogueRedirect(It.IsAny<CatalogueRedirect>()))
+            .ReturnsAsync((CatalogueRedirect redirect) =>
+            {
+                if (_redirectWriteThrows)
+                {
+                    throw new InvalidOperationException("synthetic KV failure");
+                }
+
+                if (_redirectWriteRefused)
+                {
+                    return false;
+                }
+
+                // A KV put: the same key replaces the previous value.
+                _redirects.RemoveAll(existing => existing.Key == redirect.Key);
+                _redirects.Add(redirect);
+                return true;
+            });
         _mocker.Use<IParentIndexingLockStore>(_locks);
         _mocker.GetMock<TimeProvider>()
             .Setup(t => t.GetUtcNow())
@@ -663,5 +691,163 @@ public class TvShowNewsShowMoveServiceRules
         existingNewsShow.Indexing.Should().BeSameAs(customisedIndexing);
         existingNewsShow.LatestReleased.Should().Be(show.LatestReleased);
         _shows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Moving a TV show to a news show writes the KV redirect 'tv/{old TV show name}' -> 'news/{organisation}/{news show}' (the value the website reads), and only that one.")]
+    public async Task move_writes_the_tv_redirect_to_the_nested_news_show_path()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+
+        // Act
+        var result = await Move(show.Id, organisation.Id, "Synthetic News Show ");
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Accepted);
+        var redirect = _redirects.Should().ContainSingle().Subject;
+        redirect.Kind.Should().Be(CatalogueRedirectKind.TvShowToNewsShow);
+        redirect.Key.Should().Be($"tv/{show.Name}");
+        redirect.NewName.Should().Be($"news/{organisation.Name}/Synthetic News Show");
+    }
+
+    [Fact(DisplayName =
+        "A move that is refused (unknown show, unknown or removed organisation, name clash, trailers, search failure) writes no tv redirect.")]
+    public async Task refused_move_writes_no_redirect()
+    {
+        // Arrange
+        var organisation = CreateOrganisation();
+        var removedOrganisation = CreateOrganisation(o => o.Removed = true);
+        var clash = SeedShow();
+        _newsShows.Add(new NewsShow(clash.Name) { Id = _fixture.CreateGuid(), NewsOrganisationId = organisation.Id });
+        var withTrailer = SeedShow(s => s.Trailers = [new TvShowTrailer { Id = _fixture.CreateGuid(), Url = new Uri("https://example.test/trailer") }]);
+        var searchFails = SeedShow();
+        SeedEpisode(searchFails);
+
+        // Act
+        await Move(_fixture.CreateGuid(), organisation.Id);
+        await Move(clash.Id, _fixture.CreateGuid());
+        await Move(clash.Id, removedOrganisation.Id);
+        await Move(clash.Id, organisation.Id);
+        await Move(withTrailer.Id, organisation.Id);
+        _searchUploadSucceeds = false;
+        await Move(searchFails.Id, organisation.Id);
+
+        // Assert
+        _redirects.Should().BeEmpty();
+        _mocker.GetMock<IRedirectService>().Verify(
+            r => r.CreateCatalogueRedirect(It.IsAny<CatalogueRedirect>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A re-send after the move completed, or after a failed redirect write, ends with exactly one identical tv redirect: the KV put is idempotent and the retry never duplicates or corrupts it.")]
+    public async Task retry_leaves_one_identical_redirect()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+        _redirectWriteThrows = true;
+        var failed = await Move(show.Id, organisation.Id);
+        failed.Status.Should().Be(TvShowNewsShowMoveStatus.Failed);
+        _redirectWriteThrows = false;
+
+        // Act
+        var resumed = await Move(show.Id, organisation.Id);
+        var resent = await Move(show.Id, organisation.Id);
+
+        // Assert
+        resumed.Status.Should().Be(TvShowNewsShowMoveStatus.Accepted);
+        resent.Status.Should().Be(TvShowNewsShowMoveStatus.NotFound);
+        _redirects.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            CatalogueRedirect.TvShowToNewsShow(show.Name, organisation.Name, show.Name));
+        _newsShows.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName =
+        "When the redirect write fails (KV throws, or the write is refused) the move is Failed, not Accepted, and every TV row is kept so a re-send resumes.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task redirect_write_failure_is_not_success_and_keeps_tv_rows(bool throws)
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+        _redirectWriteThrows = throws;
+        _redirectWriteRefused = !throws;
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Failed);
+        _tvEpisodes.Should().ContainSingle();
+        _tvEpisodeDeletes.Should().BeEmpty();
+        _shows.Should().ContainSingle();
+        _deletedShows.Should().BeEmpty();
+        _shortLinkDeletes.Should().BeEmpty();
+        _redirects.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A tv redirect that would loop (a redirect already starts at 'news/{organisation}/{show}') refuses the move with Conflict before anything is created or written.")]
+    public async Task looping_redirect_refuses_before_anything_is_written()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+        _redirectSafe = false;
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Conflict);
+        _newsShows.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+        _redirects.Should().BeEmpty();
+        _shows.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "A news organisation or news show name containing '/' is refused with BadRequest before anything is written, because the site's /news/{organisation}/{show} route and the redirect value cannot address it.")]
+    public async Task slash_in_a_target_name_is_refused()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        var slashOrganisation = CreateOrganisation(o => o.Name = "Synthetic/Org");
+
+        // Act
+        var slashShow = await Move(show.Id, organisation.Id, "Synthetic/Show");
+        var slashOrg = await Move(show.Id, slashOrganisation.Id);
+
+        // Assert
+        slashShow.Status.Should().Be(TvShowNewsShowMoveStatus.BadRequest);
+        slashOrg.Status.Should().Be(TvShowNewsShowMoveStatus.BadRequest);
+        _newsShows.Should().BeEmpty();
+        _redirects.Should().BeEmpty();
+        _shows.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "A TV show has no parent news organisation (a show that belongs to one is a news show), so the move takes the target organisation from the command and the redirect names that organisation, never one read from the TV show.")]
+    public async Task redirect_names_the_target_organisation_from_the_command()
+    {
+        // Arrange
+        var show = SeedShow();
+        var other = CreateOrganisation();
+        var target = CreateOrganisation();
+
+        // Act
+        await Move(show.Id, target.Id);
+
+        // Assert
+        _redirects.Should().ContainSingle().Which.NewName.Should().StartWith($"news/{target.Name}/");
+        _redirects[0].NewName.Should().NotContain(other.Name);
     }
 }
