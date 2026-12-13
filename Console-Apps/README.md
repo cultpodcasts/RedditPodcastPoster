@@ -594,7 +594,7 @@ D1SearchReconcile --rebuild --write          # rebuild, check, then drop or swap
 
 ### CosmosDbDownloader
 
-**Purpose:** Download Cosmos containers (podcasts, episodes, subjects, discovery, push subscriptions, LookUps, title-casing rules, people, films, TV shows/episodes, news organisations/reports) to local JSON files.
+**Purpose:** Download Cosmos containers (podcasts, episodes, subjects, discovery, push subscriptions, LookUps, title-casing rules, people, films, TV shows/episodes, news organisations/shows/reports, staged submissions, discovery submissions, file-key claims) to local JSON files.
 
 LookUps are written under `lookups/` via typed getters (elimination terms, discovery schedule, supported languages, homepage cache, YouTube quota/state, plus legacy KnownTerms if still present). Title-casing known terms live in the TitleCasingRules container (`titlecasing/`), not LookUps.
 
@@ -608,13 +608,26 @@ LookUps are written under `lookups/` via typed getters (elimination terms, disco
 | `--skip a,b,…` | Skip these containers (cannot combine with `--only`) |
 | `-o, --overwrite` | Replace existing local JSON files (default: fail if a file already exists) |
 
-Container names: `podcasts`, `episodes`, `lookups`, `titlecasing`, `subjects`, `discovery`, `pushsubscriptions`, `people`, `films`, `tvshows`, `tvshowepisodes`, `newsorganisations`, `newsreports`. Canonical names and most aliases (`title-casing`, `push`, `person`, `film`, `tvshow`, `tv-show`, `newsorganisation`, `newsreport`, …) select **one** container. Family aliases expand to parent plus playable: `tv` → `tvshows` + `tvshowepisodes`; `news` → `newsorganisations` + `newsreports`. Film has no parent, so `film` is films only. `--only` / `--skip` apply that resolved set. Activities are not downloaded. Catalogue folders: `film/`, `tvshow/`, `tvshowepisode/`, `newsorganisation/`, `newsreport/`.
+Container names: `podcasts`, `episodes`, `lookups`, `titlecasing`, `subjects`, `discovery`, `pushsubscriptions`, `people`, `films`, `tvshows`, `tvshowepisodes`, `newsorganisations`, `newsshows`, `newsreports`, `stagedsubmissions`, `discoverysubmissions`, `filekeyclaims`. Canonical names and most aliases (`title-casing`, `push`, `person`, `film`, `tvshow`, `tv-show`, `newsorganisation`, `newsshow`, `newsreport`, `staged`, `discoverysubmission`, `filekeyclaim`, …) select **one** container. Family aliases expand to parent plus playable: `tv` → `tvshows` + `tvshowepisodes`; `news` → `newsorganisations` + `newsshows` + `newsreports`. Film has no parent, so `film` is films only. `--only` / `--skip` apply that resolved set. Catalogue folders: `film/`, `tvshow/`, `tvshowepisode/`, `newsorganisation/`, `newsshow/`, `newsreport/`, `stagedsubmission/`, `discoverysubmission/`, `filekeyclaim/`.
+
+**Every durable container is backed up (#1765).** `FileKeyClaims` downloads all rows (committed permanent claims plus any live uncommitted leases; partition key `/id`, files named from the claim id with `:` replaced by `_`). Its row count is not yet known to be small: it grows with the catalogue (ADR 0005), so check its size before a first full run. `DiscoverySubmissions` are durable audit records (no ttl) and are backed up.
+
+**Excluded containers (transitory), with reasons.** `CosmosContainerBackupCatalogue` lists every configured container as downloadable or excluded, and a business-rules test fails when a newly configured container is neither:
+
+| Container | Why it is not downloaded |
+|-----------|--------------------------|
+| `Activity` | Run bookings with a 2 day (initiate) or 7 day (complete) ttl; an operational run log |
+| `EpisodeLookupMisses` | Index-miss cache (#1558), rebuilt by indexing |
+| `ParentKindTransferJobs` | Curator job status with a 7 day ttl (#1665) |
+| `IndexPreviewHandoffs` | Ephemeral preview hand-off with a 10 minute ttl (#1656) |
+| `StagedSubmissionClaims` | 120 second per-URL claim leases (#1698), excluded by design |
 
 ```mermaid
 flowchart LR
   tv["--only/--skip tv"] --> tvs[tvshows]
   tv --> tve[tvshowepisodes]
   news["--only/--skip news"] --> no[newsorganisations]
+  news --> ns[newsshows]
   news --> nr[newsreports]
   film["--only/--skip film"] --> films[films]
 ```

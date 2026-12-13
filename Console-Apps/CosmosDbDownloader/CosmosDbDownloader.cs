@@ -4,6 +4,7 @@ using Spectre.Console;
 using static RedditPodcastPoster.Models.Cosmos.FileKeyFactory;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.TitleCasing;
+using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Providers;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Persistence.Writers;
@@ -26,8 +27,11 @@ public class CosmosDbDownloader(
     ITvShowRepository tvShowRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     INewsReportRepository newsReportRepository,
     IStagedSubmissionRepository stagedSubmissionRepository,
+    IDiscoverySubmissionsRepository discoverySubmissionsRepository,
+    IFileKeyClaimBackupReader fileKeyClaimReader,
     IJsonSerializerOptionsProvider jsonSerializerOptionsProvider)
 {
     private const string FileExtension = ".json";
@@ -126,6 +130,11 @@ public class CosmosDbDownloader(
                     downloads.Add(DownloadNewsOrganisations(ctx.AddTask("NewsOrganisations")));
                 }
 
+                if (selection.NewsShows)
+                {
+                    downloads.Add(DownloadNewsShows(ctx.AddTask("NewsShows")));
+                }
+
                 if (selection.NewsReports)
                 {
                     downloads.Add(DownloadNewsReports(ctx.AddTask("NewsReports")));
@@ -134,6 +143,16 @@ public class CosmosDbDownloader(
                 if (selection.StagedSubmissions)
                 {
                     downloads.Add(DownloadStagedSubmissions(ctx.AddTask("StagedSubmissions")));
+                }
+
+                if (selection.DiscoverySubmissions)
+                {
+                    downloads.Add(DownloadDiscoverySubmissions(ctx.AddTask("DiscoverySubmissions")));
+                }
+
+                if (selection.FileKeyClaims)
+                {
+                    downloads.Add(DownloadFileKeyClaims(ctx.AddTask("FileKeyClaims")));
                 }
 
                 await Task.WhenAll(downloads);
@@ -213,6 +232,14 @@ public class CosmosDbDownloader(
                 newsOrganisationRepository.GetAll().Select(n => n.FileKey),
                 "NewsOrganisations",
                 ctx.AddTask("File-key check: NewsOrganisations", maxValue: 1)));
+        }
+
+        if (selection.NewsShows)
+        {
+            checks.Add(ValidateFileKeys(
+                newsShowRepository.GetAll().Select(n => n.FileKey),
+                "NewsShows",
+                ctx.AddTask("File-key check: NewsShows", maxValue: 1)));
         }
 
         if (checks.Count > 0)
@@ -382,6 +409,9 @@ public class CosmosDbDownloader(
     private Task DownloadNewsOrganisations(ProgressTask progress) =>
         DownloadFileKeyed(progress, newsOrganisationRepository, "newsorganisation", org => org.FileKey);
 
+    private Task DownloadNewsShows(ProgressTask progress) =>
+        DownloadFileKeyed(progress, newsShowRepository, "newsshow", show => show.FileKey);
+
     private Task DownloadTvShowEpisodes(ProgressTask progress) =>
         DownloadFileKeyed(progress, tvShowEpisodeRepository, "tvshowepisode", episode => episode.Id.ToString());
 
@@ -406,14 +436,48 @@ public class CosmosDbDownloader(
         await DownloadFileKeyed(progress, stagedSubmissionRepository, "stagedsubmission", item => item.Id.ToString());
     }
 
-    private async Task DownloadFileKeyed<T>(
+    /// <summary>
+    /// Discovery-curation submissions (#1765): durable audit records (no ttl; submitter/supervisor sets, history),
+    /// named by id like staged submissions.
+    /// </summary>
+    private Task DownloadDiscoverySubmissions(ProgressTask progress) =>
+        DownloadFileKeyed(
+            progress,
+            () => discoverySubmissionsRepository.Count(),
+            discoverySubmissionsRepository.GetAll(),
+            "discoverysubmission",
+            item => item.Id.ToString());
+
+    /// <summary>
+    /// Every FileKeyClaims row (#1765, ADR 0005): committed permanent claims plus any live uncommitted leases.
+    /// Partition key is <c>/id</c> (Infrastructure/cosmos-db.bicep). Claim ids look like <c>filekey:{key}</c>, so the
+    /// colon is sanitised to <c>_</c> in the file name; the content keeps the real id.
+    /// </summary>
+    private Task DownloadFileKeyClaims(ProgressTask progress) =>
+        DownloadFileKeyed(
+            progress,
+            () => fileKeyClaimReader.Count(),
+            fileKeyClaimReader.GetAll(),
+            "filekeyclaim",
+            claim => claim.Id);
+
+    private Task DownloadFileKeyed<T>(
         ProgressTask progress,
         IRepository<T> repository,
         string folder,
         Func<T, string> fileKey)
+        where T : notnull =>
+        DownloadFileKeyed(progress, repository.Count, repository.GetAll(), folder, fileKey);
+
+    private async Task DownloadFileKeyed<T>(
+        ProgressTask progress,
+        Func<Task<int>> countItems,
+        IAsyncEnumerable<T> items,
+        string folder,
+        Func<T, string> fileKey)
         where T : notnull
     {
-        var count = await repository.Count();
+        var count = await countItems();
         progress.MaxValue = Math.Max(count, 1);
         Directory.CreateDirectory(folder);
 
@@ -425,7 +489,7 @@ public class CosmosDbDownloader(
         }
 
         await WriteAllParallelAsync(
-            repository.GetAll(),
+            items,
             item => WriteJson(folder, fileKey(item), item),
             progress);
         progress.StopTask();

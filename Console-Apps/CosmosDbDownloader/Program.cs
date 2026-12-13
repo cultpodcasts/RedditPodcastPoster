@@ -37,6 +37,7 @@ builder.Services
     .AddPeopleServices()
     .AddSubjectServices()
     .AddDiscoveryRepository()
+    .AddDiscoverySubmissionsRepository()
     .AddPushSubscriptionsRepository()
     .AddFileRepository(string.Empty, true)
     .AddSafeFileWriter()

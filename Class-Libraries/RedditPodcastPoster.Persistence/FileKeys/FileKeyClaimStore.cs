@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Runtime.CompilerServices;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Cosmos;
@@ -22,9 +23,40 @@ namespace RedditPodcastPoster.Persistence.FileKeys;
 /// </summary>
 public sealed class FileKeyClaimStore(
     Container fileKeyClaimsContainer,
-    ILogger<FileKeyClaimStore> logger) : IFileKeyClaimStore
+    ILogger<FileKeyClaimStore> logger) : IFileKeyClaimStore, IFileKeyClaimBackupReader
 {
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, Guid>> _scopes = new();
+
+    public async Task<int> Count(CancellationToken cancellationToken = default)
+    {
+        using var iterator = fileKeyClaimsContainer.GetItemQueryIterator<int>(
+            new QueryDefinition("SELECT VALUE COUNT(1) FROM c"));
+        while (iterator.HasMoreResults)
+        {
+            foreach (var count in await iterator.ReadNextAsync(cancellationToken))
+            {
+                return count;
+            }
+        }
+
+        return 0;
+    }
+
+    public async IAsyncEnumerable<FileKeyClaim> GetAll(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        // Cross-partition read of every row (the container is partitioned by /id): committed permanent claims
+        // and any short-lived uncommitted leases still present.
+        using var iterator = fileKeyClaimsContainer.GetItemQueryIterator<FileKeyClaim>(
+            new QueryDefinition("SELECT * FROM c"));
+        while (iterator.HasMoreResults)
+        {
+            foreach (var item in await iterator.ReadNextAsync(cancellationToken))
+            {
+                yield return item;
+            }
+        }
+    }
 
     public async Task<FileKeyClaimResult> TryClaim(
         string fileKey,

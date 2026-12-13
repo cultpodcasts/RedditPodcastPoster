@@ -126,6 +126,11 @@ public static class ServiceCollectionExtensions
                     new FileKeyClaimStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateFileKeyClaimsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<FileKeyClaimStore>>()))
+                // Backup-only reader: it touches no claim scope state, so a separate instance is safe (#1765).
+                .AddSingleton<IFileKeyClaimBackupReader>(s =>
+                    new FileKeyClaimStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateFileKeyClaimsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<FileKeyClaimStore>>()))
                 .AddScoped<IFileKeyAllocator, FileKeyAllocator>()
                 .AddSingleton<IActivityRepository>(s =>
                 {
