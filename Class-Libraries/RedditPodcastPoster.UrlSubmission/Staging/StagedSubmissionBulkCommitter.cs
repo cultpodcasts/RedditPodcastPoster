@@ -73,9 +73,10 @@ public sealed class StagedSubmissionBulkCommitter(
         var staged = await stagedSubmissionService.List(StagedSubmissionState.Staged, null, cancellationToken);
         var results = new List<StagedBulkCommitItem>();
         // Two items proposing the same new parent must share the one parent the first creates (not make two). A parent
-        // is shared once a commit reports it created, including a refusal after the parent was written (the parent
-        // exists under its pre-allocated id and the first item's retry resumes onto it). A throw reports nothing, so
-        // a same-name item after a thrown commit still creates its own parent (residual, see the rules test).
+        // is shared once a commit reports it created, including a refusal or a failure after the parent was written
+        // (the committer turns a throw after the parent write into a Rejected outcome carrying the parent id, #1752;
+        // the parent exists under its pre-allocated id and the first item's retry resumes onto it). A throw before the
+        // parent was written escapes the committer and reports nothing, so nothing is shared.
         var createdParents = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var attempted = 0;
         var succeeded = 0;

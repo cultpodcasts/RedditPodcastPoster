@@ -313,18 +313,36 @@ public sealed class StagedSubmissionCommitter(
             return await Discard(current, etagAfterAllocation, owner.PlayableId, owner.ParentId, cancellationToken);
         }
 
-        var result = await writer.Write(
-            new StagedCommitWriteRequest(
-                current.SubmittedUrl,
-                indexingContext,
-                decision,
-                allocation!.ParentId,
-                IsNewParent(decision),
-                allocation.ChildId,
-                current.Scraped.Title,
-                current.Scraped.Description,
-                decision.NewParentName ?? current.ProposedParent?.Name),
-            cancellationToken);
+        var writeRequest = new StagedCommitWriteRequest(
+            current.SubmittedUrl,
+            indexingContext,
+            decision,
+            allocation!.ParentId,
+            IsNewParent(decision),
+            allocation.ChildId,
+            current.Scraped.Title,
+            current.Scraped.Description,
+            decision.NewParentName ?? current.ProposedParent?.Name);
+        StagedCommitWriteResult result;
+        try
+        {
+            result = await writer.Write(writeRequest, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException && writeRequest.NewParent)
+        {
+            if (!await NewParentWasWritten(decision, allocation.ParentId, exception))
+            {
+                throw;
+            }
+
+            // The writer threw after it wrote the new parent under its pre-allocated id. Keep the Committing lease and
+            // report the parent, exactly as a refusal after the parent write does, so a bulk commit shares the parent
+            // with a same-name item and this item's retry resumes onto it (#1752). A throw before the parent was
+            // written is not caught here: it propagates and reports nothing.
+            logger.LogError(exception, "Staged commit {ChildId} failed after its new parent {ParentId} was written; the lease is kept for a retry.", allocation.ChildId, allocation.ParentId);
+            return new StagedCommitOutcome(StagedCommitOutcomeKind.Rejected, allocation.Kind, allocation.ParentId, allocation.ChildId,
+                ParentCreated: true, Message: "The commit failed after the new parent was written; it can be retried.");
+        }
 
         switch (result.Outcome)
         {
@@ -481,6 +499,36 @@ public sealed class StagedSubmissionCommitter(
         }
 
         return match.IsRemoved ? StagedCommitOutcome.Of(StagedCommitOutcomeKind.ParentRemoved) : null;
+    }
+
+    /// <summary>
+    /// True when the pre-allocated new parent now exists in the catalogue. A failed lookup counts as not written, so the
+    /// original exception propagates unchanged.
+    /// </summary>
+    private async Task<bool> NewParentWasWritten(StagedSubmissionDecision decision, Guid? parentId, Exception writeException)
+    {
+        if (parentId is not { } id || decision.ParentKind is not { } kind)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (kind == StagedSubmissionParentKind.Podcast)
+            {
+                return await podcasts.GetPodcast(id) is not null;
+            }
+
+            var catalogueKind = kind == StagedSubmissionParentKind.TvShow
+                ? CatalogueParentKind.TvShow
+                : CatalogueParentKind.NewsOrganisation;
+            return await catalogueParentLookup.FindById(catalogueKind, id) is not null;
+        }
+        catch (Exception lookupException) when (lookupException is not OperationCanceledException)
+        {
+            logger.LogWarning(lookupException, "Could not check whether new parent {ParentId} was written after {WriteError}.", id, writeException.GetType().Name);
+            return false;
+        }
     }
 
     private async Task<StagedCommitOutcome> Discard(
