@@ -2,6 +2,7 @@ using FluentAssertions;
 using Index;
 using Poster;
 using AddAudioPodcast;
+using CosmosDbDownloader;
 using CreateSearchIndex;
 using D1SearchReconcile;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
@@ -123,6 +124,23 @@ public class ConsoleAppCompositionTests
             await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(CreateSearchIndexProcessor));
             await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(IRebuildFilmPush));
         };
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "CosmosDbDownloader console app: its service registration resolves the downloader with every repository it " +
+        "reads (news shows, file-key claim reader, discovery submissions), because a container added to the backup " +
+        "without its registration would only fail at the operator's first run.")]
+    public async Task cosmos_db_downloader_services_resolve_downloader()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(s => s.AddCosmosDbDownloaderServices());
+
+        // Act
+        var act = async () => await ConsoleAppCompositionSupport.ResolveEntryPointAsync(
+            services, typeof(CosmosDbDownloader.CosmosDbDownloader));
 
         // Assert
         await act.Should().NotThrowAsync();

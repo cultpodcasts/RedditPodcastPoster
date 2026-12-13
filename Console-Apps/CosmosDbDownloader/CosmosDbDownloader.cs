@@ -42,6 +42,13 @@ public class CosmosDbDownloader(
     /// </summary>
     private static readonly int WriteParallelism = Math.Clamp(Environment.ProcessorCount * 2, 4, 16);
 
+    private static readonly char[] WindowsInvalidFileNameChars =
+        Path.GetInvalidFileNameChars()
+            .Concat(['<', '>', ':', '"', '/', '\\', '|', '?', '*'])
+            .Concat(Enumerable.Range(0, 32).Select(i => (char)i))
+            .Distinct()
+            .ToArray();
+
     private readonly JsonSerializerOptions _jsonOptions = jsonSerializerOptionsProvider.GetJsonSerializerOptions();
     private bool _overwrite;
 
@@ -451,7 +458,10 @@ public class CosmosDbDownloader(
     /// <summary>
     /// Every FileKeyClaims row (#1765, ADR 0005): committed permanent claims plus any live uncommitted leases.
     /// Partition key is <c>/id</c> (Infrastructure/cosmos-db.bicep). Claim ids look like <c>filekey:{key}</c>, so the
-    /// colon is sanitised to <c>_</c> in the file name; the content keeps the real id.
+    /// colon is replaced by <c>_</c> explicitly in the file name (not left to the OS-dependent invalid-char set); the
+    /// content keeps the real id. Two claims cannot share a file name: every id has the single <c>filekey:</c> prefix
+    /// and a lowercased key that already passes the file-name check, so the only replaced char is that one colon.
+    /// Should that ever change, a collision fails without <c>--overwrite</c> but would silently overwrite with it.
     /// </summary>
     private Task DownloadFileKeyClaims(ProgressTask progress) =>
         DownloadFileKeyed(
@@ -459,7 +469,7 @@ public class CosmosDbDownloader(
             () => fileKeyClaimReader.Count(),
             fileKeyClaimReader.GetAll(),
             "filekeyclaim",
-            claim => claim.Id);
+            claim => claim.Id.Replace(':', '_'));
 
     private Task DownloadFileKeyed<T>(
         ProgressTask progress,
@@ -722,7 +732,9 @@ public class CosmosDbDownloader(
             "universal",
             StringComparison.Ordinal);
 
-        foreach (var c in Path.GetInvalidFileNameChars())
+        // Windows-invalid characters are replaced on every OS (Linux's invalid set is only '/' and NUL),
+        // so a backup taken on one OS restores on another and file names do not depend on the host.
+        foreach (var c in WindowsInvalidFileNameChars)
         {
             safe = safe.Replace(c, '_');
         }

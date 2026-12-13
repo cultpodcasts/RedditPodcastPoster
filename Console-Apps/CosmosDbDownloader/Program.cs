@@ -6,11 +6,6 @@ using Microsoft.Extensions.Logging;
 using CommandLine;
 using CosmosDbDownloader;
 using RedditPodcastPoster.Configuration.Extensions;
-using RedditPodcastPoster.Discovery.Extensions;
-using RedditPodcastPoster.People.Extensions;
-using RedditPodcastPoster.Persistence.Extensions;
-using RedditPodcastPoster.PushSubscriptions.Extensions;
-using RedditPodcastPoster.Subjects.Extensions;
 using RedditPodcastPoster.Configuration;
 
 if (VersionInfo.TryHandleVersionRequest(args))
@@ -32,16 +27,7 @@ builder.Configuration
 // app or Cosmos/SDK providers cannot interleave with ANSI progress bars.
 builder.Logging.SetMinimumLevel(LogLevel.Error);
 
-builder.Services
-    .AddRepositories()
-    .AddPeopleServices()
-    .AddSubjectServices()
-    .AddDiscoveryRepository()
-    .AddDiscoverySubmissionsRepository()
-    .AddPushSubscriptionsRepository()
-    .AddFileRepository(string.Empty, true)
-    .AddSafeFileWriter()
-    .AddSingleton<CosmosDbDownloader.CosmosDbDownloader>();
+builder.Services.AddCosmosDbDownloaderServices();
 
 using var host = builder.Build();
 
