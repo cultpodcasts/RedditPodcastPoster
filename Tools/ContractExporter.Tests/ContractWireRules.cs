@@ -452,7 +452,7 @@ public class ContractWireRules
     }
 
     [Fact(DisplayName =
-        "When a trailer attach response is written by the HTTP serializer, then error, filmCreated, cancelled and identityDecision are omitted by default, filmId is written as null, and the contract marks them optional, because the website reads the outcome through that contract (#1602).")]
+        "When a trailer attach response is written by the HTTP serializer, then error, filmCreated, cancelled and identityDecision are omitted by default, filmId is written as null, and the contract marks them optional; and the TV show attach response likewise omits showCreated, retryable, redirectKey and redirectTarget by default with retryable, redirectKey and redirectTarget optional in the contract, because the website reads the outcome through that contract (#1602, #1790).")]
     public void trailer_attach_response_matches_http_json()
     {
         // Arrange
@@ -475,6 +475,14 @@ public class ContractWireRules
         json.RootElement.GetProperty("filmId").ValueKind.Should().Be(JsonValueKind.Null);
         json.RootElement.GetProperty("failureIndexing").GetBoolean().Should().BeFalse();
         tvJson.RootElement.TryGetProperty("showCreated", out _).Should().BeFalse();
+        var tvContract = document.Types.Single(type => type.Name == "EpisodeTvShowTrailerAttachResponse");
+        foreach (var omitted in new[] { "retryable", "redirectKey", "redirectTarget" })
+        {
+            // The #1790 redirect refusal keys are sent only on a refused createShow (409).
+            tvJson.RootElement.TryGetProperty(omitted, out _).Should().BeFalse();
+            tvContract.Properties.Single(property => property.JsonName == omitted).Optional.Should().BeTrue();
+        }
+
         AssertNullHandling(json.RootElement, contract, empty);
     }
 

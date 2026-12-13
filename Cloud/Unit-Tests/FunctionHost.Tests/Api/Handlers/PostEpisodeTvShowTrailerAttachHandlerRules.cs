@@ -98,5 +98,35 @@ public class PostEpisodeTvShowTrailerAttachHandlerRules
             It.Is<EpisodeTvShowTrailerAttachResponse>(r => r.TvShowId == showId && r.FailureIndexing),
             It.IsAny<CancellationToken>()), Times.Once);
     }
-}
 
+    [Fact(DisplayName =
+        "PostEpisodeTvShowTrailerAttachHandler: a redirect-refused createShow responds 409 with the attach DTO carrying the message, redirectKey and redirectTarget, and a store-unreadable refusal responds 409 with retryable true (#1790).")]
+    public async Task redirect_refusals_respond_409_with_redirect_details_and_retryable_flag()
+    {
+        // Arrange
+        var key = _fixture.Create<string>();
+        var target = _fixture.Create<string>();
+        var message = _fixture.Create<string>();
+
+        // Act
+        await Handle(new EpisodeTvShowTrailerAttachResult(EpisodeTvShowTrailerAttachStatus.Conflict, Error: message)
+        {
+            RedirectKey = key,
+            RedirectTarget = target
+        });
+        await Handle(new EpisodeTvShowTrailerAttachResult(EpisodeTvShowTrailerAttachStatus.Conflict, Error: message)
+        {
+            Retryable = true
+        });
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeTvShowTrailerAttachResponse>(r =>
+                r.Error == message && r.RedirectKey == key && r.RedirectTarget == target && r.Retryable == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeTvShowTrailerAttachResponse>(r =>
+                r.Error == message && r.Retryable == true && r.RedirectKey == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+}

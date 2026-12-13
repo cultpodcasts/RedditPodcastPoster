@@ -5,10 +5,12 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Api.Services.TvShows;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -1155,5 +1157,104 @@ public class EpisodeTvShowTrailerAttachServiceRules
                 held.Version + 1);
             return Task.FromResult(true);
         }
+    }
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    [Theory(DisplayName =
+        "createShow for a name that is a live tv/ redirect source, or when the redirect store cannot be read, returns a Conflict (retryable only when unreadable) and writes nothing: no show, no trailer claim, no file key, and the episode row stays (#1790).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked)]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable)]
+    public async Task create_show_refused_by_the_redirect_guard_writes_nothing(CatalogueNameRedirectOutcome outcome)
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var showName = _fixture.CreateTitle();
+        var blocked = outcome == CatalogueNameRedirectOutcome.Blocked;
+        var key = blocked ? CatalogueRedirect.KeyFor(CatalogueRedirectKind.TvShow, showName) : null;
+        var target = blocked ? _fixture.CreateTitle() : null;
+        GuardSays(new CatalogueNameRedirectCheck(outcome, _fixture.Create<string>(), key, target));
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, $"  {showName}  ");
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Conflict);
+        result.Retryable.Should().Be(!blocked);
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        result.ShowCreated.Should().BeFalse();
+        _createdShows.Should().BeEmpty();
+        _claims.Owner(episode.Id).Should().BeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.TvShow, showName), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "createShow for a name a TV show already holds attaches to it and never consults the redirect guard, even when the name is a live redirect source (#1790).")]
+    public async Task create_show_for_an_existing_name_never_consults_the_redirect_guard()
+    {
+        // Arrange
+        var show = SeedShow();
+        var (podcast, episode) = SeedEpisode();
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, show.Name);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Accepted);
+        result.ShowCreated.Should().BeFalse();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "createShow with a clear name creates the show after consulting the redirect guard with the TV show kind and the trimmed name, as before (#1790).")]
+    public async Task create_show_with_a_clear_name_consults_the_guard_and_creates()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var showName = _fixture.CreateTitle();
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, $"  {showName}  ");
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Accepted);
+        result.ShowCreated.Should().BeTrue();
+        result.Retryable.Should().BeFalse();
+        _createdShows.Should().ContainSingle();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.TvShow, showName), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled the trailer attach fails before any write: no show, no claim, and the episode row stays (#1790).")]
+    public async Task cancelled_redirect_check_fails_the_attach_before_any_write()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, _fixture.CreateTitle());
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Failed);
+        _createdShows.Should().BeEmpty();
+        _claims.Owner(episode.Id).Should().BeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
     }
 }

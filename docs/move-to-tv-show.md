@@ -21,10 +21,18 @@ Exactly one of `tvShowId` / `tvShowName`. Responses (command outcome, not the re
 202 `{ tvShowId, tvShowName, episodeId, createdShow, failureIndexing }`; 400 invalid body, removed episode or
 removed show; 404 podcast / episode / show not found (a name with no show and no `createShow` is a 404, so a typo
 never creates a show); 409 several shows have the name, or the episode id is already a TV episode of another show
-or a film; 500 failed (re-send resumes).
+or a film, or, with `createShow` and a name no show holds, a name that is a live `tv/{name}` redirect (a rename or a
+TV-show-to-news-show move left it pointing elsewhere; #1790): `{ error, redirectKey, redirectTarget }`, nothing written;
+the same 409 with `retryable: true` and no redirect fields when the redirect store could not be read (re-send shortly);
+500 failed (re-send resumes). A refusal can therefore also carry the optional `error`, `retryable`, `redirectKey` and
+`redirectTarget` next to the usual fields.
 
 `createShow` with a name one show already has joins that show and does **not** change its publisher
-(`createdShow: false`), so a re-send after an interrupted create never makes a second show.
+(`createdShow: false`), so a re-send after an interrupted create never makes a second show. That existing-name match comes
+first and never reads the redirect store; only a name no show holds is checked (`ICatalogueNameRedirectGuard`, kind
+`TvShow`, which covers both a TV show rename and a TV-show-to-news-show redirect: one `tv/` key), before a file key is
+allocated or anything is saved. Moving into an existing show by id, and resuming, never check. See
+[news-show-rename.md](news-show-rename.md#creating-a-news-organisation-tv-show-or-film-whose-name-is-a-live-redirect-source-1787).
 
 A created show gets a fresh id (never the podcast id), `publisherName` from `publisher` and **no `indexing`**, so it
 claims no YouTube channel. The BBC / BBC Three podcasts keep their channel ids as the holding inbox for new submits

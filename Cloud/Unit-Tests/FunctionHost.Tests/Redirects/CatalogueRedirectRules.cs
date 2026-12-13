@@ -467,4 +467,57 @@ public class CatalogueRedirectRules
         // Assert
         (createBlocked is null).Should().Be(renameSafe);
     }
+
+    [Theory(DisplayName =
+        "Create guard (#1790): FindLiveCatalogueRedirect for a TV show returns the stored tv/ key and value when the name is a redirect source, ignoring case, whichever of a TV show rename or a TV-show-to-news-show move wrote it (the one tv/ key), and nothing for no key or a key of another kind (podcast, news/, newsshow/, film/).")]
+    [InlineData(CatalogueRedirectKind.TvShow, "tv/Synthetic Name", "Synthetic Name", true)]
+    [InlineData(CatalogueRedirectKind.TvShow, "tv/synthetic name", "SYNTHETIC NAME", true)]
+    [InlineData(CatalogueRedirectKind.TvShowToNewsShow, "tv/Synthetic Name", "Synthetic Name", true)]
+    [InlineData(CatalogueRedirectKind.TvShowToNewsShow, "tv/synthetic name", "SYNTHETIC NAME", true)]
+    [InlineData(CatalogueRedirectKind.TvShow, "Synthetic Name", "Synthetic Name", false)]
+    [InlineData(CatalogueRedirectKind.TvShow, "news/Synthetic Name", "Synthetic Name", false)]
+    [InlineData(CatalogueRedirectKind.TvShow, "newsshow/Synthetic Name", "Synthetic Name", false)]
+    [InlineData(CatalogueRedirectKind.TvShow, "film/Synthetic Name", "Synthetic Name", false)]
+    [InlineData(CatalogueRedirectKind.TvShow, "tv/Synthetic Other", "Synthetic Name", false)]
+    public async Task find_live_tv_show_redirect_matches_only_tv_keys_ignoring_case(
+        CatalogueRedirectKind kind, string existingKey, string name, bool blocks)
+    {
+        // Arrange
+        _existing[existingKey] = "Synthetic Target";
+
+        // Act
+        var found = await Service.FindLiveCatalogueRedirect(kind, name);
+
+        // Assert
+        if (blocks)
+        {
+            found.Should().Be(new LiveCatalogueRedirect(existingKey, "Synthetic Target"));
+        }
+        else
+        {
+            found.Should().BeNull();
+        }
+    }
+
+    [Theory(DisplayName =
+        "Rename and create agree for TV shows: for the same KV contents a name is refused as a TV show create target exactly when the rename loop guard refuses it as a TV show rename target.")]
+    [InlineData("tv/Synthetic Name")]
+    [InlineData("tv/synthetic name")]
+    [InlineData("news/Synthetic Name")]
+    [InlineData("Synthetic Name")]
+    [InlineData("tv/Synthetic Other")]
+    public async Task rename_loop_guard_and_create_guard_agree_for_tv_shows(string existingKey)
+    {
+        // Arrange
+        _existing[existingKey] = "Synthetic Target";
+
+        // Act
+        var renameSafe = await Service.IsCatalogueRedirectSafe(
+            new CatalogueRedirect(CatalogueRedirectKind.TvShow, "Synthetic Old", "Synthetic Name"));
+        var createBlocked =
+            await Service.FindLiveCatalogueRedirect(CatalogueRedirectKind.TvShow, "Synthetic Name");
+
+        // Assert
+        (createBlocked is null).Should().Be(renameSafe);
+    }
 }

@@ -20,7 +20,10 @@ public static class EpisodeTvShowTrailerAttachExtensions
             TvShowName = result.Name,
             Error = result.Error,
             FailureIndexing = result.FailureIndexing,
-            ShowCreated = result.ShowCreated
+            ShowCreated = result.ShowCreated,
+            Retryable = result.Retryable ? true : null,
+            RedirectKey = result.RedirectKey,
+            RedirectTarget = result.RedirectTarget
         };
 }
 

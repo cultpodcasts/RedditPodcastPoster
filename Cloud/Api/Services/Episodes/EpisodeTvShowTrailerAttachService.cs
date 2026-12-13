@@ -1,7 +1,9 @@
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.TvShows;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Cosmos;
@@ -57,6 +59,7 @@ public class EpisodeTvShowTrailerAttachService(
     IShortnerService shortnerService,
     ICatalogueIdentityEnricher identityEnricher,
     IFileKeyAllocator fileKeyAllocator,
+    ICatalogueNameRedirectGuard nameRedirectGuard,
     ITvShowTrailerClaimStore trailerClaims,
     TimeProvider timeProvider,
     ILogger<EpisodeTvShowTrailerAttachService> logger) : IEpisodeTvShowTrailerAttachService
@@ -337,6 +340,21 @@ public class EpisodeTvShowTrailerAttachService(
         if (matches.Count > 1)
         {
             return (null, false, Conflict(matches[0].Id, "Several TV shows have this name. Pick the show by id"));
+        }
+
+        // Only a name no TV show holds reaches here (an existing one joined above, so a resume is unaffected). A name
+        // that is a live tv/{name} redirect source would send the new show's URLs elsewhere (#1790): refuse before the
+        // trailer claim (the first write) is taken, so nothing has to be undone.
+        var redirectCheck = await nameRedirectGuard.Check(CatalogueRedirectKind.TvShow, name);
+        if (!redirectCheck.IsClear)
+        {
+            return (null, false, new EpisodeTvShowTrailerAttachResult(
+                EpisodeTvShowTrailerAttachStatus.Conflict, Error: redirectCheck.Message)
+            {
+                Retryable = redirectCheck.Outcome == CatalogueNameRedirectOutcome.Unavailable,
+                RedirectKey = redirectCheck.RedirectKey,
+                RedirectTarget = redirectCheck.RedirectTarget
+            });
         }
 
         // The owner check above is only a query. The claim is the one conditional write that decides which show gets

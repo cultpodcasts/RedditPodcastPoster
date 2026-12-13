@@ -1,6 +1,8 @@
 using Api.Models;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.TvShows;
@@ -76,6 +78,7 @@ public static class TvShowMoveTarget
         ITvShowRepository tvShowRepository,
         IFileKeyAllocator fileKeyAllocator,
         ICatalogueIdentityEnricher identityEnricher,
+        ICatalogueNameRedirectGuard nameRedirectGuard,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -120,6 +123,14 @@ public static class TvShowMoveTarget
         if (!request.CreateShow)
         {
             return (null, false, NotFound("No TV show has this name"));
+        }
+
+        // Only a name no TV show holds reaches here (an existing one joined above). A name that is a live tv/{name}
+        // redirect source would send the new show's URLs elsewhere (#1790): refuse before a file key is allocated or
+        // anything is saved.
+        if (RedirectRefusal(await nameRedirectGuard.Check(CatalogueRedirectKind.TvShow, name)) is { } refused)
+        {
+            return (null, false, refused);
         }
 
         var showId = Guid.NewGuid();
@@ -215,6 +226,20 @@ public static class TvShowMoveTarget
                 nameof(RaiseLatestReleased), show.Id);
         }
     }
+
+    /// <summary>
+    /// The Conflict a blocked or unreadable <c>tv/{name}</c> check becomes (null when clear): the guard's message,
+    /// <c>RedirectKey</c> / <c>RedirectTarget</c> when blocked, <c>Retryable</c> when the store could not be read.
+    /// </summary>
+    public static EpisodeTvShowMoveResult? RedirectRefusal(CatalogueNameRedirectCheck check) =>
+        check.IsClear
+            ? null
+            : new EpisodeTvShowMoveResult(EpisodeTvShowMoveStatus.Conflict, Error: check.Message)
+            {
+                Retryable = check.Outcome == CatalogueNameRedirectOutcome.Unavailable,
+                RedirectKey = check.RedirectKey,
+                RedirectTarget = check.RedirectTarget
+            };
 
     public static EpisodeTvShowMoveResult Accepted(Guid showId, string? showName, Guid episodeId, bool createdShow) =>
         new(EpisodeTvShowMoveStatus.Accepted, showId, showName?.Trim(), episodeId, createdShow);
