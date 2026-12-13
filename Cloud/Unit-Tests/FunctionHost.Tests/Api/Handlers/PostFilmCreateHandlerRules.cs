@@ -172,4 +172,31 @@ public class PostFilmCreateHandlerRules
             It.Is<FilmCreateResponse>(r => r.FailureIndexing && r.FilmId == filmId),
             It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact(DisplayName =
+        "PostFilmCreateHandler: a redirect-refused create responds 409 with the film DTO carrying the message, redirectKey and redirectTarget, and a store-unreadable refusal responds 409 with retryable true (#1791).")]
+    public async Task redirect_refusals_respond_409_with_redirect_details_and_retryable_flag()
+    {
+        // Arrange
+        var key = _fixture.Create<string>();
+        var target = _fixture.Create<string>();
+        var message = _fixture.Create<string>();
+
+        // Act
+        await Handle(new FilmCreateResult(FilmCreateStatus.Conflict, Error: message)
+        {
+            RedirectKey = key,
+            RedirectTarget = target
+        });
+        await Handle(new FilmCreateResult(FilmCreateStatus.Conflict, Error: message) { Retryable = true });
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<FilmCreateResponse>(r =>
+                r.Error == message && r.RedirectKey == key && r.RedirectTarget == target && r.Retryable == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Conflict(
+            It.Is<FilmCreateResponse>(r => r.Error == message && r.Retryable == true && r.RedirectKey == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

@@ -40,7 +40,11 @@ public enum FilmCreateStatus
     /// <summary>No film matches the given TMDB / IMDb id.</summary>
     IdentityNotFound,
 
-    /// <summary>A film already has the identity or the name. <c>FilmId</c> is that film; nothing was written.</summary>
+    /// <summary>
+    /// A film already has the identity or the name (<c>FilmId</c> is that film), or the new film's name is a live
+    /// <c>film/{name}</c> redirect source or could not be checked
+    /// (<see cref="FilmCreateResult.RedirectKey"/> / <see cref="FilmCreateResult.Retryable"/>, #1791). Nothing was written.
+    /// </summary>
     Conflict,
 
     /// <summary>
@@ -62,4 +66,13 @@ public record FilmCreateResult(
     string? Name = null,
     string? Error = null,
     bool FailureIndexing = false,
-    CatalogueIdentityHold? IdentityHold = null);
+    CatalogueIdentityHold? IdentityHold = null)
+{
+    /// <summary>True when the refusal is transient (the redirect store could not be read): re-send shortly.</summary>
+    public bool Retryable { get; init; }
+
+    /// <summary>The live <c>film/{name}</c> redirect that blocked creating the film, and where it points (#1791).</summary>
+    public string? RedirectKey { get; init; }
+
+    public string? RedirectTarget { get; init; }
+}

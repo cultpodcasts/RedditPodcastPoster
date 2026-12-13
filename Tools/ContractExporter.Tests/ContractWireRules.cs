@@ -466,7 +466,12 @@ public class ContractWireRules
         using var tvJson = JsonDocument.Parse(JsonSerializer.Serialize(tvEmpty, _options));
 
         // Assert
-        foreach (var omitted in new[] { "error", "filmCreated", "cancelled", "identityDecision" })
+        foreach (var omitted in new[]
+                 {
+                     "error", "filmCreated", "cancelled", "identityDecision",
+                     // The #1791 redirect refusal keys are sent only on a refused createFilm (409).
+                     "retryable", "redirectKey", "redirectTarget"
+                 })
         {
             json.RootElement.TryGetProperty(omitted, out _).Should().BeFalse();
             contract.Properties.Single(property => property.JsonName == omitted).Optional.Should().BeTrue();

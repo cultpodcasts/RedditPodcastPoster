@@ -29,7 +29,9 @@ Responses (command outcome, not the read model):
   `redirectTarget`; #1790) or an unreadable redirect store (`retryable: true`), nothing written; 500 failed (re-send resumes). `episodeId` is the report id, which the TV episode keeps.
 - Film: 202 `{ filmId, name, failureIndexing, emptiedNewsOrganisationId? }`; 200 with `identityDecision` (ambiguous
   IMDb/TMDB match, nothing written) or `cancelled`; 400 bad name (blank or `/`) or removed report; 404 not found;
-  409 a film has the name, or the report id is already a TV episode; 500 failed (re-send resumes).
+  409 a film has the name, or the report id is already a TV episode, or a name no film holds is a live `film/{name}` redirect
+  (`error`, `redirectKey`, `redirectTarget`; #1791) or the redirect store is unreadable (`retryable: true`), nothing written;
+  500 failed (re-send resumes).
 
 A removed report is refused (400), as a removed episode is for the TV and film moves.
 

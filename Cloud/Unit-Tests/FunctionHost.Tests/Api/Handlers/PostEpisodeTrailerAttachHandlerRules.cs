@@ -118,4 +118,44 @@ public class PostEpisodeTrailerAttachHandlerRules
                 r.Error == "This episode is already a trailer of another film"),
             It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact(DisplayName =
+        "PostEpisodeTrailerAttachHandler: a redirect-refused createFilm responds 409 with the trailer DTO carrying the message, redirectKey and redirectTarget, and a store-unreadable refusal responds 409 with retryable true (#1791).")]
+    public async Task redirect_refusals_respond_409_with_redirect_details_and_retryable_flag()
+    {
+        // Arrange
+        var key = _fixture.Create<string>();
+        var target = _fixture.Create<string>();
+        var message = _fixture.Create<string>();
+        _mocker.GetMock<IEpisodeTrailerAttachService>()
+            .SetupSequence(s => s.AttachAsync(It.IsAny<EpisodeTrailerAttachCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EpisodeTrailerAttachResult(EpisodeTrailerAttachStatus.Conflict, Error: message)
+            {
+                RedirectKey = key,
+                RedirectTarget = target
+            })
+            .ReturnsAsync(new EpisodeTrailerAttachResult(EpisodeTrailerAttachStatus.Conflict, Error: message)
+            {
+                Retryable = true
+            });
+        var sut = _mocker.CreateInstance<PostEpisodeTrailerAttachHandler>();
+        var command = new EpisodeTrailerAttachCommand(
+            _fixture.CreateGuid(),
+            _fixture.CreateGuid(),
+            new EpisodeTrailerAttachRequest { CreateFilm = true, FilmName = _fixture.CreateTitle() });
+
+        // Act
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeTrailerAttachResponse>(r =>
+                r.Error == message && r.RedirectKey == key && r.RedirectTarget == target && r.Retryable == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeTrailerAttachResponse>(r =>
+                r.Error == message && r.Retryable == true && r.RedirectKey == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

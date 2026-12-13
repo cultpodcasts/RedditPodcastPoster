@@ -4,14 +4,17 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.News;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
@@ -92,7 +95,11 @@ public class NewsReportFilmMoveServiceRules
             })
             .Returns(Task.CompletedTask);
         _mocker.Use<IFileKeyClaimStore>(new InMemoryFileKeyClaimStore());
-        _mocker.Use<IFileKeyAllocator>(_mocker.CreateInstance<FileKeyAllocator>());
+        var realAllocator = _mocker.CreateInstance<FileKeyAllocator>();
+        _mocker.GetMock<IFileKeyAllocator>()
+            .Setup(a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()))
+            .Returns((FileKeyKind kind, string name, Guid id, string? fallbackSlug) =>
+                realAllocator.Allocate(kind, name, id, fallbackSlug));
         _mocker.GetMock<ITvShowEpisodeRepository>()
             .Setup(r => r.GetBy(It.IsAny<Expression<Func<TvShowEpisode, bool>>>()))
             .ReturnsAsync((Expression<Func<TvShowEpisode, bool>> selector) =>
@@ -380,6 +387,111 @@ public class NewsReportFilmMoveServiceRules
         // Assert
         result.Status.Should().Be(EpisodeFilmMoveStatus.Conflict);
         result.FilmId.Should().Be(existing.Id);
+        _savedFilms.Should().BeEmpty();
+        _reports.Should().ContainSingle();
+    }
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    [Theory(DisplayName =
+        "Moving a news report to a new film whose name is a live film/ redirect source, or when the redirect store cannot be read, is a Conflict (retryable only when unreadable): no file key, film or search push, and the report stays (#1791).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked)]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable)]
+    public async Task new_film_refused_by_the_redirect_guard_writes_nothing(CatalogueNameRedirectOutcome outcome)
+    {
+        // Arrange
+        var report = SeedReport();
+        var name = report.Title.Trim();
+        var blocked = outcome == CatalogueNameRedirectOutcome.Blocked;
+        var key = blocked ? CatalogueRedirect.KeyFor(CatalogueRedirectKind.Film, name) : null;
+        var target = blocked ? _fixture.CreateTitle() : null;
+        GuardSays(new CatalogueNameRedirectCheck(outcome, _fixture.Create<string>(), key, target));
+
+        // Act
+        var result = await Move(report.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Conflict);
+        result.Retryable.Should().Be(!blocked);
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        _savedFilms.Should().BeEmpty();
+        _reports.Should().ContainSingle();
+        _mocker.GetMock<IPlayableSearchDocumentSwap>().Verify(
+            s => s.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, name), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A news report move whose name a film already holds is the existing-name Conflict and, like a resume of a film with the report id, never consults the redirect guard, even when the name is a live redirect source (#1791).")]
+    public async Task existing_name_and_resume_never_consult_the_redirect_guard()
+    {
+        // Arrange
+        var clashing = SeedReport();
+        var resuming = SeedReport();
+        var existing = new Film(clashing.Title.Trim()) { Id = _fixture.CreateGuid() };
+        _films.Add(existing);
+        _films.Add(new Film(resuming.Title.Trim()) { Id = resuming.Id });
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var clash = await Move(clashing.Id);
+        var resume = await Move(resuming.Id);
+
+        // Assert
+        clash.Status.Should().Be(EpisodeFilmMoveStatus.Conflict);
+        clash.FilmId.Should().Be(existing.Id);
+        clash.RedirectKey.Should().BeNull();
+        resume.RedirectKey.Should().BeNull();
+        resume.Status.Should().NotBe(EpisodeFilmMoveStatus.Conflict);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Moving a news report to a new film with a clear name consults the redirect guard once with the film kind and the request title (trimmed), then moves as before (#1791).")]
+    public async Task clear_name_consults_the_guard_with_the_film_kind_and_moves()
+    {
+        // Arrange
+        var report = SeedReport();
+        var title = _fixture.CreateTitle();
+
+        // Act
+        var result = await Move(report.Id, $"  {title}  ");
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Accepted);
+        result.Retryable.Should().BeFalse();
+        _savedFilms.Should().ContainSingle().Which.Name.Should().Be(title);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, title), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled the news report move to a film fails before any write and the report stays (#1791).")]
+    public async Task cancelled_redirect_check_fails_the_move_before_any_write()
+    {
+        // Arrange
+        var report = SeedReport();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var result = await Move(report.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Failed);
         _savedFilms.Should().BeEmpty();
         _reports.Should().ContainSingle();
     }

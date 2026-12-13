@@ -520,4 +520,55 @@ public class CatalogueRedirectRules
         // Assert
         (createBlocked is null).Should().Be(renameSafe);
     }
+
+    [Theory(DisplayName =
+        "Create guard (#1791): FindLiveCatalogueRedirect for a film returns the stored film/ key and value when the name is a redirect source, ignoring case, and nothing for no key or a key of another kind (podcast, news/, newsshow/, tv/).")]
+    [InlineData("film/Synthetic Name", "Synthetic Name", true)]
+    [InlineData("film/synthetic name", "SYNTHETIC NAME", true)]
+    [InlineData("Synthetic Name", "Synthetic Name", false)]
+    [InlineData("news/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("newsshow/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("tv/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("film/Synthetic Other", "Synthetic Name", false)]
+    public async Task find_live_film_redirect_matches_only_film_keys_ignoring_case(
+        string existingKey, string name, bool blocks)
+    {
+        // Arrange
+        _existing[existingKey] = "Synthetic Target";
+
+        // Act
+        var found = await Service.FindLiveCatalogueRedirect(CatalogueRedirectKind.Film, name);
+
+        // Assert
+        if (blocks)
+        {
+            found.Should().Be(new LiveCatalogueRedirect(existingKey, "Synthetic Target"));
+        }
+        else
+        {
+            found.Should().BeNull();
+        }
+    }
+
+    [Theory(DisplayName =
+        "Rename and create agree for films: for the same KV contents a name is refused as a film create target exactly when the rename loop guard refuses it as a film rename target.")]
+    [InlineData("film/Synthetic Name")]
+    [InlineData("film/synthetic name")]
+    [InlineData("tv/Synthetic Name")]
+    [InlineData("Synthetic Name")]
+    [InlineData("film/Synthetic Other")]
+    public async Task rename_loop_guard_and_create_guard_agree_for_films(string existingKey)
+    {
+        // Arrange
+        _existing[existingKey] = "Synthetic Target";
+
+        // Act
+        var renameSafe = await Service.IsCatalogueRedirectSafe(
+            new CatalogueRedirect(CatalogueRedirectKind.Film, "Synthetic Old", "Synthetic Name"));
+        var createBlocked =
+            await Service.FindLiveCatalogueRedirect(CatalogueRedirectKind.Film, "Synthetic Name");
+
+        // Assert
+        (createBlocked is null).Should().Be(renameSafe);
+    }
 }
