@@ -1,3 +1,4 @@
+using RedditPodcastPoster.PushSubscriptions.Extensions;
 using Api.Configuration;
 using Api.Services.YouTube;
 using RedditPodcastPoster.Configuration.Extensions;
@@ -225,7 +226,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IHomepagePublishService, HomepagePublishService>();
 
     public static IServiceCollection AddApiDiscoveryReviewNotifications(this IServiceCollection services) =>
-        services.BindConfiguration<DiscoveryReviewNotificationsOptions>(DiscoveryReviewNotificationsOptions.SectionName);
+        services.AddDiscoveryReviewNotifications();
 
     public static IServiceCollection AddApiPushSubscriptions(this IServiceCollection services) =>
         services

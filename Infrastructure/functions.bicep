@@ -389,6 +389,8 @@ var pushSubscriptions= {
 // Push to admin subscribers when a new AI discovery review arrives (#1777). Switch on after review: 'true'.
 var discoveryReviewNotifications= {
     discoveryReviewNotifications__Enabled: 'false'
+    // Overdue-review sweep (#1782) has its OWN switch: Enabled above never turns it on. Switch on after review: 'true'.
+    discoveryReviewNotifications__OverdueEnabled: 'false'
 }
 
 var reddit= {
@@ -877,6 +879,7 @@ var userAssignedIdentityClientId = userAssignedIdentity.properties.clientId
 
 var discoverScheduleDisabled = disableScheduledFunctions ? {
   'AzureWebJobs.DiscoveryTrigger.Disabled': '1'
+  'AzureWebJobs.DiscoveryReviewOverdue.Disabled': '1'
 } : {}
 var indexerScheduleDisabled = disableScheduledFunctions ? {
   'AzureWebJobs.Hourly.Disabled': '1'

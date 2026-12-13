@@ -3,7 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
-using Api.Configuration;
+using RedditPodcastPoster.PushSubscriptions.Configuration;
 using Api.Models;
 using Api.Services.Discovery;
 using RedditPodcastPoster.Models.Discovery;

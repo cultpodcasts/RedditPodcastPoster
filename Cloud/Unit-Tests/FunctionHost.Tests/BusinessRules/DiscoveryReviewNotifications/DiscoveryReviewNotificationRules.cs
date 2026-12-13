@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Api.Configuration;
+using RedditPodcastPoster.PushSubscriptions.Configuration;
 using Api.Extensions;
 using Api.Models;
 using Api.Services.Discovery;

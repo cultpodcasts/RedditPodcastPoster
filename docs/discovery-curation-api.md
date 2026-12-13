@@ -729,9 +729,35 @@ review.`, tag `discovery-review`, link `/discovery-review`.
   failed hold sends nothing. The push is best effort: a failure is logged as a Warning
   (`Discovery review push failed ...`) and never fails the 202, deletes the submission or releases the reports. A crash
   between save and send loses that one push (the queue badge still shows the review).
-- Options section `discoveryReviewNotifications` (`DiscoveryReviewNotificationsOptions`): `Enabled`, default `false`, and `PushTimeout`, default 5 seconds (the submit waits no longer than this for the push, then
+- Options section `discoveryReviewNotifications` (`DiscoveryReviewNotificationsOptions`, in `RedditPodcastPoster.PushSubscriptions` so the Api and Discovery hosts share it; registered by `AddDiscoveryReviewNotifications()`): `Enabled` (new-review push only), default `false`, and `PushTimeout`, default 5 seconds (the submit waits no longer than this for the push, then
   returns the 202 and logs `Discovery review push failed: timed out ...`; an abandoned send's late fault is logged too).
   Nothing is `required`, so no host fails at startup. Bicep sets `discoveryReviewNotifications__Enabled: 'false'`
   (`functions.bicep`); switch it to `'true'` after review.
 - The Api host registers `AddPushSubscriptions()` (publisher + options); the VAPID keys are already in `coreSettings`.
-- Follow-ups (not in this slice): overdue-review alert (slice 2), non-admin supervisor audience (slice 3).
+- Follow-up (not in this slice): non-admin supervisor audience (slice 3).
+
+## Push notification for an overdue discovery review (#1782)
+
+A report that is still `Unprocessed` (no AI submission has held it) 10 minutes after it was saved is **overdue**. The
+Discovery host sweeps every 5 minutes (`DiscoveryReviewOverdueTrigger`, function `DiscoveryReviewOverdue`, NCRONTAB
+`0 */5 * * * *`, next to `DiscoveryTrigger` in `Cloud/Discovery/Triggers`; no `RunOnStartup`) and sends **one batched push** per
+run to the existing `PushSubscriptions` (admins only today). Title `Discovery review overdue`, body `N discovery
+report(s) waiting over 10 minutes with no AI review.`, tag `discovery-review-overdue`, link **`/discovery`** (where an
+Unprocessed report is curated).
+
+- Age is the Cosmos `_ts` (save time). The projection query `SELECT VALUE c.id ... state = 'Unprocessed' AND NOT
+  IS_DEFINED(c.overdueAlertedAt) AND c._ts` between `now - MaxAge` and `now - OverdueAfter` never reads the result arrays.
+  Reports older than `MaxAge` (12 h) are ignored so enabling does not flood with backlog.
+- One alert per stuck report: each report is **claimed before the push** by an ETag-guarded write of the single new model
+  field `overdueAlertedAt` (UTC). Only the winner of a race counts it. At-most-once: a crash or failed push loses that alert and
+  it is never repeated. The push is bounded by `PushTimeout` (an abandoned send's late fault is logged) and its own
+  try/catch, so a push failure never breaks the sweep.
+- Releasing a held report back to `Unprocessed` (`TryTransitionState` to `Unprocessed`) clears the marker; the write also
+  moves `_ts`, so the 10 minutes restart.
+- Silent when `DiscoveryScheduleConfig.enabled=false`.
+- Own switch: `discoveryReviewNotifications:OverdueEnabled` (default `false`, bicep `'false'`). `Enabled` (the new-review
+  push) never turns the sweep on. Also `OverdueAfter` (default `00:10:00`) and `MaxAge` (default `12:00:00`); nothing is
+  required, so no host fails at startup. Azure disable switch: `AzureWebJobs.DiscoveryReviewOverdue.Disabled` (set by
+  `disableScheduledFunctions` in `functions.bicep`).
+- Log prefixes (App Insights keys off them): `Discovery review overdue sweep alerted ...`, `... skipped ...`, `... failed ...`.
+- Cost: 288 executions/day, a few RU per tick; do not go below 5 minutes without re-checking.

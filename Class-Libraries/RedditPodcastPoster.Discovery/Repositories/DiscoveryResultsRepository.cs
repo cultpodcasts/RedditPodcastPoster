@@ -78,6 +78,12 @@ public class DiscoveryResultsRepository(
         }
 
         document.State = to;
+        if (to == DiscoveryResultsDocumentState.Unprocessed)
+        {
+            // Released back to the AI queue: the overdue clock (_ts moves with this write) and the alert marker restart.
+            document.OverdueAlertedAt = null;
+        }
+
         try
         {
             await discoveryContainer.ReplaceItemAsync(document, documentId.ToString(),
@@ -89,6 +95,64 @@ public class DiscoveryResultsRepository(
         {
             logger.LogWarning("{Method}: '{DocumentId}' changed concurrently; not moved to {State}.",
                 nameof(TryTransitionState), documentId, to);
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetOverdueUnprocessedIds(DateTime savedAtOrBeforeUtc,
+        DateTime savedAtOrAfterUtc, CancellationToken cancellationToken = default)
+    {
+        var query = new QueryDefinition(
+                "SELECT VALUE c.id FROM c WHERE c.type = @type AND c.state = @state " +
+                "AND NOT IS_DEFINED(c.overdueAlertedAt) AND c._ts <= @before AND c._ts >= @after")
+            .WithParameter("@type", nameof(ModelType.Discovery))
+            .WithParameter("@state", nameof(DiscoveryResultsDocumentState.Unprocessed))
+            .WithParameter("@before", new DateTimeOffset(DateTime.SpecifyKind(savedAtOrBeforeUtc, DateTimeKind.Utc)).ToUnixTimeSeconds())
+            .WithParameter("@after", new DateTimeOffset(DateTime.SpecifyKind(savedAtOrAfterUtc, DateTimeKind.Utc)).ToUnixTimeSeconds());
+
+        var ids = new List<Guid>();
+        var iterator = discoveryContainer.GetItemQueryIterator<string>(query);
+        while (iterator.HasMoreResults)
+        {
+            var response = await iterator.ReadNextAsync(cancellationToken);
+            ids.AddRange(response.Select(Guid.Parse));
+        }
+
+        return ids;
+    }
+
+    public async Task<bool> TryMarkOverdueAlerted(Guid documentId, DateTime alertedAtUtc,
+        CancellationToken cancellationToken = default)
+    {
+        ItemResponse<DiscoveryResultsDocument> read;
+        try
+        {
+            read = await discoveryContainer.ReadItemAsync<DiscoveryResultsDocument>(documentId.ToString(),
+                new PartitionKey(documentId.ToString()), cancellationToken: cancellationToken);
+        }
+        catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+
+        var document = read.Resource;
+        if (document.State != DiscoveryResultsDocumentState.Unprocessed || document.OverdueAlertedAt is not null)
+        {
+            return false;
+        }
+
+        document.OverdueAlertedAt = DateTime.SpecifyKind(alertedAtUtc, DateTimeKind.Utc);
+        try
+        {
+            await discoveryContainer.ReplaceItemAsync(document, documentId.ToString(),
+                new PartitionKey(documentId.ToString()),
+                new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
+            return true;
+        }
+        catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+        {
+            logger.LogWarning("{Method}: '{DocumentId}' changed concurrently; overdue alert not claimed.",
+                nameof(TryMarkOverdueAlerted), documentId);
             return false;
         }
     }
