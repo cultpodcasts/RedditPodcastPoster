@@ -590,6 +590,39 @@ public class TvShowNewsShowMoveServiceRules
         _shows.Should().ContainSingle();
     }
 
+    [Theory(DisplayName =
+        "When creating the target news show is refused because its name is a live newsshow/ redirect source (RedirectConflict, not retryable) or the redirect store cannot be read (RedirectCheckUnavailable, retryable, as Busy), the move returns Conflict carrying the create's message and nothing is moved: no tv/ redirect written, no repoint, no TV row or episode deleted, no news report saved (#1768).")]
+    [InlineData(NewsShowCreateStatus.RedirectConflict, false)]
+    [InlineData(NewsShowCreateStatus.RedirectCheckUnavailable, true)]
+    public async Task redirect_refused_news_show_create_moves_nothing_and_maps_to_conflict(
+        NewsShowCreateStatus status, bool retryable)
+    {
+        // Arrange
+        var show = SeedShow();
+        SeedEpisode(show);
+        var organisation = CreateOrganisation();
+        var message = _fixture.Create<string>();
+        _mocker.GetMock<INewsShowService>()
+            .Setup(s => s.CreateAsync(It.IsAny<NewsShowCreateCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NewsShowCreateResult(status, Error: message));
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Conflict);
+        result.Error.Should().Be(message);
+        result.Retryable.Should().Be(retryable);
+        _redirects.Should().BeEmpty();
+        _repoints.Should().BeEmpty();
+        _tvEpisodeDeletes.Should().BeEmpty();
+        _deletedShows.Should().BeEmpty();
+        _tvEpisodes.Should().HaveCount(1);
+        _shows.Should().ContainSingle();
+        _reports.Should().BeEmpty();
+        _newsShows.Should().BeEmpty();
+    }
+
     [Fact(DisplayName =
         "When the TV show's indexing conflicts with another parent on service IDs or channel-wide YouTube claims, " +
         "the migration refuses with Conflict before CreateAsync; the source TV show (and an interrupted move " +
