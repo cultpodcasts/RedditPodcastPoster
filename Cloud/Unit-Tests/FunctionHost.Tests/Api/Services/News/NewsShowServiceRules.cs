@@ -12,6 +12,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Moq.AutoMock;
+using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.CloudflareRedirect.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
@@ -169,6 +171,102 @@ public class NewsShowServiceRules
         _savedShows[0].NewsOrganisationName.Should().Be(org.Name);
         _savedShows[0].Description.Should().Be(description);
         _savedShows[0].FileKey.Should().StartWith(FileKeyFactory.NewsShowPrefix);
+    }
+
+    [Fact(DisplayName =
+        "Creating a news show whose name is a live newsshow/{name} redirect source (left by a rename) is refused as RedirectConflict naming the blocking key and its target, and nothing is saved or allocated, so the new show's URLs cannot be redirected to another show (#1768).")]
+    public async Task create_refused_when_name_is_a_live_news_show_redirect_source()
+    {
+        // Arrange
+        var org = SeedOrganisation();
+        var name = _fixture.CreateTitle();
+        var target = _fixture.CreateTitle();
+        _mocker.GetMock<IRedirectService>()
+            .Setup(r => r.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, name))
+            .ReturnsAsync(new LiveCatalogueRedirect($"newsshow/{name}", target));
+        var sut = _mocker.CreateInstance<NewsShowService>();
+
+        // Act
+        var result = await sut.CreateAsync(new NewsShowCreateCommand { Name = $" {name} ", NewsOrganisationId = org.Id },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(NewsShowCreateStatus.RedirectConflict);
+        result.Id.Should().BeNull();
+        result.RedirectKey.Should().Be($"newsshow/{name}");
+        result.RedirectTarget.Should().Be(target);
+        result.Error.Should().Contain($"newsshow/{name}").And.Contain(target);
+        _savedShows.Should().BeEmpty();
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Creating a news show is allowed when no redirect starts at its name, or when the only match is a key of another kind (the redirect store is asked about the newsshow/ kind only), and the show is saved (#1768).")]
+    public async Task create_allowed_when_no_news_show_redirect_blocks_the_name()
+    {
+        // Arrange
+        var org = SeedOrganisation();
+        var redirects = _mocker.GetMock<IRedirectService>();
+        redirects
+            .Setup(r => r.FindLiveCatalogueRedirect(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync((LiveCatalogueRedirect?)null);
+        var sut = _mocker.CreateInstance<NewsShowService>();
+        var name = _fixture.CreateTitle();
+
+        // Act
+        var result = await sut.CreateAsync(new NewsShowCreateCommand { Name = name, NewsOrganisationId = org.Id },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(NewsShowCreateStatus.Accepted);
+        _savedShows.Should().ContainSingle();
+        redirects.Verify(r => r.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, name), Times.Once);
+        redirects.Verify(r => r.FindLiveCatalogueRedirect(
+            It.Is<CatalogueRedirectKind>(k => k != CatalogueRedirectKind.NewsShow), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect store cannot be read, creating a news show is refused as RedirectCheckUnavailable (retryable, 503) and nothing is saved, as a rename fails and changes nothing when the same read fails (#1768).")]
+    public async Task create_refused_when_the_redirect_store_cannot_be_read()
+    {
+        // Arrange
+        var org = SeedOrganisation();
+        _mocker.GetMock<IRedirectService>()
+            .Setup(r => r.FindLiveCatalogueRedirect(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new HttpRequestException("synthetic KV outage"));
+        var sut = _mocker.CreateInstance<NewsShowService>();
+
+        // Act
+        var result = await sut.CreateAsync(
+            new NewsShowCreateCommand { Name = _fixture.CreateTitle(), NewsOrganisationId = org.Id },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(NewsShowCreateStatus.RedirectCheckUnavailable);
+        result.Error.Should().NotBeNullOrWhiteSpace();
+        _savedShows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "An existing news show with the same name is still reported as a name Conflict (carrying the existing show, so an interrupted TV-to-news move can resume) before the redirect store is consulted (#1768).")]
+    public async Task existing_show_name_conflict_is_reported_before_the_redirect_check()
+    {
+        // Arrange
+        var org = SeedOrganisation();
+        var existing = SeedShow(org);
+        var sut = _mocker.CreateInstance<NewsShowService>();
+
+        // Act
+        var result = await sut.CreateAsync(
+            new NewsShowCreateCommand { Name = existing.Name, NewsOrganisationId = org.Id }, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(NewsShowCreateStatus.Conflict);
+        result.Id.Should().Be(existing.Id);
+        _mocker.GetMock<IRedirectService>().Verify(
+            r => r.FindLiveCatalogueRedirect(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
     }
 
     private NewsReport SeedReport(NewsOrganisation org, NewsShow? show = null)

@@ -61,3 +61,6 @@ public record CatalogueRedirect(CatalogueRedirectKind Kind, string OldName, stri
     /// </summary>
     public string NewKey => Kind == CatalogueRedirectKind.TvShowToNewsShow ? NewName : KeyFor(Kind, NewName);
 }
+
+/// <summary>A redirect read back from the KV namespace: the stored source key (as written) and its value.</summary>
+public record LiveCatalogueRedirect(string Key, string Value);

@@ -31,6 +31,24 @@ exists. Remove the stale key from KV by hand first (no automatic clean-up, as fo
 
 The website reads `newsshow/{old}` to redirect `/news/{org}/{old}[/...]` (cultpodcasts website, #1414 S1).
 
+## Creating a show whose name is a live redirect source (#1768)
+
+`POST newsshow` (`NewsShowService.CreateAsync`) refuses a name that is a live `newsshow/{name}` redirect source. Otherwise
+renaming A to B (writes `newsshow/A` -> `B`) and later creating a new show named A would send the new show's URLs to B.
+
+- Same read and rule as the rename loop guard: `IRedirectService.FindLiveCatalogueRedirect(NewsShow, name)` shares
+  `FindRedirectByKey` with `IsCatalogueRedirectSafe` (key compared ignoring case, invariant lower-casing, over `IKVClient.GetAll`).
+  Only `newsshow/` keys block: a podcast key, `news/`, `tv/` or `film/` key of the same name does not.
+- Refused: **409** `{ message, retryable: false, redirectKey, redirectTarget }` naming the blocking key and where it points. Nothing is
+  saved and no file key is allocated. Remove the stale key from KV by hand to free the name (no automatic clean-up).
+- The check runs after the existing-name check (so an existing show still returns the 409 with that show, which the TV-to-news-show
+  move relies on to resume) and before the file key is allocated and the show saved. The move's `RedirectConflict` maps to its Conflict.
+- KV read fails: create is **refused, not blind**: **503** `{ message, retryable: true }`, nothing written. Precedent: the rename
+  runs the same read and, when it throws, its catch returns Failed (500) and changes nothing; create differs only in giving a
+  retryable 503 so the curator knows to resend.
+- The command's success shape is unchanged (empty-ack style 202 with id/name/organisation).
+- Not covered: organisation, TV show and film creation have the same gap with their own kinds (`news/`, `tv/`, `film/`); see #1768 follow-up.
+
 ## TV show moved to a news show: the `tv/{old}` redirect (#1770)
 
 `TvShowNewsShowMoveService` (`POST tvshow/{id}/newsshow`) writes one KV redirect so old `/tv/...` URLs reach the news show:

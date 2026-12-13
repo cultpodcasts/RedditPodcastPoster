@@ -345,4 +345,75 @@ public class CatalogueRedirectRules
         await failing.Should().ThrowAsync<InvalidOperationException>();
         await wrongKind.Should().ThrowAsync<ArgumentException>();
     }
+
+    [Theory(DisplayName =
+        "Create guard (#1768): FindLiveCatalogueRedirect returns the stored newsshow/ key and value when the name is a redirect source, ignoring case, and nothing for no key or a key of another kind (podcast, news/, tv/, film/).")]
+    [InlineData("newsshow/Synthetic Name", "Synthetic Name", true)]
+    [InlineData("newsshow/synthetic name", "SYNTHETIC NAME", true)]
+    [InlineData("Synthetic Name", "Synthetic Name", false)]
+    [InlineData("news/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("tv/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("film/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("newsshow/Synthetic Other", "Synthetic Name", false)]
+    public async Task find_live_news_show_redirect_matches_only_newsshow_keys_ignoring_case(
+        string existingKey, string name, bool blocks)
+    {
+        // Arrange
+        _existing[existingKey] = "Synthetic Target";
+
+        // Act
+        var found = await Service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, name);
+
+        // Assert
+        if (blocks)
+        {
+            found.Should().Be(new LiveCatalogueRedirect(existingKey, "Synthetic Target"));
+        }
+        else
+        {
+            found.Should().BeNull();
+        }
+    }
+
+    [Theory(DisplayName =
+        "Rename and create agree: for the same KV contents a name is refused as a news show create target exactly when the rename loop guard refuses it as a news show rename target (one shared read and rule).")]
+    [InlineData("newsshow/Synthetic Name")]
+    [InlineData("newsshow/synthetic name")]
+    [InlineData("tv/Synthetic Name")]
+    [InlineData("Synthetic Name")]
+    [InlineData("newsshow/Synthetic Other")]
+    public async Task rename_loop_guard_and_create_guard_agree(string existingKey)
+    {
+        // Arrange
+        _existing[existingKey] = "Synthetic Target";
+
+        // Act
+        var renameSafe = await Service.IsCatalogueRedirectSafe(
+            new CatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic Old", "Synthetic Name"));
+        var createBlocked = await Service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic Name");
+
+        // Assert
+        (createBlocked is null).Should().Be(renameSafe);
+    }
+
+    [Fact(DisplayName =
+        "When the KV read fails (an exception or a null response) the create guard throws, as the rename loop guard does, so a caller refuses instead of assuming the name is free.")]
+    public async Task find_live_redirect_throws_when_the_kv_read_fails()
+    {
+        // Arrange
+        var service = Service;
+        _kv.Setup(k => k.GetAll(Namespace)).ThrowsAsync(new HttpRequestException("synthetic KV outage"));
+
+        // Act
+        var create = () => service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic Name");
+        var rename = () => service.IsCatalogueRedirectSafe(
+            new CatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic Old", "Synthetic Name"));
+
+        // Assert
+        await create.Should().ThrowAsync<HttpRequestException>();
+        await rename.Should().ThrowAsync<HttpRequestException>();
+        _kv.Setup(k => k.GetAll(Namespace)).ReturnsAsync((IDictionary<string, string>)null!);
+        var nullResponse = () => service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic Name");
+        await nullResponse.Should().ThrowAsync<InvalidOperationException>();
+    }
 }
