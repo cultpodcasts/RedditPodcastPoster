@@ -27,10 +27,15 @@ Exactly one of `newsOrganisationId` / `newsOrganisationName`. The batch route cr
 
 Responses (command outcome, not the read model), both routes:
 202 `{ newsOrganisationId, newsOrganisationName, createdOrganisation, movedEpisodeIds, alreadyMovedEpisodeIds,
-notFoundEpisodeIds, conflictEpisodeIds, failureIndexing }` (the single route adds `episodeId`);
+notFoundEpisodeIds, conflictEpisodeIds, failureIndexing }` (the single route adds `episodeId`; a refusal can also carry the
+optional `error`, `retryable`, `redirectKey` and `redirectTarget`);
 400 invalid body or removed organisation; 404 podcast / organisation not found, or any id that is not an episode of
 the podcast (`notFoundEpisodeIds`); 409 several organisations have the name, or any id that is already a TV episode,
-a film or a news report of another organisation (`conflictEpisodeIds`); 500 failed (re-send resumes).
+a film or a news report of another organisation (`conflictEpisodeIds`), or, with `createOrganisation` and a name no
+organisation holds, a name that is a live `news/{name}` redirect (a rename left it pointing elsewhere; #1787): `error` plus
+`redirectKey` / `redirectTarget`, nothing written; the same 409 with `retryable: true` and no redirect fields when the redirect
+store could not be read (re-send shortly); 500 failed (re-send resumes). An existing organisation (by id or name) is never
+checked.
 
 A 404 or 409 refuses the **whole** request before anything is written: no organisation is created and no episode
 moves. A name with no organisation and no `createOrganisation` is a 404, so a typo never creates one.

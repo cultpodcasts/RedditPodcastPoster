@@ -253,8 +253,22 @@ public class PodcastKindTransferService(
         // write. A resumed transfer already has its destination organisation, so there is nothing to create or check.
         if (targetKind == CatalogueParentKind.NewsOrganisation && snapshot.ExistingNewsOrganisation is null)
         {
-            var redirectCheck = await nameRedirectGuard.Check(
-                CatalogueRedirectKind.NewsOrganisation, CatalogueParentKindMapper.ParentName(podcast));
+            CatalogueNameRedirectCheck redirectCheck;
+            try
+            {
+                redirectCheck = await nameRedirectGuard.Check(
+                    CatalogueRedirectKind.NewsOrganisation, CatalogueParentKindMapper.ParentName(podcast));
+            }
+            catch (OperationCanceledException)
+            {
+                // The guard takes no token, so this is a timeout in the redirect client: like the playlist guard
+                // above, stop before any write.
+                logger.LogWarning(
+                    "{method}: Kind transfer of podcast '{podcastId}' stopped before any write: the redirect check was cancelled.",
+                    nameof(TransferAsync), podcastId);
+                return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
+            }
+
             if (!redirectCheck.IsClear)
             {
                 var unavailable = redirectCheck.Outcome == CatalogueNameRedirectOutcome.Unavailable;

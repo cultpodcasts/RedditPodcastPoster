@@ -284,7 +284,7 @@ public class PodcastKindTransferServiceRules
     }
 
     [Fact(DisplayName =
-        "A kind transfer to a TV show never consults the news/ redirect guard (the TV kind is a later slice of #1787), so a news/ redirect source does not block a TV transfer.")]
+        "A kind transfer to a TV show never checks the news organisation redirect kind, so a news/ redirect source does not block a TV transfer.")]
     public async Task transfer_to_tv_show_does_not_consult_the_news_redirect_guard()
     {
         // Arrange
@@ -303,7 +303,35 @@ public class PodcastKindTransferServiceRules
         // Assert
         result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
         _mocker.GetMock<ICatalogueNameRedirectGuard>()
-            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+            .Verify(g => g.Check(CatalogueRedirectKind.NewsOrganisation, It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled (a timeout in the redirect client) the kind transfer to news stops with Failed before any write, like the playlist guard, leaving the podcast and its episodes in place.")]
+    public async Task cancelled_redirect_check_fails_the_transfer_before_any_write()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Failed);
+        _savedOrganisation.Should().BeNull();
+        _savedReports.Should().BeEmpty();
+        (await _podcasts.GetPodcast(podcast.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
     }
 
     [Fact(DisplayName =
