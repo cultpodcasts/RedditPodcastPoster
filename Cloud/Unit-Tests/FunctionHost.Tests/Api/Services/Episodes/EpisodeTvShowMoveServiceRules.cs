@@ -4,9 +4,11 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -60,7 +62,11 @@ public class EpisodeTvShowMoveServiceRules
             .Returns((Expression<Func<TvShow, bool>> selector) => _shows.Where(selector.Compile()).ToAsyncEnumerable());
         TakenFileKeys<ITvShowRepository, TvShow>(() => _shows);
         _mocker.Use<IFileKeyClaimStore>(new InMemoryFileKeyClaimStore());
-        _mocker.Use<IFileKeyAllocator>(_mocker.CreateInstance<FileKeyAllocator>());
+        var realAllocator = _mocker.CreateInstance<FileKeyAllocator>();
+        _mocker.GetMock<IFileKeyAllocator>()
+            .Setup(a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()))
+            .Returns((FileKeyKind kind, string name, Guid id, string? fallbackSlug) =>
+                realAllocator.Allocate(kind, name, id, fallbackSlug));
         shows
             .Setup(r => r.Save(It.IsAny<TvShow>()))
             .Callback<TvShow>(show =>
@@ -1015,4 +1021,172 @@ public class EpisodeTvShowMoveServiceRules
                 It.IsAny<Expression<Func<TEntity, string>>>()))
             .Returns((Expression<Func<TEntity, bool>> selector, Expression<Func<TEntity, string>> projection) =>
                 store().Where(selector.Compile()).Select(projection.Compile()).ToAsyncEnumerable());
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    private void GuardNeverAllocatedOrSaved(Guid podcastId, Guid episodeId)
+    {
+        _savedShows.Should().BeEmpty();
+        _savedTvEpisodes.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+        _episodes.GetEpisode(podcastId, episodeId).GetAwaiter().GetResult().Should().NotBeNull();
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Moving an episode with createShow to a name that is a live tv/ redirect source is refused with a Conflict naming the redirect (not retryable): no show, TV episode or file key is written and the episode stays on the podcast, because the new show's URLs would redirect to the renamed one (#1790).")]
+    public async Task create_show_whose_name_is_a_live_redirect_source_is_refused_and_writes_nothing()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var name = _fixture.CreateTitle();
+        var key = CatalogueRedirect.KeyFor(CatalogueRedirectKind.TvShow, name);
+        var target = _fixture.CreateTitle();
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), key, target));
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id,
+            new EpisodeTvShowMoveRequest { TvShowName = $"  {name}  ", CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Conflict);
+        result.Retryable.Should().BeFalse();
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        result.Error.Should().NotBeNullOrWhiteSpace();
+        result.CreatedShow.Should().BeFalse();
+        GuardNeverAllocatedOrSaved(podcast.Id, episode.Id);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.TvShow, name), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect store cannot be read, creating a TV show on a move is refused with a retryable Conflict and nothing is written, because the name cannot be shown to be free (#1790).")]
+    public async Task create_show_with_unreadable_redirect_store_is_refused_retryable_and_writes_nothing()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Unavailable, _fixture.Create<string>()));
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id,
+            new EpisodeTvShowMoveRequest { TvShowName = _fixture.CreateTitle(), CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Conflict);
+        result.Retryable.Should().BeTrue();
+        result.RedirectKey.Should().BeNull();
+        GuardNeverAllocatedOrSaved(podcast.Id, episode.Id);
+    }
+
+    [Fact(DisplayName =
+        "A name no TV show holds and no redirect blocks still creates the show on a move, as before (the guard is consulted with the TV show kind and the trimmed name) (#1790).")]
+    public async Task create_show_with_a_clear_name_still_succeeds()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var name = _fixture.CreateTitle();
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id,
+            new EpisodeTvShowMoveRequest { TvShowName = $" {name} ", CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Accepted);
+        result.CreatedShow.Should().BeTrue();
+        result.Retryable.Should().BeFalse();
+        _savedShows.Should().ContainSingle().Which.Name.Should().Be(name);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.TvShow, name), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "The existing-name check precedes the redirect check: re-sending createShow for a name a TV show already holds joins it and never consults the redirect store, even when the name is a live redirect source (#1790).")]
+    public async Task create_show_for_an_existing_name_never_consults_the_redirect_guard()
+    {
+        // Arrange
+        var show = SeedShow();
+        var (podcast, episode) = SeedEpisode();
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id,
+            new EpisodeTvShowMoveRequest { TvShowName = show.Name, CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Accepted);
+        result.CreatedShow.Should().BeFalse();
+        result.TvShowId.Should().Be(show.Id);
+        _savedShows.Should().BeEmpty();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Moving into an existing TV show by id never consults the redirect guard, because nothing is created (#1790).")]
+    public async Task move_to_existing_show_by_id_never_consults_the_redirect_guard()
+    {
+        // Arrange
+        var show = SeedShow();
+        var (podcast, episode) = SeedEpisode();
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+
+        // Act
+        var result = await MoveToShow(podcast.Id, episode.Id, show.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Resuming an interrupted move (the TV episode with the episode id already exists in a show) with createShow never consults the redirect guard, so a redirect created since cannot strand a half-finished move (#1790).")]
+    public async Task resume_never_consults_the_redirect_guard()
+    {
+        // Arrange
+        var show = SeedShow();
+        var (podcast, episode) = SeedEpisode();
+        _tvEpisodes.Add(CatalogueParentKindMapper.ToTvShowEpisode(episode, show));
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id,
+            new EpisodeTvShowMoveRequest { TvShowName = show.Name, CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled (a timeout in the redirect client) the move fails before any write, leaving the episode on the podcast (#1790).")]
+    public async Task cancelled_redirect_check_fails_the_move_before_any_write()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id,
+            new EpisodeTvShowMoveRequest { TvShowName = _fixture.CreateTitle(), CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Failed);
+        GuardNeverAllocatedOrSaved(podcast.Id, episode.Id);
+    }
 }

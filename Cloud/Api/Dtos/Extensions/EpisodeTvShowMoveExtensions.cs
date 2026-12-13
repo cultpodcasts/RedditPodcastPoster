@@ -22,6 +22,9 @@ public static class EpisodeTvShowMoveExtensions
             CreatedShow = result.CreatedShow,
             Error = result.Error,
             FailureIndexing = result.FailureIndexing,
-            EmptiedNewsOrganisationId = result.EmptiedNewsOrganisationId
+            EmptiedNewsOrganisationId = result.EmptiedNewsOrganisationId,
+            Retryable = result.Retryable ? true : null,
+            RedirectKey = result.RedirectKey,
+            RedirectTarget = result.RedirectTarget
         };
 }

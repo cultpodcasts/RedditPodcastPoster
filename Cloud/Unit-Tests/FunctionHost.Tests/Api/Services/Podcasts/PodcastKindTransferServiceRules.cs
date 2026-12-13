@@ -283,15 +283,55 @@ public class PodcastKindTransferServiceRules
             Times.Once);
     }
 
+    [Theory(DisplayName =
+        "Kind transfer to a TV show refuses when the podcast's name is a live tv/ redirect source (a Conflict, code redirect-conflict) or the redirect store cannot be read (ServiceUnavailable, code redirect-check-unavailable), and writes nothing: no TV show, no TV episode, and the podcast row and episodes stay (#1790).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked, PodcastKindTransferStatus.Conflict, "redirect-conflict")]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable, PodcastKindTransferStatus.ServiceUnavailable,
+        "redirect-check-unavailable")]
+    public async Task transfer_to_tv_show_is_refused_by_the_redirect_guard_and_writes_nothing(
+        CatalogueNameRedirectOutcome outcome,
+        PodcastKindTransferStatus expectedStatus,
+        string expectedCode)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var message = _fixture.Create<string>();
+        GuardSays(new CatalogueNameRedirectCheck(outcome, message));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(expectedStatus);
+        result.Code.Should().Be(expectedCode);
+        result.Error.Should().Be(message);
+        _savedShow.Should().BeNull();
+        (await _podcasts.GetPodcast(podcast.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>().Verify(
+            g => g.Check(CatalogueRedirectKind.TvShow, CatalogueParentKindMapper.ParentName(podcast)),
+            Times.Once);
+    }
+
     [Fact(DisplayName =
-        "A kind transfer to a TV show never checks the news organisation redirect kind, so a news/ redirect source does not block a TV transfer.")]
-    public async Task transfer_to_tv_show_does_not_consult_the_news_redirect_guard()
+        "A kind transfer to a TV show checks only the tv/ redirect kind, so a news/ redirect source of the same name does not block it (#1790).")]
+    public async Task transfer_to_tv_show_is_not_blocked_by_a_news_redirect_source()
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
         _podcasts.Seed(podcast);
         _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
-        GuardSays(new CatalogueNameRedirectCheck(CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(CatalogueRedirectKind.NewsOrganisation, It.IsAny<string>()))
+            .ReturnsAsync(new CatalogueNameRedirectCheck(
+                CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
         var sut = _mocker.CreateInstance<PodcastKindTransferService>();
 
         // Act
@@ -304,6 +344,85 @@ public class PodcastKindTransferServiceRules
         result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
         _mocker.GetMock<ICatalogueNameRedirectGuard>()
             .Verify(g => g.Check(CatalogueRedirectKind.NewsOrganisation, It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A kind transfer to news checks only the news/ redirect kind, so a tv/ redirect source of the same name does not block it (#1790).")]
+    public async Task transfer_to_news_is_not_blocked_by_a_tv_redirect_source()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(CatalogueRedirectKind.TvShow, It.IsAny<string>()))
+            .ReturnsAsync(new CatalogueNameRedirectCheck(
+                CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.TvShow, It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled (a timeout in the redirect client) the kind transfer to a TV show stops with Failed before any write, leaving the podcast and its episodes in place (#1790).")]
+    public async Task cancelled_redirect_check_fails_the_tv_transfer_before_any_write()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Failed);
+        _savedShow.Should().BeNull();
+        (await _podcasts.GetPodcast(podcast.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "A resumed kind transfer to a TV show (the destination show already exists under the podcast id) never consults the redirect guard, because nothing is created and the resume must not be blocked (#1790).")]
+    public async Task resumed_transfer_to_tv_show_does_not_consult_the_redirect_guard()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShow(podcast.Id))
+            .ReturnsAsync(new TvShow(podcast.Name) { Id = podcast.Id });
+        GuardSays(new CatalogueNameRedirectCheck(CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact(DisplayName =

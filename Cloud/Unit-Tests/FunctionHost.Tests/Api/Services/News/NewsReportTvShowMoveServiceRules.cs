@@ -4,14 +4,17 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.News;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
@@ -85,7 +88,11 @@ public class NewsReportTvShowMoveServiceRules
             .Returns((Expression<Func<TvShow, bool>> selector, Expression<Func<TvShow, string>> projection) =>
                 _shows.Where(selector.Compile()).Select(projection.Compile()).ToAsyncEnumerable());
         _mocker.Use<IFileKeyClaimStore>(new InMemoryFileKeyClaimStore());
-        _mocker.Use<IFileKeyAllocator>(_mocker.CreateInstance<FileKeyAllocator>());
+        var realAllocator = _mocker.CreateInstance<FileKeyAllocator>();
+        _mocker.GetMock<IFileKeyAllocator>()
+            .Setup(a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()))
+            .Returns((FileKeyKind kind, string name, Guid id, string? fallbackSlug) =>
+                realAllocator.Allocate(kind, name, id, fallbackSlug));
         shows
             .Setup(r => r.Save(It.IsAny<TvShow>()))
             .Callback<TvShow>(show =>
@@ -766,5 +773,86 @@ public class NewsReportTvShowMoveServiceRules
         result.Status.Should().Be(EpisodeTvShowMoveStatus.Failed);
         result.TvShowId.Should().BeNull();
         _reports.Should().ContainSingle();
+    }
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    [Theory(DisplayName =
+        "Moving a news report with createShow to a name that is a live tv/ redirect source, or when the redirect store cannot be read, is refused with a Conflict (retryable only when unreadable): no show, TV episode or file key is written and the report stays (#1790).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked)]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable)]
+    public async Task create_show_refused_by_the_redirect_guard_writes_nothing(CatalogueNameRedirectOutcome outcome)
+    {
+        // Arrange
+        var organisation = CreateOrganisation();
+        var report = SeedReport(organisation);
+        var name = _fixture.CreateTitle();
+        var blocked = outcome == CatalogueNameRedirectOutcome.Blocked;
+        var key = blocked ? CatalogueRedirect.KeyFor(CatalogueRedirectKind.TvShow, name) : null;
+        var target = blocked ? _fixture.CreateTitle() : null;
+        GuardSays(new CatalogueNameRedirectCheck(outcome, _fixture.Create<string>(), key, target));
+
+        // Act
+        var result = await Move(report.Id, new EpisodeTvShowMoveRequest { TvShowName = name, CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Conflict);
+        result.Retryable.Should().Be(!blocked);
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        _savedShows.Should().BeEmpty();
+        _savedTvEpisodes.Should().BeEmpty();
+        _reports.Should().Contain(report);
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.TvShow, name), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A news report move with createShow for a name a TV show already holds joins it and never consults the redirect guard, even when the name is a live redirect source (#1790).")]
+    public async Task create_show_for_an_existing_name_never_consults_the_redirect_guard()
+    {
+        // Arrange
+        var show = SeedShow();
+        var report = SeedReport(CreateOrganisation());
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var result = await Move(report.Id, new EpisodeTvShowMoveRequest { TvShowName = show.Name, CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Accepted);
+        result.CreatedShow.Should().BeFalse();
+        _savedShows.Should().BeEmpty();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled the news report move fails before any write and the report stays (#1790).")]
+    public async Task cancelled_redirect_check_fails_the_move_before_any_write()
+    {
+        // Arrange
+        var report = SeedReport(CreateOrganisation());
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var result = await Move(report.Id,
+            new EpisodeTvShowMoveRequest { TvShowName = _fixture.CreateTitle(), CreateShow = true });
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Failed);
+        _savedShows.Should().BeEmpty();
+        _savedTvEpisodes.Should().BeEmpty();
+        _reports.Should().Contain(report);
     }
 }

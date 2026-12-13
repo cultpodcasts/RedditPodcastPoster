@@ -1,4 +1,5 @@
 using Api.Models;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
@@ -56,6 +57,7 @@ public class EpisodeTvShowMoveService(
     ICatalogueIdentityEnricher identityEnricher,
     IEpisodeServiceMaterialiser episodeServiceMaterialiser,
     IFileKeyAllocator fileKeyAllocator,
+    ICatalogueNameRedirectGuard nameRedirectGuard,
     ILogger<EpisodeTvShowMoveService> logger) : IEpisodeTvShowMoveService
 {
     public async Task<EpisodeTvShowMoveResult> MoveAsync(
@@ -121,7 +123,7 @@ public class EpisodeTvShowMoveService(
             var (show, created, stop) = existing is not null
                 ? TvShowMoveTarget.ResumeShow(existingShow)
                 : await TvShowMoveTarget.ResolveShow(
-                    request, tvShowRepository, fileKeyAllocator, identityEnricher, logger, cancellationToken);
+                    request, tvShowRepository, fileKeyAllocator, identityEnricher, nameRedirectGuard, logger, cancellationToken);
             if (stop is not null)
             {
                 return stop;

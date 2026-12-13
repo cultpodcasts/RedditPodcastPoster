@@ -58,7 +58,7 @@ No creation site builds a key itself, so the rename loop guard and every create 
 | Kind | Blocking key | Notes |
 |------|--------------|-------|
 | News organisation | `news/{name}` | Only `news/` keys block: a podcast key, `newsshow/`, `tv/` or `film/` key of the same name does not. |
-| TV show | `tv/{name}` | `TvShow` renames and `TvShowToNewsShow` redirects share the `tv/` key space, so the one key covers both (later slice). |
+| TV show | `tv/{name}` | `TvShow` renames and `TvShowToNewsShow` redirects share the `tv/` key space, so the one key covers both (#1790). |
 | Film | `film/{name}` | Later slice. |
 
 Per site the order is: existing-name match first (an existing item of that name is joined or reported, so a resume that relies on
@@ -69,11 +69,16 @@ message (fail safe, nothing written). How a refusal is reported depends on the c
 - Move to news (`POST episode/{podcastId}/{episodeId}/news`, `POST podcast/{podcastId}/news`, `createOrganisation`): **409** with the
   move body plus `error`, and `redirectKey` / `redirectTarget` when blocked, or `retryable: true` when the store could not be read.
   Naming an existing organisation (by name or id) never reads the store.
-- Podcast kind transfer to news (queued): the job ends **Failed** and its failure reason is the message (result status Conflict, code
-  `redirect-conflict`, or ServiceUnavailable, code `redirect-check-unavailable`). A resumed transfer (the destination organisation
-  already exists under the podcast id) does not check, so it is never blocked.
+- Move to TV show (`POST episode/{podcastId}/{episodeId}/tvshow`, `POST newsreport/{reportId}/tvshow`, `createShow`) and Attach as
+  TV show trailer (`POST episode/{podcastId}/{episodeId}/tvshow-trailer`, `createShow`): **409** with the response DTO plus `error`,
+  and `redirectKey` / `redirectTarget` when blocked, or `retryable: true` when the store could not be read. Naming an existing show
+  (by id or name) and resuming never read the store; the attach checks before its trailer claim.
+- Podcast kind transfer to news or to a TV show (queued): the job ends **Failed** and its failure reason is the message (result status
+  Conflict, code `redirect-conflict`, or ServiceUnavailable, code `redirect-check-unavailable`; the key is `news/` or `tv/`
+  by the target). A resumed transfer (the destination parent already exists under the podcast id) does not check, so it is never
+  blocked. A cancelled check returns Failed before any write.
 
-Slices: news organisation (this change), then TV show and film in separate PRs. The URL-submit parent creation
+Slices: news organisation (#1788), TV show (#1790), then film in a separate PR. The URL-submit parent creation
 (`CatalogueKindSubmitter`, `CatalogueParentFromOwnerCreator` in `RedditPodcastPoster.UrlSubmission`) is not covered: those run in hosts
 (Discovery, Indexer) that do not register the redirect service, and need their own ticket.
 
