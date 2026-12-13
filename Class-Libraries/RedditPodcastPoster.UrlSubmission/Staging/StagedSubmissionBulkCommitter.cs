@@ -37,12 +37,22 @@ public sealed class StagedSubmissionBulkCommitter(
     ILogger<StagedSubmissionBulkCommitter> logger) : IStagedSubmissionBulkCommitter
 {
     /// <summary>
-    /// The most items one call commits, so a large backlog cannot run past the Functions timeout. The rest stay staged
-    /// and are reported as left for the next call; calling again continues.
+    /// The most items one call commits, so a large backlog cannot run past the Functions timeout. Only a commit that
+    /// succeeds counts: a refused, conflicting or failed item stays Staged and is listed first on the next call, so
+    /// counting it would let about <see cref="MaxPerCall"/> persistent refusals pin the window and starve every later
+    /// item (#1753). The rest stay staged and are reported as left for the next call; calling again continues.
     /// </summary>
     public const int MaxPerCall = 50;
 
-    /// <summary>The skip reason for items beyond <see cref="MaxPerCall"/>.</summary>
+    /// <summary>
+    /// The most commits one call attempts, successful or not, so a long run of refusals still cannot exhaust the
+    /// Functions timeout or the Cosmos budget. It is stateless (no persisted "last attempted" marker on the staged
+    /// submission): more than this many persistent refusals ahead of an item still delay it until a curator discards
+    /// or fixes them, and each is reported with its refusal outcome.
+    /// </summary>
+    public const int MaxAttemptsPerCall = 150;
+
+    /// <summary>The skip reason for items beyond <see cref="MaxPerCall"/> successes or <see cref="MaxAttemptsPerCall"/> attempts.</summary>
     public const string LeftForNextCall = "Left for the next call (per-call limit).";
 
     public async Task<IReadOnlyList<StagedBulkCommitItem>> CommitHighConfidence(
@@ -58,6 +68,7 @@ public sealed class StagedSubmissionBulkCommitter(
         // a same-name item after a thrown commit still creates its own parent (residual, see the rules test).
         var createdParents = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var attempted = 0;
+        var succeeded = 0;
         foreach (var item in staged.Where(x => x.Source == StagedSubmissionSource.Discovery))
         {
             var decision = TryBuildDecision(item, out var skipped);
@@ -74,7 +85,7 @@ public sealed class StagedSubmissionBulkCommitter(
                 decision.NewParentName = null;
             }
 
-            if (attempted >= MaxPerCall)
+            if (succeeded >= MaxPerCall || attempted >= MaxAttemptsPerCall)
             {
                 results.Add(new StagedBulkCommitItem(item.Id, false, SkippedReason: LeftForNextCall));
                 continue;
@@ -85,7 +96,13 @@ public sealed class StagedSubmissionBulkCommitter(
             {
                 var outcome = await stagedSubmissionCommitter.Commit(
                     item.Id, item.ETag, decision, actorSubject, indexingContext, cancellationToken);
-                results.Add(new StagedBulkCommitItem(item.Id, true, outcome));
+                var result = new StagedBulkCommitItem(item.Id, true, outcome);
+                results.Add(result);
+                if (result.Succeeded)
+                {
+                    succeeded++;
+                }
+
                 if (newParentKey != null && outcome is { ParentCreated: true, ParentId: { } createdId })
                 {
                     createdParents[newParentKey] = createdId;
