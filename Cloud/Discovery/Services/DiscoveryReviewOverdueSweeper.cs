@@ -88,7 +88,7 @@ public class DiscoveryReviewOverdueSweeper(
         try
         {
             await send.WaitAsync(timeout);
-            logger.LogWarning("Discovery review overdue sweep alerted {Reports} report(s) in one push.",
+            logger.LogInformation("Discovery review overdue sweep alerted {Reports} report(s) in one push.",
                 notification.NumberOfReports);
         }
         catch (TimeoutException)

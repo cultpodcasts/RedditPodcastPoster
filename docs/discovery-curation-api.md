@@ -759,5 +759,5 @@ Unprocessed report is curated).
   push) never turns the sweep on. Also `OverdueAfter` (default `00:10:00`) and `MaxAge` (default `12:00:00`); nothing is
   required, so no host fails at startup. Azure disable switch: `AzureWebJobs.DiscoveryReviewOverdue.Disabled` (set by
   `disableScheduledFunctions` in `functions.bicep`).
-- Log prefixes (App Insights keys off them): `Discovery review overdue sweep alerted ...`, `... skipped ...`, `... failed ...`.
-- Cost: 288 executions/day, a few RU per tick; do not go below 5 minutes without re-checking.
+- Log prefixes (App Insights keys off them): Information: `Discovery review overdue sweep alerted ...`, `... skipped ...`, `... found no overdue reports ...`; Warning: `... failed ...`, `... failed to claim report ...`, `... push failed ...`.
+- Cost: 288 executions/day, each one cross-partition projection query; RU not yet measured. Do not go below 5 minutes without re-checking.

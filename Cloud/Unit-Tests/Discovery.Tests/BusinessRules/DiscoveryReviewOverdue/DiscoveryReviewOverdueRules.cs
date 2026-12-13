@@ -7,6 +7,7 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Models.Discovery;
@@ -24,6 +25,7 @@ public class DiscoveryReviewOverdueRules
 {
     private readonly Fixture _fixture = new();
     private readonly AutoMocker _mocker = new();
+    private readonly FakeTimeProvider _time = new(DateTimeOffset.UtcNow);
     private readonly List<StoredReport> _reports = [];
     private readonly List<DiscoveryReviewOverdueNotification> _sent = [];
     private readonly DiscoveryScheduleConfig _schedule = DiscoveryScheduleConfig.CreateDefault();
@@ -33,7 +35,7 @@ public class DiscoveryReviewOverdueRules
 
     public DiscoveryReviewOverdueRules()
     {
-        _mocker.Use(TimeProvider.System);
+        _mocker.Use<TimeProvider>(_time);
         _mocker.GetMock<IDiscoveryScheduleProvider>()
             .Setup(p => p.GetAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _schedule);
@@ -87,7 +89,7 @@ public class DiscoveryReviewOverdueRules
     private StoredReport AddReport(TimeSpan age,
         DiscoveryResultsDocumentState state = DiscoveryResultsDocumentState.Unprocessed, DateTime? alertedAt = null)
     {
-        var report = new StoredReport(_fixture.Create<Guid>(), state, DateTime.UtcNow - age, alertedAt);
+        var report = new StoredReport(_fixture.Create<Guid>(), state, _time.GetUtcNow().UtcDateTime - age, alertedAt);
         _reports.Add(report);
         return report;
     }
@@ -108,6 +110,40 @@ public class DiscoveryReviewOverdueRules
         claimed.Should().Be(0);
         _sent.Should().BeEmpty();
         report.AlertedAt.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "The overdue boundary is exact: a report saved exactly 10 minutes ago is alerted, one second younger is not, because OverdueAfter is the inclusive threshold.")]
+    [InlineData(599, false)]
+    [InlineData(600, true)]
+    public async Task ten_minute_boundary_is_exact(int ageSeconds, bool alerted)
+    {
+        // Arrange
+        AddReport(TimeSpan.FromSeconds(ageSeconds));
+
+        // Act
+        var claimed = await Sweep();
+
+        // Assert
+        claimed.Should().Be(alerted ? 1 : 0);
+        _sent.Count.Should().Be(alerted ? 1 : 0);
+    }
+
+    [Theory(DisplayName =
+        "The MaxAge boundary is exact: a report saved exactly 12 hours ago is still alerted, one second older is ignored, because MaxAge is the inclusive ceiling.")]
+    [InlineData(43200, true)]
+    [InlineData(43201, false)]
+    public async Task twelve_hour_boundary_is_exact(int ageSeconds, bool alerted)
+    {
+        // Arrange
+        AddReport(TimeSpan.FromSeconds(ageSeconds));
+
+        // Act
+        var claimed = await Sweep();
+
+        // Assert
+        claimed.Should().Be(alerted ? 1 : 0);
+        _sent.Count.Should().Be(alerted ? 1 : 0);
     }
 
     [Fact(DisplayName =

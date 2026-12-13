@@ -3,6 +3,7 @@ using Microsoft.Azure.Cosmos.Linq;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.Serialization;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace RedditPodcastPoster.Discovery.Repositories;
@@ -107,8 +108,8 @@ public class DiscoveryResultsRepository(
                 "AND NOT IS_DEFINED(c.overdueAlertedAt) AND c._ts <= @before AND c._ts >= @after")
             .WithParameter("@type", nameof(ModelType.Discovery))
             .WithParameter("@state", nameof(DiscoveryResultsDocumentState.Unprocessed))
-            .WithParameter("@before", new DateTimeOffset(DateTime.SpecifyKind(savedAtOrBeforeUtc, DateTimeKind.Utc)).ToUnixTimeSeconds())
-            .WithParameter("@after", new DateTimeOffset(DateTime.SpecifyKind(savedAtOrAfterUtc, DateTimeKind.Utc)).ToUnixTimeSeconds());
+            .WithParameter("@before", UtcDateTimes.ToUtcOffset(savedAtOrBeforeUtc).ToUnixTimeSeconds())
+            .WithParameter("@after", UtcDateTimes.ToUtcOffset(savedAtOrAfterUtc).ToUnixTimeSeconds());
 
         var ids = new List<Guid>();
         var iterator = discoveryContainer.GetItemQueryIterator<string>(query);
@@ -141,7 +142,7 @@ public class DiscoveryResultsRepository(
             return false;
         }
 
-        document.OverdueAlertedAt = DateTime.SpecifyKind(alertedAtUtc, DateTimeKind.Utc);
+        document.OverdueAlertedAt = UtcDateTimes.ToUtc(alertedAtUtc);
         try
         {
             await discoveryContainer.ReplaceItemAsync(document, documentId.ToString(),
