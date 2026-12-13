@@ -452,7 +452,7 @@ public class ContractWireRules
     }
 
     [Fact(DisplayName =
-        "When a trailer attach response is written by the HTTP serializer, then error, filmCreated, cancelled and identityDecision are omitted by default, filmId is written as null, and the contract marks them optional, because the website reads the outcome through that contract (#1602).")]
+        "When a trailer attach response is written by the HTTP serializer, then error, filmCreated, cancelled and identityDecision are omitted by default, filmId is written as null, and the contract marks them optional; and the TV show attach response likewise omits showCreated, retryable, redirectKey and redirectTarget by default with retryable, redirectKey and redirectTarget optional in the contract, because the website reads the outcome through that contract (#1602, #1790).")]
     public void trailer_attach_response_matches_http_json()
     {
         // Arrange
