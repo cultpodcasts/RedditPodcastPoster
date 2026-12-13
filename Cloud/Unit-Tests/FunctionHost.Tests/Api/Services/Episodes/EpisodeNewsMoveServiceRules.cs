@@ -103,7 +103,11 @@ public class EpisodeNewsMoveServiceRules
                 _shortLinkDeletes.AddRange(targets.Select(target => target.Episode.Id)))
             .ReturnsAsync(() => _shortLinkDeleteResult());
         _mocker.Use<IFileKeyClaimStore>(new InMemoryFileKeyClaimStore());
-        _mocker.Use<IFileKeyAllocator>(_mocker.CreateInstance<FileKeyAllocator>());
+        var realAllocator = _mocker.CreateInstance<FileKeyAllocator>();
+        _mocker.GetMock<IFileKeyAllocator>()
+            .Setup(a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()))
+            .Returns((FileKeyKind kind, string name, Guid id, string? fallbackSlug) =>
+                realAllocator.Allocate(kind, name, id, fallbackSlug));
         var reports = _mocker.GetMock<INewsReportRepository>();
         reports
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsReport, bool>>>()))
@@ -958,8 +962,6 @@ public class EpisodeNewsMoveServiceRules
         var target = _fixture.CreateTitle();
         GuardSays(new CatalogueNameRedirectCheck(
             CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), key, target));
-        var allocator = new Mock<IFileKeyAllocator>();
-        _mocker.Use(allocator.Object);
 
         // Act
         var result = await MoveOne(podcast.Id, episode.Id, CreateByName($"  {name}  "));
@@ -975,7 +977,9 @@ public class EpisodeNewsMoveServiceRules
         _savedReports.Should().BeEmpty();
         _uploads.Should().BeEmpty();
         (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
-        allocator.Verify(a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
         _mocker.GetMock<ICatalogueNameRedirectGuard>()
             .Verify(g => g.Check(CatalogueRedirectKind.NewsOrganisation, name), Times.Once);
     }
