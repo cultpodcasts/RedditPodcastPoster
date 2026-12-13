@@ -214,7 +214,7 @@ public class CatalogueRenameService(
                     ct)).ChildIds;
             },
             SaveRenamedNewsShow,
-            PlayableSearchRename.SeriesNameField,
+            PlayableSearchRename.NewsShowNameField,
             c);
 
     private async Task SaveRenamedNewsShow(NewsShow show)

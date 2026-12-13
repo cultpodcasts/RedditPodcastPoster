@@ -67,6 +67,23 @@ public class CatalogueRedirectRules
     }
 
     [Fact(DisplayName =
+        "A news show redirect is refused (nothing written) when newsshow/{new} is already a redirect source, in any case, " +
+        "so renaming a show back to a name it was redirected away from needs the stale key removed first.")]
+    public async Task news_show_refuses_loop()
+    {
+        // Arrange
+        _existing["newsshow/synthetic old"] = "Synthetic New";
+
+        // Act
+        var created = await Service.CreateCatalogueRedirect(
+            new CatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic New", "Synthetic Old"));
+
+        // Assert
+        created.Should().BeFalse();
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
         "Redirects of other kinds, including a podcast redirect from the same name, do not block a catalogue redirect.")]
     public async Task other_kinds_do_not_block()
     {

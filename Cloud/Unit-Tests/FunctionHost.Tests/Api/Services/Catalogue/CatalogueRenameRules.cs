@@ -965,7 +965,7 @@ public class CatalogueRenameRules
 
     [Fact(DisplayName =
         "Renaming a news show writes the redirect newsshow/{old} -> {new} (the bare new name, independent of the organisation), " +
-        "renames newsShowName on that show's reports only and patches seriesName on exactly those reports' search documents, " +
+        "renames newsShowName on that show's reports only and patches newsShowName (never seriesName, which is the organisation name) on exactly those reports' search documents, " +
         "saving the reports before the show.")]
     public async Task news_show_rename_redirects_and_cascades_to_its_reports()
     {
@@ -994,9 +994,10 @@ public class CatalogueRenameRules
         foreignReport.NewsShowName.Should().BeNull();
         _saveOrder.Should().Equal("children:1", "redirect", "parent");
         _merges.Should().ContainSingle();
-        _merges[0].Field.Should().Be("seriesName");
+        _merges[0].Field.Should().Be("newsShowName");
         _merges[0].Value.Should().Be(NewName);
         _merges[0].Keys.Should().Equal(showReport.Id.ToString());
+        _merges.Should().NotContain(m => m.Field == "seriesName");
     }
 
     [Fact(DisplayName =

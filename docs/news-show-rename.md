@@ -20,7 +20,7 @@ its canonical URL segment on the site (`/news/{organisation}/{show}`).
 4. Writes only `name` and `fileKey` on the show, as a single Cosmos patch (`INewsShowRepository.PatchRename`), so the
    indexer's `lastIndexed` / `latestReleased` / `indexing` are never overwritten. The stored `fileKey` is kept unless it
    is empty or a placeholder (`IFileKeyAllocator.RepairIfUnusable`).
-5. Patches `seriesName` on the reports' existing Azure Search documents (no schema change, nothing new in Azure). D1
+5. Patches `newsShowName` on the reports' existing Azure Search documents (no schema change, nothing new in Azure). `seriesName` is the organisation name for a report and is not touched. D1
    search picks the renamed reports up on its normal drip.
 
 ## Rename back
