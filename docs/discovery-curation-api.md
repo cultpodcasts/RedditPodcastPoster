@@ -731,8 +731,11 @@ review.`, tag `discovery-review`, link `/discovery-review`.
   between save and send loses that one push (the queue badge still shows the review).
 - Options section `discoveryReviewNotifications` (`DiscoveryReviewNotificationsOptions`, in `RedditPodcastPoster.PushSubscriptions` so the Api and Discovery hosts share it; registered by `AddDiscoveryReviewNotifications()`): `Enabled` (new-review push only), default `false`, and `PushTimeout`, default 5 seconds (the submit waits no longer than this for the push, then
   returns the 202 and logs `Discovery review push failed: timed out ...`; an abandoned send's late fault is logged too).
-  Nothing is `required`, so no host fails at startup. Bicep sets `discoveryReviewNotifications__Enabled: 'false'`
-  (`functions.bicep`); switch it to `'true'` after review.
+  Nothing is `required`, so no host fails at startup. The code default stays off, but Bicep
+  sets `discoveryReviewNotifications__Enabled: 'true'` (`functions.bicep`), so the push is ON in production from #1783
+  once the Actions provision applies it. `Enabled` is read only by the Api host (the new-review push); the overdue sweep in the
+  Discovery host has its own switch and stays OFF until `OverdueEnabled` is set (below). To turn the push off, set the app setting to
+  `false` or remove it via Bicep. Verification is tracked on #1780.
 - The Api host registers `AddPushSubscriptions()` (publisher + options); the VAPID keys are already in `coreSettings`.
 - Follow-up (not in this slice): non-admin supervisor audience (slice 3).
 

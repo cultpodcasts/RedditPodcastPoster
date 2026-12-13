@@ -386,10 +386,10 @@ var pushSubscriptions= {
     pushSubscriptions__Subject: 'mailto:vapid@cultpodcasts.com'
 }
 
-// Push to admin subscribers when a new AI discovery review arrives (#1777). Switch on after review: 'true'.
+// Push to admin subscribers when a new AI discovery review arrives (#1777). ON in production (#1783). The Api host reads Enabled; the Discovery host reads OverdueEnabled (off). To turn off set 'false' (code default is off).
 var discoveryReviewNotifications= {
-    discoveryReviewNotifications__Enabled: 'false'
-    // Overdue-review sweep (#1782) has its OWN switch: Enabled above never turns it on. Switch on after review: 'true'.
+    discoveryReviewNotifications__Enabled: 'true'
+    // Overdue-review sweep (#1782, Discovery host) has its OWN switch: Enabled above never turns it on. Switch on after review: 'true'.
     discoveryReviewNotifications__OverdueEnabled: 'false'
 }
 
