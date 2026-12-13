@@ -85,15 +85,35 @@ public class RedirectService(
             throw new InvalidOperationException("Null response when requesting all keys");
         }
 
+        // Fixed point over one snapshot: a key joins when its value names the old TV show or a key already joined (a
+        // longer chain tv/X -> A -> B). Each key joins once, so the pass is bounded by the snapshot size and a cycle
+        // cannot spin. Inherited limits (see IRedirectService): GetAll has no cursor handling and the bulk write is one
+        // call against KV's 10,000-pair cap, both far above the size of this namespace.
         var tvPrefix = CatalogueRedirect.KeyFor(CatalogueRedirectKind.TvShow, string.Empty);
-        var stale = redirects
-            .Where(redirect =>
-                redirect.Key.StartsWith(tvPrefix, StringComparison.Ordinal) &&
-                string.Equals(redirect.Value, moved.OldName, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(redirect.Key, moved.Key, StringComparison.Ordinal) &&
-                !string.Equals(redirect.Key, moved.NewName, StringComparison.OrdinalIgnoreCase))
-            .Select(redirect => new KVRecord { Key = redirect.Key, Value = moved.NewName })
-            .ToList();
+        var names = new HashSet<string>([moved.OldName], StringComparer.OrdinalIgnoreCase);
+        var joined = new HashSet<string>(StringComparer.Ordinal);
+        var stale = new List<KVRecord>();
+        bool grew;
+        do
+        {
+            grew = false;
+            foreach (var (key, value) in redirects)
+            {
+                if (!key.StartsWith(tvPrefix, StringComparison.Ordinal) ||
+                    string.Equals(key, moved.Key, StringComparison.Ordinal) ||
+                    !names.Contains(value) ||
+                    string.Equals(key[tvPrefix.Length..], value, StringComparison.OrdinalIgnoreCase) ||
+                    !joined.Add(key))
+                {
+                    continue;
+                }
+
+                stale.Add(new KVRecord { Key = key, Value = moved.NewName });
+                names.Add(key[tvPrefix.Length..]);
+                grew = true;
+            }
+        } while (grew);
+
         if (stale.Count == 0)
         {
             return [];

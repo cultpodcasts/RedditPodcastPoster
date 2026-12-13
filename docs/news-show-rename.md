@@ -63,7 +63,8 @@ whose bare value is the old TV show name to the same `news/{org}/{show}` value, 
 `/tv/B/{id}` are all one hop.
 
 - One KV list pass (`IKVClient.GetAll`, the same list the loop guard reads) and one bulk write; nothing is written when no key matches.
-- The match is on the value, ignoring case (the loop guard also lower-cases), and only on keys under the `tv/` prefix. Podcast, `news/`, `film/` and `newsshow/` keys, and `tv/*` keys with another value, are never touched.
+- The match is on the value, ignoring case (the loop guard also lower-cases), and only on keys under the `tv/` prefix. It is a fixed point over the one snapshot: a key whose value names the old TV show, or names a key already being repointed, is repointed, so a longer chain `tv/X` -> `A` -> `B` resolves in one hop too. Each key is repointed once, so a cycle cannot loop.
+- Inherited limits: `GetAll` has no cursor handling (it reads one page of keys) and the write is a single bulk call against Cloudflare KV's 10,000-pair cap, as for every other redirect operation. The namespace is far below both. Podcast, `news/`, `film/` and `newsshow/` keys, and `tv/*` keys with another value, are never touched.
 - Idempotent: after a repoint the value is no longer the old name, so a re-send writes nothing more. The moved key `tv/{old}` and any key that would point at itself are skipped.
 - A KV failure returns Failed with the TV rows kept (the earlier writes are idempotent, so a re-send resumes); cancellation propagates.
 

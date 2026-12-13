@@ -285,12 +285,39 @@ public class CatalogueRedirectRules
     }
 
     [Fact(DisplayName =
-        "Loop guard: repointing never writes a key whose value is itself; a tv key spelled like the news value is skipped.")]
-    public async Task repoint_never_writes_a_key_pointing_at_itself()
+        "A longer chain tv/{X} -> {A} -> {B} (B then moved to a news show) is repointed whole in one write, so /tv/{X} and /tv/{X}/{id} are one hop too; a cycle among the chain keys cannot loop.")]
+    public async Task three_hop_chain_is_repointed_whole_and_a_cycle_terminates()
     {
         // Arrange
         var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
-        _existing[moved.NewName] = "Synthetic B";
+        _existing["tv/Synthetic A"] = "Synthetic B";
+        _existing["tv/Synthetic X"] = "Synthetic A";
+        _existing["tv/Synthetic Y"] = "Synthetic X";
+        _existing["tv/Synthetic X2"] = "Synthetic Y";
+        _existing["tv/Synthetic Y"] = "Synthetic X";
+        _existing["tv/Synthetic Cycle1"] = "Synthetic Cycle2";
+        _existing["tv/Synthetic Cycle2"] = "Synthetic Cycle1";
+        await Service.CreateCatalogueRedirect(moved);
+
+        // Act
+        var repointed = await Service.RepointTvRedirects(moved);
+
+        // Assert
+        repointed.Should().BeEquivalentTo(["tv/Synthetic A", "tv/Synthetic X", "tv/Synthetic Y", "tv/Synthetic X2"]);
+        WebsiteTarget("Synthetic X", "item1").Should().Be("/news/Synthetic Org/Synthetic Show/item1");
+        WebsiteTarget("Synthetic X2", null).Should().Be("/news/Synthetic Org/Synthetic Show");
+        _existing["tv/Synthetic Cycle1"].Should().Be("Synthetic Cycle2");
+        _kv.Verify(k => k.Write(It.IsAny<IEnumerable<KVRecord>>(), Namespace), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "Loop guard: a self-referencing tv key (tv/{B} -> {B} where B is the old name) is never rewritten, and a key already holding the news value is not written again.")]
+    public async Task repoint_skips_self_referencing_and_already_repointed_keys()
+    {
+        // Arrange
+        var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
+        _existing["tv/synthetic b"] = "Synthetic B";
+        _existing["tv/Synthetic Done"] = moved.NewName;
 
         // Act
         var repointed = await Service.RepointTvRedirects(moved);

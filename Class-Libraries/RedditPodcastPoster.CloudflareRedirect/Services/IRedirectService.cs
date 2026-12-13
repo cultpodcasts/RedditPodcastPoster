@@ -22,11 +22,12 @@ public interface IRedirectService
     /// <summary>
     /// After a TV show moved to a news show (<paramref name="moved"/> is
     /// <see cref="CatalogueRedirect.TvShowToNewsShow"/>), repoints every <c>tv/*</c> rename key whose bare value is the
-    /// old TV show name (a chain <c>tv/A</c> → <c>B</c>, with <c>tv/B</c> now → <c>news/{org}/{show}</c>) to the news
+    /// old TV show name, or names a key already repointed, so a longer chain tv/X -> A -> B resolves too (a chain <c>tv/A</c> → <c>B</c>, with <c>tv/B</c> now → <c>news/{org}/{show}</c>) to the news
     /// value, so <c>/tv/A</c> and <c>/tv/A/{id}</c> reach the news show in one hop (#1774). The name match ignores case,
     /// like the loop guard. One list pass; the moved key itself, a key that would point at itself and a key that already
     /// has the news value are left alone, so a re-run writes nothing. Returns the keys written. Throws when the KV
-    /// write fails.
+    /// write fails. Inherited limits: the list has no cursor handling and the write is one bulk call against KV's
+    /// 10,000-pair cap, as for the other redirect operations.
     /// </summary>
     public Task<IReadOnlyList<string>> RepointTvRedirects(CatalogueRedirect moved);
 }
