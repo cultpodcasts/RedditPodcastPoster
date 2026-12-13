@@ -314,15 +314,15 @@ public sealed class StagedSubmissionCommitter(
         }
 
         var writeRequest = new StagedCommitWriteRequest(
-                current.SubmittedUrl,
-                indexingContext,
-                decision,
-                allocation!.ParentId,
-                IsNewParent(decision),
-                allocation.ChildId,
-                current.Scraped.Title,
-                current.Scraped.Description,
-                decision.NewParentName ?? current.ProposedParent?.Name);
+            current.SubmittedUrl,
+            indexingContext,
+            decision,
+            allocation!.ParentId,
+            IsNewParent(decision),
+            allocation.ChildId,
+            current.Scraped.Title,
+            current.Scraped.Description,
+            decision.NewParentName ?? current.ProposedParent?.Name);
         StagedCommitWriteResult result;
         try
         {
@@ -335,12 +335,11 @@ public sealed class StagedSubmissionCommitter(
                 throw;
             }
 
-
             // The writer threw after it wrote the new parent under its pre-allocated id. Keep the Committing lease and
             // report the parent, exactly as a refusal after the parent write does, so a bulk commit shares the parent
             // with a same-name item and this item's retry resumes onto it (#1752). A throw before the parent was
             // written is not caught here: it propagates and reports nothing.
-            logger.LogWarning(exception, "Staged commit {ChildId} failed after its new parent {ParentId} was written; the lease is kept for a retry.", allocation.ChildId, allocation.ParentId);
+            logger.LogError(exception, "Staged commit {ChildId} failed after its new parent {ParentId} was written; the lease is kept for a retry.", allocation.ChildId, allocation.ParentId);
             return new StagedCommitOutcome(StagedCommitOutcomeKind.Rejected, allocation.Kind, allocation.ParentId, allocation.ChildId,
                 ParentCreated: true, Message: "The commit failed after the new parent was written; it can be retried.");
         }

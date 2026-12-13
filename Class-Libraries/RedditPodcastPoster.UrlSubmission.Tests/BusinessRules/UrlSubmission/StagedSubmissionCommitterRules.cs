@@ -1,5 +1,6 @@
 using AutoFixture;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
@@ -860,6 +861,9 @@ public class StagedSubmissionCommitterRules
         outcome.ParentId.Should().Be(_document.Commit!.ParentId);
         outcome.ChildId.Should().Be(_document.Commit.ChildId);
         _document.State.Should().Be(StagedSubmissionState.Committing);
+        _mocker.GetMock<ILogger<StagedSubmissionCommitter>>().Verify(
+            l => l.Log(LogLevel.Error, It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
 
     [Fact(DisplayName = "a writer that throws before the new parent was written still throws and reports no parent, so nothing is shared")]
@@ -890,6 +894,10 @@ public class StagedSubmissionCommitterRules
         _mocker.GetMock<IStagedSubmissionCommitWriter>()
             .Setup(x => x.Write(It.IsAny<StagedCommitWriteRequest>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("synthetic failure"));
+        // The parent exists, so only the absence of a new parent makes the exception propagate.
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(x => x.GetPodcast(It.IsAny<Guid>()))
+            .ReturnsAsync(_podcast);
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
@@ -897,6 +905,119 @@ public class StagedSubmissionCommitterRules
 
         // Assert
         await act.Should().ThrowAsync<InvalidOperationException>();
+        _mocker.GetMock<ICatalogueParentLookup>().Verify(
+            x => x.FindById(It.IsAny<CatalogueParentKind>(), It.IsAny<Guid>()), Times.Never);
+    }
+
+    private StagedSubmissionDecision NewCatalogueParentEpisode(ContentKind kind, StagedSubmissionParentKind parentKind) => new()
+    {
+        Kind = kind,
+        ParentKind = parentKind,
+        NewParentName = "Synthetic Parent"
+    };
+
+    private void WriterThrows(Exception exception) => _mocker.GetMock<IStagedSubmissionCommitWriter>()
+        .Setup(x => x.Write(It.IsAny<StagedCommitWriteRequest>(), It.IsAny<CancellationToken>()))
+        .ThrowsAsync(exception);
+
+    [Theory(DisplayName = "a writer that throws after a new TV show or news organisation parent was written returns Rejected with that parent as created, found through the catalogue lookup of the matching kind")]
+    [InlineData(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow, CatalogueParentKind.TvShow)]
+    [InlineData(ContentKind.NewsReport, StagedSubmissionParentKind.NewsOrganisation, CatalogueParentKind.NewsOrganisation)]
+    public async Task ThrowAfterCatalogueParentWriteReportsTheParent(
+        ContentKind kind, StagedSubmissionParentKind parentKind, CatalogueParentKind lookupKind)
+    {
+        // Arrange
+        _document = Staged();
+        WriterThrows(new InvalidOperationException("synthetic failure"));
+        CatalogueParentMatch match = lookupKind == CatalogueParentKind.TvShow
+            ? CatalogueParentMatch.For(_fixture.Build<TvShow>().With(x => x.Removed, false).Create())
+            : CatalogueParentMatch.For(_fixture.Build<NewsOrganisation>().With(x => x.Removed, false).Create());
+        _mocker.GetMock<ICatalogueParentLookup>()
+            .Setup(x => x.FindById(lookupKind, It.IsAny<Guid>()))
+            .ReturnsAsync(match);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, NewCatalogueParentEpisode(kind, parentKind), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);
+        outcome.ParentCreated.Should().BeTrue();
+        outcome.ParentId.Should().Be(_document.Commit!.ParentId);
+        _document.State.Should().Be(StagedSubmissionState.Committing);
+        _mocker.GetMock<ICatalogueParentLookup>().Verify(x => x.FindById(lookupKind, _document.Commit.ParentId!.Value), Times.Once);
+    }
+
+    [Theory(DisplayName = "a writer that throws when the new TV show or news organisation parent is not in the catalogue still throws, so nothing is reported as created")]
+    [InlineData(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow)]
+    [InlineData(ContentKind.NewsReport, StagedSubmissionParentKind.NewsOrganisation)]
+    public async Task ThrowBeforeCatalogueParentWritePropagates(ContentKind kind, StagedSubmissionParentKind parentKind)
+    {
+        // Arrange
+        _document = Staged();
+        WriterThrows(new InvalidOperationException("synthetic failure"));
+        _mocker.GetMock<ICatalogueParentLookup>()
+            .Setup(x => x.FindById(It.IsAny<CatalogueParentKind>(), It.IsAny<Guid>()))
+            .ReturnsAsync((CatalogueParentMatch?)null);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var act = () => sut.Commit(_document.Id, null, NewCatalogueParentEpisode(kind, parentKind), _subject, new IndexingContext());
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("synthetic failure");
+    }
+
+    [Fact(DisplayName = "when the parent existence check itself throws, the original writer exception is rethrown, not the lookup's")]
+    public async Task ThrowingLookupRethrowsTheWriterException()
+    {
+        // Arrange
+        _document = Staged();
+        WriterThrows(new InvalidOperationException("writer failure"));
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(x => x.GetPodcast(It.IsAny<Guid>()))
+            .ThrowsAsync(new TimeoutException("lookup failure"));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var act = () => sut.Commit(_document.Id, null, NewPodcastParentEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("writer failure");
+    }
+
+    [Fact(DisplayName = "a cancelled writer is never swallowed into a Rejected outcome, and the parent is not looked up")]
+    public async Task CancelledWriterPropagatesWithoutLookup()
+    {
+        // Arrange
+        _document = Staged();
+        WriterThrows(new OperationCanceledException());
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var act = () => sut.Commit(_document.Id, null, NewPodcastParentEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _mocker.GetMock<IPodcastRepository>().Verify(x => x.GetPodcast(It.IsAny<Guid>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "a cancellation raised by the parent existence check is never swallowed: it propagates instead of the writer exception")]
+    public async Task CancelledLookupPropagates()
+    {
+        // Arrange
+        _document = Staged();
+        WriterThrows(new InvalidOperationException("writer failure"));
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(x => x.GetPodcast(It.IsAny<Guid>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var act = () => sut.Commit(_document.Id, null, NewPodcastParentEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
     [Fact(DisplayName = "after a throw that wrote the new parent, a retry once the lease expires resumes under the same parent and child ids")]
