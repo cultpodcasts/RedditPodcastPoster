@@ -72,6 +72,46 @@ public class RedirectService(
         return true;
     }
 
+    public async Task<IReadOnlyList<string>> RepointTvRedirects(CatalogueRedirect moved)
+    {
+        if (moved.Kind != CatalogueRedirectKind.TvShowToNewsShow)
+        {
+            throw new ArgumentException("Only a TV show moved to a news show repoints tv redirects.", nameof(moved));
+        }
+
+        var redirects = await kVClient.GetAll(_redirectOptions.KVRedirectNamespaceId);
+        if (redirects == null)
+        {
+            throw new InvalidOperationException("Null response when requesting all keys");
+        }
+
+        var tvPrefix = CatalogueRedirect.KeyFor(CatalogueRedirectKind.TvShow, string.Empty);
+        var stale = redirects
+            .Where(redirect =>
+                redirect.Key.StartsWith(tvPrefix, StringComparison.Ordinal) &&
+                string.Equals(redirect.Value, moved.OldName, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(redirect.Key, moved.Key, StringComparison.Ordinal) &&
+                !string.Equals(redirect.Key, moved.NewName, StringComparison.OrdinalIgnoreCase))
+            .Select(redirect => new KVRecord { Key = redirect.Key, Value = moved.NewName })
+            .ToList();
+        if (stale.Count == 0)
+        {
+            return [];
+        }
+
+        var result = await kVClient.Write(stale, _redirectOptions.KVRedirectNamespaceId);
+        if (!result.Success)
+        {
+            throw new InvalidOperationException(
+                $"Failed to repoint {stale.Count} tv redirect(s) to '{moved.NewName}'.");
+        }
+
+        logger.LogInformation(
+            "Repointed {Count} tv redirect(s) from '{OldName}' to '{NewName}': {Keys}.",
+            stale.Count, moved.OldName, moved.NewName, string.Join(", ", stale.Select(record => record.Key)));
+        return stale.Select(record => record.Key).ToList();
+    }
+
     private async Task<bool> IsSafe(PodcastRedirect podcastRedirect)
     {
         var allRedirects = await GetAllPodcastRedirects();

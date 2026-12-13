@@ -53,4 +53,18 @@ re-send, or a re-send after a completed move, leaves one identical key. A refuse
 parent organisation (one that belongs to an organisation is a NewsShow), so the organisation in the value is the move's
 target organisation.
 
+### Earlier TV renames are repointed (#1774)
+
+A TV show may already have been renamed (`tv/A` -> `B`, a bare value, and then `B` moved to a news show, so `tv/B` ->
+`news/{org}/{show}`). The website does not chain: `/tv/A` would redirect to `/tv/B` (a second hop) and `/tv/A/{id}` is
+refused for a bare value (item paths redirect only for a `news/{org}/{show}` value), so it would 404. Right after the
+`tv/{old}` write, and still before any TV row is deleted, `IRedirectService.RepointTvRedirects` rewrites every `tv/*` key
+whose bare value is the old TV show name to the same `news/{org}/{show}` value, so `/tv/A`, `/tv/A/{id}`, `/tv/B` and
+`/tv/B/{id}` are all one hop.
+
+- One KV list pass (`IKVClient.GetAll`, the same list the loop guard reads) and one bulk write; nothing is written when no key matches.
+- The match is on the value, ignoring case (the loop guard also lower-cases), and only on keys under the `tv/` prefix. Podcast, `news/`, `film/` and `newsshow/` keys, and `tv/*` keys with another value, are never touched.
+- Idempotent: after a repoint the value is no longer the old name, so a re-send writes nothing more. The moved key `tv/{old}` and any key that would point at itself are skipped.
+- A KV failure returns Failed with the TV rows kept (the earlier writes are idempotent, so a re-send resumes); cancellation propagates.
+
 No per-show-in-organisation keys are written, and nothing is added to Azure.
