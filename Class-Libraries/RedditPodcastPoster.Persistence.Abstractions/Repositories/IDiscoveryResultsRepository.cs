@@ -14,6 +14,21 @@ public interface IDiscoveryResultsRepository : IRepository<DiscoveryResultsDocum
     /// </summary>
     Task<bool> TryTransitionState(Guid documentId, DiscoveryResultsDocumentState from,
         DiscoveryResultsDocumentState to, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Ids of <c>Unprocessed</c> reports with no <c>overdueAlertedAt</c> whose Cosmos save time (<c>_ts</c>) is at or
+    /// before <paramref name="savedAtOrBeforeUtc"/> and at or after <paramref name="savedAtOrAfterUtc"/>.
+    /// Projection only: never reads the report's result arrays.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> GetOverdueUnprocessedIds(DateTime savedAtOrBeforeUtc, DateTime savedAtOrAfterUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Claims the overdue alert for a report: sets <c>overdueAlertedAt</c> by an ETag-guarded write, only while the
+    /// report is still <c>Unprocessed</c> with no marker. Exactly one caller wins a race; false otherwise.
+    /// </summary>
+    Task<bool> TryMarkOverdueAlerted(Guid documentId, DateTime alertedAtUtc, CancellationToken cancellationToken = default);
+
     Task<DiscoveryResultsDocument?> GetById(Guid documentId);
     IAsyncEnumerable<DiscoveryResultsDocument> GetByIds(IEnumerable<Guid> ids);
 

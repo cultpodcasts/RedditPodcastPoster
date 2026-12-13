@@ -1,4 +1,4 @@
-using Api.Configuration;
+using RedditPodcastPoster.PushSubscriptions.Configuration;
 using Api.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -128,9 +128,7 @@ public class DiscoverySubmissionHoldService(
                 return;
             }
 
-            var timeout = notificationOptions.Value.PushTimeout > TimeSpan.Zero
-                ? notificationOptions.Value.PushTimeout
-                : DiscoveryReviewNotificationsOptions.DefaultPushTimeout;
+            var timeout = notificationOptions.Value.EffectivePushTimeout;
             var send = notificationPublisher.SendDiscoveryReviewNotification(new DiscoveryReviewNotification(
                 submission.Id, submission.DiscoveryResultsDocumentIds.Length,
                 submission.SubmitterAcceptedResultIds.Length));
