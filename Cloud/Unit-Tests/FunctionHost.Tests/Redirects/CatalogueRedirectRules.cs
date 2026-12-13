@@ -37,6 +37,7 @@ public class CatalogueRedirectRules
     [InlineData(CatalogueRedirectKind.NewsOrganisation, "news/Synthetic Old")]
     [InlineData(CatalogueRedirectKind.TvShow, "tv/Synthetic Old")]
     [InlineData(CatalogueRedirectKind.Film, "film/Synthetic Old")]
+    [InlineData(CatalogueRedirectKind.NewsShow, "newsshow/Synthetic Old")]
     public async Task writes_prefixed_key(CatalogueRedirectKind kind, string key)
     {
         // Act
@@ -59,6 +60,23 @@ public class CatalogueRedirectRules
         // Act
         var created = await Service.CreateCatalogueRedirect(
             new CatalogueRedirect(CatalogueRedirectKind.TvShow, "Synthetic Old", "Synthetic New"));
+
+        // Assert
+        created.Should().BeFalse();
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A news show redirect is refused (nothing written) when newsshow/{new} is already a redirect source, in any case, " +
+        "so renaming a show back to a name it was redirected away from needs the stale key removed first.")]
+    public async Task news_show_refuses_loop()
+    {
+        // Arrange
+        _existing["newsshow/synthetic old"] = "Synthetic New";
+
+        // Act
+        var created = await Service.CreateCatalogueRedirect(
+            new CatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic New", "Synthetic Old"));
 
         // Assert
         created.Should().BeFalse();
