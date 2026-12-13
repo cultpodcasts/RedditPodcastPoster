@@ -268,6 +268,8 @@ var content= {
     content__SubjectsKey: 'subjects'
     content__PeopleKey: 'people'
     content__SearchSuggestionsKey: 'search-suggestions'
+    content__SitemapKeyPrefix: 'sitemap'
+    content__SitemapSiteOrigin: 'https://cultpodcasts.com'
 }
 
 // Shared Cosmos settings for ALL function apps (api / discover / indexer) via coreSettings.
