@@ -31,7 +31,7 @@ exists. Remove the stale key from KV by hand first (no automatic clean-up, as fo
 
 The website reads `newsshow/{old}` to redirect `/news/{org}/{old}[/...]` (cultpodcasts website, #1414 S1).
 
-# TV show moved to a news show: the `tv/{old}` redirect (#1770)
+## TV show moved to a news show: the `tv/{old}` redirect (#1770)
 
 `TvShowNewsShowMoveService` (`POST tvshow/{id}/newsshow`) writes one KV redirect so old `/tv/...` URLs reach the news show:
 
@@ -39,7 +39,7 @@ The website reads `newsshow/{old}` to redirect `/news/{org}/{old}[/...]` (cultpo
 |---|---|
 | Kind | `CatalogueRedirectKind.TvShowToNewsShow` (built by `CatalogueRedirect.TvShowToNewsShow`) |
 | Key | `tv/{old TV show name}` (the stored TV show name, raw) |
-| Value | `news/{organisation name}/{news show name}` (raw display names, no percent-encoding; neither may contain `/`) |
+| Value | `news/{organisation name}/{news show name}` (raw display names, no percent-encoding; none of the three names may contain `/`, refused with 400 before anything is created) |
 | Website | `kv-redirect.ts` (`movedToNews`): `/tv/{old}` goes to `/news/{org}/{show}`, `/tv/{old}/{id}` to `/news/{org}/{show}/{id}` with the TV episode short id re-prefixed as a news report id, query kept |
 
 The key shares the `tv/` space with a TV rename (`CatalogueRedirectKind.TvShow`, bare value). Its loop guard looks at the
@@ -53,4 +53,4 @@ re-send, or a re-send after a completed move, leaves one identical key. A refuse
 parent organisation (one that belongs to an organisation is a NewsShow), so the organisation in the value is the move's
 target organisation.
 
-This must land before the #1646 Panorama batch; no per-show-in-organisation keys are written, and nothing is added to Azure.
+No per-show-in-organisation keys are written, and nothing is added to Azure.

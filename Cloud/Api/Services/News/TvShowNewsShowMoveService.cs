@@ -187,24 +187,24 @@ public class TvShowNewsShowMoveService(
                 }
             }
 
-            if (organisation.Name.Contains('/') || name.Contains('/'))
+            if (organisation.Name.Contains('/') || name.Contains('/') || show.Name.Contains('/'))
             {
                 return new TvShowNewsShowMoveResult(
                     TvShowNewsShowMoveStatus.BadRequest,
                     show.Id,
-                    Error: "The news organisation and news show names cannot contain '/': the site's /news/{organisation}/{show} route cannot address them");
+                    Error: "The TV show, news organisation and news show names cannot contain '/': the redirect key tv/{old} and the site's /news/{organisation}/{show} route cannot address them");
             }
 
-            var redirect = CatalogueRedirect.TvShowToNewsShow(show.Name, organisation.Name.Trim(), name);
-            if (!await redirectService.IsCatalogueRedirectSafe(redirect))
+            var plannedRedirect = CatalogueRedirect.TvShowToNewsShow(show.Name, organisation.Name.Trim(), name);
+            if (!await redirectService.IsCatalogueRedirectSafe(plannedRedirect))
             {
                 logger.LogWarning(
                     "{method}: Redirect '{key}' -> '{value}' would loop; move refused, nothing written.",
-                    nameof(MoveAsync), redirect.Key, redirect.NewName);
+                    nameof(MoveAsync), plannedRedirect.Key, plannedRedirect.NewName);
                 return new TvShowNewsShowMoveResult(
                     TvShowNewsShowMoveStatus.Conflict,
                     show.Id,
-                    Error: $"A redirect already starts at '{redirect.NewKey}'. Nothing was moved");
+                    Error: $"A redirect already starts at '{plannedRedirect.NewKey}'. Nothing was moved");
             }
 
             var created = await newsShowService.CreateAsync(
@@ -393,7 +393,7 @@ public class TvShowNewsShowMoveService(
             }
 
             // The redirect uses the saved show's name (a resumed show keeps its own); written before any TV row is deleted.
-            redirect = CatalogueRedirect.TvShowToNewsShow(show.Name, organisation.Name.Trim(), newsShow.Name.Trim());
+            var redirect = CatalogueRedirect.TvShowToNewsShow(show.Name, organisation.Name.Trim(), newsShow.Name.Trim());
             if (!await TryWriteRedirect(redirect))
             {
                 return new TvShowNewsShowMoveResult(
@@ -419,7 +419,7 @@ public class TvShowNewsShowMoveService(
                 TvShowNewsShowMoveStatus.Accepted, show.Id, newsShow.Id, newsShow.Name.Trim(),
                 reports.Select(report => report.Id).ToList());
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "{method}: Failed to migrate TV show '{tvShowId}' to a news show.",
                 nameof(MoveAsync), command.TvShowId);
@@ -440,7 +440,7 @@ public class TvShowNewsShowMoveService(
                 "{method}: Redirect '{key}' -> '{value}' was refused as unsafe. TV rows kept.",
                 nameof(MoveAsync), redirect.Key, redirect.NewName);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "{method}: Failed to write redirect '{key}' -> '{value}'. TV rows kept.",
                 nameof(MoveAsync), redirect.Key, redirect.NewName);
