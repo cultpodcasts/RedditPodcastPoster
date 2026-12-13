@@ -63,7 +63,7 @@ public class DownloadContainerSelectionRules
     }
 
     [Fact(DisplayName =
-        "Cosmos dump: when --only names the news family alias, then newsorganisations and " +
+        "Cosmos dump: when --only names the news family alias, then newsorganisations, newsshows and " +
         "newsreports are selected together, because News is parent plus playable.")]
     public void only_news_selects_news_organisations_and_reports()
     {
@@ -77,6 +77,7 @@ public class DownloadContainerSelectionRules
         selection.EnabledNames.Should().BeEquivalentTo(
         [
             DownloadContainerSelection.NewsOrganisationsName,
+            DownloadContainerSelection.NewsShowsName,
             DownloadContainerSelection.NewsReportsName
         ]);
     }
@@ -113,8 +114,8 @@ public class DownloadContainerSelectionRules
     }
 
     [Fact(DisplayName =
-        "Cosmos dump: when --skip names the news family alias, then news organisations and " +
-        "news reports are both omitted, because family aliases apply to every container in that family.")]
+        "Cosmos dump: when --skip names the news family alias, then news organisations, news shows and " +
+        "news reports are all omitted, because family aliases apply to every container in that family.")]
     public void skip_news_omits_news_organisations_and_reports()
     {
         // Arrange
@@ -125,6 +126,7 @@ public class DownloadContainerSelectionRules
 
         // Assert
         selection.NewsOrganisations.Should().BeFalse();
+        selection.NewsShows.Should().BeFalse();
         selection.NewsReports.Should().BeFalse();
         selection.EnabledNames.Should().NotContain(DownloadContainerSelection.NewsOrganisationsName);
         selection.EnabledNames.Should().NotContain(DownloadContainerSelection.NewsReportsName);
