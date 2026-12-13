@@ -29,9 +29,6 @@ public class NotificationPublisher(
 
     public async Task SendDiscoveryNotification(DiscoveryNotification discoveryNotification)
     {
-        var pushSubscriptions = await pushSubscriptionRepository.GetAll().ToListAsync();
-        var webPushClient = new WebPushClient();
-
         var notificationBuilder = new NotificationBuilder()
             .WithTitle("New discovery available")
             .WithBody(discoveryNotification.ToString())
@@ -47,7 +44,19 @@ public class NotificationPublisher(
             .WithTimestamp(DateTimeOffset.Now)
             .WithVibrate([200, 100, 200]);
 
-        var payloadJson = JsonSerializer.Serialize(notificationBuilder.Build(), JsonSerializerOptions);
+        await Send(JsonSerializer.Serialize(notificationBuilder.Build(), JsonSerializerOptions));
+    }
+
+    public async Task SendDiscoveryReviewNotification(DiscoveryReviewNotification discoveryReviewNotification)
+    {
+        var payload = DiscoveryReviewPayloadBuilder.Build(discoveryReviewNotification, DateTimeOffset.UtcNow);
+        await Send(JsonSerializer.Serialize(payload, JsonSerializerOptions));
+    }
+
+    private async Task Send(string payloadJson)
+    {
+        var pushSubscriptions = await pushSubscriptionRepository.GetAll().ToListAsync();
+        var webPushClient = new WebPushClient();
 
         var vapidDetails = new VapidDetails(
             _pushSubscriptionsOptions.Subject,
