@@ -1,4 +1,6 @@
+using Api.Configuration;
 using Api.Services.YouTube;
+using RedditPodcastPoster.Configuration.Extensions;
 using Api.Services.Catalogue;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.DependencyInjection;
@@ -221,6 +223,9 @@ public static class ApiAreaServiceCollectionExtensions
         services
             .AddScoped<IPublishHomepageHandler, PublishHomepageHandler>()
             .AddScoped<IHomepagePublishService, HomepagePublishService>();
+
+    public static IServiceCollection AddApiDiscoveryReviewNotifications(this IServiceCollection services) =>
+        services.BindConfiguration<DiscoveryReviewNotificationsOptions>(DiscoveryReviewNotificationsOptions.SectionName);
 
     public static IServiceCollection AddApiPushSubscriptions(this IServiceCollection services) =>
         services

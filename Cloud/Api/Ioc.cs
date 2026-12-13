@@ -99,7 +99,7 @@ public static class Ioc
             .AddApiSupportedLanguages()
             .AddApiTitleCasingRules()
             .BindConfiguration<HostingOptions>("hosting")
-            .BindConfiguration<DiscoveryReviewNotificationsOptions>(DiscoveryReviewNotificationsOptions.SectionName)
+            .AddApiDiscoveryReviewNotifications()
             .BindConfiguration<IndexerOptions>("indexer")
             .BindConfiguration<MemoryProbeOptions>("memoryProbe")
             .AddSingleton<IValidateOptions<HostingOptions>, HostingOptionsValidator>()

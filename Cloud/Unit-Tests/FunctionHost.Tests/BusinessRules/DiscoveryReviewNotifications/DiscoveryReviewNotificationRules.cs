@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Api.Configuration;
+using Api.Extensions;
 using Api.Models;
 using Api.Services.Discovery;
 using AutoFixture;
@@ -9,6 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
+using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Serialization;
 using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PushSubscriptions.Builders;
@@ -26,6 +29,7 @@ public class DiscoveryReviewNotificationRules
     private IReadOnlyList<DiscoveryResultsDocument> _documents = [];
     private bool _refuseTransition;
     private bool _pushThrows;
+    private bool _pushNeverCompletes;
 
     public DiscoveryReviewNotificationRules()
     {
@@ -45,16 +49,25 @@ public class DiscoveryReviewNotificationRules
             .Returns((DiscoveryReviewNotification n) =>
             {
                 _sent.Add(n);
+                if (_pushNeverCompletes)
+                {
+                    return new TaskCompletionSource().Task;
+                }
+
                 return _pushThrows ? Task.FromException(new InvalidOperationException("push down")) : Task.CompletedTask;
             });
         Configure(true);
     }
 
-    private void Configure(bool enabled) =>
-        _mocker.Use(Options.Create(new DiscoveryReviewNotificationsOptions { Enabled = enabled }));
+    private void Configure(bool enabled, TimeSpan? pushTimeout = null) =>
+        _mocker.Use(Options.Create(new DiscoveryReviewNotificationsOptions
+        {
+            Enabled = enabled,
+            PushTimeout = pushTimeout ?? DiscoveryReviewNotificationsOptions.DefaultPushTimeout
+        }));
 
     private DiscoveryResultsDocument Report(int results) =>
-        new(DateTime.UtcNow.AddDays(-1),
+        new(DomainTestFixture.UtcDaysAgo(1),
             Enumerable.Range(0, results).Select(_ => new DiscoveryResult { Id = _fixture.Create<Guid>() }).ToList())
         {
             SearchSince = _fixture.Create<string>()
@@ -145,11 +158,29 @@ public class DiscoveryReviewNotificationRules
     }
 
     [Fact(DisplayName =
+        "A push that never completes does not hold up the submit past the configured push timeout: the 202 is still returned and the submission stays held, because an AI submitter with its own timeout must not retry into a 409.")]
+    public async Task slow_push_does_not_delay_the_submit()
+    {
+        // Arrange
+        _pushNeverCompletes = true;
+        Configure(true, TimeSpan.FromMilliseconds(50));
+
+        // Act
+        var result = await Hold(Report(2)).WaitAsync(TimeSpan.FromSeconds(30));
+
+        // Assert
+        result.Status.Should().Be(DiscoverySubmissionHoldStatus.Held);
+        _sent.Should().ContainSingle();
+        _mocker.GetMock<IDiscoverySubmissionsRepository>()
+            .Verify(r => r.Delete(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
         "A retried submit whose reports are already held (409 Conflict) sends no push, because no new submission was saved.")]
     public async Task retried_conflict_sends_nothing()
     {
-        var report = Report(2);
         // Arrange
+        var report = Report(2);
         report.State = DiscoveryResultsDocumentState.PendingSupervisor;
 
         // Act
@@ -197,7 +228,7 @@ public class DiscoveryReviewNotificationRules
     public void payload_links_to_discovery_review()
     {
         // Arrange
-        var at = new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero);
+        var at = UtcDateTimes.ToUtcOffset(DomainTestFixture.UtcAtTime(-3, TimeSpan.FromHours(9)));
 
         // Act
         var payload = DiscoveryReviewPayloadBuilder.Build(new DiscoveryReviewNotification(Guid.NewGuid(), 1, 10), at);
@@ -215,43 +246,46 @@ public class DiscoveryReviewNotificationRules
     }
 
     [Fact(DisplayName =
-        "Default options leave discoveryReviewNotifications off and valid with no configuration present, because no host may fail at startup.")]
+        "Registered through the Api's own AddApiDiscoveryReviewNotifications (the repo's BindConfiguration) with no configuration present, the options resolve off with the default push timeout, because no host may fail at startup.")]
     public void default_options_are_off_and_do_not_break_startup()
     {
         // Arrange
-        var configuration = new ConfigurationBuilder().Build();
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddApiDiscoveryReviewNotifications();
+
+        // Act
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true });
+        var options = provider.GetRequiredService<IOptions<DiscoveryReviewNotificationsOptions>>().Value;
+
+        // Assert
+        options.Enabled.Should().BeFalse();
+        options.PushTimeout.Should().Be(DiscoveryReviewNotificationsOptions.DefaultPushTimeout);
+        DiscoveryReviewNotificationsOptions.SectionName.Should().Be("discoveryReviewNotifications");
+    }
+
+    [Fact(DisplayName =
+        "Setting discoveryReviewNotifications:Enabled and PushTimeout in configuration is honoured by the Api's own registration.")]
+    public void configuration_enables_the_feature()
+    {
+        // Arrange
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["discoveryReviewNotifications:Enabled"] = "true",
+                ["discoveryReviewNotifications:PushTimeout"] = "00:00:02"
+            })
+            .Build();
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);
-        services.AddOptions<DiscoveryReviewNotificationsOptions>()
-            .BindConfiguration(DiscoveryReviewNotificationsOptions.SectionName)
-            .ValidateOnStart();
+        services.AddApiDiscoveryReviewNotifications();
 
         // Act
         using var provider = services.BuildServiceProvider();
         var options = provider.GetRequiredService<IOptions<DiscoveryReviewNotificationsOptions>>().Value;
 
         // Assert
-        options.Enabled.Should().BeFalse();
-        DiscoveryReviewNotificationsOptions.SectionName.Should().Be("discoveryReviewNotifications");
-    }
-
-    [Fact(DisplayName =
-        "Setting discoveryReviewNotifications:Enabled to true in configuration switches the feature on.")]
-    public void configuration_enables_the_feature()
-    {
-        // Arrange
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["discoveryReviewNotifications:Enabled"] = "true" })
-            .Build();
-        var services = new ServiceCollection();
-        services.AddSingleton<IConfiguration>(configuration);
-        services.AddOptions<DiscoveryReviewNotificationsOptions>()
-            .BindConfiguration(DiscoveryReviewNotificationsOptions.SectionName);
-
-        // Act
-        using var provider = services.BuildServiceProvider();
-
-        // Assert
-        provider.GetRequiredService<IOptions<DiscoveryReviewNotificationsOptions>>().Value.Enabled.Should().BeTrue();
+        options.Enabled.Should().BeTrue();
+        options.PushTimeout.Should().Be(TimeSpan.FromSeconds(2));
     }
 }

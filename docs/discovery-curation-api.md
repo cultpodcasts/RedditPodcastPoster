@@ -725,11 +725,12 @@ sends **one** web push per submission to the existing `PushSubscriptions` (admin
 is admin-only; no per-recipient filtering). Title `New AI discovery review`, body `N picked from M report(s) awaiting
 review.`, tag `discovery-review`, link `/discovery-review`.
 
-- Trigger: `DiscoverySubmissionHoldService`, after `Save(submission)` succeeds. A refused, conflicting, retried (409) or
+- Trigger: `DiscoverySubmissionHoldService`, after both `Save(submission)` and `UpdateDiscoveryInfoContent()` succeed. A refused, conflicting, retried (409) or
   failed hold sends nothing. The push is best effort: a failure is logged as a Warning
   (`Discovery review push failed ...`) and never fails the 202, deletes the submission or releases the reports. A crash
   between save and send loses that one push (the queue badge still shows the review).
-- Options section `discoveryReviewNotifications` (`DiscoveryReviewNotificationsOptions`): `Enabled`, default `false`.
+- Options section `discoveryReviewNotifications` (`DiscoveryReviewNotificationsOptions`): `Enabled`, default `false`, and `PushTimeout`, default 5 seconds (the submit waits no longer than this for the push, then
+  returns the 202 and logs `Discovery review push failed: timed out ...`; an abandoned send's late fault is logged too).
   Nothing is `required`, so no host fails at startup. Bicep sets `discoveryReviewNotifications__Enabled: 'false'`
   (`functions.bicep`); switch it to `'true'` after review.
 - The Api host registers `AddPushSubscriptions()` (publisher + options); the VAPID keys are already in `coreSettings`.

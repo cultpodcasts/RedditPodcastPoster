@@ -128,9 +128,28 @@ public class DiscoverySubmissionHoldService(
                 return;
             }
 
-            await notificationPublisher.SendDiscoveryReviewNotification(new DiscoveryReviewNotification(
+            var timeout = notificationOptions.Value.PushTimeout > TimeSpan.Zero
+                ? notificationOptions.Value.PushTimeout
+                : DiscoveryReviewNotificationsOptions.DefaultPushTimeout;
+            var send = notificationPublisher.SendDiscoveryReviewNotification(new DiscoveryReviewNotification(
                 submission.Id, submission.DiscoveryResultsDocumentIds.Length,
                 submission.SubmitterAcceptedResultIds.Length));
+            try
+            {
+                await send.WaitAsync(timeout);
+            }
+            catch (TimeoutException)
+            {
+                // The send is abandoned, not cancelled: observe its eventual outcome so a late fault is never unobserved.
+                _ = send.ContinueWith(
+                    t => logger.LogWarning(t.Exception,
+                        "Discovery review push failed after timeout for submission '{SubmissionId}'.", submission.Id),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                logger.LogWarning(
+                    "Discovery review push failed: timed out after {Timeout} for submission '{SubmissionId}'; the submission is held.",
+                    timeout, submission.Id);
+            }
         }
         catch (Exception ex)
         {
