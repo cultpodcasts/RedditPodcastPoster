@@ -78,6 +78,16 @@ public static class CatalogueShortId
     /// </summary>
     public static string TvShowPath(string name) => $"/tv/{EncodePlayableSlug(name)}";
 
+    /// <summary>The podcast hub path, <c>/podcast/{name}</c> (the site's <c>podcast/:podcastName</c> route).</summary>
+    public static string PodcastHubPath(string name) => $"/podcast/{EncodePlayableSlug(name)}";
+
+    /// <summary>The news organisation hub path, <c>/news/{organisation}</c> (the site's <c>news/:slug</c> route).</summary>
+    public static string NewsOrganisationHubPath(string name) => $"/news/{EncodePlayableSlug(name)}";
+
+    /// <summary>The news show hub path, <c>/news/{organisation}/{show}</c> (the owning organisation is always the first segment).</summary>
+    public static string NewsShowHubPath(string organisation, string show) =>
+        $"/news/{EncodePlayableSlug(organisation)}/{EncodePlayableSlug(show)}";
+
     /// <summary>
     /// Parses a kind name (or null = Episode) then builds the path. Prefer
     /// <see cref="PlayablePath(string, Guid, ContentKind)"/> when the caller already has the enum.
