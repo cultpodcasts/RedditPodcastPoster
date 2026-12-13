@@ -124,9 +124,11 @@ public class CatalogueRedirectRules
         "(the website's fixture 'tv/bbc-panorama' -> 'news/BBC News/Panorama'), never a bare name and never percent-encoded.")]
     public async Task tv_show_to_news_show_writes_the_value_the_website_reads()
     {
+        // Arrange
+        var redirect = CatalogueRedirect.TvShowToNewsShow("bbc-panorama", "BBC News", "Panorama");
+
         // Act
-        var created = await Service.CreateCatalogueRedirect(
-            CatalogueRedirect.TvShowToNewsShow("bbc-panorama", "BBC News", "Panorama"));
+        var created = await Service.CreateCatalogueRedirect(redirect);
 
         // Assert
         created.Should().BeTrue();
