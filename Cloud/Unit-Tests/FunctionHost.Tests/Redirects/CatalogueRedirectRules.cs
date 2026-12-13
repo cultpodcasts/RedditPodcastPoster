@@ -118,4 +118,56 @@ public class CatalogueRedirectRules
         again.Should().BeTrue();
         await failing.Should().ThrowAsync<InvalidOperationException>();
     }
+
+    [Fact(DisplayName =
+        "Website contract (kv-redirect.spec.ts, RPP #1770): a TV show moved to a news show is written as KV key 'tv/{old TV show name}' -> value 'news/{organisation}/{news show}' with raw display names " +
+        "(the website's fixture 'tv/bbc-panorama' -> 'news/BBC News/Panorama'), never a bare name and never percent-encoded.")]
+    public async Task tv_show_to_news_show_writes_the_value_the_website_reads()
+    {
+        // Arrange
+        var redirect = CatalogueRedirect.TvShowToNewsShow("bbc-panorama", "BBC News", "Panorama");
+
+        // Act
+        var created = await Service.CreateCatalogueRedirect(redirect);
+
+        // Assert
+        created.Should().BeTrue();
+        _writes.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new KVRecord { Key = "tv/bbc-panorama", Value = "news/BBC News/Panorama" });
+        CatalogueRedirect.TvShowToNewsShow("Law & Order", "Desk & Co", "Fixture & Brief").NewName
+            .Should().Be("news/Desk & Co/Fixture & Brief");
+        System.Text.RegularExpressions.Regex.IsMatch(_writes[0].Value, @"^news/([^/]+)/([^/]+)$").Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "A tv-to-news-show redirect shares the 'tv/' key space with a TV rename but its loop guard looks at the target key 'news/{organisation}/{show}': refused (nothing written) when that key is already a redirect source, in any case.")]
+    public async Task tv_show_to_news_show_refuses_loop_on_the_target_key()
+    {
+        // Arrange
+        _existing["news/synthetic org/synthetic show"] = "Elsewhere";
+
+        // Act
+        var created = await Service.CreateCatalogueRedirect(
+            CatalogueRedirect.TvShowToNewsShow("Synthetic Old", "Synthetic Org", "Synthetic Show"));
+
+        // Assert
+        created.Should().BeFalse();
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A tv-to-news-show redirect is idempotent: when its own key already holds the same value it is written again (a KV put) and still reported as created, so a retried move does not fail.")]
+    public async Task tv_show_to_news_show_rewrite_is_idempotent()
+    {
+        // Arrange
+        _existing["tv/Synthetic Old"] = "news/Synthetic Org/Synthetic Show";
+
+        // Act
+        var created = await Service.CreateCatalogueRedirect(
+            CatalogueRedirect.TvShowToNewsShow("Synthetic Old", "Synthetic Org", "Synthetic Show"));
+
+        // Assert
+        created.Should().BeTrue();
+        _writes.Should().ContainSingle().Which.Value.Should().Be("news/Synthetic Org/Synthetic Show");
+    }
 }
