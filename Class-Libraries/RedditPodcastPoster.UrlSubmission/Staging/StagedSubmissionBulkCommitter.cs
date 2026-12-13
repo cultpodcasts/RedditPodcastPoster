@@ -37,13 +37,33 @@ public sealed class StagedSubmissionBulkCommitter(
     ILogger<StagedSubmissionBulkCommitter> logger) : IStagedSubmissionBulkCommitter
 {
     /// <summary>
-    /// The most items one call commits, so a large backlog cannot run past the Functions timeout. The rest stay staged
-    /// and are reported as left for the next call; calling again continues.
+    /// The most items one call commits, to keep one call bounded. Only a commit that
+    /// succeeds counts: a refused, conflicting or failed item stays Staged and is listed first on the next call, so
+    /// counting it would let about <see cref="MaxPerCall"/> persistent refusals pin the window and starve every later
+    /// item (#1753). The rest stay staged and are reported as left for the next call; calling again continues.
     /// </summary>
     public const int MaxPerCall = 50;
 
-    /// <summary>The skip reason for items beyond <see cref="MaxPerCall"/>.</summary>
+    /// <summary>
+    /// The most commit attempts one call makes, successful or not. This is an unmeasured bound, not a derived one:
+    /// <c>host.json</c> sets no <c>functionTimeout</c>, so the practical limit is the HTTP front end (about 230 s), and
+    /// 150 attempts inside that is roughly 1.5 s each. A non-success attempt is not always cheap (a <c>Rejected</c> one
+    /// writes the Committing lease and then the revert), so the worst case is <see cref="MaxPerCall"/> successes plus
+    /// the remaining attempts, each possibly write-bearing. The elapsed time of each call is logged so the number can be
+    /// tuned. It is stateless (no persisted "last attempted" marker on the staged submission): more than this many
+    /// persistent refusals ahead of an item still delay it until a curator discards or fixes them, and each is reported
+    /// with its refusal outcome.
+    /// </summary>
+    public const int MaxAttemptsPerCall = 150;
+
+    /// <summary>The skip reason for items beyond <see cref="MaxPerCall"/> successes or <see cref="MaxAttemptsPerCall"/> attempts.</summary>
     public const string LeftForNextCall = "Left for the next call (per-call limit).";
+
+    /// <summary>The skip reason for a supervised submitter's item: only its supervisor's approval commits it.</summary>
+    public const string SupervisedSkipReason = "Supervised submission: committed by a supervisor after review.";
+
+    /// <summary>Stable log prefix (App Insights keys off it): the attempt cap was hit with no success, so refusals pin the window.</summary>
+    public const string WindowPinnedLogPrefix = "BulkStagedCommitWindowPinned:";
 
     public async Task<IReadOnlyList<StagedBulkCommitItem>> CommitHighConfidence(
         string actorSubject,
@@ -59,6 +79,8 @@ public sealed class StagedSubmissionBulkCommitter(
         // parent was written escapes the committer and reports nothing, so nothing is shared.
         var createdParents = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var attempted = 0;
+        var succeeded = 0;
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         foreach (var item in staged.Where(x => x.Source == StagedSubmissionSource.Discovery))
         {
             var decision = TryBuildDecision(item, out var skipped);
@@ -75,7 +97,7 @@ public sealed class StagedSubmissionBulkCommitter(
                 decision.NewParentName = null;
             }
 
-            if (attempted >= MaxPerCall)
+            if (succeeded >= MaxPerCall || attempted >= MaxAttemptsPerCall)
             {
                 results.Add(new StagedBulkCommitItem(item.Id, false, SkippedReason: LeftForNextCall));
                 continue;
@@ -86,7 +108,13 @@ public sealed class StagedSubmissionBulkCommitter(
             {
                 var outcome = await stagedSubmissionCommitter.Commit(
                     item.Id, item.ETag, decision, actorSubject, indexingContext, cancellationToken);
-                results.Add(new StagedBulkCommitItem(item.Id, true, outcome));
+                var result = new StagedBulkCommitItem(item.Id, true, outcome);
+                results.Add(result);
+                if (result.Succeeded)
+                {
+                    succeeded++;
+                }
+
                 if (newParentKey != null && outcome is { ParentCreated: true, ParentId: { } createdId })
                 {
                     createdParents[newParentKey] = createdId;
@@ -98,6 +126,20 @@ public sealed class StagedSubmissionBulkCommitter(
                 results.Add(new StagedBulkCommitItem(item.Id, true,
                     StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, "The commit failed; it can be retried.")));
             }
+        }
+
+        var leftForNextCall = results.Count(r => r.SkippedReason == LeftForNextCall);
+        if (attempted >= MaxAttemptsPerCall && succeeded == 0)
+        {
+            logger.LogWarning(
+                "{Prefix} {Attempted} attempts, none succeeded; {Left} items left for the next call (elapsed {ElapsedMs} ms).",
+                WindowPinnedLogPrefix, attempted, leftForNextCall, stopwatch.ElapsedMilliseconds);
+        }
+        else
+        {
+            logger.LogInformation(
+                "Bulk staged commit: {Attempted} attempts, {Succeeded} succeeded, {Left} left for the next call (elapsed {ElapsedMs} ms).",
+                attempted, succeeded, leftForNextCall, stopwatch.ElapsedMilliseconds);
         }
 
         return results;
@@ -121,6 +163,12 @@ public sealed class StagedSubmissionBulkCommitter(
         if (item.Scraped.Language?.Hold != null || item.Scraped.Identity is { Candidates.Length: > 0 })
         {
             skippedReason = "Needs a language or identity decision.";
+            return null;
+        }
+
+        if (item.Submitter.Supervised)
+        {
+            skippedReason = SupervisedSkipReason;
             return null;
         }
 
