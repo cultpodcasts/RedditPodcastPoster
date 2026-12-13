@@ -55,7 +55,7 @@ this through `FindCatalogueServiceUrlOwner` and `CatalogueOwnershipGuard`. The c
 - `{ "createShow": true, "tvShowName": "...", "publisher": "optional", "title": "optional" }` (giving both is a 400)
 
 Success is `202` with `{ tvShowId, tvShowName, error, failureIndexing, showCreated }` (a command: the client GETs the
-show). Order (`EpisodeTvShowTrailerAttachService`):
+show). A 409 can also carry `retryable` and `redirectKey` / `redirectTarget` (below). Order (`EpisodeTvShowTrailerAttachService`):
 
 0. Claim the episode for the show (`TvShowTrailerClaim`, one LookUps document per episode, conditional create). Of two
    attaches of one episode to different shows exactly one create succeeds; the other is a 409 naming the claimed
@@ -83,6 +83,12 @@ first, holding the trailer, with a conditional create (`ITvShowRepository.TryCre
 trimmed, lower-case name. Every episode check runs before the create. Identity (name, publisher) is validated with
 `TvShowMoveTarget`, shared with Move to TV show. Overlapping creates of one name converge on one document; the claim
 decides which of two different names wins. No attach path deletes a show.
+
+A name no show holds is also checked against the live `tv/{name}` redirects (`ICatalogueNameRedirectGuard`, #1790): when an
+earlier rename or TV-show-to-news-show move left `tv/{name}` pointing elsewhere, a show created with that name would have its
+URLs redirected, so the attach is a **409** `{ error, redirectKey, redirectTarget }` with nothing written (the check runs
+before the trailer claim, the first write). When the redirect store cannot be read it is the same 409 with `retryable: true`
+and no redirect fields (re-send shortly). A name an existing show holds (attach or resume) never reads the store.
 
 ## Other writers keep trailers
 

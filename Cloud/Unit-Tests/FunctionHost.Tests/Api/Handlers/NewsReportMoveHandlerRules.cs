@@ -208,4 +208,44 @@ public class NewsReportMoveHandlerRules
         _ctx.Verify(x => x.BadRequest(
             It.Is<ApiErrorResponse>(r => r.Error == badRequest),
             It.IsAny<CancellationToken>()), Times.Once);
-    }}
+    }
+
+    [Fact(DisplayName =
+        "PostNewsReportTvShowMoveHandler: a redirect-refused createShow responds 409 with the TV-move DTO carrying the message, redirectKey and redirectTarget, and a store-unreadable refusal responds 409 with retryable true (#1790).")]
+    public async Task tv_show_move_redirect_refusals_respond_409_with_redirect_details_and_retryable_flag()
+    {
+        // Arrange
+        var key = _fixture.Create<string>();
+        var target = _fixture.Create<string>();
+        var message = _fixture.Create<string>();
+        _mocker.GetMock<INewsReportTvShowMoveService>()
+            .SetupSequence(s => s.MoveAsync(It.IsAny<NewsReportTvShowMoveCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EpisodeTvShowMoveResult(EpisodeTvShowMoveStatus.Conflict, Error: message)
+            {
+                RedirectKey = key,
+                RedirectTarget = target
+            })
+            .ReturnsAsync(new EpisodeTvShowMoveResult(EpisodeTvShowMoveStatus.Conflict, Error: message)
+            {
+                Retryable = true
+            });
+        var sut = _mocker.CreateInstance<PostNewsReportTvShowMoveHandler>();
+        var command = new NewsReportTvShowMoveCommand(
+            _fixture.CreateGuid(),
+            new EpisodeTvShowMoveRequest { TvShowName = _fixture.CreateTitle(), CreateShow = true });
+
+        // Act
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeTvShowMoveResponse>(r =>
+                r.Error == message && r.RedirectKey == key && r.RedirectTarget == target && r.Retryable == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeTvShowMoveResponse>(r =>
+                r.Error == message && r.Retryable == true && r.RedirectKey == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+}

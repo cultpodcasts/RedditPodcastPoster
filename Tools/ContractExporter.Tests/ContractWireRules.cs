@@ -475,6 +475,14 @@ public class ContractWireRules
         json.RootElement.GetProperty("filmId").ValueKind.Should().Be(JsonValueKind.Null);
         json.RootElement.GetProperty("failureIndexing").GetBoolean().Should().BeFalse();
         tvJson.RootElement.TryGetProperty("showCreated", out _).Should().BeFalse();
+        var tvContract = document.Types.Single(type => type.Name == "EpisodeTvShowTrailerAttachResponse");
+        foreach (var omitted in new[] { "retryable", "redirectKey", "redirectTarget" })
+        {
+            // The #1790 redirect refusal keys are sent only on a refused createShow (409).
+            tvJson.RootElement.TryGetProperty(omitted, out _).Should().BeFalse();
+            tvContract.Properties.Single(property => property.JsonName == omitted).Optional.Should().BeTrue();
+        }
+
         AssertNullHandling(json.RootElement, contract, empty);
     }
 

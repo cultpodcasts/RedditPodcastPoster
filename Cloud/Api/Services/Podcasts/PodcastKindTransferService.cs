@@ -248,16 +248,24 @@ public class PodcastKindTransferService(
                 Code: refused.Code);
         }
 
-        // A transfer to news creates an organisation named after the podcast. A name that is a live news/{name} redirect
-        // source (an earlier rename) would send the new organisation's URLs elsewhere (#1787), so refuse before any
-        // write. A resumed transfer already has its destination organisation, so there is nothing to create or check.
-        if (targetKind == CatalogueParentKind.NewsOrganisation && snapshot.ExistingNewsOrganisation is null)
+        // A transfer creates a parent (news organisation or TV show) named after the podcast. A name that is a live
+        // news/{name} or tv/{name} redirect source (an earlier rename) would send the new parent's URLs elsewhere
+        // (#1787, #1790), so refuse before any write. A resumed transfer already has its destination parent, so there is
+        // nothing to create or check.
+        var redirectKind = targetKind switch
+        {
+            CatalogueParentKind.NewsOrganisation when snapshot.ExistingNewsOrganisation is null =>
+                CatalogueRedirectKind.NewsOrganisation,
+            CatalogueParentKind.TvShow when snapshot.ExistingTvShow is null => CatalogueRedirectKind.TvShow,
+            _ => (CatalogueRedirectKind?)null
+        };
+        if (redirectKind is { } creatingKind)
         {
             CatalogueNameRedirectCheck redirectCheck;
             try
             {
                 redirectCheck = await nameRedirectGuard.Check(
-                    CatalogueRedirectKind.NewsOrganisation, CatalogueParentKindMapper.ParentName(podcast));
+                    creatingKind, CatalogueParentKindMapper.ParentName(podcast));
             }
             catch (OperationCanceledException)
             {

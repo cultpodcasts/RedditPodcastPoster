@@ -25,7 +25,8 @@ Responses (command outcome, not the read model):
 - TV show: 202 `{ tvShowId, tvShowName, episodeId, createdShow, failureIndexing, emptiedNewsOrganisationId? }`;
   400 invalid body, removed report or removed show; 404 report / show not found (a name with no show and no
   `createShow` is a 404); 409 several shows have the name, or the report id is already a TV episode of another show
-  or a film; 500 failed (re-send resumes). `episodeId` is the report id, which the TV episode keeps.
+  or a film, or, with `createShow` and a name no show holds, a live `tv/{name}` redirect (`error`, `redirectKey`,
+  `redirectTarget`; #1790) or an unreadable redirect store (`retryable: true`), nothing written; 500 failed (re-send resumes). `episodeId` is the report id, which the TV episode keeps.
 - Film: 202 `{ filmId, name, failureIndexing, emptiedNewsOrganisationId? }`; 200 with `identityDecision` (ambiguous
   IMDb/TMDB match, nothing written) or `cancelled`; 400 bad name (blank or `/`) or removed report; 404 not found;
   409 a film has the name, or the report id is already a TV episode; 500 failed (re-send resumes).
