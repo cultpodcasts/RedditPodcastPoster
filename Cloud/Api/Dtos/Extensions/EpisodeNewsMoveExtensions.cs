@@ -27,6 +27,9 @@ public static class EpisodeNewsMoveExtensions
             NotFoundEpisodeIds = [.. result.NotFoundEpisodeIds ?? []],
             ConflictEpisodeIds = [.. result.ConflictEpisodeIds ?? []],
             Error = result.Error,
-            FailureIndexing = result.FailureIndexing
+            FailureIndexing = result.FailureIndexing,
+            Retryable = result.Retryable ? true : null,
+            RedirectKey = result.RedirectKey,
+            RedirectTarget = result.RedirectTarget
         };
 }

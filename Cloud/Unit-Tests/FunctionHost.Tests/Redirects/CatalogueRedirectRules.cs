@@ -416,4 +416,55 @@ public class CatalogueRedirectRules
         var nullResponse = () => service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic Name");
         await nullResponse.Should().ThrowAsync<InvalidOperationException>();
     }
+
+    [Theory(DisplayName =
+        "Create guard (#1787): FindLiveCatalogueRedirect for a news organisation returns the stored news/ key and value when the name is a redirect source, ignoring case, and nothing for no key or a key of another kind (podcast, newsshow/, tv/, film/).")]
+    [InlineData("news/Synthetic Name", "Synthetic Name", true)]
+    [InlineData("news/synthetic name", "SYNTHETIC NAME", true)]
+    [InlineData("Synthetic Name", "Synthetic Name", false)]
+    [InlineData("newsshow/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("tv/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("film/Synthetic Name", "Synthetic Name", false)]
+    [InlineData("news/Synthetic Other", "Synthetic Name", false)]
+    public async Task find_live_news_organisation_redirect_matches_only_news_keys_ignoring_case(
+        string existingKey, string name, bool blocks)
+    {
+        // Arrange
+        _existing[existingKey] = "Synthetic Target";
+
+        // Act
+        var found = await Service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsOrganisation, name);
+
+        // Assert
+        if (blocks)
+        {
+            found.Should().Be(new LiveCatalogueRedirect(existingKey, "Synthetic Target"));
+        }
+        else
+        {
+            found.Should().BeNull();
+        }
+    }
+
+    [Theory(DisplayName =
+        "Rename and create agree for news organisations: for the same KV contents a name is refused as an organisation create target exactly when the rename loop guard refuses it as an organisation rename target.")]
+    [InlineData("news/Synthetic Name")]
+    [InlineData("news/synthetic name")]
+    [InlineData("newsshow/Synthetic Name")]
+    [InlineData("Synthetic Name")]
+    [InlineData("news/Synthetic Other")]
+    public async Task rename_loop_guard_and_create_guard_agree_for_news_organisations(string existingKey)
+    {
+        // Arrange
+        _existing[existingKey] = "Synthetic Target";
+
+        // Act
+        var renameSafe = await Service.IsCatalogueRedirectSafe(
+            new CatalogueRedirect(CatalogueRedirectKind.NewsOrganisation, "Synthetic Old", "Synthetic Name"));
+        var createBlocked =
+            await Service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsOrganisation, "Synthetic Name");
+
+        // Assert
+        (createBlocked is null).Should().Be(renameSafe);
+    }
 }

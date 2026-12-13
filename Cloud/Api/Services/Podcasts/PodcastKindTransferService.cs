@@ -6,6 +6,8 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Api.Models;
+using Api.Services.Catalogue;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.EntitySearchIndexer;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
@@ -66,6 +68,7 @@ public class PodcastKindTransferService(
     IFileKeyAllocator fileKeyAllocator,
     IParentKindTransferLockStore lockStore,
     IYouTubePlaylistGuard youTubePlaylistGuard,
+    ICatalogueNameRedirectGuard nameRedirectGuard,
     IOptions<PostingCriteria> postingCriteria,
     TimeProvider timeProvider,
     ILogger<PodcastKindTransferService> logger) : IPodcastKindTransferService
@@ -243,6 +246,42 @@ public class PodcastKindTransferService(
                 targetKind,
                 Error: refused.Message,
                 Code: refused.Code);
+        }
+
+        // A transfer to news creates an organisation named after the podcast. A name that is a live news/{name} redirect
+        // source (an earlier rename) would send the new organisation's URLs elsewhere (#1787), so refuse before any
+        // write. A resumed transfer already has its destination organisation, so there is nothing to create or check.
+        if (targetKind == CatalogueParentKind.NewsOrganisation && snapshot.ExistingNewsOrganisation is null)
+        {
+            CatalogueNameRedirectCheck redirectCheck;
+            try
+            {
+                redirectCheck = await nameRedirectGuard.Check(
+                    CatalogueRedirectKind.NewsOrganisation, CatalogueParentKindMapper.ParentName(podcast));
+            }
+            catch (OperationCanceledException)
+            {
+                // The guard takes no token, so this is a timeout in the redirect client: like the playlist guard
+                // above, stop before any write.
+                logger.LogWarning(
+                    "{method}: Kind transfer of podcast '{podcastId}' stopped before any write: the redirect check was cancelled.",
+                    nameof(TransferAsync), podcastId);
+                return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
+            }
+
+            if (!redirectCheck.IsClear)
+            {
+                var unavailable = redirectCheck.Outcome == CatalogueNameRedirectOutcome.Unavailable;
+                logger.LogWarning(
+                    "{method}: Kind transfer of podcast '{podcastId}' refused ({outcome}). {message}",
+                    nameof(TransferAsync), podcastId, redirectCheck.Outcome, redirectCheck.Message);
+                return new PodcastKindTransferResult(
+                    unavailable ? PodcastKindTransferStatus.ServiceUnavailable : PodcastKindTransferStatus.Conflict,
+                    podcastId,
+                    targetKind,
+                    Error: redirectCheck.Message,
+                    Code: unavailable ? "redirect-check-unavailable" : "redirect-conflict");
+            }
         }
 
         // From here on the transfer writes; the caller's token is no longer honoured, and any exception (including
