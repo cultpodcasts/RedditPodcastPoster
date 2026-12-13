@@ -1,7 +1,9 @@
 using AutoFixture;
 using FluentAssertions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
+using Api.Configuration;
 using Api.Models;
 using Api.Services.Discovery;
 using RedditPodcastPoster.Models.Discovery;
@@ -21,6 +23,7 @@ public class DiscoverySubmissionHoldServiceTests
     public DiscoverySubmissionHoldServiceTests()
     {
         _mocker.Use(TimeProvider.System);
+        _mocker.Use(Options.Create(new DiscoveryReviewNotificationsOptions()));
         _mocker.GetMock<IDiscoveryResultsService>()
             .Setup(s => s.GetDocuments(It.IsAny<IEnumerable<Guid>>()))
             .ReturnsAsync(() => _documents);

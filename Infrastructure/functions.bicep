@@ -386,6 +386,11 @@ var pushSubscriptions= {
     pushSubscriptions__Subject: 'mailto:vapid@cultpodcasts.com'
 }
 
+// Push to admin subscribers when a new AI discovery review arrives (#1777). Switch on after review: 'true'.
+var discoveryReviewNotifications= {
+    discoveryReviewNotifications__Enabled: 'false'
+}
+
 var reddit= {
     reddit__AppId: redditAppId
     reddit__AppSecret: redditAppSecret
@@ -561,6 +566,7 @@ var coreSettings= union(
     cosmosdb, // required cosmosdb__* containers for every app — do not omit
     delayedPublication,
     pushSubscriptions, 
+    discoveryReviewNotifications,
     reddit, 
     redditAdmin, 
     redirect, 
