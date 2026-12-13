@@ -25,7 +25,7 @@ public class SitemapPublisherRules
     private readonly List<string> _putBodies = [];
     private readonly List<string> _deleted = [];
     private readonly List<S3Object> _existing = [];
-    private Podcast[] _podcastData = [new Podcast { Id = Guid.NewGuid(), Name = "Pod", LatestReleased = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc) }];
+    private Podcast[] _podcastData = [new Podcast { Id = Guid.NewGuid(), Name = "Pod", LatestReleased = DateTime.UtcNow.Date.AddDays(-10) }];
     private string _prefix = "sitemap";
 
     public SitemapPublisherRules()

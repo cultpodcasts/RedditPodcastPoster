@@ -11,7 +11,7 @@ public class SitemapBuilderRules
     private const string Origin = "https://cultpodcasts.com";
     private static readonly XNamespace Ns = "http://www.sitemaps.org/schemas/sitemap/0.9";
 
-    private static readonly DateTime Released = new(2026, 12, 5, 23, 30, 0, DateTimeKind.Utc);
+    private static readonly DateTime Released = DateTime.UtcNow.Date.AddDays(-7);
 
     private static Podcast Pod(string name, DateTime? latest = null, bool? removed = null) =>
         new() { Id = Guid.NewGuid(), Name = name, LatestReleased = latest ?? Released, Removed = removed };
@@ -106,18 +106,21 @@ public class SitemapBuilderRules
     public void LastModIsUtcDate()
     {
         // Arrange
-        var unspecified = new DateTime(2026, 3, 9, 0, 0, 0, DateTimeKind.Unspecified);
-        var offsetLocal = new DateTime(2026, 12, 5, 23, 30, 0, DateTimeKind.Utc);
+        var day = DateTime.UtcNow.Date.AddDays(-30);
+        var unspecified = DateTime.SpecifyKind(day, DateTimeKind.Unspecified);
+        var lateEvening = DateTime.SpecifyKind(day.AddDays(2).AddHours(23).AddMinutes(30), DateTimeKind.Utc);
+        var dayText = day.ToString("yyyy-MM-dd");
+        var lateText = day.AddDays(2).ToString("yyyy-MM-dd");
 
         // Act
-        var files = SitemapBuilder.Build([Pod("A", unspecified), Pod("B", offsetLocal)], [], [], Origin);
+        var files = SitemapBuilder.Build([Pod("A", unspecified), Pod("B", lateEvening)], [], [], Origin);
 
         // Assert
         var urls = XDocument.Parse(files.Chunks[0].Xml).Descendants(Ns + "url")
             .ToDictionary(u => u.Element(Ns + "loc")!.Value, u => u.Element(Ns + "lastmod")!.Value);
-        urls["https://cultpodcasts.com/podcast/A"].Should().Be("2026-03-09");
-        urls["https://cultpodcasts.com/podcast/B"].Should().Be("2026-12-05");
-        XDocument.Parse(files.Index.Xml).Descendants(Ns + "lastmod").Single().Value.Should().Be("2026-12-05");
+        urls["https://cultpodcasts.com/podcast/A"].Should().Be(dayText);
+        urls["https://cultpodcasts.com/podcast/B"].Should().Be(lateText);
+        XDocument.Parse(files.Index.Xml).Descendants(Ns + "lastmod").Single().Value.Should().Be(lateText);
     }
 
     [Fact(DisplayName =
