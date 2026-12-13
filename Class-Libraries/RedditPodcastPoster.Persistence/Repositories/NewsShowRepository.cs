@@ -48,6 +48,9 @@ public class NewsShowRepository(
     public Task<bool> PatchNewsOrganisationName(Guid newsShowId, string newsOrganisationName) =>
         NewsShowOrganisationNamePatchOperations.Apply(newsShowsContainer, newsShowId, newsOrganisationName);
 
+    public Task<bool> PatchRename(Guid newsShowId, string name, string fileKey) =>
+        NewsShowRenamePatchOperations.Apply(newsShowsContainer, newsShowId, name, fileKey);
+
     public Task<bool> RaiseLatestReleased(Guid newsShowId, DateTime latestReleased) =>
         CatalogueParentIndexerPatchOperations.RaiseLatestReleased(newsShowsContainer, newsShowId, latestReleased);
 

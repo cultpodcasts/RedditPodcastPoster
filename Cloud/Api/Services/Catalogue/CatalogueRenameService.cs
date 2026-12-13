@@ -15,7 +15,7 @@ using RedditPodcastPoster.UrlSubmission.Services;
 namespace Api.Services.Catalogue;
 
 /// <summary>
-/// Renames a news organisation, TV show or film the way <c>PodcastRenameService</c> renames a podcast:
+/// Renames a news organisation, TV show, film or news show the way <c>PodcastRenameService</c> renames a podcast:
 /// <list type="number">
 /// <item>Reject a new name containing <c>/</c> (InvalidName) and a clash with another entity of the same kind,
 /// compared case-insensitively (Conflict).</item>
@@ -183,6 +183,45 @@ public class CatalogueRenameService(
             }) is null)
         {
             throw new InvalidOperationException($"Film '{film.Id}' was deleted during the rename.");
+        }
+    }
+
+    /// <summary>
+    /// A news show is renamed like a TV show: the name is unique across all news shows (the website addresses it by
+    /// display name), the redirect is <c>newsshow/{old}</c> -> <c>{new}</c> (independent of the owning organisation),
+    /// and the show's reports keep their <c>newsShowName</c> in step. The stored <c>fileKey</c> is left alone unless it
+    /// is unusable, as for the other kinds. Only the name and file key are written to the show, as a patch.
+    /// </summary>
+    public Task<CatalogueRenameResult> RenameNewsShow(CatalogueRenameCommand command, CancellationToken c) =>
+        Rename(
+            CatalogueRedirectKind.NewsShow,
+            FileKeyKind.NewsShow,
+            newsShowRepository,
+            newsShowRepository.GetNewsShow,
+            command,
+            async (show, ct) =>
+            {
+                var organisation = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
+                return (await ParentChangeCascade.Run(
+                    newsReportRepository.GetByNewsOrganisationId(
+                        show.NewsOrganisationId, report => report.NewsShowId == show.Id),
+                    report => report.SetNewsShowProperties(show, organisation?.Removed).Updated,
+                    newsReportRepository.Save,
+                    parentRemovedRequested: false,
+                    show.Name,
+                    searchIndexCleanup,
+                    logger,
+                    ct)).ChildIds;
+            },
+            SaveRenamedNewsShow,
+            PlayableSearchRename.NewsShowNameField,
+            c);
+
+    private async Task SaveRenamedNewsShow(NewsShow show)
+    {
+        if (!await newsShowRepository.PatchRename(show.Id, show.Name, show.FileKey))
+        {
+            throw new InvalidOperationException($"News show '{show.Id}' was deleted during the rename.");
         }
     }
 

@@ -23,6 +23,10 @@ public class CatalogueRenameHandler(
         IHandlerContext ctx, CatalogueRenameCommand command, CancellationToken c) =>
         await Respond(ctx, await renameService.RenameFilm(command, c), "film", c);
 
+    public async Task<HttpResponseData> HandleNewsShow(
+        IHandlerContext ctx, CatalogueRenameCommand command, CancellationToken c) =>
+        await Respond(ctx, await renameService.RenameNewsShow(command, c), "news show", c);
+
     private async Task<HttpResponseData> Respond(
         IHandlerContext ctx, CatalogueRenameResult result, string kind, CancellationToken c)
     {
