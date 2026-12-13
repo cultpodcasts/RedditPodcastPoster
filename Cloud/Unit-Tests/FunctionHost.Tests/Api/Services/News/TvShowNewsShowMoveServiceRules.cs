@@ -52,6 +52,8 @@ public class TvShowNewsShowMoveServiceRules
     private bool _redirectSafe = true;
     private bool _redirectWriteThrows;
     private bool _redirectWriteRefused;
+    private bool _repointThrows;
+    private readonly List<(CatalogueRedirect Moved, bool RedirectWritten, int DeletedTvRows)> _repoints = [];
 
     public TvShowNewsShowMoveServiceRules()
     {
@@ -234,6 +236,19 @@ public class TvShowNewsShowMoveServiceRules
                 _redirects.RemoveAll(existing => existing.Key == redirect.Key);
                 _redirects.Add(redirect);
                 return true;
+            });
+        _mocker.GetMock<IRedirectService>()
+            .Setup(r => r.RepointTvRedirects(It.IsAny<CatalogueRedirect>()))
+            .ReturnsAsync((CatalogueRedirect moved) =>
+            {
+                _repoints.Add((moved, _redirects.Any(existing => existing.Key == moved.Key),
+                    _tvEpisodeDeletes.Count + _deletedShows.Count));
+                if (_repointThrows)
+                {
+                    throw new InvalidOperationException("synthetic KV failure");
+                }
+
+                return (IReadOnlyList<string>)[];
             });
         _mocker.Use<IParentIndexingLockStore>(_locks);
         _mocker.GetMock<TimeProvider>()
@@ -906,5 +921,109 @@ public class TvShowNewsShowMoveServiceRules
         _tvEpisodes.Should().ContainSingle();
         _shows.Should().ContainSingle();
         _redirects.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "After writing tv/{old} -> news/{organisation}/{show}, the move repoints every earlier tv/* key that names the old TV show to that same news value, and does so before any TV row is deleted (#1774).")]
+    public async Task move_repoints_earlier_tv_redirects_before_deleting_tv_rows()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Accepted);
+        var repoint = _repoints.Should().ContainSingle().Subject;
+        repoint.Moved.Should().BeEquivalentTo(
+            CatalogueRedirect.TvShowToNewsShow(show.Name, organisation.Name, show.Name));
+        repoint.RedirectWritten.Should().BeTrue("the moved key is written first");
+        repoint.DeletedTvRows.Should().Be(0, "repointing happens before any TV row is deleted");
+    }
+
+    [Fact(DisplayName =
+        "When repointing the earlier tv redirects fails, the move is Failed, not Accepted, every TV row is kept, and a re-send resumes and completes (the repoint is idempotent).")]
+    public async Task repoint_failure_keeps_tv_rows_and_a_resend_completes()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+        _repointThrows = true;
+
+        // Act
+        var failed = await Move(show.Id, organisation.Id);
+        var keptEpisodes = _tvEpisodes.Count;
+        var keptShows = _shows.Count;
+        _repointThrows = false;
+        var resumed = await Move(show.Id, organisation.Id);
+
+        // Assert
+        failed.Status.Should().Be(TvShowNewsShowMoveStatus.Failed);
+        keptEpisodes.Should().Be(1);
+        keptShows.Should().Be(1);
+        resumed.Status.Should().Be(TvShowNewsShowMoveStatus.Accepted);
+        _repoints.Should().HaveCount(2);
+        _shows.Should().BeEmpty();
+        _newsShows.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "A refused move (the tv redirect would loop) repoints nothing, because it stops before anything is created or written.")]
+    public async Task refused_move_repoints_nothing()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        _redirectSafe = false;
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Conflict);
+        _repoints.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A move whose tv/{old} write itself failed never repoints the earlier tv redirects, so no chain key points at a news value that was not written.")]
+    public async Task failed_redirect_write_does_not_repoint()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        _redirectWriteThrows = true;
+
+        // Act
+        var result = await Move(show.Id, organisation.Id);
+
+        // Assert
+        result.Status.Should().Be(TvShowNewsShowMoveStatus.Failed);
+        _repoints.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A cancelled move is not reported as a failed repoint: cancellation while repointing propagates and the TV rows are kept.")]
+    public async Task cancellation_during_the_repoint_propagates()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        SeedEpisode(show);
+        _mocker.GetMock<IRedirectService>()
+            .Setup(r => r.RepointTvRedirects(It.IsAny<CatalogueRedirect>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var act = () => Move(show.Id, organisation.Id);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _tvEpisodes.Should().ContainSingle();
+        _shows.Should().ContainSingle();
+        _tvEpisodeDeletes.Should().BeEmpty();
     }
 }

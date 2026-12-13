@@ -22,8 +22,37 @@ public class CatalogueRedirectRules
     {
         _kv.Setup(k => k.GetAll(Namespace)).ReturnsAsync(() => _existing);
         _kv.Setup(k => k.Write(It.IsAny<KVRecord>(), Namespace))
-            .Callback<KVRecord, string>((record, _) => _writes.Add(record))
+            .Callback<KVRecord, string>((record, _) =>
+            {
+                _writes.Add(record);
+                _existing[record.Key] = record.Value;
+            })
             .ReturnsAsync(new WriteResult(true));
+        _kv.Setup(k => k.Write(It.IsAny<IEnumerable<KVRecord>>(), Namespace))
+            .Callback<IEnumerable<KVRecord>, string>((records, _) =>
+            {
+                foreach (var record in records)
+                {
+                    _bulkWrites.Add(record);
+                    _existing[record.Key] = record.Value;
+                }
+            })
+            .ReturnsAsync(() => new WriteResult(_bulkWriteSucceeds));
+    }
+
+    private readonly List<KVRecord> _bulkWrites = [];
+    private bool _bulkWriteSucceeds = true;
+
+    /// <summary>The website's one-hop read (kv-redirect.ts): the KV value for /tv/{name}[/{id}] as a news path, or null.</summary>
+    private string? WebsiteTarget(string name, string? itemId)
+    {
+        if (!_existing.TryGetValue($"tv/{name}", out var value))
+        {
+            return null;
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(value, @"^news/([^/]+)/([^/]+)$");
+        return match.Success ? $"/news/{match.Groups[1].Value}/{match.Groups[2].Value}{(itemId is null ? "" : "/" + itemId)}" : null;
     }
 
     private RedirectService Service => new(
@@ -169,5 +198,151 @@ public class CatalogueRedirectRules
         // Assert
         created.Should().BeTrue();
         _writes.Should().ContainSingle().Which.Value.Should().Be("news/Synthetic Org/Synthetic Show");
+    }
+
+    [Fact(DisplayName =
+        "When a TV show moves to a news show, an earlier rename chain tv/{A} -> {B} is repointed to the same news value, so /tv/{A} and /tv/{A}/{id} reach the news show in one hop, as /tv/{B} does (#1774).")]
+    public async Task chain_resolves_to_the_news_show_in_one_hop_for_list_and_item_urls()
+    {
+        // Arrange
+        var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
+        _existing["tv/Synthetic A"] = "Synthetic B";
+        await Service.CreateCatalogueRedirect(moved);
+        WebsiteTarget("Synthetic A", null).Should().BeNull("a bare value is a second hop until repointed");
+
+        // Act
+        var repointed = await Service.RepointTvRedirects(moved);
+
+        // Assert
+        repointed.Should().Equal("tv/Synthetic A");
+        WebsiteTarget("Synthetic A", null).Should().Be("/news/Synthetic Org/Synthetic Show");
+        WebsiteTarget("Synthetic A", "item1").Should().Be("/news/Synthetic Org/Synthetic Show/item1");
+        WebsiteTarget("Synthetic B", "item1").Should().Be("/news/Synthetic Org/Synthetic Show/item1");
+    }
+
+    [Fact(DisplayName =
+        "Repointing matches the old TV show name case-insensitively and repoints a longer chain's every key that names it, in one write.")]
+    public async Task repoints_every_matching_key_ignoring_case_in_one_write()
+    {
+        // Arrange
+        var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
+        _existing["tv/Synthetic A"] = "synthetic b";
+        _existing["tv/Synthetic A2"] = "SYNTHETIC B";
+        _existing["tv/Synthetic B"] = moved.NewName;
+
+        // Act
+        var repointed = await Service.RepointTvRedirects(moved);
+
+        // Assert
+        repointed.Should().BeEquivalentTo(["tv/Synthetic A", "tv/Synthetic A2"]);
+        _bulkWrites.Should().OnlyContain(record => record.Value == moved.NewName);
+        _kv.Verify(k => k.Write(It.IsAny<IEnumerable<KVRecord>>(), Namespace), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "Repointing leaves unrelated keys alone: other TV renames, podcast, news organisation, film and news show keys, and keys of another kind whose value is the old name.")]
+    public async Task does_not_repoint_unrelated_keys()
+    {
+        // Arrange
+        var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
+        _existing["tv/Synthetic Other"] = "Synthetic C";
+        _existing["Synthetic B"] = "Synthetic Podcast";
+        _existing["Synthetic Podcast Old"] = "Synthetic B";
+        _existing["news/Synthetic Org Old"] = "Synthetic B";
+        _existing["film/Synthetic Film"] = "Synthetic B";
+        _existing["newsshow/Synthetic Show Old"] = "Synthetic B";
+        _existing["tv/Synthetic Moved Elsewhere"] = "news/Synthetic Org/Synthetic B";
+        var before = new Dictionary<string, string>(_existing);
+
+        // Act
+        var repointed = await Service.RepointTvRedirects(moved);
+
+        // Assert
+        repointed.Should().BeEmpty();
+        _bulkWrites.Should().BeEmpty();
+        _existing.Should().BeEquivalentTo(before);
+    }
+
+    [Fact(DisplayName =
+        "Repointing is idempotent: a second run after the keys were repointed writes nothing, and the moved key tv/{old} itself is never rewritten.")]
+    public async Task repoint_is_idempotent()
+    {
+        // Arrange
+        var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
+        _existing["tv/Synthetic A"] = "Synthetic B";
+        _existing[moved.Key] = moved.NewName;
+        await Service.RepointTvRedirects(moved);
+        _bulkWrites.Clear();
+
+        // Act
+        var again = await Service.RepointTvRedirects(moved);
+
+        // Assert
+        again.Should().BeEmpty();
+        _bulkWrites.Should().BeEmpty();
+        _existing["tv/Synthetic A"].Should().Be(moved.NewName);
+        _existing[moved.Key].Should().Be(moved.NewName);
+    }
+
+    [Fact(DisplayName =
+        "A longer chain tv/{X} -> {A} -> {B} (B then moved to a news show) is repointed whole in one write, so /tv/{X} and /tv/{X}/{id} are one hop too; a cycle among the chain keys cannot loop.")]
+    public async Task three_hop_chain_is_repointed_whole_and_a_cycle_terminates()
+    {
+        // Arrange
+        var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
+        _existing["tv/Synthetic A"] = "Synthetic B";
+        _existing["tv/Synthetic X"] = "Synthetic A";
+        _existing["tv/Synthetic Y"] = "Synthetic X";
+        _existing["tv/Synthetic X2"] = "Synthetic Y";
+        _existing["tv/Synthetic Y"] = "Synthetic X";
+        _existing["tv/Synthetic Cycle1"] = "Synthetic Cycle2";
+        _existing["tv/Synthetic Cycle2"] = "Synthetic Cycle1";
+        await Service.CreateCatalogueRedirect(moved);
+
+        // Act
+        var repointed = await Service.RepointTvRedirects(moved);
+
+        // Assert
+        repointed.Should().BeEquivalentTo(["tv/Synthetic A", "tv/Synthetic X", "tv/Synthetic Y", "tv/Synthetic X2"]);
+        WebsiteTarget("Synthetic X", "item1").Should().Be("/news/Synthetic Org/Synthetic Show/item1");
+        WebsiteTarget("Synthetic X2", null).Should().Be("/news/Synthetic Org/Synthetic Show");
+        _existing["tv/Synthetic Cycle1"].Should().Be("Synthetic Cycle2");
+        _kv.Verify(k => k.Write(It.IsAny<IEnumerable<KVRecord>>(), Namespace), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "Loop guard: a self-referencing tv key (tv/{B} -> {B} where B is the old name) is never rewritten, and a key already holding the news value is not written again.")]
+    public async Task repoint_skips_self_referencing_and_already_repointed_keys()
+    {
+        // Arrange
+        var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
+        _existing["tv/synthetic b"] = "Synthetic B";
+        _existing["tv/Synthetic Done"] = moved.NewName;
+
+        // Act
+        var repointed = await Service.RepointTvRedirects(moved);
+
+        // Assert
+        repointed.Should().BeEmpty();
+        _bulkWrites.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A failed KV write while repointing throws, so the move fails before any TV row is deleted; only a TV-show-to-news-show redirect may repoint.")]
+    public async Task repoint_failure_throws_and_only_the_move_redirect_is_accepted()
+    {
+        // Arrange
+        var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
+        _existing["tv/Synthetic A"] = "Synthetic B";
+        _bulkWriteSucceeds = false;
+
+        // Act
+        var failing = () => Service.RepointTvRedirects(moved);
+        var wrongKind = () => Service.RepointTvRedirects(
+            new CatalogueRedirect(CatalogueRedirectKind.TvShow, "Synthetic B", "Synthetic C"));
+
+        // Assert
+        await failing.Should().ThrowAsync<InvalidOperationException>();
+        await wrongKind.Should().ThrowAsync<ArgumentException>();
     }
 }
