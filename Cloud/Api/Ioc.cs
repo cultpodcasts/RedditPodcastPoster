@@ -5,6 +5,7 @@ using Api.Configuration;
 using Api.Extensions;
 using Api.Factories;
 using Api.Services;
+using Api.Services.Catalogue;
 using Api.Services.Discovery;
 using Api.Services.SubmitUrl;
 using Azure.Diagnostics;
@@ -76,6 +77,7 @@ public static class Ioc
             .AddCloudflareClients()
             .AddShortnerServices()
             .AddRedirectServices()
+            .AddScoped<ICatalogueNameRedirectGuard, CatalogueNameRedirectGuard>()
             .AddPushSubscriptions()
             .AddScoped<IClientPrincipalFactory, ClientPrincipalFactory>()
             .AddAuth0Validation()

@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Api.Models;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.EntitySearchIndexer;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
@@ -63,6 +65,7 @@ public class EpisodeNewsMoveService(
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
     IFileKeyAllocator fileKeyAllocator,
+    ICatalogueNameRedirectGuard nameRedirectGuard,
     IShortnerService shortnerService,
     IOptions<PostingCriteria> postingCriteria,
     ILogger<EpisodeNewsMoveService> logger) : IEpisodeNewsMoveService
@@ -556,6 +559,22 @@ public class EpisodeNewsMoveService(
         if (!request.CreateOrganisation)
         {
             return (null, false, NotFound("No news organisation has this name"));
+        }
+
+        // Only a name no organisation holds reaches here (an existing one joined above, so a resume is unaffected).
+        // A name that is a live news/{name} redirect source would send the new organisation's URLs elsewhere (#1787):
+        // refuse before a file key is allocated or anything is saved.
+        var redirectCheck = await nameRedirectGuard.Check(CatalogueRedirectKind.NewsOrganisation, name);
+        if (!redirectCheck.IsClear)
+        {
+            return (null, false, new EpisodeNewsMoveResult(
+                EpisodeNewsMoveStatus.Conflict,
+                Error: redirectCheck.Message)
+            {
+                Retryable = redirectCheck.Outcome == CatalogueNameRedirectOutcome.Unavailable,
+                RedirectKey = redirectCheck.RedirectKey,
+                RedirectTarget = redirectCheck.RedirectTarget
+            });
         }
 
         var organisationId = Guid.NewGuid();

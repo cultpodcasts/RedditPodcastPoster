@@ -239,4 +239,28 @@ public class PodcastKindTransferJobUpdaterRules
             j.CompletedUtc == null &&
             j.TimeToLiveSeconds == ParentKindTransferJob.DefaultTimeToLiveSeconds);
     }
+
+    [Theory(DisplayName =
+        "A redirect refusal of a kind transfer (Conflict or ServiceUnavailable carrying a message) writes a Failed job whose failure reason is that message, so the curator sees why (#1787); a Conflict with no message keeps the generic reason.")]
+    [InlineData(PodcastKindTransferStatus.Conflict, true)]
+    [InlineData(PodcastKindTransferStatus.ServiceUnavailable, true)]
+    [InlineData(PodcastKindTransferStatus.Conflict, false)]
+    public async Task refusal_with_a_message_is_the_failure_reason(PodcastKindTransferStatus status, bool hasMessage)
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var message = _fixture.Create<string>();
+        var sut = _mocker.CreateInstance<PodcastKindTransferJobUpdater>();
+
+        // Act
+        await sut.ApplyResultAsync(
+            new PodcastKindTransferResult(
+                status, podcastId, CatalogueParentKind.NewsOrganisation, Error: hasMessage ? message : null),
+            _now.AddMinutes(-1));
+
+        // Assert
+        var job = _savedJobs.Should().ContainSingle().Subject;
+        job.Phase.Should().Be(ParentKindTransferJobPhase.Failed);
+        job.FailureReason.Should().Be(hasMessage ? message : "Transfer conflict.");
+    }
 }

@@ -101,4 +101,36 @@ public class EpisodeNewsMoveHandlerRules
             It.Is<EpisodeNewsMoveResponse>(r => r.ConflictEpisodeIds.Single() == conflict),
             It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact(DisplayName =
+        "PostEpisodeNewsMoveHandler: a redirect-refused create responds 409 with the move DTO carrying message, redirectKey and redirectTarget, and a store-unreadable refusal responds 409 with retryable true (#1787).")]
+    public async Task redirect_refusals_respond_409_with_redirect_details_and_retryable_flag()
+    {
+        // Arrange
+        var key = _fixture.Create<string>();
+        var target = _fixture.Create<string>();
+        var message = _fixture.Create<string>();
+        var command = new EpisodeNewsMoveCommand(
+            _fixture.CreateGuid(), _fixture.CreateGuid(), new EpisodeNewsMoveRequest());
+        var sut = _mocker.CreateInstance<PostEpisodeNewsMoveHandler>();
+        _result = new EpisodeNewsMoveResult(EpisodeNewsMoveStatus.Conflict, Error: message)
+        {
+            RedirectKey = key,
+            RedirectTarget = target
+        };
+
+        // Act
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+        _result = new EpisodeNewsMoveResult(EpisodeNewsMoveStatus.Conflict, Error: message) { Retryable = true };
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeNewsMoveResponse>(r =>
+                r.Error == message && r.RedirectKey == key && r.RedirectTarget == target && r.Retryable == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeNewsMoveResponse>(r => r.Error == message && r.Retryable == true && r.RedirectKey == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

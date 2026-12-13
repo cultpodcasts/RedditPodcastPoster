@@ -5,13 +5,16 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
@@ -936,5 +939,152 @@ public class EpisodeNewsMoveServiceRules
         _savedOrganisations.Should().BeEmpty();
         _savedReports.Should().BeEmpty();
         (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+    }
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    [Fact(DisplayName =
+        "Moving episodes with createOrganisation to a name that is a live news/ redirect source is refused with a Conflict naming the redirect (not retryable): no organisation, report or file key is written and the episodes stay on the podcast, because the new organisation's URLs would redirect to the renamed one (#1787).")]
+    public async Task create_organisation_whose_name_is_a_live_redirect_source_is_refused_and_writes_nothing()
+    {
+        // Arrange
+        var podcast = SeedChannelScopedPodcast();
+        var episode = SeedEpisode(podcast);
+        var name = _fixture.CreateTitle();
+        var key = CatalogueRedirect.KeyFor(CatalogueRedirectKind.NewsOrganisation, name);
+        var target = _fixture.CreateTitle();
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), key, target));
+        var allocator = new Mock<IFileKeyAllocator>();
+        _mocker.Use(allocator.Object);
+
+        // Act
+        var result = await MoveOne(podcast.Id, episode.Id, CreateByName($"  {name}  "));
+
+        // Assert
+        result.Status.Should().Be(EpisodeNewsMoveStatus.Conflict);
+        result.Retryable.Should().BeFalse();
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        result.Error.Should().NotBeNullOrWhiteSpace();
+        result.CreatedOrganisation.Should().BeFalse();
+        _savedOrganisations.Should().BeEmpty();
+        _savedReports.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+        allocator.Verify(a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>()), Times.Never);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.NewsOrganisation, name), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "The batch route refuses a new organisation whose name is a live news/ redirect source the same way, with nothing written.")]
+    public async Task batch_create_organisation_whose_name_is_a_live_redirect_source_is_refused()
+    {
+        // Arrange
+        var podcast = SeedChannelScopedPodcast();
+        var first = SeedEpisode(podcast);
+        var second = SeedEpisode(podcast);
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var result = await MoveMany(podcast.Id, [first.Id, second.Id], CreateByName(_fixture.CreateTitle()));
+
+        // Assert
+        result.Status.Should().Be(EpisodeNewsMoveStatus.Conflict);
+        _savedOrganisations.Should().BeEmpty();
+        _savedReports.Should().BeEmpty();
+        (await _episodes.Count(podcast.Id)).Should().Be(2);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect store cannot be read, creating an organisation is refused with a retryable Conflict and nothing is written, because the name cannot be shown to be free.")]
+    public async Task create_organisation_with_unreadable_redirect_store_is_refused_retryable_and_writes_nothing()
+    {
+        // Arrange
+        var podcast = SeedChannelScopedPodcast();
+        var episode = SeedEpisode(podcast);
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Unavailable, _fixture.Create<string>()));
+
+        // Act
+        var result = await MoveOne(podcast.Id, episode.Id, CreateByName(_fixture.CreateTitle()));
+
+        // Assert
+        result.Status.Should().Be(EpisodeNewsMoveStatus.Conflict);
+        result.Retryable.Should().BeTrue();
+        result.RedirectKey.Should().BeNull();
+        _savedOrganisations.Should().BeEmpty();
+        _savedReports.Should().BeEmpty();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "A name no news organisation holds and no redirect blocks still creates the organisation, as before (the guard is consulted with the news organisation kind and the trimmed name).")]
+    public async Task create_organisation_with_a_clear_name_still_succeeds()
+    {
+        // Arrange
+        var podcast = SeedChannelScopedPodcast();
+        var episode = SeedEpisode(podcast);
+        var name = _fixture.CreateTitle();
+
+        // Act
+        var result = await MoveOne(podcast.Id, episode.Id, CreateByName($" {name} "));
+
+        // Assert
+        result.Status.Should().Be(EpisodeNewsMoveStatus.Accepted);
+        result.CreatedOrganisation.Should().BeTrue();
+        result.Retryable.Should().BeFalse();
+        _savedOrganisations.Should().ContainSingle().Which.Name.Should().Be(name);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.NewsOrganisation, name), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "The existing-name check precedes the redirect check: re-sending createOrganisation for a name an organisation already holds (a resume) joins it and never consults the redirect store, even when the name is a live redirect source.")]
+    public async Task resume_by_existing_name_never_consults_the_redirect_guard()
+    {
+        // Arrange
+        var existing = SeedOrganisation();
+        var podcast = SeedChannelScopedPodcast();
+        var episode = SeedEpisode(podcast);
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var result = await MoveOne(podcast.Id, episode.Id, CreateByName(existing.Name));
+
+        // Assert
+        result.Status.Should().Be(EpisodeNewsMoveStatus.Accepted);
+        result.CreatedOrganisation.Should().BeFalse();
+        result.NewsOrganisationId.Should().Be(existing.Id);
+        _savedOrganisations.Should().BeEmpty();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Moving into an existing news organisation by id never consults the redirect guard, because nothing is created.")]
+    public async Task move_to_existing_organisation_by_id_never_consults_the_redirect_guard()
+    {
+        // Arrange
+        var organisation = SeedOrganisation();
+        var podcast = SeedChannelScopedPodcast();
+        var episode = SeedEpisode(podcast);
+
+        // Act
+        var result = await MoveOne(podcast.Id, episode.Id,
+            new EpisodeNewsMoveRequest { NewsOrganisationId = organisation.Id });
+
+        // Assert
+        result.Status.Should().Be(EpisodeNewsMoveStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
     }
 }
