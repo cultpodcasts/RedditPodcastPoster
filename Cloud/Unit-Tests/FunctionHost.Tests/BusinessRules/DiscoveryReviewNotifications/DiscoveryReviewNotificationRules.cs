@@ -78,10 +78,13 @@ public class DiscoveryReviewNotificationRules
         "With discoveryReviewNotifications disabled (the default) a held submission sends no push, because nothing is notified until the feature is switched on.")]
     public async Task disabled_sends_nothing()
     {
+        // Arrange
         Configure(false);
 
+        // Act
         var result = await Hold(Report(2));
 
+        // Assert
         result.Status.Should().Be(DiscoverySubmissionHoldStatus.Held);
         _sent.Should().BeEmpty();
     }
@@ -90,8 +93,13 @@ public class DiscoveryReviewNotificationRules
         "When enabled, a held submission sends exactly one push naming the submission, its report count and its picked-result count, because supervisors need to know a review is waiting.")]
     public async Task enabled_sends_one_push_per_new_submission()
     {
-        var result = await Hold(Report(3));
+        // Arrange
+        var report = Report(3);
 
+        // Act
+        var result = await Hold(report);
+
+        // Assert
         result.Status.Should().Be(DiscoverySubmissionHoldStatus.Held);
         var sent = _sent.Should().ContainSingle().Subject;
         sent.SubmissionId.Should().Be(result.SubmissionId!.Value);
@@ -103,8 +111,13 @@ public class DiscoveryReviewNotificationRules
         "A submission covering several reports sends one push, not one per report, because the review is one queue row.")]
     public async Task several_reports_send_one_push()
     {
-        var result = await Hold(Report(2), Report(1), Report(4));
+        // Arrange
+        var reports = new[] { Report(2), Report(1), Report(4) };
 
+        // Act
+        var result = await Hold(reports);
+
+        // Assert
         result.Status.Should().Be(DiscoverySubmissionHoldStatus.Held);
         var sent = _sent.Should().ContainSingle().Subject;
         sent.NumberOfReports.Should().Be(3);
@@ -115,10 +128,13 @@ public class DiscoveryReviewNotificationRules
         "A push failure after the submission is saved does not fail the submit and does not delete the submission or release the reports, because the review is already held.")]
     public async Task push_failure_does_not_fail_the_submit()
     {
+        // Arrange
         _pushThrows = true;
 
+        // Act
         var result = await Hold(Report(2));
 
+        // Assert
         result.Status.Should().Be(DiscoverySubmissionHoldStatus.Held);
         _sent.Should().ContainSingle();
         _mocker.GetMock<IDiscoverySubmissionsRepository>()
@@ -133,10 +149,13 @@ public class DiscoveryReviewNotificationRules
     public async Task retried_conflict_sends_nothing()
     {
         var report = Report(2);
+        // Arrange
         report.State = DiscoveryResultsDocumentState.PendingSupervisor;
 
+        // Act
         var result = await Hold(report);
 
+        // Assert
         result.Status.Should().Be(DiscoverySubmissionHoldStatus.Conflict);
         _sent.Should().BeEmpty();
     }
@@ -145,10 +164,13 @@ public class DiscoveryReviewNotificationRules
         "A submit that loses the report-transition race (Conflict) sends no push, because nothing was saved.")]
     public async Task transition_race_sends_nothing()
     {
+        // Arrange
         _refuseTransition = true;
 
+        // Act
         var result = await Hold(Report(2));
 
+        // Assert
         result.Status.Should().Be(DiscoverySubmissionHoldStatus.Conflict);
         _sent.Should().BeEmpty();
     }
@@ -157,12 +179,15 @@ public class DiscoveryReviewNotificationRules
         "A failed hold (the save throws and the cleanup path runs) sends no push, because no review is waiting.")]
     public async Task failed_hold_sends_nothing()
     {
+        // Arrange
         _mocker.GetMock<IDiscoverySubmissionsRepository>()
             .Setup(r => r.Save(It.IsAny<DiscoverySubmission>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException());
 
+        // Act
         var result = await Hold(Report(1));
 
+        // Assert
         result.Status.Should().Be(DiscoverySubmissionHoldStatus.Failed);
         _sent.Should().BeEmpty();
     }
@@ -171,15 +196,19 @@ public class DiscoveryReviewNotificationRules
         "The new-review push payload links to /discovery-review, is tagged discovery-review and reports the picked and report counts, because tapping it must open the review queue.")]
     public void payload_links_to_discovery_review()
     {
-        var payload = DiscoveryReviewPayloadBuilder.Build(
-            new DiscoveryReviewNotification(Guid.NewGuid(), 1, 10), new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero));
+        // Arrange
+        var at = new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero);
 
+        // Act
+        var payload = DiscoveryReviewPayloadBuilder.Build(new DiscoveryReviewNotification(Guid.NewGuid(), 1, 10), at);
+
+        // Assert
         var json = JsonSerializer.Serialize(payload);
         var notification = payload.Notification!;
         notification.Title.Should().Be("New AI discovery review");
         notification.Body.Should().Be("10 picked from 1 report awaiting review.");
         notification.Tag.Should().Be("discovery-review");
-        notification.Timestamp.Should().Be(new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds());
+        notification.Timestamp.Should().Be(at.ToUnixTimeMilliseconds());
         notification.Data!.OnActionClick!["default"].Url!.ToString().Should().Be("/discovery-review");
         notification.Data.OnActionClick["review"].Url!.ToString().Should().Be("/discovery-review");
         json.Should().Contain("/discovery-review").And.NotContain("\"/discovery\"");
@@ -189,6 +218,7 @@ public class DiscoveryReviewNotificationRules
         "Default options leave discoveryReviewNotifications off and valid with no configuration present, because no host may fail at startup.")]
     public void default_options_are_off_and_do_not_break_startup()
     {
+        // Arrange
         var configuration = new ConfigurationBuilder().Build();
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);
@@ -196,9 +226,11 @@ public class DiscoveryReviewNotificationRules
             .BindConfiguration(DiscoveryReviewNotificationsOptions.SectionName)
             .ValidateOnStart();
 
+        // Act
         using var provider = services.BuildServiceProvider();
         var options = provider.GetRequiredService<IOptions<DiscoveryReviewNotificationsOptions>>().Value;
 
+        // Assert
         options.Enabled.Should().BeFalse();
         DiscoveryReviewNotificationsOptions.SectionName.Should().Be("discoveryReviewNotifications");
     }
@@ -207,6 +239,7 @@ public class DiscoveryReviewNotificationRules
         "Setting discoveryReviewNotifications:Enabled to true in configuration switches the feature on.")]
     public void configuration_enables_the_feature()
     {
+        // Arrange
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["discoveryReviewNotifications:Enabled"] = "true" })
             .Build();
@@ -215,8 +248,10 @@ public class DiscoveryReviewNotificationRules
         services.AddOptions<DiscoveryReviewNotificationsOptions>()
             .BindConfiguration(DiscoveryReviewNotificationsOptions.SectionName);
 
+        // Act
         using var provider = services.BuildServiceProvider();
 
+        // Assert
         provider.GetRequiredService<IOptions<DiscoveryReviewNotificationsOptions>>().Value.Enabled.Should().BeTrue();
     }
 }
