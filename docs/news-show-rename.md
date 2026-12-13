@@ -76,8 +76,10 @@ message (fail safe, nothing written). How a refusal is reported depends on the c
 - Move to film (`POST episode/{podcastId}/{episodeId}/film`, `POST newsreport/{reportId}/film`), Attach as trailer with `createFilm`
   (`POST episode/{podcastId}/{episodeId}/trailer`) and Create film (`POST film`, by identity ids or by title): **409** with the response
   DTO plus `error`, and `redirectKey` / `redirectTarget` when blocked, or `retryable: true` when the store could not be read (the
-  `film/` key is checked after the existing-name match and before the identity lookup, a file key, the trailer claim or any save, so
-  a refusal never spends a TMDB call). A film that already has the name (409 with its `filmId`), a film that already has the
+  `film/` key is checked after the existing-name match and before a file key, the trailer claim or any save. On the title paths
+  (Move to film, news report move, trailer attach, Create film by title) it is also before the identity lookup, so a refusal never
+  spends a TMDB call; Create film by identity ids has already read TMDB before the name is known, so a refusal there only skips the
+  file key and the save). A film that already has the name (409 with its `filmId`), a film that already has the
   episode or report id (a resume) and Move to an existing film by `filmId` never read the store. A cancelled check is **Failed**
   (Create film lets the cancellation propagate), before any write.
 - Podcast kind transfer to news or to a TV show (queued): the job ends **Failed** and its failure reason is the message (result status
