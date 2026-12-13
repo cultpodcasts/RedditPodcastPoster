@@ -80,6 +80,47 @@ public class NewsShowHandlerRules
     }
 
     [Fact(DisplayName =
+        "POST newsshow maps RedirectConflict to 409 with message, redirectKey and redirectTarget (retryable false), and RedirectCheckUnavailable to 503 with message and retryable true; both write nothing (#1768).")]
+    public async Task create_handler_maps_redirect_conflict_and_unavailable()
+    {
+        // Arrange
+        var message = _fixture.Create<string>();
+        var key = $"newsshow/{_fixture.CreateTitle()}";
+        var target = _fixture.CreateTitle();
+        object? conflictBody = null;
+        HttpStatusCode? status = null;
+        object? unavailableBody = null;
+        _ctx.Setup(c => c.Conflict(It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .Callback<object, CancellationToken>((body, _) => conflictBody = body)
+            .ReturnsAsync((object _, CancellationToken _) => null!);
+        _ctx.Setup(c => c.Json(It.IsAny<HttpStatusCode>(), It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .Callback<HttpStatusCode, object, CancellationToken>((s, body, _) =>
+            {
+                status = s;
+                unavailableBody = body;
+            })
+            .ReturnsAsync((HttpStatusCode _, object _, CancellationToken _) => null!);
+        var sut = _mocker.CreateInstance<PostNewsShowCreateHandler>();
+
+        // Act
+        _service.Setup(s => s.CreateAsync(It.IsAny<NewsShowCreateCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NewsShowCreateResult(
+                NewsShowCreateStatus.RedirectConflict, Error: message, RedirectKey: key, RedirectTarget: target));
+        await sut.Handle(_ctx.Object, new NewsShowCreateCommand(), CancellationToken.None);
+
+        _service.Setup(s => s.CreateAsync(It.IsAny<NewsShowCreateCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NewsShowCreateResult(NewsShowCreateStatus.RedirectCheckUnavailable, Error: message));
+        await sut.Handle(_ctx.Object, new NewsShowCreateCommand(), CancellationToken.None);
+
+        // Assert
+        conflictBody.Should().BeEquivalentTo(
+            new { message, retryable = false, redirectKey = key, redirectTarget = target });
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        unavailableBody.Should().BeEquivalentTo(new { message, retryable = true });
+        _ctx.Verify(c => c.Accepted(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
         "PATCH newsshow returns an empty 202 Accepted on success (CQRS) and 404 when the show does not exist.")]
     public async Task patch_handler_returns_empty_202_on_accepted_and_404_on_not_found()
     {

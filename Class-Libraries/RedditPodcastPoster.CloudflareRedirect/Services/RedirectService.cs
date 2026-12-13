@@ -53,15 +53,8 @@ public class RedirectService(
 
     public async Task<bool> IsCatalogueRedirectSafe(CatalogueRedirect redirect)
     {
-        var redirects = await kVClient.GetAll(_redirectOptions.KVRedirectNamespaceId);
-        if (redirects == null)
-        {
-            throw new InvalidOperationException("Null response when requesting all keys");
-        }
-
         // Same rule as the podcast IsSafe: refuse when a redirect already starts at the new name (a loop).
-        var newKeyLower = redirect.NewKey.ToLowerInvariant();
-        if (redirects.Keys.Any(key => key.ToLowerInvariant() == newKeyLower))
+        if (await FindRedirectByKey(redirect.NewKey) != null)
         {
             logger.LogError(
                 "Unable to create catalogue-redirect. Redirect considered unsafe. '{OldKey}' -> '{NewName}'.",
@@ -70,6 +63,34 @@ public class RedirectService(
         }
 
         return true;
+    }
+
+    public Task<LiveCatalogueRedirect?> FindLiveCatalogueRedirect(CatalogueRedirectKind kind, string name) =>
+        FindRedirectByKey(CatalogueRedirect.KeyFor(kind, name));
+
+    /// <summary>
+    /// The one place a "is this key a live redirect source" read is made, so the rename loop guard and the create guard
+    /// cannot drift. Keys are compared ignoring case (invariant lower-casing), as the podcast guard does. Throws when
+    /// the KV read fails or returns null.
+    /// </summary>
+    private async Task<LiveCatalogueRedirect?> FindRedirectByKey(string key)
+    {
+        var redirects = await kVClient.GetAll(_redirectOptions.KVRedirectNamespaceId);
+        if (redirects == null)
+        {
+            throw new InvalidOperationException("Null response when requesting all keys");
+        }
+
+        var keyLower = key.ToLowerInvariant();
+        foreach (var (existingKey, value) in redirects)
+        {
+            if (existingKey.ToLowerInvariant() == keyLower)
+            {
+                return new LiveCatalogueRedirect(existingKey, value);
+            }
+        }
+
+        return null;
     }
 
     public async Task<IReadOnlyList<string>> RepointTvRedirects(CatalogueRedirect moved)

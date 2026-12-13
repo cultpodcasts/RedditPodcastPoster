@@ -20,6 +20,14 @@ public interface IRedirectService
     public Task<bool> IsCatalogueRedirectSafe(CatalogueRedirect redirect);
 
     /// <summary>
+    /// The live redirect whose source key is <c>{root}/{name}</c> for <paramref name="kind"/> (compared ignoring case,
+    /// the same read and rule as <see cref="IsCatalogueRedirectSafe"/>), or null when the name is not a redirect source.
+    /// A creator calls it so a new entity does not take a name whose URLs already redirect elsewhere. Throws when the KV
+    /// read fails: the caller must refuse rather than create blindly.
+    /// </summary>
+    public Task<LiveCatalogueRedirect?> FindLiveCatalogueRedirect(CatalogueRedirectKind kind, string name);
+
+    /// <summary>
     /// After a TV show moved to a news show (<paramref name="moved"/> is
     /// <see cref="CatalogueRedirect.TvShowToNewsShow"/>), repoints every <c>tv/*</c> rename key whose bare value is the
     /// old TV show name, or names a key already repointed, so a longer chain tv/X -> A -> B resolves too (a chain <c>tv/A</c> → <c>B</c>, with <c>tv/B</c> now → <c>news/{org}/{show}</c>) to the news
