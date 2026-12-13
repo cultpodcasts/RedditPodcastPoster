@@ -2,8 +2,8 @@ using System.Net;
 using AutoFixture;
 using FluentAssertions;
 using Microsoft.Azure.Cosmos;
-using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Moq.AutoMock;
 using RedditPodcastPoster.Discovery.Repositories;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Discovery;
@@ -14,24 +14,22 @@ namespace Discovery.Tests.BusinessRules.DiscoveryReviewOverdue;
 public class DiscoveryResultsOverdueMarkerRules
 {
     private readonly Fixture _fixture = new();
-    private readonly Mock<Container> _container = new();
+    private readonly AutoMocker _mocker = new();
     private DiscoveryResultsDocument? _stored;
     private DiscoveryResultsDocument? _replaced;
     private bool _precondition;
 
     public DiscoveryResultsOverdueMarkerRules()
     {
-        _container
+        var response = _mocker.GetMock<ItemResponse<DiscoveryResultsDocument>>();
+        response.SetupGet(r => r.Resource).Returns(() => _stored!);
+        response.SetupGet(r => r.ETag).Returns("etag");
+        var container = _mocker.GetMock<Container>();
+        container
             .Setup(c => c.ReadItemAsync<DiscoveryResultsDocument>(It.IsAny<string>(), It.IsAny<PartitionKey>(),
                 It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() =>
-            {
-                var response = new Mock<ItemResponse<DiscoveryResultsDocument>>();
-                response.SetupGet(r => r.Resource).Returns(_stored!);
-                response.SetupGet(r => r.ETag).Returns("etag");
-                return response.Object;
-            });
-        _container
+            .ReturnsAsync(() => response.Object);
+        container
             .Setup(c => c.ReplaceItemAsync(It.IsAny<DiscoveryResultsDocument>(), It.IsAny<string>(),
                 It.IsAny<PartitionKey?>(), It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()))
             .Returns((DiscoveryResultsDocument d, string _, PartitionKey? _, ItemRequestOptions o, CancellationToken _) =>
@@ -42,11 +40,11 @@ public class DiscoveryResultsOverdueMarkerRules
                 }
 
                 _replaced = d;
-                return Task.FromResult(new Mock<ItemResponse<DiscoveryResultsDocument>>().Object);
+                return Task.FromResult(response.Object);
             });
     }
 
-    private DiscoveryResultsRepository Sut() => new(_container.Object, NullLogger<DiscoveryResultsRepository>.Instance);
+    private DiscoveryResultsRepository Sut() => _mocker.CreateInstance<DiscoveryResultsRepository>();
 
     private DiscoveryResultsDocument Stored(DiscoveryResultsDocumentState state, DateTime? alertedAt = null) =>
         _stored = new DiscoveryResultsDocument(DomainTestFixture.UtcDaysAgo(1), [])
