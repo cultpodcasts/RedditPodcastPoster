@@ -16,6 +16,7 @@ public class NewsShowController(
     IPostNewsShowCreateHandler postNewsShowCreateHandler,
     IGetNewsShowHandler getNewsShowHandler,
     IPostNewsShowHandler postNewsShowHandler,
+    ICatalogueRenameHandler catalogueRenameHandler,
     ICatalogueIndexHandler catalogueIndexHandler,
     IPostNewsReportNewsShowMoveHandler postNewsReportNewsShowMoveHandler,
     IClientPrincipalFactory clientPrincipalFactory,
@@ -70,6 +71,35 @@ public class NewsShowController(
             postNewsShowHandler.Handle,
             Unauthorised,
             ct);
+
+    /// <summary>
+    /// Rename, like <c>TvShowRename</c>: admin only. A command: it records the <c>newsshow/{old}</c> redirect, copies
+    /// the name onto the show's reports and returns the search-index run-state, never the news show (GET it after).
+    /// </summary>
+    [Function("NewsShowRename")]
+    public Task<HttpResponseData> Rename(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/name/{newsShowIdentifier}")]
+        HttpRequestData req,
+        string newsShowIdentifier,
+        [FromBody] Dtos.CatalogueRenameRequest rename,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["admin"],
+            new CatalogueRenameCommand(newsShowIdentifier, rename.NewName),
+            catalogueRenameHandler.HandleNewsShow,
+            Unauthorised,
+            ct);
+
+    /// <summary>Rename when the old name contains <c>/</c> (App Service %2F decode; see NewsShowGetSlash).</summary>
+    [Function("NewsShowRenameSlash")]
+    public Task<HttpResponseData> RenameSlash(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/name/{*newsShowIdentifier}")]
+        HttpRequestData req,
+        string newsShowIdentifier,
+        [FromBody] Dtos.CatalogueRenameRequest rename,
+        CancellationToken ct) =>
+        Rename(req, newsShowIdentifier, rename, ct);
 
     /// <summary>
     /// Index now, like <c>NewsOrganisationIndex</c>: curate only. The identifier is the guid or the (unique) name.

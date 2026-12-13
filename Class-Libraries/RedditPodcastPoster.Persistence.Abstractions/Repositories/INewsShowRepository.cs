@@ -34,6 +34,14 @@ public interface INewsShowRepository : IRepository<NewsShow>, IFilterableReposit
     Task<bool> PatchNewsOrganisationName(Guid newsShowId, string newsOrganisationName);
 
     /// <summary>
+    /// Set only <see cref="NewsShow.Name"/> and <see cref="NewsShow.FileKey"/> (one patch of those two members), for the
+    /// news show rename (#1414). Unlike <see cref="IRepository{TEntity}.Save"/> it cannot overwrite the indexer-owned
+    /// <c>lastIndexed</c> / <c>latestReleased</c> / <c>indexing</c> members or a concurrent curator edit, and repeating
+    /// it with the same values is a no-op. Returns false when the NewsShow no longer exists.
+    /// </summary>
+    Task<bool> PatchRename(Guid newsShowId, string name, string fileKey);
+
+    /// <summary>
     /// Raise <c>latestReleased</c> to the given value only when the stored value is missing or older, in one
     /// conditional patch, so a concurrent writer that already raised it is never lowered. A stored value that is
     /// already as new counts as done. Returns false when the NewsShow no longer exists.

@@ -37,6 +37,7 @@ public class CatalogueRedirectRules
     [InlineData(CatalogueRedirectKind.NewsOrganisation, "news/Synthetic Old")]
     [InlineData(CatalogueRedirectKind.TvShow, "tv/Synthetic Old")]
     [InlineData(CatalogueRedirectKind.Film, "film/Synthetic Old")]
+    [InlineData(CatalogueRedirectKind.NewsShow, "newsshow/Synthetic Old")]
     public async Task writes_prefixed_key(CatalogueRedirectKind kind, string key)
     {
         // Act
