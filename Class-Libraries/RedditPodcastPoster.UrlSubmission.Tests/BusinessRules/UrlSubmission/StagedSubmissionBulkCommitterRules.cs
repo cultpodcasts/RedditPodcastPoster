@@ -226,7 +226,8 @@ public class StagedSubmissionBulkCommitterRules
     public async Task attempts_per_call_are_bounded_and_every_item_is_reported_in_order()
     {
         // Arrange
-        StageRefused(StagedSubmissionBulkCommitter.MaxAttemptsPerCall + 10);
+        const int refusedBeyondCap = 10;
+        StageRefused(StagedSubmissionBulkCommitter.MaxAttemptsPerCall + refusedBeyondCap);
         Item();
         var order = _staged.Select(x => x.Id).ToList();
 
@@ -236,8 +237,102 @@ public class StagedSubmissionBulkCommitterRules
         // Assert
         _commits.Should().HaveCount(StagedSubmissionBulkCommitter.MaxAttemptsPerCall);
         results.Select(r => r.StagedSubmissionId).Should().Equal(order);
-        results.Where(r => !r.Attempted).Should().HaveCount(11)
+        results.Where(r => !r.Attempted).Should().HaveCount(refusedBeyondCap + 1)
             .And.OnlyContain(r => r.SkippedReason == StagedSubmissionBulkCommitter.LeftForNextCall);
+    }
+
+    [Fact(DisplayName =
+        "Exactly MaxPerCall committable items followed by one refused item: all commit, and the refused item is not attempted but reported as left for the next call.")]
+    public async Task success_cap_boundary_with_a_refused_item_after_it()
+    {
+        // Arrange
+        for (var i = 0; i < StagedSubmissionBulkCommitter.MaxPerCall; i++)
+        {
+            Item();
+        }
+
+        var refused = Item();
+        _refuseOn.Add(refused.Id);
+
+        // Act
+        var results = await Run();
+
+        // Assert
+        results.Count(r => r.Succeeded).Should().Be(StagedSubmissionBulkCommitter.MaxPerCall);
+        _commits.Should().NotContain(c => c.Id == refused.Id);
+        results.Single(r => r.StagedSubmissionId == refused.Id).Should().Match<StagedBulkCommitItem>(r =>
+            !r.Attempted && r.SkippedReason == StagedSubmissionBulkCommitter.LeftForNextCall);
+    }
+
+    [Fact(DisplayName =
+        "Exactly MaxPerCall committable items and nothing else: all commit and nothing is reported as left for the next call.")]
+    public async Task success_cap_boundary_with_nothing_after_it()
+    {
+        // Arrange
+        for (var i = 0; i < StagedSubmissionBulkCommitter.MaxPerCall; i++)
+        {
+            Item();
+        }
+
+        // Act
+        var results = await Run();
+
+        // Assert
+        results.Count(r => r.Succeeded).Should().Be(StagedSubmissionBulkCommitter.MaxPerCall);
+        results.Should().NotContain(r => r.SkippedReason == StagedSubmissionBulkCommitter.LeftForNextCall);
+    }
+
+    [Fact(DisplayName =
+        "When the attempt cap is hit with no success, a Warning with the stable BulkStagedCommitWindowPinned prefix is logged; a call that makes progress does not log it.")]
+    public async Task pinned_window_logs_a_stable_warning()
+    {
+        // Arrange
+        StageRefused(StagedSubmissionBulkCommitter.MaxAttemptsPerCall + 1);
+
+        // Act
+        await Run();
+
+        // Assert
+        _mocker.GetMock<ILogger<StagedSubmissionBulkCommitter>>().Verify(l => l.Log(
+            LogLevel.Warning, It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((v, _) => $"{v}".StartsWith(StagedSubmissionBulkCommitter.WindowPinnedLogPrefix, StringComparison.Ordinal)),
+            null, It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A call that reaches the attempt cap but also commits something does not log the pinned-window warning.")]
+    public async Task progress_does_not_log_the_pinned_warning()
+    {
+        // Arrange
+        StageRefused(StagedSubmissionBulkCommitter.MaxAttemptsPerCall - 1);
+        Item();
+
+        // Act
+        await Run();
+
+        // Assert
+        _mocker.GetMock<ILogger<StagedSubmissionBulkCommitter>>().Verify(l => l.Log(
+            LogLevel.Warning, It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((v, _) => $"{v}".StartsWith(StagedSubmissionBulkCommitter.WindowPinnedLogPrefix, StringComparison.Ordinal)),
+            null, It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A supervised submitter's item is skipped with a reason and never attempted, so it cannot use up the attempt budget (only its supervisor's approval commits it).")]
+    public async Task supervised_items_are_skipped()
+    {
+        // Arrange
+        var supervised = Item();
+        supervised.Submitter.Supervised = true;
+        var normal = Item();
+
+        // Act
+        var results = await Run();
+
+        // Assert
+        _commits.Select(c => c.Id).Should().Equal(normal.Id);
+        results.Single(r => r.StagedSubmissionId == supervised.Id).Should().Match<StagedBulkCommitItem>(r =>
+            !r.Attempted && r.SkippedReason == StagedSubmissionBulkCommitter.SupervisedSkipReason);
     }
 
     [Fact(DisplayName =
