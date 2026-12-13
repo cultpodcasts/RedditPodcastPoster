@@ -27,6 +27,35 @@ public class DiscoverySubmissionsRepository(Container submissionsContainer) : ID
         }
     }
 
+    public async Task<int> Count(CancellationToken cancellationToken = default)
+    {
+        using var iterator = submissionsContainer.GetItemQueryIterator<int>(
+            new QueryDefinition("SELECT VALUE COUNT(1) FROM c"));
+        while (iterator.HasMoreResults)
+        {
+            foreach (var count in await iterator.ReadNextAsync(cancellationToken))
+            {
+                return count;
+            }
+        }
+
+        return 0;
+    }
+
+    public async IAsyncEnumerable<DiscoverySubmission> GetAll(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        using var iterator = submissionsContainer.GetItemQueryIterator<DiscoverySubmission>(
+            new QueryDefinition("SELECT * FROM c"));
+        while (iterator.HasMoreResults)
+        {
+            foreach (var item in await iterator.ReadNextAsync(cancellationToken))
+            {
+                yield return item;
+            }
+        }
+    }
+
     public async Task<DiscoverySubmission?> GetById(Guid id, CancellationToken cancellationToken = default)
     {
         try
