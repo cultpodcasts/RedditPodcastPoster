@@ -1,7 +1,11 @@
+using Api.Configuration;
 using Api.Models;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.PushSubscriptions.Models;
+using RedditPodcastPoster.PushSubscriptions.Publishers;
 
 namespace Api.Services.Discovery;
 
@@ -10,6 +14,8 @@ public class DiscoverySubmissionHoldService(
     IDiscoverySubmissionsRepository discoverySubmissionsRepository,
     IDiscoveryResultsService discoveryResultsService,
     TimeProvider timeProvider,
+    INotificationPublisher notificationPublisher,
+    IOptions<DiscoveryReviewNotificationsOptions> notificationOptions,
     ILogger<DiscoverySubmissionHoldService> logger) : IDiscoverySubmissionHoldService
 {
     public const string SubmittedAction = "Submitted";
@@ -83,6 +89,7 @@ public class DiscoverySubmissionHoldService(
             logger.LogInformation(
                 "Held supervised discovery submission '{SubmissionId}' by '{Submitter}' for {DocumentCount} reports.",
                 submission.Id, submitterSubject, documentIds.Length);
+            await NotifyNewReview(submission);
             return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.Held, submission.Id);
         }
         catch (Exception ex)
@@ -105,6 +112,30 @@ public class DiscoverySubmissionHoldService(
 
             await Release(moved, CancellationToken.None);
             return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.Failed);
+        }
+    }
+
+    /// <summary>
+    /// Best-effort push once the Pending submission is saved. Never throws: the review is already held, so a push
+    /// failure must not fail the submit or trigger the cleanup path.
+    /// </summary>
+    private async Task NotifyNewReview(DiscoverySubmission submission)
+    {
+        try
+        {
+            if (!notificationOptions.Value.Enabled)
+            {
+                return;
+            }
+
+            await notificationPublisher.SendDiscoveryReviewNotification(new DiscoveryReviewNotification(
+                submission.Id, submission.DiscoveryResultsDocumentIds.Length,
+                submission.SubmitterAcceptedResultIds.Length));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Discovery review push failed for submission '{SubmissionId}'; the submission is held.",
+                submission.Id);
         }
     }
 
