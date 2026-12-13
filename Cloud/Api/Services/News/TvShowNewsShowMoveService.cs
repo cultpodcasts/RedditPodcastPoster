@@ -258,6 +258,12 @@ public class TvShowNewsShowMoveService(
                     NewsShowCreateStatus.RedirectConflict => new TvShowNewsShowMoveResult(
                         TvShowNewsShowMoveStatus.Conflict,
                         Error: created.Error ?? "The news show name is a live redirect source"),
+                    NewsShowCreateStatus.RedirectCheckUnavailable => new TvShowNewsShowMoveResult(
+                        TvShowNewsShowMoveStatus.Conflict,
+                        Error: created.Error ?? "The redirect store could not be checked. Nothing was moved; retry shortly")
+                    {
+                        Retryable = true
+                    },
                     NewsShowCreateStatus.OrganisationNotFound => new TvShowNewsShowMoveResult(
                         TvShowNewsShowMoveStatus.NotFound, Error: "News organisation not found"),
                     NewsShowCreateStatus.Busy => new TvShowNewsShowMoveResult(
