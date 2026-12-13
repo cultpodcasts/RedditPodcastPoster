@@ -386,9 +386,9 @@ var pushSubscriptions= {
     pushSubscriptions__Subject: 'mailto:vapid@cultpodcasts.com'
 }
 
-// Push to admin subscribers when a new AI discovery review arrives (#1777). Switch on after review: 'true'.
+// Push to admin subscribers when a new AI discovery review arrives (#1777). ON in production (#1783). Only the Api host reads it. To turn off set 'false' (code default is off).
 var discoveryReviewNotifications= {
-    discoveryReviewNotifications__Enabled: 'false'
+    discoveryReviewNotifications__Enabled: 'true'
 }
 
 var reddit= {
