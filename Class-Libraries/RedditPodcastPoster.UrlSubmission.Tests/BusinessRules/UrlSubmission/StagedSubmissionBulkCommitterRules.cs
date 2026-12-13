@@ -261,8 +261,8 @@ public class StagedSubmissionBulkCommitterRules
     }
 
     [Fact(DisplayName =
-        "A first commit that throws reports no created parent, so a second item with the same new-parent name creates its own parent (known residual, pinned until the committer reports the parent on failure).")]
-    public async Task thrown_first_commit_does_not_share_a_parent()
+        "A first commit that throws before any parent was written (the committer lets the exception out) reports nothing, so a second item with the same new-parent name creates the parent itself; a throw after the parent was written arrives as a Rejected outcome with the parent id and is shared (StagedSubmissionCommitterRules).")]
+    public async Task thrown_commit_before_parent_written_shares_nothing()
     {
         // Arrange
         var first = Item(parent: NewParent("Synthetic Show"));
@@ -270,12 +270,14 @@ public class StagedSubmissionBulkCommitterRules
         _throwOn.Add(first.Id);
 
         // Act
-        await Run();
+        var results = await Run();
 
         // Assert
         var secondDecision = _commits.Single(c => c.Id == second.Id).Decision;
         secondDecision.ParentId.Should().BeNull();
         secondDecision.NewParentName.Should().Be("Synthetic Show");
+        results.Single(r => r.StagedSubmissionId == first.Id).Outcome!.Outcome
+            .Should().Be(StagedCommitOutcomeKind.Rejected);
     }
 
     [Fact(DisplayName =

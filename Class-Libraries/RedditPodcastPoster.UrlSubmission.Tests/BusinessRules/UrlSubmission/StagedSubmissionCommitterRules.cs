@@ -830,6 +830,105 @@ public class StagedSubmissionCommitterRules
             Times.Never);
     }
 
+    private StagedSubmissionDecision NewPodcastParentEpisode() => new()
+    {
+        Kind = ContentKind.Episode,
+        ParentKind = StagedSubmissionParentKind.Podcast,
+        NewParentName = "Synthetic Show"
+    };
+
+    [Fact(DisplayName = "a writer that throws after the new parent was written keeps the Committing lease and returns Rejected carrying the allocated parent id as created, so a bulk commit can share it")]
+    public async Task ThrowAfterParentWriteReportsTheParent()
+    {
+        // Arrange
+        _document = Staged();
+        _mocker.GetMock<IStagedSubmissionCommitWriter>()
+            .Setup(x => x.Write(It.IsAny<StagedCommitWriteRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("synthetic failure"));
+        // The parent exists under its pre-allocated id.
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(x => x.GetPodcast(It.IsAny<Guid>()))
+            .ReturnsAsync(_podcast);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, NewPodcastParentEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);
+        outcome.ParentCreated.Should().BeTrue();
+        outcome.ParentId.Should().Be(_document.Commit!.ParentId);
+        outcome.ChildId.Should().Be(_document.Commit.ChildId);
+        _document.State.Should().Be(StagedSubmissionState.Committing);
+    }
+
+    [Fact(DisplayName = "a writer that throws before the new parent was written still throws and reports no parent, so nothing is shared")]
+    public async Task ThrowBeforeParentWritePropagates()
+    {
+        // Arrange
+        _document = Staged();
+        _mocker.GetMock<IStagedSubmissionCommitWriter>()
+            .Setup(x => x.Write(It.IsAny<StagedCommitWriteRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("synthetic failure"));
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(x => x.GetPodcast(It.IsAny<Guid>()))
+            .ReturnsAsync((Podcast?)null);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var act = () => sut.Commit(_document.Id, null, NewPodcastParentEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("synthetic failure");
+    }
+
+    [Fact(DisplayName = "a writer that throws when the commit has no new parent still throws: an existing parent is never reported as created")]
+    public async Task ThrowWithExistingParentPropagates()
+    {
+        // Arrange
+        _document = Staged();
+        _mocker.GetMock<IStagedSubmissionCommitWriter>()
+            .Setup(x => x.Write(It.IsAny<StagedCommitWriteRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("synthetic failure"));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var act = () => sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact(DisplayName = "after a throw that wrote the new parent, a retry once the lease expires resumes under the same parent and child ids")]
+    public async Task RetryAfterThrowResumesOnTheWrittenParent()
+    {
+        // Arrange
+        _document = Staged();
+        var throwing = true;
+        _mocker.GetMock<IStagedSubmissionCommitWriter>()
+            .Setup(x => x.Write(It.IsAny<StagedCommitWriteRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<StagedCommitWriteRequest, CancellationToken>((request, _) => _writeRequests.Add(request))
+            .Returns(() => throwing
+                ? throw new InvalidOperationException("synthetic failure")
+                : Task.FromResult(StagedCommitWriteResult.Written(parentCreated: true)));
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(x => x.GetPodcast(It.IsAny<Guid>()))
+            .ReturnsAsync(_podcast);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+        var thrown = await sut.Commit(_document.Id, null, NewPodcastParentEpisode(), _subject, new IndexingContext());
+        _document.Commit!.StartedAt = DateTime.UtcNow - StagedSubmissionCommitter.CommitLease - TimeSpan.FromMinutes(1);
+        throwing = false;
+
+        // Act
+        var retried = await sut.Commit(_document.Id, null, null, _subject, new IndexingContext());
+
+        // Assert
+        retried.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        retried.ParentId.Should().Be(thrown.ParentId);
+        retried.ChildId.Should().Be(thrown.ChildId);
+        _writeRequests.Should().HaveCount(2).And.OnlyContain(r => r.ParentId == thrown.ParentId && r.ChildId == thrown.ChildId);
+    }
+
     private StagedSubmission Staged(Uri? url = null, bool supervised = false) => _fixture
         .Build<StagedSubmission>()
         .With(x => x.SubmittedUrl, url ?? new Uri(EpisodeLink))
