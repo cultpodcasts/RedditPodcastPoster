@@ -4,6 +4,7 @@ using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
+using RedditPodcastPoster.Persistence.Repositories;
 
 namespace RedditPodcastPoster.Persistence.FileKeys;
 
@@ -22,9 +23,22 @@ namespace RedditPodcastPoster.Persistence.FileKeys;
 /// </summary>
 public sealed class FileKeyClaimStore(
     Container fileKeyClaimsContainer,
-    ILogger<FileKeyClaimStore> logger) : IFileKeyClaimStore
+    ILogger<FileKeyClaimStore> logger) : IFileKeyClaimStore, IFileKeyClaimBackupReader
 {
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, Guid>> _scopes = new();
+
+    public Task<int> Count(CancellationToken cancellationToken = default) =>
+        CatalogueFeed.Count(
+            fileKeyClaimsContainer.GetItemQueryIterator<int>(new QueryDefinition("SELECT VALUE COUNT(1) FROM c")),
+            ex => logger.LogError(ex, "{method}: error counting file-key claims.", nameof(Count)));
+
+    // Cross-partition read of every row (the container is partitioned by /id): committed permanent claims
+    // and any uncommitted leases that have not yet expired.
+    public IAsyncEnumerable<FileKeyClaim> GetAll(CancellationToken cancellationToken = default) =>
+        CatalogueFeed.Read(
+            fileKeyClaimsContainer.GetItemQueryIterator<FileKeyClaim>(new QueryDefinition("SELECT * FROM c")),
+            ex => logger.LogError(ex, "{method}: error retrieving file-key claims.", nameof(GetAll)),
+            cancellationToken);
 
     public async Task<FileKeyClaimResult> TryClaim(
         string fileKey,

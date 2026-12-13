@@ -19,8 +19,11 @@ public sealed class DownloadContainerSelection
     public const string TvShowsName = "tvshows";
     public const string TvShowEpisodesName = "tvshowepisodes";
     public const string NewsOrganisationsName = "newsorganisations";
+    public const string NewsShowsName = "newsshows";
     public const string NewsReportsName = "newsreports";
     public const string StagedSubmissionsName = "stagedsubmissions";
+    public const string DiscoverySubmissionsName = "discoverysubmissions";
+    public const string FileKeyClaimsName = "filekeyclaims";
 
     /// <summary>One row per Cosmos container. Extra aliases are single-container only.</summary>
     private static readonly ContainerCatalogEntry[] Catalog =
@@ -37,15 +40,18 @@ public sealed class DownloadContainerSelection
         new(TvShowsName, ["tvshow", "tv-show"]),
         new(TvShowEpisodesName, ["tvshowepisode", "tv-show-episodes"]),
         new(NewsOrganisationsName, ["newsorg", "newsorganisation", "news-organisation"]),
+        new(NewsShowsName, ["newsshow", "news-show", "news-shows"]),
         new(NewsReportsName, ["newsreport", "news-reports"]),
-        new(StagedSubmissionsName, ["stagedsubmission", "staged-submissions", "staged"])
+        new(StagedSubmissionsName, ["stagedsubmission", "staged-submissions", "staged"]),
+        new(DiscoverySubmissionsName, ["discoverysubmission", "discovery-submissions", "discovery-submission"]),
+        new(FileKeyClaimsName, ["filekeyclaim", "file-key-claims", "file-key-claim"])
     ];
 
     /// <summary>Aliases that expand to every container in a product family (parent + playable).</summary>
     private static readonly (string Alias, IReadOnlyList<string> CanonicalNames)[] FamilyAliases =
     [
         ("tv", [TvShowsName, TvShowEpisodesName]),
-        ("news", [NewsOrganisationsName, NewsReportsName])
+        ("news", [NewsOrganisationsName, NewsShowsName, NewsReportsName])
     ];
 
     private static readonly Dictionary<string, IReadOnlyList<string>> Aliases = BuildAliases();
@@ -72,8 +78,11 @@ public sealed class DownloadContainerSelection
     public bool TvShows => Includes(TvShowsName);
     public bool TvShowEpisodes => Includes(TvShowEpisodesName);
     public bool NewsOrganisations => Includes(NewsOrganisationsName);
+    public bool NewsShows => Includes(NewsShowsName);
     public bool NewsReports => Includes(NewsReportsName);
     public bool StagedSubmissions => Includes(StagedSubmissionsName);
+    public bool DiscoverySubmissions => Includes(DiscoverySubmissionsName);
+    public bool FileKeyClaims => Includes(FileKeyClaimsName);
 
     public IEnumerable<string> EnabledNames => AllNames.Where(Includes);
 

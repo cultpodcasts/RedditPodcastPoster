@@ -126,6 +126,11 @@ public static class ServiceCollectionExtensions
                     new FileKeyClaimStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateFileKeyClaimsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<FileKeyClaimStore>>()))
+                // CosmosDbDownloader backup reader (#1765): the same FileKeyClaimStore instance, no second singleton.
+                .AddSingleton<IFileKeyClaimBackupReader>(s =>
+                    s.GetRequiredService<IFileKeyClaimStore>() as IFileKeyClaimBackupReader
+                    ?? throw new InvalidOperationException(
+                        $"{nameof(IFileKeyClaimStore)} is not a {nameof(IFileKeyClaimBackupReader)}."))
                 .AddScoped<IFileKeyAllocator, FileKeyAllocator>()
                 .AddSingleton<IActivityRepository>(s =>
                 {
