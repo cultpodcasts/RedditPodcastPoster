@@ -55,13 +55,14 @@ public class CatalogueLanguageSwatiRules
     }
 
     [Fact(DisplayName =
-        "When text is Xhosa, detection does not name siSwati, because the siSwati word list holds only words Xhosa does not use.")]
-    public void xhosa_sentence_is_not_swati()
+        "When Nguni text shares several words with siSwati (ngoba, njengoba, noma, kanye), detection does not name siSwati, because those shared words are kept out of the siSwati list; adding one to it would turn this red.")]
+    public void nguni_text_with_shared_words_is_not_swati()
     {
-        // Arrange
+        // Arrange: four distinct shared words, so a list that held them would reach 4 hits and 4 distinct words,
+        // clearing the detector's margin rule (3 hits, 2 distinct words, runner-up + 2) with no rival language.
         var texts = Texts(
-            "Abantu abaninzi kwaye kodwa",
-            "Ngoba okanye kunye njengoko abantu bathi ukuba ixesha lethu liyatshintsha kodwa kwaye izinto zethu zihlala zinjalo");
+            "Abantu abaninzi ngoba kodwa",
+            "Ngoba abantu bathi njengoba ixesha lethu liyatshintsha kodwa noma kanye nabo izinto zihlala zinjalo");
 
         // Act
         var detection = _detector.Detect(texts);
@@ -71,7 +72,7 @@ public class CatalogueLanguageSwatiRules
     }
 
     [Fact(DisplayName =
-        "When text is Sesotho, detection does not name siSwati, because the siSwati word list holds only words Sesotho does not use.")]
+        "When text is Sesotho, detection does not name siSwati, because Sesotho uses none of the siSwati words.")]
     public void sesotho_sentence_is_not_swati()
     {
         // Arrange
@@ -98,5 +99,25 @@ public class CatalogueLanguageSwatiRules
 
         // Assert
         detection.Code.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "No siSwati word appears in another language's word list, and none of the Nguni words siSwati shares with Zulu and Xhosa is in the list, because a shared word would let related languages read as siSwati.")]
+    public void swati_words_are_distinctive()
+    {
+        // Arrange
+        var swati = CatalogueLanguageDetector.LatinWords["ss"];
+        var sharedWithNguni = new[] { "ngoba", "noma", "kanye", "njengoba", "lapho" };
+
+        // Act
+        var inOtherLists = CatalogueLanguageDetector.LatinWords
+            .Where(pair => pair.Key != "ss")
+            .SelectMany(pair => pair.Value)
+            .Intersect(swati)
+            .ToArray();
+
+        // Assert
+        inOtherLists.Should().BeEmpty();
+        swati.Should().NotIntersectWith(sharedWithNguni);
     }
 }

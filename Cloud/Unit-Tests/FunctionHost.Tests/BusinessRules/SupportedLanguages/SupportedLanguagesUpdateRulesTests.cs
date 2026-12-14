@@ -135,54 +135,74 @@ public class NeutralCultureLanguageLookupRules
             c.Name.Equals("Kiswahili", StringComparison.OrdinalIgnoreCase));
     }
 
+    // Host smoke tests: they read the real platform ICU, so they assert resolution only, never names
+    // (a future ICU may supply these cultures under other names). Name rules run on NeutralCultureLanguageIndex below.
     [Fact(DisplayName =
-        "Supported language admin: siSwati resolves by code 'ss' on every host, because Linux ICU has no ss culture and the fallback table must supply it.")]
-    public void swati_resolves_by_code_without_platform_culture_data()
+        "Supported language admin: siSwati resolves by code 'ss' and its code round-trips by name on this host, because Linux ICU has no ss culture and the fallback table must supply it.")]
+    public void swati_resolves_by_code_and_name_on_this_host()
     {
         // Arrange / Act
-        var resolved = NeutralCultureLanguageLookup.TryResolveByCode("ss", out var canonicalName);
+        var byCode = NeutralCultureLanguageLookup.TryResolveByCode("ss", out var canonicalName);
+        var byName = NeutralCultureLanguageLookup.TryResolveByEnglishName(canonicalName, out var code, out _);
 
         // Assert
-        resolved.Should().BeTrue();
-        canonicalName.Should().Be("siSwati");
+        byCode.Should().BeTrue();
+        byName.Should().BeTrue();
+        code.Should().Be("ss");
     }
 
     [Theory(DisplayName =
-        "Supported language admin: siSwati, Swati, Swazi and Siswati all resolve to code 'ss' with the name siSwati, because admins type any of these spellings and Linux ICU has no ss culture.")]
-    [InlineData("siSwati")]
+        "Supported language admin: Swati, Swazi and Siswati resolve to code 'ss' on this host, because admins type any of these spellings.")]
     [InlineData("Swati")]
     [InlineData("Swazi")]
     [InlineData("Siswati")]
-    public void swati_names_resolve_to_ss(string languageName)
+    public void swati_spellings_resolve_to_ss_on_this_host(string languageName)
     {
         // Arrange / Act
-        var resolved = NeutralCultureLanguageLookup.TryResolveByEnglishName(
-            languageName,
-            out var code,
-            out var canonicalName);
+        var resolved = NeutralCultureLanguageLookup.TryResolveByEnglishName(languageName, out var code, out _);
 
         // Assert
         resolved.Should().BeTrue();
         code.Should().Be("ss");
-        canonicalName.Should().Be("siSwati");
     }
 
+    [Fact(DisplayName =
+        "Supported language admin: ListAll contains ss and the six other Southern Bantu codes on this host, so the website Add control offers them on a Linux host.")]
+    public void list_all_contains_fallback_languages()
+    {
+        // Arrange / Act
+        var codes = NeutralCultureLanguageLookup.ListAll()
+            .Select(c => c.Code)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Assert
+        codes.Should().Contain(["ss", "nr", "st", "tn", "ts", "ve", "nso"]);
+    }
+
+    private static NeutralCultureLanguageIndex LinuxLikeIndex() => new([
+        new LanguageEntry("fr", "fra", "French", "français"),
+        new LanguageEntry("nd", "nde", "North Ndebele", "isiNdebele"),
+        new LanguageEntry("zu", "zul", "Zulu", "isiZulu"),
+        new LanguageEntry("xh", "xho", "Xhosa", "isiXhosa")
+    ]);
+
     [Theory(DisplayName =
-        "Supported language admin: each Southern Bantu language Linux ICU lacks (nr, st, tn, ts, ve, nso) resolves by code to its name and by that name back to the code, because the fallback table covers them.")]
+        "Supported language admin: on a platform without the Southern Bantu cultures, each fallback language resolves by code to its name and by that name back to the code, because the fallback table is the only source there.")]
+    [InlineData("ss", "siSwati")]
     [InlineData("nr", "South Ndebele")]
     [InlineData("st", "Sesotho")]
     [InlineData("tn", "Setswana")]
     [InlineData("ts", "Xitsonga")]
     [InlineData("ve", "Venda")]
     [InlineData("nso", "Sesotho sa Leboa")]
-    public void southern_bantu_languages_resolve_both_ways(string expectedCode, string expectedName)
+    public void fallback_languages_resolve_both_ways_without_platform_data(string expectedCode, string expectedName)
     {
-        // Arrange / Act
-        var byCode = NeutralCultureLanguageLookup.TryResolveByCode(expectedCode, out var nameByCode);
-        var byName = NeutralCultureLanguageLookup.TryResolveByEnglishName(
-            expectedName,
-            out var codeByName,
-            out var canonicalName);
+        // Arrange
+        var index = LinuxLikeIndex();
+
+        // Act
+        var byCode = index.TryResolveByCode(expectedCode, out var nameByCode);
+        var byName = index.TryResolveByEnglishName(expectedName, out var codeByName, out var canonicalName);
 
         // Assert
         byCode.Should().BeTrue();
@@ -193,34 +213,80 @@ public class NeutralCultureLanguageLookupRules
     }
 
     [Theory(DisplayName =
-        "Supported language admin: ISO 639-3 reference names (Southern Sotho, Tswana, Tsonga, Northern Sotho, Pedi, Southern Ndebele) resolve to the fallback languages, because admins may type them.")]
-    [InlineData("Southern Sotho", "st")]
-    [InlineData("Tswana", "tn")]
-    [InlineData("Tsonga", "ts")]
-    [InlineData("Northern Sotho", "nso")]
-    [InlineData("Pedi", "nso")]
-    [InlineData("Southern Ndebele", "nr")]
-    public void iso_reference_names_resolve_to_fallback_languages(string languageName, string expectedCode)
+        "Supported language admin: Swati, Swazi, Siswati and the ISO 639-3 reference names (Southern Sotho, Tswana, Tsonga, Northern Sotho, Pedi, Sepedi, Southern Ndebele, Tshivenda) resolve to the fallback language's code and stored name, because admins may type them.")]
+    [InlineData("Swati", "ss", "siSwati")]
+    [InlineData("Swazi", "ss", "siSwati")]
+    [InlineData("Siswati", "ss", "siSwati")]
+    [InlineData("Southern Sotho", "st", "Sesotho")]
+    [InlineData("Tswana", "tn", "Setswana")]
+    [InlineData("Tsonga", "ts", "Xitsonga")]
+    [InlineData("Tshivenda", "ve", "Venda")]
+    [InlineData("Northern Sotho", "nso", "Sesotho sa Leboa")]
+    [InlineData("Pedi", "nso", "Sesotho sa Leboa")]
+    [InlineData("Sepedi", "nso", "Sesotho sa Leboa")]
+    [InlineData("Southern Ndebele", "nr", "South Ndebele")]
+    public void fallback_spellings_resolve_to_fallback_language(string languageName, string expectedCode, string expectedName)
     {
-        // Arrange / Act
-        var resolved = NeutralCultureLanguageLookup.TryResolveByEnglishName(languageName, out var code, out _);
+        // Arrange
+        var index = LinuxLikeIndex();
+
+        // Act
+        var resolved = index.TryResolveByEnglishName(languageName, out var code, out var canonicalName);
 
         // Assert
         resolved.Should().BeTrue();
         code.Should().Be(expectedCode);
+        canonicalName.Should().Be(expectedName);
     }
 
     [Fact(DisplayName =
-        "Supported language admin: ListAll contains ss and the six other Southern Bantu codes, so the website Add control offers them on a Linux host.")]
-    public void list_all_contains_fallback_languages()
+        "Supported language admin: isiNdebele resolves to nd (North Ndebele's native name) and nr stays reachable by South Ndebele and Southern Ndebele, because no fallback spelling may take another language's native name.")]
+    public void isi_ndebele_stays_north_ndebele_and_nr_is_reachable_by_its_other_names()
     {
-        // Arrange / Act
-        var codes = NeutralCultureLanguageLookup.ListAll()
-            .Select(c => c.Code)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Arrange
+        var index = LinuxLikeIndex();
+
+        // Act
+        var isiNdebele = index.TryResolveByEnglishName("isiNdebele", out var isiNdebeleCode, out _);
+        var south = index.TryResolveByEnglishName("South Ndebele", out var southCode, out _);
+        var southern = index.TryResolveByEnglishName("Southern Ndebele", out var southernCode, out _);
+        var rows = index.ListAll();
 
         // Assert
-        codes.Should().Contain(["ss", "nr", "st", "tn", "ts", "ve", "nso"]);
+        isiNdebele.Should().BeTrue();
+        isiNdebeleCode.Should().Be("nd");
+        south.Should().BeTrue();
+        southCode.Should().Be("nr");
+        southern.Should().BeTrue();
+        southernCode.Should().Be("nr");
+        rows.Where(r => r.Name.Equals("isiNdebele", StringComparison.OrdinalIgnoreCase))
+            .Select(r => r.Code).Should().OnlyContain(code => code == "nd");
+    }
+
+    [Fact(DisplayName =
+        "Supported language admin: no fallback name or alias equals the English or native name of a platform language with a different code, because the lookup would shadow the fallback and ListAll would offer two codes for one name.")]
+    public void fallback_names_never_collide_with_other_platform_languages()
+    {
+        // Arrange: platform languages whose names sit closest to the fallback ones
+        var platform = new[]
+        {
+            new LanguageEntry("nd", "nde", "North Ndebele", "isiNdebele"),
+            new LanguageEntry("zu", "zul", "Zulu", "isiZulu"),
+            new LanguageEntry("xh", "xho", "Xhosa", "isiXhosa"),
+            new LanguageEntry("sw", "swa", "Swahili", "Kiswahili"),
+            new LanguageEntry("ve", "ven", "Venda", "Tshivenda"),
+            new LanguageEntry("st", "sot", "Southern Sotho", "Sesotho")
+        };
+        var index = new NeutralCultureLanguageIndex(platform);
+
+        // Act
+        var rows = index.ListAll();
+
+        // Assert: every name maps to exactly one code
+        rows.GroupBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(r => r.Code).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
+            .Select(g => g.Key)
+            .Should().BeEmpty();
     }
 
     [Fact(DisplayName =
@@ -285,7 +351,7 @@ public class NeutralCultureLanguageLookupRules
 public class SupportedLanguagesMutationRulesTests
 {
     [Fact(DisplayName =
-        "Supported language admin POST: adding Swati appends code ss named siSwati, because admins can add siSwati on a Linux host whose ICU lacks the culture.")]
+        "Supported language admin POST: adding Swati appends code ss, because admins can add siSwati on a Linux host whose ICU lacks the culture.")]
     public void add_swati_appends_ss()
     {
         // Arrange
@@ -299,7 +365,7 @@ public class SupportedLanguagesMutationRulesTests
 
         // Assert
         result.IsValid.Should().BeTrue();
-        result.Languages.Should().Contain(l => l.Code == "ss" && l.Name == "siSwati");
+        result.Languages.Should().Contain(l => l.Code == "ss");
     }
 
     [Fact(DisplayName =

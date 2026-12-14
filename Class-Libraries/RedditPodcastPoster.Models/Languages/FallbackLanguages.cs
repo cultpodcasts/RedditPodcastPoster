@@ -33,7 +33,7 @@ internal static class FallbackLanguages
     public static IReadOnlyList<FallbackLanguage> All { get; } =
     [
         new(Swati, "ssw", "siSwati", "siSwati", ["Swati", "Swazi", "Siswati"]),
-        new(SouthNdebele, "nbl", "South Ndebele", "South Ndebele", ["Southern Ndebele", "isiNdebele"]),
+        new(SouthNdebele, "nbl", "South Ndebele", "South Ndebele", ["Southern Ndebele"]),
         new(SouthernSotho, "sot", "Sesotho", "Sesotho", ["Southern Sotho"]),
         new(Tswana, "tsn", "Setswana", "Setswana", ["Tswana"]),
         new(Tsonga, "tso", "Xitsonga", "Xitsonga", ["Tsonga"]),

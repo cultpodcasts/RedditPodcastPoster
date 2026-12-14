@@ -11,7 +11,7 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
 {
     private const int ExcerptLength = 140;
 
-    private static readonly Dictionary<string, string[]> LatinWords = new(StringComparer.Ordinal)
+    internal static readonly Dictionary<string, string[]> LatinWords = new(StringComparer.Ordinal)
     {
         ["en"] = ["the", "and", "of", "to", "in", "is", "for", "that", "with", "on", "this", "are", "was"],
         ["es"] = ["el", "la", "los", "las", "de", "del", "que", "en", "una", "por", "con", "para", "como", "este", "esta"],
