@@ -46,6 +46,22 @@ They contain no strategy logic.
 5. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
    `Catalogue request timeout guard fired:` and the lookup moves on (clean miss, never an exception).
 
+## Spotify non-playable (free-episode) filtering (#1795)
+
+Spotify marks an episode `is_playable=false` with a `restrictions.reason`. Catalogue lookups drop non-playable
+episodes in two places (`SpotifyPodcastEpisodesProvider.TakeFreeEpisodes` for show-listing items, and
+`SpotifyEpisodeResolver.TakeIfFree` for the hydrated match), with this rule:
+
+| `restrictions.reason` | Outcome |
+|---|---|
+| `market` | **Kept**, logged at Warning with the stable prefix `Spotify episode returned despite market:`. Age-restricted (18+) episodes are returned this way when no user token is supplied, and the show itself lists them. |
+| `payment_required`, any other reason, or no restrictions | Dropped, logged via `SpotifyNonPlayableSkipLogger.Log` as before. |
+
+The drop happens after pagination, so keeping more items does not change page-size maths, `expensiveQueryFound`, the
+`SkipExpensive*` flags or cold-start caps (see `docs/catalogue-pagination.md`). Accepted risk: an episode that is
+genuinely unavailable in the configured market is now also accepted. Apple and YouTube have no equivalent filter.
+`SpotifySearcher` and `SpotifyEpisodeProvider` still drop every non-playable episode (not part of the show-listing/match path).
+
 ## How to adjust it
 
 | Change | Where | Test to add first |

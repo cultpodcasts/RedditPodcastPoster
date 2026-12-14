@@ -82,6 +82,23 @@ public static class SpotifyNonPlayableSkipLogger
             resolvedMarket);
     }
 
+    /// <summary>Show-listing counterpart of the <see cref="FullEpisode"/> overload (#1795).</summary>
+    public static void LogReturnedDespiteMarket(
+        ILogger logger,
+        SimpleEpisode episode,
+        string? market = null)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(episode);
+        var resolvedMarket = string.IsNullOrWhiteSpace(market) ? Market.CountryCode : market;
+        logger.LogWarning(
+            ReturnedDespiteMarketMessageTemplate,
+            episode.Id,
+            episode.Name,
+            resolvedMarket,
+            episode.GetSpotifyRestrictionReason());
+    }
+
     /// <summary>
     /// Direct episode-id lookups keep the episode. This is not a skip: the message prefix must stay
     /// distinct from <see cref="MarketUnavailableMessagePrefix"/> and <see cref="NonPlayableMessageTemplate"/>.
