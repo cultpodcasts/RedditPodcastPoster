@@ -17,26 +17,42 @@ others), not only `SubmittedUrl`. Dropping the others was a bug, not a choice.
 | `Attached` | The URL is on the committed item: added through the normal submit path, or already there. |
 | `Conflict` | The URL already belongs to a **different** item. It is left alone; the other URLs and the commit stand. |
 | `NotMatched` | The submit path found no stored item to add it to (it would have created a second item), so nothing was written. |
-| `Failed` | The submit was refused, threw, or the stored URL is not a valid absolute URL. It can be added later. |
+| `Failed` | The submit was refused, threw, the stored URL is not a valid absolute URL, or the attach time budget ran out before it was tried. It can be added later. |
 
 ## How a URL is attached
 
 ```mermaid
 flowchart TD
-    A[Item written under its pre-allocated child id] --> B[Each stored URL other than submittedUrl]
+    A[Item written under its pre-allocated child id] --> L[Renew the Committing lease, ETag-guarded]
+    L --> B[Each stored URL other than submittedUrl, once each, within the attach time budget]
     B --> C{ICatalogueOwnershipGuard.FindOwner}
     C -- owned by this item --> D[Attached]
     C -- owned by another item --> E[Conflict]
-    C -- unowned --> F[IStagedSubmissionCommitWriter.AttachUrl]
-    F --> G[Plan-only submit, enrich-only under the parent]
-    G -- matches this item --> H[Persisting submit] --> D
-    G -- matches another item --> E
-    G -- would create / no match --> I[NotMatched]
-    G -- rejected, language or identity hold, throws --> J[Failed]
+    C -- unowned --> F[IStagedSubmissionCommitWriter.AttachUrl: ONE plan-only submit]
+    F -- rejected, language or identity hold, throws --> J[Failed]
+    F -- service-link conflict, or matches another item --> E
+    F -- not Enriched / AlreadyExists, including Created --> I[NotMatched]
+    F -- AlreadyExists on this item --> D
+    F -- Enriched on this item --> P{Plan writes only this item?}
+    P -- yes --> Q[Commit that same plan] --> D
+    P -- no --> I
 ```
 
-The attach step is the same enrich-only rule the discovery submitter applies to an extra URL once an item exists
-(`DiscoveryUrlSubmitter.SubmitToParent`): an extra URL may only enrich the item, never become a second one.
+The writer runs **one** plan-only submit and persists only the plan that submit returned. There is no second, persisting
+match that could differ from the first: a concurrent write between the two, a transient lookup failure or a different
+cross-service match cannot create a second item or touch another one. The state is decided before any id is compared
+(a `Created` result carries a fresh id of its own, which is not another item), and the plan is refused unless every
+write is the committed item's own save (its episode or playable) plus, for a podcast episode, the podcast it is filed
+under.
+
+What `EnrichOnly` does and does not do: the submit option is set for a TV show or news parent, where the planner honours
+it as its own switch (a URL that matches nothing there produces no item). It is **not** what constrains a podcast
+episode: the podcast planner does not honour it, so for podcasts the guard is the single plan plus the check above.
+`DiscoveryUrlSubmitter.SubmitToParent` applies the same planner switch to extra URLs of a news or TV item.
+
+The attach step has a time budget (`submitStaging:UrlAttachBudgetSeconds`, default 120 seconds, below the five minute
+commit lease). The lease is renewed before the loop; once the budget has elapsed no further URL is started and each
+remaining one is reported `Failed` ("not attempted", add later). A URL already in flight finishes.
 
 ## Idempotence and retries
 
@@ -57,5 +73,6 @@ TypeScript contracts do not change.
 ## Not in this slice
 
 - Supervisor bulk approve (#1802) and the Immediate-branch fixes for discovery staging (#1803) are separate tickets.
+- The real episode matcher (an Apple or YouTube URL matching the committed Spotify episode) is covered by rules over the real planner result shapes only; the end-to-end matcher check is #1805.
 - The bulk high-confidence commit route still reports per-item outcomes only; its URL outcomes are in each item's
   `commit.urls`.

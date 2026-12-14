@@ -360,7 +360,23 @@ public sealed class StagedSubmissionCommitter(
         }
 
         allocation!.ParentCreated = result.ParentCreated;
-        var urls = await AttachStoredUrls(current, writeRequest, cancellationToken);
+        var extraUrls = ExtraStoredUrls(current);
+        if (extraUrls.Length > 0)
+        {
+            // The attach loop does external lookups, so the Committing lease is renewed first (ETag-guarded): a slow
+            // attach must not let a second resumer claim the item while this one is still writing. A lost race means
+            // another commit owns the item now; the catalogue write stands and a retry resumes it as an upsert.
+            allocation.StartedAt = DateTime.UtcNow;
+            var renewed = await repository.TryReplace(current, etagAfterAllocation!, cancellationToken);
+            if (renewed is null)
+            {
+                return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict);
+            }
+
+            etagAfterAllocation = renewed;
+        }
+
+        var urls = await AttachStoredUrls(current, extraUrls, writeRequest, cancellationToken);
         allocation.Urls = urls.Length == 0 ? null : urls;
         allocation.CompletedAt = DateTime.UtcNow;
         allocation.Steps = [.. allocation.Steps, "written"];
@@ -393,6 +409,16 @@ public sealed class StagedSubmissionCommitter(
             Urls: allocation.Urls);
     }
 
+    /// <summary>Every stored URL except the submitted one, each once (a duplicate or the submitted URL inside the list is ignored).</summary>
+    private static string[] ExtraStoredUrls(StagedSubmission current)
+    {
+        var submitted = StagedSubmissionUrlNormaliser.Normalise(current.SubmittedUrl);
+        return (current.NormalisedUrls ?? [])
+            .Where(url => !string.Equals(url, submitted, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
     /// <summary>
     /// Attaches every stored URL other than the submitted one to the committed item (#1686, Jon option A): dropping them
     /// would lose a discovered item's Apple or YouTube link. Each URL gets its own outcome and none can undo the commit.
@@ -402,17 +428,28 @@ public sealed class StagedSubmissionCommitter(
     /// </summary>
     private async Task<StagedSubmissionCommitUrl[]> AttachStoredUrls(
         StagedSubmission current,
+        string[] extras,
         StagedCommitWriteRequest writeRequest,
         CancellationToken cancellationToken)
     {
-        var submitted = StagedSubmissionUrlNormaliser.Normalise(current.SubmittedUrl);
-        var extras = current.NormalisedUrls
-            .Where(url => !string.Equals(url, submitted, StringComparison.Ordinal))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+        var deadline = DateTime.UtcNow.AddSeconds(Math.Max(0, options.Value.UrlAttachBudgetSeconds));
         var results = new List<StagedSubmissionCommitUrl>(extras.Length);
         foreach (var stored in extras)
         {
+            if (DateTime.UtcNow >= deadline)
+            {
+                var notReached = new StagedSubmissionCommitUrl
+                {
+                    Url = stored,
+                    Outcome = StagedSubmissionUrlOutcome.Failed,
+                    Message = "Not attempted: the time allowed for attaching URLs ran out. It can be added later."
+                };
+                logger.LogWarning("Staged commit {StagedSubmissionId}: URL {Url} was {Outcome}: {Message}",
+                    current.Id, notReached.Url, notReached.Outcome, notReached.Message);
+                results.Add(notReached);
+                continue;
+            }
+
             if (!Uri.TryCreate(stored, UriKind.Absolute, out var url))
             {
                 results.Add(new StagedSubmissionCommitUrl
