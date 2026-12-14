@@ -1,7 +1,9 @@
 using Api.Models;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -20,7 +22,8 @@ public static class FilmMoveTarget
     /// <summary>
     /// Checks a new film for <paramref name="sourceTitle"/> released <paramref name="release"/>. A non-null
     /// <c>Stop</c> is the command outcome and nothing may be written (bad name, cancelled, name clash, or an
-    /// ambiguous identity waiting for the curator). Otherwise <c>Name</c> is the film name and <c>Admission</c> the
+    /// ambiguous identity waiting for the curator, or a name that is a live <c>film/{name}</c> redirect source, #1791).
+    /// Otherwise <c>Name</c> is the film name and <c>Admission</c> the
     /// identity to apply (null when the lookup failed: the move continues with blank identity).
     /// </summary>
     public static async Task<(EpisodeFilmMoveResult? Stop, string Name, CatalogueIdentityAdmission? Admission)> PrepareNewFilm(
@@ -29,6 +32,7 @@ public static class FilmMoveTarget
         EpisodeFilmMoveRequest request,
         IFilmRepository filmRepository,
         ICatalogueIdentityEnricher identityEnricher,
+        ICatalogueNameRedirectGuard nameRedirectGuard,
         ILogger logger,
         CancellationToken cancellationToken,
         TimeSpan? length = null)
@@ -65,6 +69,14 @@ public static class FilmMoveTarget
                 "A film with this name already exists"), name, null);
         }
 
+        // Only a name no film holds reaches here (an existing one stopped above). A name that is a live film/{name}
+        // redirect source would send the new film's URLs elsewhere (#1791): refuse before the identity lookup, a file key,
+        // a claim or any save, so nothing has to be undone.
+        if (RedirectRefusal(await nameRedirectGuard.Check(CatalogueRedirectKind.Film, name)) is { } refused)
+        {
+            return (refused, name, null);
+        }
+
         // Identity gate first (name + release year + length) so IdentityDecisionRequired never spends
         // Spotify / Apple / YouTube quota; the curator's select / continue re-POST materialises once.
         var year = release is { } value ? value.Year : (int?)null;
@@ -72,6 +84,20 @@ public static class FilmMoveTarget
             name, year, choice, request.SelectedIdentityKey, identityEnricher, logger, cancellationToken, length);
         return (identityStop, name, admission);
     }
+
+    /// <summary>
+    /// The Conflict a blocked or unreadable <c>film/{name}</c> check becomes (null when clear): the guard's message,
+    /// <c>RedirectKey</c> / <c>RedirectTarget</c> when blocked, <c>Retryable</c> when the store could not be read.
+    /// </summary>
+    public static EpisodeFilmMoveResult? RedirectRefusal(CatalogueNameRedirectCheck check) =>
+        check.IsClear
+            ? null
+            : new EpisodeFilmMoveResult(EpisodeFilmMoveStatus.Conflict, Error: check.Message)
+            {
+                Retryable = check.Outcome == CatalogueNameRedirectOutcome.Unavailable,
+                RedirectKey = check.RedirectKey,
+                RedirectTarget = check.RedirectTarget
+            };
 
     /// <summary>Fills missing IMDb/TMDB ids on a new film from a confident admission.</summary>
     public static void ApplyIdentity(

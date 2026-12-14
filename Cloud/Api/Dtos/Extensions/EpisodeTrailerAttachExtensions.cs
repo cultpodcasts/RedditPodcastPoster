@@ -23,6 +23,9 @@ public static class EpisodeTrailerAttachExtensions
             FailureIndexing = result.FailureIndexing,
             FilmCreated = result.FilmCreated,
             IdentityDecision = result.IdentityHold is { } hold ? EpisodeFilmMoveExtensions.ToIdentityDecision(hold) : null,
-            Cancelled = result.Status == EpisodeTrailerAttachStatus.Cancelled
+            Cancelled = result.Status == EpisodeTrailerAttachStatus.Cancelled,
+            Retryable = result.Retryable ? true : null,
+            RedirectKey = result.RedirectKey,
+            RedirectTarget = result.RedirectTarget
         };
 }

@@ -1,9 +1,11 @@
 using System.Text.RegularExpressions;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Cosmos;
@@ -30,7 +32,8 @@ namespace Api.Services.Films;
 /// matched, or it failed) the result is 404 and nothing is written, unless the request says <c>continue</c>, the
 /// curator's explicit opt-in to a film with no identity.</item>
 /// <item>The name is the request title, else the identity title (no '/'). A film with the same name (case-insensitive)
-/// is a 409 naming it.</item>
+/// is a 409 naming it. A name no film holds is then checked against the live <c>film/{name}</c> redirects
+/// (<c>ICatalogueNameRedirectGuard</c>, #1791): a blocked or unreadable one is a 409 with nothing written.</item>
 /// <item>One conditional create under an id derived from the name (<see cref="EpisodeTrailerAttachService.NewFilmId"/>),
 /// so overlapping creates converge on one document; the loser is a 409 naming the winner (or the film renamed since;
 /// a deleted winner is a retryable 409 with no film; see <see cref="FilmCreateRace"/>).</item>
@@ -45,6 +48,7 @@ public partial class FilmCreateService(
     IIdentityMetadataEnricher identityMetadata,
     IFileKeyAllocator fileKeyAllocator,
     IPlayableSearchDocumentSwap searchSwap,
+    ICatalogueNameRedirectGuard nameRedirectGuard,
     ILogger<FilmCreateService> logger) : IFilmCreateService
 {
     [GeneratedRegex(@"^tt\d+$", RegexOptions.CultureInvariant)]
@@ -148,6 +152,13 @@ public partial class FilmCreateService(
             return nameClash;
         }
 
+        // Only a name no film holds reaches here. A name that is a live film/{name} redirect source would send the new
+        // film's URLs elsewhere (#1791): refuse before a file key is allocated or anything is saved.
+        if (FilmMoveTarget.RedirectRefusal(await nameRedirectGuard.Check(CatalogueRedirectKind.Film, name)) is { } refused)
+        {
+            return FromMoveStop(refused);
+        }
+
         var film = new Film(name) { Description = string.Empty };
         film.TmdbId = tmdbId ?? (metadata.Id > 0 ? metadata.Id : null);
         film.ImdbId = imdbId;
@@ -177,6 +188,7 @@ public partial class FilmCreateService(
             },
             filmRepository,
             identityEnricher,
+            nameRedirectGuard,
             logger,
             cancellationToken);
         if (stop is not null)
@@ -336,7 +348,12 @@ public partial class FilmCreateService(
             new FilmCreateResult(FilmCreateStatus.IdentityDecisionRequired, IdentityHold: stop.IdentityHold),
         EpisodeFilmMoveStatus.Cancelled => new FilmCreateResult(FilmCreateStatus.Cancelled),
         EpisodeFilmMoveStatus.Conflict =>
-            new FilmCreateResult(FilmCreateStatus.Conflict, stop.FilmId, stop.Name, stop.Error),
+            new FilmCreateResult(FilmCreateStatus.Conflict, stop.FilmId, stop.Name, stop.Error)
+            {
+                Retryable = stop.Retryable,
+                RedirectKey = stop.RedirectKey,
+                RedirectTarget = stop.RedirectTarget
+            },
         EpisodeFilmMoveStatus.BadRequest => BadRequest(stop.Error ?? "Invalid film name"),
         _ => new FilmCreateResult(FilmCreateStatus.Failed, Error: stop.Error)
     };

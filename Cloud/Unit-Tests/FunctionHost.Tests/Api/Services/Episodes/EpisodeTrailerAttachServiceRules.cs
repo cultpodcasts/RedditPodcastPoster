@@ -4,10 +4,12 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Api.Services.Films;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -738,6 +740,115 @@ public class EpisodeTrailerAttachServiceRules
                 It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CatalogueIdentityChoice>(), It.IsAny<string?>(),
                 It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()),
             Times.Never);
+    }
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    [Theory(DisplayName =
+        "#1791: createFilm for a name that is a live film/ redirect source, or when the redirect store cannot be read, returns a Conflict (retryable only when unreadable) and writes nothing: no film, no trailer claim, no file key, and the episode row stays.")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked)]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable)]
+    public async Task create_film_refused_by_the_redirect_guard_writes_nothing(CatalogueNameRedirectOutcome outcome)
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var filmName = _fixture.CreateTitle();
+        var blocked = outcome == CatalogueNameRedirectOutcome.Blocked;
+        var key = blocked ? CatalogueRedirect.KeyFor(CatalogueRedirectKind.Film, filmName) : null;
+        var target = blocked ? _fixture.CreateTitle() : null;
+        GuardSays(new CatalogueNameRedirectCheck(outcome, _fixture.Create<string>(), key, target));
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, $"  {filmName}  ");
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Conflict);
+        result.Retryable.Should().Be(!blocked);
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        result.FilmCreated.Should().BeFalse();
+        _createAttempts.Should().Be(0);
+        _films.Should().BeEmpty();
+        _claims.Owner(episode.Id).Should().BeNull();
+        _uploads.Should().BeEmpty();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, filmName), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "#1791: createFilm for a name a film already holds, and a resume where a film holding the trailer has that name, never consult the redirect guard, even when the name is a live redirect source.")]
+    public async Task create_film_existing_name_and_resume_never_consult_the_redirect_guard()
+    {
+        // Arrange
+        var named = SeedFilm();
+        var (podcast, episode) = SeedEpisode();
+        var (resumePodcast, resumeEpisode) = SeedEpisode();
+        var trailer = CreateTrailer();
+        trailer.Id = resumeEpisode.Id;
+        var holding = SeedFilm(film => film.Trailers = [trailer]);
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var joined = await AttachCreating(podcast.Id, episode.Id, named.Name);
+        var resumed = await AttachCreating(resumePodcast.Id, resumeEpisode.Id, holding.Name);
+
+        // Assert
+        joined.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        joined.FilmId.Should().Be(named.Id);
+        resumed.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        resumed.FilmId.Should().Be(holding.Id);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "#1791: createFilm with a clear name consults the redirect guard once with the film kind and the trimmed name, then creates the film as before.")]
+    public async Task create_film_with_a_clear_name_consults_the_guard_and_creates()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var filmName = _fixture.CreateTitle();
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, $"  {filmName}  ");
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        result.FilmCreated.Should().BeTrue();
+        result.Retryable.Should().BeFalse();
+        _createdFilms.Should().ContainSingle();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, filmName), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "#1791: when the redirect check is cancelled the createFilm attach fails before any write: no film, no claim, and the episode row stays.")]
+    public async Task create_film_cancelled_redirect_check_fails_before_any_write()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, _fixture.CreateTitle());
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Failed);
+        _createAttempts.Should().Be(0);
+        _films.Should().BeEmpty();
+        _claims.Owner(episode.Id).Should().BeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
     }
 
     [Fact(DisplayName =

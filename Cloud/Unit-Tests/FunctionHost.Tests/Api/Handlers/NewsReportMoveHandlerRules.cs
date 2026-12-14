@@ -248,4 +248,41 @@ public class NewsReportMoveHandlerRules
                 r.Error == message && r.Retryable == true && r.RedirectKey == null),
             It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact(DisplayName =
+        "PostNewsReportFilmMoveHandler: a redirect-refused move responds 409 with the film-move DTO carrying the message, redirectKey and redirectTarget, and a store-unreadable refusal responds 409 with retryable true (#1791).")]
+    public async Task film_move_redirect_refusals_respond_409_with_redirect_details_and_retryable_flag()
+    {
+        // Arrange
+        var key = _fixture.Create<string>();
+        var target = _fixture.Create<string>();
+        var message = _fixture.Create<string>();
+        _mocker.GetMock<INewsReportFilmMoveService>()
+            .SetupSequence(s => s.MoveAsync(It.IsAny<NewsReportFilmMoveCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EpisodeFilmMoveResult(EpisodeFilmMoveStatus.Conflict, Error: message)
+            {
+                RedirectKey = key,
+                RedirectTarget = target
+            })
+            .ReturnsAsync(new EpisodeFilmMoveResult(EpisodeFilmMoveStatus.Conflict, Error: message)
+            {
+                Retryable = true
+            });
+        var sut = _mocker.CreateInstance<PostNewsReportFilmMoveHandler>();
+        var command = new NewsReportFilmMoveCommand(_fixture.CreateGuid(), new EpisodeFilmMoveRequest());
+
+        // Act
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+        await sut.Handle(_ctx.Object, command, CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeFilmMoveResponse>(r =>
+                r.Error == message && r.RedirectKey == key && r.RedirectTarget == target && r.Retryable == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Conflict(
+            It.Is<EpisodeFilmMoveResponse>(r =>
+                r.Error == message && r.Retryable == true && r.RedirectKey == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

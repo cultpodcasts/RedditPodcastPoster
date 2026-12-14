@@ -37,4 +37,18 @@ public sealed class EpisodeTrailerAttachResponse
     [JsonPropertyName("cancelled")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Cancelled { get; init; }
+
+    /// <summary>True on a 409 whose cause is transient (the redirect store could not be read, nothing was written).</summary>
+    [JsonPropertyName("retryable")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Retryable { get; init; }
+
+    /// <summary>The live <c>film/{name}</c> redirect that blocked creating the film (#1791).</summary>
+    [JsonPropertyName("redirectKey")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RedirectKey { get; init; }
+
+    [JsonPropertyName("redirectTarget")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RedirectTarget { get; init; }
 }

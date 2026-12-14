@@ -88,6 +88,10 @@ Move to TV show's `createShow` works:
 
 - Every episode check (episode found, not removed, has a link, not a trailer of a film with another name) runs before
   the film is created, so a refused attach never leaves an empty film behind. Two films with the name is a 409.
+- A name no film holds is checked against the live `film/{name}` redirects (`ICatalogueNameRedirectGuard`, #1791) before the
+  identity lookup and before the trailer claim (the first write): a blocked name is a **409** `{ error, redirectKey,
+  redirectTarget }`, an unreadable redirect store is a **409** `{ error, retryable: true }`, and nothing is written. A name an
+  existing film holds, and a resume, never read the store.
 - The new film goes through the same name and IMDb/TMDB identity gate as Move to film (`FilmMoveTarget`): an
   ambiguous match is a `200` with `identityDecision` and nothing is written; re-POST with `identityDecision`
   (`select` / `continue` / `cancel`) and `selectedIdentityKey`. A cancel is a `200` with `cancelled: true`.
