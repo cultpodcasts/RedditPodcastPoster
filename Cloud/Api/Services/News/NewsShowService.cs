@@ -4,7 +4,6 @@ using Api.Services.Episodes;
 using Api.Services.YouTube;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.CloudflareRedirect.Models;
-using RedditPodcastPoster.CloudflareRedirect.Services;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.News;
@@ -41,7 +40,7 @@ public class NewsShowService(
     IChannelWideYouTubeClaimGuard channelWideYouTubeClaimGuard,
     EpisodeSearchIndexCleanup searchIndexCleanup,
     IParentIndexingLockStore indexingLockStore,
-    IRedirectService redirectService,
+    ICatalogueNameRedirectGuard redirectGuard,
     TimeProvider timeProvider,
     ILogger<NewsShowService> logger) : INewsShowService
 {
@@ -121,34 +120,21 @@ public class NewsShowService(
             }
 
             // An earlier rename left newsshow/{name} -> {other}: the website would send this show's URLs to the other
-            // show. Same read and case rule as the rename loop guard. If the store cannot be read, refuse (like a
-            // rename, which fails and changes nothing) rather than create blindly.
-            LiveCatalogueRedirect? blockingRedirect;
-            try
+            // show. The shared guard (#1788; #1792 moved this site onto it) applies the rename loop guard's read and
+            // case rule, and an unreadable store refuses (like a rename, which fails and changes nothing).
+            var nameCheck = await redirectGuard.Check(CatalogueRedirectKind.NewsShow, name);
+            switch (nameCheck.Outcome)
             {
-                blockingRedirect = await redirectService.FindLiveCatalogueRedirect(
-                    CatalogueRedirectKind.NewsShow, name);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex,
-                    "{method}: Could not read the redirect store to check news show name '{name}'; not created.",
-                    nameof(CreateAsync), name);
-                return new NewsShowCreateResult(
-                    NewsShowCreateStatus.RedirectCheckUnavailable,
-                    Error: "The redirect store could not be checked, so the news show was not created. Retry shortly");
-            }
-
-            if (blockingRedirect != null)
-            {
-                logger.LogWarning(
-                    "{method}: News show name '{name}' is a live redirect source '{key}' -> '{target}'; not created.",
-                    nameof(CreateAsync), name, blockingRedirect.Key, blockingRedirect.Value);
-                return new NewsShowCreateResult(
-                    NewsShowCreateStatus.RedirectConflict,
-                    Error: $"The name '{name}' is a live redirect source ('{blockingRedirect.Key}' -> '{blockingRedirect.Value}'), left by an earlier rename. A show created with it would have its URLs redirected to '{blockingRedirect.Value}'. Choose another name, or remove the stale redirect first",
-                    RedirectKey: blockingRedirect.Key,
-                    RedirectTarget: blockingRedirect.Value);
+                case CatalogueNameRedirectOutcome.Unavailable:
+                    return new NewsShowCreateResult(
+                        NewsShowCreateStatus.RedirectCheckUnavailable,
+                        Error: nameCheck.Message);
+                case CatalogueNameRedirectOutcome.Blocked:
+                    return new NewsShowCreateResult(
+                        NewsShowCreateStatus.RedirectConflict,
+                        Error: nameCheck.Message,
+                        RedirectKey: nameCheck.RedirectKey,
+                        RedirectTarget: nameCheck.RedirectTarget);
             }
 
             var show = new NewsShow(name)

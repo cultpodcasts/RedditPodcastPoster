@@ -32,6 +32,62 @@ public class PostSubmitUrlHandlerConflictTests
     }
 
     [Fact(DisplayName =
+        "When a submit would create an item whose name is a live redirect source, the handler returns 409 naming the " +
+        "redirect key and target (not retryable), the same body shape as the news-show create (#1792).")]
+    public async Task redirect_conflict_returns_409_with_key_and_target()
+    {
+        // Arrange
+        var refusal = new RedditPodcastPoster.UrlSubmission.Services.CatalogueNameRedirectRefusal(
+            RedditPodcastPoster.UrlSubmission.Services.CatalogueParentNameOutcome.Blocked, "blocked", "tv/old", "new");
+        _serviceResult = new SubmitUrlResult(
+            SubmitUrlStatus.RedirectConflict,
+            new SubmitResult(SubmitResultState.None, SubmitResultState.None, Rejected: true, NameRedirectRefusal: refusal),
+            "blocked");
+        var handler = _mocker.CreateInstance<PostSubmitUrlHandler>();
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var result = await handler.Handle(
+            new HandlerContext(req.Object, null),
+            new SubmitUrlRequest { Url = new Uri("https://example.com/a") },
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        result.Body.Position = 0;
+        using var reader = new StreamReader(result.Body, leaveOpen: true);
+        using var doc = JsonDocument.Parse(await reader.ReadToEndAsync());
+        doc.RootElement.GetProperty("message").GetString().Should().Be("blocked");
+        doc.RootElement.GetProperty("retryable").GetBoolean().Should().BeFalse();
+        doc.RootElement.GetProperty("redirectKey").GetString().Should().Be("tv/old");
+        doc.RootElement.GetProperty("redirectTarget").GetString().Should().Be("new");
+    }
+
+    [Fact(DisplayName =
+        "When the redirect store could not be read, the submit handler returns 503 with retryable true, and nothing was written (#1792).")]
+    public async Task redirect_check_unavailable_returns_503_retryable()
+    {
+        // Arrange
+        _serviceResult = new SubmitUrlResult(SubmitUrlStatus.RedirectCheckUnavailable, Message: "retry shortly");
+        var handler = _mocker.CreateInstance<PostSubmitUrlHandler>();
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var result = await handler.Handle(
+            new HandlerContext(req.Object, null),
+            new SubmitUrlRequest { Url = new Uri("https://example.com/a") },
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        result.Body.Position = 0;
+        using var reader = new StreamReader(result.Body, leaveOpen: true);
+        using var doc = JsonDocument.Parse(await reader.ReadToEndAsync());
+        doc.RootElement.GetProperty("retryable").GetBoolean().Should().BeTrue();
+        doc.RootElement.GetProperty("message").GetString().Should().Be("retry shortly");
+    }
+
+    [Fact(DisplayName =
         "When submit holds on a service-link conflict, the handler returns 200 with serviceLinkConflict naming the " +
         "stored episode, its podcast (#1484) and each stored and submitted link, so the site can ask overwrite or " +
         "create-new and link the stored episode (#1416).")]

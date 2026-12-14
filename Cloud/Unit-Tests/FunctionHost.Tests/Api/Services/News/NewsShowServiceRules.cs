@@ -181,9 +181,13 @@ public class NewsShowServiceRules
         var org = SeedOrganisation();
         var name = _fixture.CreateTitle();
         var target = _fixture.CreateTitle();
-        _mocker.GetMock<IRedirectService>()
-            .Setup(r => r.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, name))
-            .ReturnsAsync(new LiveCatalogueRedirect($"newsshow/{name}", target));
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(r => r.Check(CatalogueRedirectKind.NewsShow, name))
+            .ReturnsAsync(new CatalogueNameRedirectCheck(
+                CatalogueNameRedirectOutcome.Blocked,
+                $"The name '{name}' is a live redirect source ('newsshow/{name}' -> '{target}')",
+                $"newsshow/{name}",
+                target));
         var sut = _mocker.CreateInstance<NewsShowService>();
 
         // Act
@@ -208,10 +212,10 @@ public class NewsShowServiceRules
     {
         // Arrange
         var org = SeedOrganisation();
-        var redirects = _mocker.GetMock<IRedirectService>();
+        var redirects = _mocker.GetMock<ICatalogueNameRedirectGuard>();
         redirects
-            .Setup(r => r.FindLiveCatalogueRedirect(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
-            .ReturnsAsync((LiveCatalogueRedirect?)null);
+            .Setup(r => r.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(new CatalogueNameRedirectCheck());
         var sut = _mocker.CreateInstance<NewsShowService>();
         var name = _fixture.CreateTitle();
 
@@ -222,8 +226,8 @@ public class NewsShowServiceRules
         // Assert
         result.Status.Should().Be(NewsShowCreateStatus.Accepted);
         _savedShows.Should().ContainSingle();
-        redirects.Verify(r => r.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, name), Times.Once);
-        redirects.Verify(r => r.FindLiveCatalogueRedirect(
+        redirects.Verify(r => r.Check(CatalogueRedirectKind.NewsShow, name), Times.Once);
+        redirects.Verify(r => r.Check(
             It.Is<CatalogueRedirectKind>(k => k != CatalogueRedirectKind.NewsShow), It.IsAny<string>()), Times.Never);
     }
 
@@ -233,9 +237,11 @@ public class NewsShowServiceRules
     {
         // Arrange
         var org = SeedOrganisation();
-        _mocker.GetMock<IRedirectService>()
-            .Setup(r => r.FindLiveCatalogueRedirect(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
-            .ThrowsAsync(new HttpRequestException("synthetic KV outage"));
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(r => r.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(new CatalogueNameRedirectCheck(
+                CatalogueNameRedirectOutcome.Unavailable,
+                "The redirect store could not be checked, so the news show was not created. Retry shortly"));
         var sut = _mocker.CreateInstance<NewsShowService>();
 
         // Act
@@ -265,8 +271,8 @@ public class NewsShowServiceRules
         // Assert
         result.Status.Should().Be(NewsShowCreateStatus.Conflict);
         result.Id.Should().Be(existing.Id);
-        _mocker.GetMock<IRedirectService>().Verify(
-            r => r.FindLiveCatalogueRedirect(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>().Verify(
+            r => r.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
     }
 
     private NewsReport SeedReport(NewsOrganisation org, NewsShow? show = null)

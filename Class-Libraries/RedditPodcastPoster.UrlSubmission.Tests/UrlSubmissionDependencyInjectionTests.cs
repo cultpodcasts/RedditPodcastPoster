@@ -75,6 +75,38 @@ public class UrlSubmissionDependencyInjectionTests
     }
 
     [Fact(DisplayName =
+        "AddUrlSubmission registers the no-op redirect-name guard by default, and a guard a host registers first (the Api's) is kept, " +
+        "so hosts without the redirect store (Discovery, Indexer, console apps) run unchanged and never block a create (#1792).")]
+    public async Task default_name_guard_is_a_no_op_and_a_host_registration_wins()
+    {
+        // Arrange
+        var defaults = new ServiceCollection();
+        defaults.AddUrlSubmission();
+        var overridden = new ServiceCollection();
+        overridden.AddUrlSubmission();
+        overridden.AddScoped<ICatalogueParentNameGuard, BlockingGuard>();
+        using var defaultProvider = defaults.BuildServiceProvider();
+        using var overriddenProvider = overridden.BuildServiceProvider();
+
+        // Act
+        var defaultCheck = await defaultProvider.GetRequiredService<ICatalogueParentNameGuard>()
+            .Check(CatalogueCreationKind.TvShow, "any name");
+        var overriddenGuard = overriddenProvider.GetRequiredService<ICatalogueParentNameGuard>();
+
+        // Assert
+        defaultProvider.GetRequiredService<ICatalogueParentNameGuard>().Should().BeOfType<NoOpCatalogueParentNameGuard>();
+        defaultCheck.IsClear.Should().BeTrue();
+        overriddenGuard.Should().BeOfType<BlockingGuard>();
+    }
+
+    private sealed class BlockingGuard : ICatalogueParentNameGuard
+    {
+        public Task<CatalogueParentNameCheck> Check(
+            CatalogueCreationKind kind, string name, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked));
+    }
+
+    [Fact(DisplayName =
         "AddUrlSubmission resolves the catalogue submitter without a caller options registration, " +
         "and the flag stays off when the submit content-type section is absent.")]
     public void catalogue_submitter_resolves_without_caller_options_and_flag_stays_off()

@@ -1,5 +1,6 @@
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.UrlSubmission.Languages;
+using RedditPodcastPoster.UrlSubmission.Services;
 
 namespace RedditPodcastPoster.UrlSubmission.Models;
 
@@ -77,7 +78,13 @@ public enum CreateParentFromOwnerOutcome
     LanguageHold,
 
     /// <summary>The curator cancelled the language prompt. Nothing was written.</summary>
-    Cancelled
+    Cancelled,
+
+    /// <summary>The name is a live redirect source of its kind (#1792). Maps to 409. Nothing was written.</summary>
+    RedirectConflict,
+
+    /// <summary>The redirect store could not be read (#1792), so the name was not checked. Nothing was written; retry.</summary>
+    RedirectCheckUnavailable
 }
 
 public sealed record CreateParentFromOwnerResult(
@@ -89,7 +96,8 @@ public sealed record CreateParentFromOwnerResult(
     CatalogueParentKind? ConflictParentKind = null,
     IReadOnlyList<Guid>? ConflictParentIds = null,
     CatalogueLanguageHold? LanguageHold = null,
-    bool DefaultLanguageFromDetection = false)
+    bool DefaultLanguageFromDetection = false,
+    CatalogueNameRedirectRefusal? RedirectRefusal = null)
 {
     public bool Succeeded => Outcome is CreateParentFromOwnerOutcome.Created or CreateParentFromOwnerOutcome.AlreadyCreated;
 }

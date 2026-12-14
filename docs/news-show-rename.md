@@ -59,7 +59,7 @@ No creation site builds a key itself, so the rename loop guard and every create 
 |------|--------------|-------|
 | News organisation | `news/{name}` | Only `news/` keys block: a podcast key, `newsshow/`, `tv/` or `film/` key of the same name does not. |
 | TV show | `tv/{name}` | `TvShow` renames and `TvShowToNewsShow` redirects share the `tv/` key space, so the one key covers both (#1790). |
-| Film | `film/{name}` | Later slice. |
+| Film | `film/{name}` | Only `film/` keys block. |
 
 Per site the order is: existing-name match first (an existing item of that name is joined or reported, so a resume that relies on
 it keeps working and never reads the KV), then the redirect check, then file key allocation and save. A blocked name refuses with
@@ -78,9 +78,29 @@ message (fail safe, nothing written). How a refusal is reported depends on the c
   by the target). A resumed transfer (the destination parent already exists under the podcast id) does not check, so it is never
   blocked. A cancelled check returns Failed before any write.
 
-Slices: news organisation (#1788), TV show (#1790), then film in a separate PR. The URL-submit parent creation
-(`CatalogueKindSubmitter`, `CatalogueParentFromOwnerCreator` in `RedditPodcastPoster.UrlSubmission`) is not covered: those run in hosts
-(Discovery, Indexer) that do not register the redirect service, and need their own ticket.
+Slices: news organisation (#1788), TV show (#1790), then film in a separate PR. The URL-submit creates are covered by #1792, below.
+
+## URL-submit creates (#1792)
+
+The URL-submit creation sites (`CatalogueKindSubmitter` for a film, a TV show or a news organisation made by a submit, and
+`CatalogueParentFromOwnerCreator` for a staged commit's new organisation or TV show) call the same rule through
+`ICatalogueParentNameGuard` in `RedditPodcastPoster.UrlSubmission`. Only the Api has the redirect store (the KV / Cloudflare
+settings behind `IRedirectService`), so the guard is a seam: `AddUrlSubmission` registers `NoOpCatalogueParentNameGuard` (always Clear)
+and the Api registers `CatalogueParentNameGuardAdapter` after it, which asks `ICatalogueNameRedirectGuard`. A host without the
+redirect store (Discovery, Indexer, the console apps) therefore runs unchanged and does **not** check redirect sources: the guard only
+protects the Api-initiated submit, staged commit and discovery curation, which all run in the Api.
+
+- Order, per site: existing-parent / existing-film match first (an existing parent, a resume and a re-submit of a stored film never read
+  the KV), then the guard, then the language gate, file key and save. A new parent whose name is taken (`NameTaken`) is reported before the guard.
+- Blocked: the submit result is `Rejected` with `NameRedirectRefusal` (`Blocked`, message, `redirectKey`, `redirectTarget`). `POST submit-url`
+  maps it to **409** `{ message, retryable: false, redirectKey, redirectTarget }`. Unreadable KV: `NameRedirectRefusal.Unavailable`, **503**
+  `{ message, retryable: true }`. Nothing is written in either case (plan-only included). A cancelled check throws
+  `OperationCanceledException` before any write (the Api reports Failed).
+- A path that only knows `Rejected` (staged `stage`, discovery curation) still refuses with the message; a staged commit of a new
+  organisation / TV show returns `RedirectConflict` / `RedirectCheckUnavailable` from `CatalogueParentFromOwnerCreator`, which the commit
+  writer reports as a refusal, the lease reverting because no parent was written.
+- `NewsShowService.CreateAsync` now calls the same shared guard (`CatalogueRedirectKind.NewsShow`) instead of its own copy of the read;
+  its 409 / 503 mapping is unchanged.
 
 ## TV show moved to a news show: the `tv/{old}` redirect (#1770)
 

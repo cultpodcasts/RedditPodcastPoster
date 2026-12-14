@@ -28,7 +28,13 @@ public enum SubmitUrlStatus
     /// The URL matches a stored episode that has a different link for that service (#1416); nothing was written.
     /// 200 with <c>serviceLinkConflict</c>.
     /// </summary>
-    ServiceLinkConflictDecisionRequired
+    ServiceLinkConflictDecisionRequired,
+
+    /// <summary>The name the submit would create is a live redirect source (#1792); nothing was written. 409.</summary>
+    RedirectConflict,
+
+    /// <summary>The redirect store could not be read (#1792); nothing was written. 503, retryable.</summary>
+    RedirectCheckUnavailable
 }
 
 public record SubmitUrlResult(
