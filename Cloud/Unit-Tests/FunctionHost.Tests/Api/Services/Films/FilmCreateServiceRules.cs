@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Text.Json;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Api.Services.Films;
 using FluentAssertions;
@@ -8,6 +9,7 @@ using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
@@ -742,5 +744,145 @@ public class FilmCreateServiceRules
         result.Status.Should().Be(FilmCreateStatus.Failed);
         result.FailureIndexing.Should().BeTrue();
         Stored(result.FilmId!.Value).Should().NotBeNull();
+    }
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    private void AssertNoFileKeyAllocated() =>
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
+
+    [Theory(DisplayName =
+        "Creating a film by identity ids whose name is a live film/ redirect source, or when the redirect store cannot be read, is a 409 Conflict (retryable only when unreadable) and writes nothing: no file key, no film, no search push (#1791).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked)]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable)]
+    public async Task create_by_ids_refused_by_the_redirect_guard_writes_nothing(CatalogueNameRedirectOutcome outcome)
+    {
+        // Arrange
+        var tmdbId = _fixture.CreateTmdbId();
+        var identity = ArrangeIdentity(tmdbId);
+        var blocked = outcome == CatalogueNameRedirectOutcome.Blocked;
+        var key = blocked ? CatalogueRedirect.KeyFor(CatalogueRedirectKind.Film, identity.Title) : null;
+        var target = blocked ? _fixture.CreateTitle() : null;
+        GuardSays(new CatalogueNameRedirectCheck(outcome, _fixture.Create<string>(), key, target));
+
+        // Act
+        var result = await Create(new FilmCreateRequest { TmdbId = tmdbId });
+
+        // Assert
+        result.Status.Should().Be(FilmCreateStatus.Conflict);
+        result.FilmId.Should().BeNull();
+        result.Retryable.Should().Be(!blocked);
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        _created.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+        AssertNoFileKeyAllocated();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, identity.Title.Trim()), Times.Once);
+    }
+
+    [Theory(DisplayName =
+        "Creating a film from a title (identity lookup path) whose name is a live film/ redirect source, or when the redirect store cannot be read, is a 409 Conflict (retryable only when unreadable) and never spends the identity lookup or writes anything (#1791).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked)]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable)]
+    public async Task create_from_title_refused_by_the_redirect_guard_writes_nothing(CatalogueNameRedirectOutcome outcome)
+    {
+        // Arrange
+        var title = _fixture.CreateTitle();
+        var blocked = outcome == CatalogueNameRedirectOutcome.Blocked;
+        var key = blocked ? CatalogueRedirect.KeyFor(CatalogueRedirectKind.Film, title) : null;
+        var target = blocked ? _fixture.CreateTitle() : null;
+        GuardSays(new CatalogueNameRedirectCheck(outcome, _fixture.Create<string>(), key, target));
+
+        // Act
+        var result = await Create(new FilmCreateRequest { Title = $"  {title}  ", IdentityDecision = "continue" });
+
+        // Assert
+        result.Status.Should().Be(FilmCreateStatus.Conflict);
+        result.Retryable.Should().Be(!blocked);
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        _created.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+        AssertNoFileKeyAllocated();
+        _mocker.GetMock<ICatalogueIdentityEnricher>().Verify(
+            e => e.ResolveFilmAsync(
+                It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CatalogueIdentityChoice>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()),
+            Times.Never);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, title), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "Creating a film whose name a film already holds is the existing-name 409 and never consults the redirect guard, on both the identity-ids path and the title path, even when the name is a live redirect source (#1791).")]
+    public async Task existing_name_never_consults_the_redirect_guard()
+    {
+        // Arrange
+        var tmdbId = _fixture.CreateTmdbId();
+        var identity = ArrangeIdentity(tmdbId);
+        var byIds = SeedFilm(f => f.Name = identity.Title);
+        var byTitle = SeedFilm();
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var idsResult = await Create(new FilmCreateRequest { TmdbId = tmdbId });
+        var titleResult = await Create(new FilmCreateRequest { Title = byTitle.Name, IdentityDecision = "continue" });
+
+        // Assert
+        idsResult.Status.Should().Be(FilmCreateStatus.Conflict);
+        idsResult.FilmId.Should().Be(byIds.Id);
+        idsResult.RedirectKey.Should().BeNull();
+        titleResult.Status.Should().Be(FilmCreateStatus.Conflict);
+        titleResult.FilmId.Should().Be(byTitle.Id);
+        titleResult.RedirectKey.Should().BeNull();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Creating a film with a clear name consults the redirect guard once with the film kind and the trimmed name, then creates it as before (#1791).")]
+    public async Task clear_name_consults_the_guard_with_the_film_kind_and_creates()
+    {
+        // Arrange
+        var title = _fixture.CreateTitle();
+
+        // Act
+        var result = await Create(new FilmCreateRequest { Title = $"  {title}  ", IdentityDecision = "continue" });
+
+        // Assert
+        result.Status.Should().Be(FilmCreateStatus.Accepted);
+        result.Retryable.Should().BeFalse();
+        _created.Should().ContainSingle();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, title), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled the film create stops with the cancellation before any write: no film, no file key, no search push (#1791).")]
+    public async Task cancelled_redirect_check_stops_the_create_before_any_write()
+    {
+        // Arrange
+        var tmdbId = _fixture.CreateTmdbId();
+        ArrangeIdentity(tmdbId);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var act = () => Create(new FilmCreateRequest { TmdbId = tmdbId });
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _created.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+        AssertNoFileKeyAllocated();
     }
 }

@@ -1,4 +1,5 @@
 using Api.Models;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Identity;
@@ -53,6 +54,7 @@ public class EpisodeFilmMoveService(
     IEpisodeServiceMaterialiser episodeServiceMaterialiser,
     IFileKeyAllocator fileKeyAllocator,
     IUrlMembershipLookup urlMembershipLookup,
+    ICatalogueNameRedirectGuard nameRedirectGuard,
     ILogger<EpisodeFilmMoveService> logger) : IEpisodeFilmMoveService
 {
     public async Task<EpisodeFilmMoveResult> MoveAsync(EpisodeFilmMoveCommand command, CancellationToken cancellationToken)
@@ -113,7 +115,7 @@ public class EpisodeFilmMoveService(
             else
             {
                 var (stop, name, admission) = await FilmMoveTarget.PrepareNewFilm(
-                    episode.Title, episode.Release, command.Request, filmRepository, identityEnricher, logger,
+                    episode.Title, episode.Release, command.Request, filmRepository, identityEnricher, nameRedirectGuard, logger,
                     cancellationToken, episode.Length);
                 if (stop is not null)
                 {

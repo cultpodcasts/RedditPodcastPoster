@@ -24,6 +24,9 @@ public static class FilmCreateExtensions
             IdentityDecision = result.IdentityHold is { } hold
                 ? EpisodeFilmMoveExtensions.ToIdentityDecision(hold)
                 : null,
-            Cancelled = result.Status == FilmCreateStatus.Cancelled
+            Cancelled = result.Status == FilmCreateStatus.Cancelled,
+            Retryable = result.Retryable ? true : null,
+            RedirectKey = result.RedirectKey,
+            RedirectTarget = result.RedirectTarget
         };
 }

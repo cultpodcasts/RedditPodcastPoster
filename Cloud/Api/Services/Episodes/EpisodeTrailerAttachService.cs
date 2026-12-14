@@ -1,4 +1,5 @@
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Films;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
@@ -49,6 +50,7 @@ public class EpisodeTrailerAttachService(
     ICatalogueIdentityEnricher identityEnricher,
     IIdentityMetadataEnricher identityMetadata,
     IFileKeyAllocator fileKeyAllocator,
+    ICatalogueNameRedirectGuard nameRedirectGuard,
     IFilmTrailerClaimStore trailerClaims,
     TimeProvider timeProvider,
     ILogger<EpisodeTrailerAttachService> logger) : IEpisodeTrailerAttachService
@@ -308,6 +310,7 @@ public class EpisodeTrailerAttachService(
             },
             filmRepository,
             identityEnricher,
+            nameRedirectGuard,
             logger,
             cancellationToken);
         if (stop is { Status: EpisodeFilmMoveStatus.Conflict, FilmId: Guid clashId } &&
@@ -429,7 +432,13 @@ public class EpisodeTrailerAttachService(
         EpisodeFilmMoveStatus.IdentityDecisionRequired =>
             new EpisodeTrailerAttachResult(EpisodeTrailerAttachStatus.IdentityDecisionRequired, IdentityHold: stop.IdentityHold),
         EpisodeFilmMoveStatus.Cancelled => new EpisodeTrailerAttachResult(EpisodeTrailerAttachStatus.Cancelled),
-        EpisodeFilmMoveStatus.Conflict => Conflict(stop.FilmId ?? Guid.Empty, stop.Error ?? "A film with this name already exists"),
+        EpisodeFilmMoveStatus.Conflict => Conflict(stop.FilmId ?? Guid.Empty, stop.Error ?? "A film with this name already exists")
+            with
+            {
+                Retryable = stop.Retryable,
+                RedirectKey = stop.RedirectKey,
+                RedirectTarget = stop.RedirectTarget
+            },
         EpisodeFilmMoveStatus.BadRequest => BadRequest(stop.Error ?? "Invalid film name"),
         _ => new EpisodeTrailerAttachResult(EpisodeTrailerAttachStatus.Failed, Error: stop.Error)
     };

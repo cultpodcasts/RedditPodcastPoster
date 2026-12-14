@@ -37,7 +37,11 @@ Body (all optional, but give ids or a title):
   film with no identity.
 - **Name:** the request title, else the identity title. No `/`. A request title containing `/` (or an empty
   identity-derived name) is a **400**; the request title is checked before any TMDB or Cosmos call. A film with the same
-  name (case-insensitive) is a **409** with that film's id.
+  name (case-insensitive) is a **409** with that film's id. A name no film holds is then checked against the live
+  `film/{name}` redirects (`ICatalogueNameRedirectGuard`, #1791), on both the ids and the title path, before the identity
+  lookup (title path), a file key or the create: a blocked name is a **409** `{ error, redirectKey, redirectTarget }` and an
+  unreadable redirect store is a **409** `{ error, retryable: true }`; nothing is written. A name an existing film holds
+  never reads the store. See [news-show-rename.md](news-show-rename.md#creating-a-news-organisation-tv-show-or-film-whose-name-is-a-live-redirect-source-1787).
 - **Release and other fields** come from the identity through `IdentityMetadataFill` (the Move to film / film PATCH
   fill, #1410, #1430): the TMDB release date, or the year when TMDB only has a year, plus description, runtime, image,
   publisher and alternative titles. A field the curator sent is kept.
@@ -64,7 +68,7 @@ A command returns an acknowledgement, not the film: **202** `{ filmId, name }`. 
 | 200 | `identityDecision` candidates, or `cancelled: true`. Nothing written |
 | 400 | `error` (no ids or title, bad id, ids for different films, name with `/`) |
 | 404 | `error` (no TMDB movie for the id, or no identity found for a title without `continue`) |
-| 409 | `filmId`, `name`, `error` of the existing film (no `filmId` when the winner was deleted: send again) |
+| 409 | `filmId`, `name`, `error` of the existing film (no `filmId` when the winner was deleted: send again); or, for a name that is a live `film/{name}` redirect, `error` + `redirectKey` + `redirectTarget` (no `filmId`), or `error` + `retryable: true` when the redirect store could not be read (#1791) |
 | 500 | `failureIndexing`, `filmId`, `name` when the search push failed |
 
 ## Companions (not in this PR)

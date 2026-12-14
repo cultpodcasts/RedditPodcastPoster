@@ -59,7 +59,7 @@ No creation site builds a key itself, so the rename loop guard and every create 
 |------|--------------|-------|
 | News organisation | `news/{name}` | Only `news/` keys block: a podcast key, `newsshow/`, `tv/` or `film/` key of the same name does not. |
 | TV show | `tv/{name}` | `TvShow` renames and `TvShowToNewsShow` redirects share the `tv/` key space, so the one key covers both (#1790). |
-| Film | `film/{name}` | Only `film/` keys block. |
+| Film | `film/{name}` | Only `film/` keys block. Every film creation site shares `FilmMoveTarget.PrepareNewFilm` (name checks, existing-name match, then the redirect check, then the identity lookup), plus the identity-ids branch of `FilmCreateService` (#1791). |
 
 Per site the order is: existing-name match first (an existing item of that name is joined or reported, so a resume that relies on
 it keeps working and never reads the KV), then the redirect check, then file key allocation and save. A blocked name refuses with
@@ -73,12 +73,21 @@ message (fail safe, nothing written). How a refusal is reported depends on the c
   TV show trailer (`POST episode/{podcastId}/{episodeId}/tvshow-trailer`, `createShow`): **409** with the response DTO plus `error`,
   and `redirectKey` / `redirectTarget` when blocked, or `retryable: true` when the store could not be read. Naming an existing show
   (by id or name) and resuming never read the store; the attach checks before its trailer claim.
+- Move to film (`POST episode/{podcastId}/{episodeId}/film`, `POST newsreport/{reportId}/film`), Attach as trailer with `createFilm`
+  (`POST episode/{podcastId}/{episodeId}/trailer`) and Create film (`POST film`, by identity ids or by title): **409** with the response
+  DTO plus `error`, and `redirectKey` / `redirectTarget` when blocked, or `retryable: true` when the store could not be read (the
+  `film/` key is checked after the existing-name match and before a file key, the trailer claim or any save. On the title paths
+  (Move to film, news report move, trailer attach, Create film by title) it is also before the identity lookup, so a refusal never
+  spends a TMDB call; Create film by identity ids has already read TMDB before the name is known, so a refusal there only skips the
+  file key and the save). A film that already has the name (409 with its `filmId`), a film that already has the
+  episode or report id (a resume) and Move to an existing film by `filmId` never read the store. A cancelled check is **Failed**
+  (Create film lets the cancellation propagate), before any write.
 - Podcast kind transfer to news or to a TV show (queued): the job ends **Failed** and its failure reason is the message (result status
   Conflict, code `redirect-conflict`, or ServiceUnavailable, code `redirect-check-unavailable`; the key is `news/` or `tv/`
   by the target). A resumed transfer (the destination parent already exists under the podcast id) does not check, so it is never
   blocked. A cancelled check returns Failed before any write.
 
-Slices: news organisation (#1788), TV show (#1790), then film in a separate PR. The URL-submit creates are covered by #1792, below.
+Slices: news organisation (#1788), TV show (#1790), film (#1791). The URL-submit creates are covered by #1792, below.
 
 ## URL-submit creates (#1792)
 

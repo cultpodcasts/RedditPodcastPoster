@@ -22,7 +22,10 @@ public static class EpisodeFilmMoveExtensions
             FailureIndexing = result.FailureIndexing,
             IdentityDecision = result.IdentityHold is { } hold ? ToIdentityDecision(hold) : null,
             Cancelled = result.Status == EpisodeFilmMoveStatus.Cancelled,
-            EmptiedNewsOrganisationId = result.EmptiedNewsOrganisationId
+            EmptiedNewsOrganisationId = result.EmptiedNewsOrganisationId,
+            Retryable = result.Retryable ? true : null,
+            RedirectKey = result.RedirectKey,
+            RedirectTarget = result.RedirectTarget
         };
 
     internal static SubmitUrlResponse.IdentityDecisionBody ToIdentityDecision(CatalogueIdentityHold hold) =>
