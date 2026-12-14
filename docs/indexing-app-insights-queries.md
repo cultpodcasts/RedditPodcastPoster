@@ -149,7 +149,7 @@ Deployed or pending (diagnostic logging work — `HourlyOrchestration`, `Orchest
 | `Spotify enrich miss:` | `SpotifyEpisodeEnricher` | Warning — no Spotify candidate matched, with rejection context |
 | `Spotify episode not available in market:` | `SpotifyNonPlayableSkipLogger` | **Error** — dropped; Spotify returned `restrictions.reason=market` |
 | `Skipping Spotify episode` | `SpotifyNonPlayableSkipLogger` | Warning — dropped; non-playable for a reason other than market |
-| `Spotify episode returned despite market:` | `SpotifyEpisodeResolver` (`LogReturnedDespiteMarket`) | Warning — direct episode-id lookup kept the episode. Not a skip |
+| `Spotify episode returned despite market:` | `SpotifyEpisodeResolver` (`LogReturnedDespiteMarket`) | Warning — kept, not a skip: a direct episode-id lookup, a show-listing item (`SpotifyPodcastEpisodesProvider`) or a catalogue match (`SpotifyEpisodeResolver`) that is non-playable with `reason=market` (age-restricted episodes, #1795). Volume: one Warning per age-restricted episode per listing run |
 | `Spotify pagination circuit-breaker tripped:` | Spotify paginators | **Error** — a bounded catalogue walk hit `MaxPages` / `MaxWalkBackPages`; in-window episodes may be missing |
 | `Spotify expensive-query flag flipped:` | `SpotifyExpensiveQueryFlag` | Warning — conclusive catalogue-order probe changed `SpotifyEpisodesQueryIsExpensive` |
 | `YouTube expensive-query flag flipped:` | `YouTubeExpensiveQueryFlag` | Warning — conclusive playlist-order probe changed `YouTubePlaylistQueryIsExpensive` |
@@ -924,7 +924,7 @@ AppTraces
 | order by TimeGenerated desc
 ```
 
-`SeverityLevel == 3` (Error) is a dropped market-unavailable episode or a tripped circuit breaker; `2` (Warning) is an enrich miss, another non-playable skip, or `Spotify episode returned despite market:` (kept on a direct episode-id lookup — that prefix is intentionally absent from the skip filter above).
+`SeverityLevel == 3` (Error) is a dropped market-unavailable episode or a tripped circuit breaker; `2` (Warning) is an enrich miss, another non-playable skip, or `Spotify episode returned despite market:` (kept on a direct episode-id lookup, show listing or catalogue match; one per age-restricted episode per listing run — that prefix is intentionally absent from the skip filter above).
 
 ### B. Ascending pagination circuit breaker (quota cap hit)
 
