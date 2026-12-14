@@ -215,7 +215,7 @@ public class SpotifyPodcastEpisodesProvider(
             {
                 // Age-restricted (18+) episodes are listed non-playable with reason 'market' when no user
                 // token is supplied; keep them so they reach matching (#1795). Other reasons are dropped.
-                if (SpotifyNonPlayableSkipLogger.IsMarketUnavailable(episode.GetSpotifyRestrictionReason()))
+                if (SpotifyNonPlayableSkipLogger.IsKeptDespiteMarket(episode))
                 {
                     SpotifyNonPlayableSkipLogger.LogReturnedDespiteMarket(logger, episode, market);
                     free.Add(episode);

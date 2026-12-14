@@ -60,7 +60,9 @@ episodes in two places (`SpotifyPodcastEpisodesProvider.TakeFreeEpisodes` for sh
 The drop happens after pagination, so keeping more items does not change page-size maths, `expensiveQueryFound`, the
 `SkipExpensive*` flags or cold-start caps (see `docs/catalogue-pagination.md`). Accepted risk: an episode that is
 genuinely unavailable in the configured market is now also accepted. Apple and YouTube have no equivalent filter.
-`SpotifySearcher` and `SpotifyEpisodeProvider` still drop every non-playable episode (not part of the show-listing/match path).
+The Indexer path admits them too: `EpisodeProvider` -> `SpotifyEpisodeRetrievalHandler` -> `SpotifyEpisodeProvider` (which re-filters with
+`SpotifyNonPlayableSkipLogger.IsKeptDespiteMarket`, no second log) -> `SpotifyPodcastEpisodesProvider`. Submit/enrich/resolver use the resolver
+and enrichers above. `SpotifySearcher` (title/discovery search) still drops every non-playable episode, by design unchanged.
 
 ## How to adjust it
 

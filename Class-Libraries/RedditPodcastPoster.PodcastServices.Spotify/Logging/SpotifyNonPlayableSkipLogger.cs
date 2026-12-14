@@ -33,6 +33,16 @@ public static class SpotifyNonPlayableSkipLogger
     public static bool IsMarketUnavailable(string restrictionReason) =>
         string.Equals(restrictionReason, MarketRestrictionReason, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A non-playable show-listing episode kept because its restriction reason is <c>market</c> (age-restricted
+    /// episodes seen without a user token, #1795). Shared by the show-listing provider and its Indexer wrapper.
+    /// </summary>
+    public static bool IsKeptDespiteMarket(SimpleEpisode episode)
+    {
+        ArgumentNullException.ThrowIfNull(episode);
+        return !episode.IsPlayable && IsMarketUnavailable(episode.GetSpotifyRestrictionReason());
+    }
+
     public static void Log(
         ILogger logger,
         SimpleEpisode episode,
