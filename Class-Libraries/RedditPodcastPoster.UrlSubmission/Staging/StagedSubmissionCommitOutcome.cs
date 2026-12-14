@@ -1,4 +1,5 @@
 using RedditPodcastPoster.Models.ContentKinds;
+using RedditPodcastPoster.Models.StagedSubmissions;
 
 namespace RedditPodcastPoster.UrlSubmission.Staging;
 
@@ -63,13 +64,18 @@ public enum StagedCommitOutcomeKind
 /// ids written, and whether a new parent was created. It never carries the staged document; the caller GETs it.
 /// </summary>
 /// <param name="Message">A reason for a refusal, for the curator. Not a read model.</param>
+/// <param name="Urls">
+/// One outcome per stored URL other than the submitted one (#1686): attached, conflict, not matched or failed. A URL that
+/// is not attached never undoes the commit. <c>null</c> when the item had no other URL.
+/// </param>
 public sealed record StagedCommitOutcome(
     StagedCommitOutcomeKind Outcome,
     ContentKind? Kind = null,
     Guid? ParentId = null,
     Guid? ChildId = null,
     bool ParentCreated = false,
-    string? Message = null)
+    string? Message = null,
+    IReadOnlyList<StagedSubmissionCommitUrl>? Urls = null)
 {
     public static StagedCommitOutcome Of(StagedCommitOutcomeKind outcome, string? message = null) =>
         new(outcome, Message: message);

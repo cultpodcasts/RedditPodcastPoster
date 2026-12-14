@@ -86,4 +86,26 @@ public sealed class StagedSubmissionCommitOutcomeDto
     [JsonPropertyName("message")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Message { get; init; }
+
+    /// <summary>
+    /// One outcome per stored URL other than the submitted one (#1686): <c>Attached</c>, <c>Conflict</c>, <c>NotMatched</c>
+    /// or <c>Failed</c>. A URL that is not attached never undoes the commit. Absent when the item had only one URL.
+    /// </summary>
+    [JsonPropertyName("urls")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StagedSubmissionCommitUrlDto>? Urls { get; init; }
+}
+
+/// <summary>The commit outcome of one stored URL (#1686). Not a read model: the caller GETs the item for its URLs.</summary>
+public sealed class StagedSubmissionCommitUrlDto
+{
+    [JsonPropertyName("url")]
+    public required string Url { get; init; }
+
+    [JsonPropertyName("outcome")]
+    public required string Outcome { get; init; }
+
+    [JsonPropertyName("message")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Message { get; init; }
 }
