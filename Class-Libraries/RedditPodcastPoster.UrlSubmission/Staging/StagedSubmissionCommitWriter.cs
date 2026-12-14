@@ -75,6 +75,12 @@ public sealed class StagedSubmissionCommitWriter(
             return StagedCommitWriteResult.Rejected("A language decision is still required for the new parent.");
         }
 
+        if (created.RedirectRefusal is { } refusal)
+        {
+            // #1792: nothing was written (the guard runs before the parent's file key and save), so the lease reverts.
+            return StagedCommitWriteResult.Rejected(refusal.Message);
+        }
+
         if (!created.Succeeded)
         {
             return StagedCommitWriteResult.Rejected($"The new {parentKind} could not be created: {created.Outcome}.");

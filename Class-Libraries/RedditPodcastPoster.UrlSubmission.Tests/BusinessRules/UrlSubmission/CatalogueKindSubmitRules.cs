@@ -26,10 +26,12 @@ using RedditPodcastPoster.PodcastServices.Handlers;
 using RedditPodcastPoster.Tubi.Matching;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
+using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Tests.Support;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Planning;
 using RedditPodcastPoster.UrlSubmission.Processors;
+using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.People.Enrichers;
 using RedditPodcastPoster.People.Models;
 using RedditPodcastPoster.Subjects.Enrichers;
@@ -1934,6 +1936,271 @@ public class CatalogueKindSubmitRules
             PrefetchedMeta: prefetched,
             ClassificationSignals: SubmitContentClassifier.FromSubmission(url, categorised));
         return (categorised, options);
+    }
+
+    public static TheoryData<string, bool> KindsAndPlanOnly
+    {
+        get
+        {
+            var data = new TheoryData<string, bool>();
+            foreach (var kind in new[] { "film", "tv", "news" })
+            {
+                data.Add(kind, false);
+                data.Add(kind, true);
+            }
+
+            return data;
+        }
+    }
+
+    private static CatalogueCreationKind CreationKind(string kind) => kind switch
+    {
+        "film" => CatalogueCreationKind.Film,
+        "tv" => CatalogueCreationKind.TvShow,
+        _ => CatalogueCreationKind.NewsOrganisation
+    };
+
+    private Mock<ICatalogueParentNameGuard> NameGuard(CatalogueParentNameCheck check)
+    {
+        var guard = _mocker.GetMock<ICatalogueParentNameGuard>();
+        guard.Setup(x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(check);
+        return guard;
+    }
+
+    private void NothingWasWritten()
+    {
+        _films.Should().BeEmpty();
+        _shows.Should().BeEmpty();
+        _episodes.Should().BeEmpty();
+        _organisations.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When the name a film, TV show or news organisation submit would create is a live redirect source, the submit " +
+        "is refused (Rejected, with a Blocked refusal naming the redirect key and target) and nothing is saved, " +
+        "immediate or plan-only, because the new item's URLs would be redirected to another item (#1792).")]
+    [MemberData(nameof(KindsAndPlanOnly))]
+    public async Task create_is_refused_and_writes_nothing_when_the_name_is_a_live_redirect_source(
+        string kind, bool planOnly)
+    {
+        // Arrange
+        UseEnabledFlag();
+        var name = _fixture.CreateTitle();
+        var target = _fixture.CreateTitle();
+        var guard = NameGuard(new CatalogueParentNameCheck(
+            CatalogueParentNameOutcome.Blocked, "blocked by a rename", $"x/{name}", target));
+        var source = NamedSource(kind, name);
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!) with { PlanOnly = planOnly });
+
+        // Assert
+        result.Should().NotBeNull();
+        result!.Rejected.Should().BeTrue();
+        result.RejectionMessage.Should().Be("blocked by a rename");
+        result.NameRedirectRefusal.Should().NotBeNull();
+        result.NameRedirectRefusal!.Outcome.Should().Be(CatalogueParentNameOutcome.Blocked);
+        result.NameRedirectRefusal.IsRetryable.Should().BeFalse();
+        result.NameRedirectRefusal.RedirectKey.Should().Be($"x/{name}");
+        result.NameRedirectRefusal.RedirectTarget.Should().Be(target);
+        result.Plan.Should().BeNull();
+        result.PlayableId.Should().BeNull();
+        guard.Verify(x => x.Check(CreationKind(kind), name, It.IsAny<CancellationToken>()), Times.Once);
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
+        "When the redirect store cannot be read, a film, TV show or news organisation create is refused as a retryable " +
+        "Unavailable refusal and nothing is saved, as a rename fails and changes nothing when the same read fails (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task create_is_refused_as_retryable_when_the_redirect_store_cannot_be_read(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Unavailable, "store unreadable, retry"));
+        var source = NamedSource(kind, _fixture.CreateTitle());
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeTrue();
+        result.NameRedirectRefusal!.Outcome.Should().Be(CatalogueParentNameOutcome.Unavailable);
+        result.NameRedirectRefusal.IsRetryable.Should().BeTrue();
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
+        "When the name is not a live redirect source, a film, TV show or news organisation is created as before, and the " +
+        "guard is asked once about the kind and the exact name being created (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task create_proceeds_when_the_name_is_clear(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        var name = _fixture.CreateTitle();
+        var guard = NameGuard(new CatalogueParentNameCheck());
+        var source = NamedSource(kind, name);
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        result.NameRedirectRefusal.Should().BeNull();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        guard.Verify(x => x.Check(CreationKind(kind), name, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A TV episode submitted under an existing show is stored without asking the redirect guard, even when the guard " +
+        "would block the name, because only a show this submit creates is checked and an existing show never reads the store (#1792).")]
+    public async Task tv_episode_under_an_existing_show_never_consults_the_guard()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var series = _fixture.CreateTitle();
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .Returns(Yield([new TvShow(series)]));
+        var guard = NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var source = NamedSource("tv", series);
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), TvOptions(source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _episodes.Should().ContainSingle();
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A news report submitted under an existing organisation is stored without asking the redirect guard, even when " +
+        "the guard would block the name, because an existing organisation never reads the redirect store (#1792).")]
+    public async Task news_report_under_an_existing_organisation_never_consults_the_guard()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var outlet = _fixture.CreateTitle();
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
+            .Returns(Yield([new NewsOrganisation(outlet)]));
+        var guard = NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var source = NamedSource("news", outlet);
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), NewsOptions(source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _reports.Should().ContainSingle();
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A film already stored for the submitted URL is enriched without asking the redirect guard, even when the guard " +
+        "would block the title, because a resubmit of an existing film never reads the redirect store (#1792).")]
+    public async Task resubmitting_an_existing_film_never_consults_the_guard()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var source = NamedSource("film", _fixture.CreateTitle());
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        await sut.TrySubmit(Categorised(source), FilmOptions(source.Url!));
+        _films.Should().ContainSingle();
+        var guard = NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        guard.Invocations.Clear(); // only calls after the first create count
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), FilmOptions(source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        _films.Should().ContainSingle();
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "A film, TV show or news organisation whose name is a live redirect source is refused before the language gate is evaluated, so a curator is never prompted for a language and only then refused (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task blocked_name_never_reaches_the_language_gate(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var gate = _mocker.GetMock<ICatalogueLanguageGate>();
+        var source = NamedSource(kind, _fixture.CreateTitle());
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!) with { EnforceLanguageGate = true });
+
+        // Assert
+        result!.NameRedirectRefusal.Should().NotBeNull();
+        result.LanguageHold.Should().BeNull();
+        gate.Invocations.Should().BeEmpty();
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
+        "When the redirect check is cancelled, the submit throws OperationCanceledException (the Api reports Failed) and " +
+        "nothing is saved, because the guard runs before any write (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task cancelled_redirect_check_writes_nothing(string kind)
+    {
+        // Arrange
+        // TrySubmit takes no CancellationToken, so the cancellation here comes from the (mocked) guard; the token-driven
+        // path is pinned on the creator, which does take one.
+        UseEnabledFlag();
+        _mocker.GetMock<ICatalogueParentNameGuard>()
+            .Setup(x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var source = NamedSource(kind, _fixture.CreateTitle());
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var act = () => sut.TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
+        "With the default no-op guard (a host without the redirect store, such as the SubmitUrl and EnrichExistingEpisodes console apps) a film, TV " +
+        "show or news organisation create is never blocked, so those hosts run unchanged (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task default_guard_never_blocks_a_create(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        _mocker.Use<ICatalogueParentNameGuard>(new NoOpCatalogueParentNameGuard());
+        var source = NamedSource(kind, _fixture.CreateTitle());
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        result.NameRedirectRefusal.Should().BeNull();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
     }
 
     private void VerifyHeroPromoted(Guid playableId, bool expectPromoted) =>

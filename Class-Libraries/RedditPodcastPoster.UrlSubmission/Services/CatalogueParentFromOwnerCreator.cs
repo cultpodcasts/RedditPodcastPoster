@@ -61,6 +61,7 @@ public sealed class CatalogueParentFromOwnerCreator(
     ITvShowRepository tvShows,
     ICatalogueLanguageGate languageGate,
     IFileKeyAllocator fileKeyAllocator,
+    ICatalogueParentNameGuard nameGuard,
     ILogger<CatalogueParentFromOwnerCreator> logger) : ICatalogueParentFromOwnerCreator
 {
     public async Task<CreateParentFromOwnerResult> Create(
@@ -157,6 +158,27 @@ public sealed class CatalogueParentFromOwnerCreator(
                 OwnerIds: ids,
                 ConflictParentKind: sameName.Kind,
                 ConflictParentIds: sameName.Ids);
+        }
+
+        // #1792: a name that is a live redirect source (an earlier rename left news/A or tv/A pointing elsewhere) would
+        // have the new parent's URLs redirected away. Checked after the owner / id / name matches above (so an existing
+        // parent or a resume never reads the redirect store) and before the language gate, file key and save. Where
+        // the host has no redirect store the guard is the no-op default and always clear.
+        cancellationToken.ThrowIfCancellationRequested();
+        var nameCheck = await nameGuard.Check(
+            request.Kind == CatalogueParentKind.NewsOrganisation
+                ? CatalogueCreationKind.NewsOrganisation
+                : CatalogueCreationKind.TvShow,
+            name,
+            cancellationToken);
+        if (!nameCheck.IsClear)
+        {
+            return new CreateParentFromOwnerResult(
+                nameCheck.Outcome == CatalogueParentNameOutcome.Blocked
+                    ? CreateParentFromOwnerOutcome.RedirectConflict
+                    : CreateParentFromOwnerOutcome.RedirectCheckUnavailable,
+                OwnerIds: ids,
+                RedirectRefusal: CatalogueNameRedirectRefusal.From(nameCheck));
         }
 
         var parentNoun = request.Kind == CatalogueParentKind.NewsOrganisation ? "News organisation" : "TV show";

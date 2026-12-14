@@ -558,6 +558,39 @@ public class SubmitUrlServiceTests
         result.Result.Rejected.Should().BeTrue();
     }
 
+    [Theory(DisplayName =
+        "When a submit is refused because the name it would create is a live redirect source, the API maps it to " +
+        "RedirectConflict, and when the redirect store was unreadable to the retryable RedirectCheckUnavailable, " +
+        "both carrying the refusal message and the result, instead of the generic Rejected (#1792).")]
+    [InlineData(RedditPodcastPoster.UrlSubmission.Services.CatalogueParentNameOutcome.Blocked, SubmitUrlStatus.RedirectConflict)]
+    [InlineData(RedditPodcastPoster.UrlSubmission.Services.CatalogueParentNameOutcome.Unavailable, SubmitUrlStatus.RedirectCheckUnavailable)]
+    public async Task redirect_refusal_is_mapped_to_its_own_status(
+        RedditPodcastPoster.UrlSubmission.Services.CatalogueParentNameOutcome outcome, SubmitUrlStatus expected)
+    {
+        // Arrange
+        var refusal = new RedditPodcastPoster.UrlSubmission.Services.CatalogueNameRedirectRefusal(
+            outcome, "name is a redirect source", "tv/a", "b");
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(s => s.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(new SubmitResult(
+                SubmitResultState.None,
+                SubmitResultState.None,
+                ContentKind: SubmitClassification.TvShowEpisode,
+                Rejected: true,
+                RejectionMessage: refusal.Message,
+                NameRedirectRefusal: refusal));
+        var request = new SubmitUrlRequest { Url = new Uri($"https://example.com/{_fixture.Create<string>()}") };
+        var sut = _mocker.CreateInstance<SubmitUrlService>();
+
+        // Act
+        var result = await sut.SubmitAsync(request, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(expected);
+        result.Message.Should().Be("name is a redirect source");
+        result.Result!.NameRedirectRefusal.Should().Be(refusal);
+    }
+
     [Fact(DisplayName =
         "When submit needs a curator, the API does not return success.")]
     public async Task curator_hold_is_not_ok()
