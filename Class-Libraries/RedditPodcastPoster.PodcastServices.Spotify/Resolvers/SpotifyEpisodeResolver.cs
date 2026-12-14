@@ -119,6 +119,15 @@ public class SpotifyEpisodeResolver(
             return episode;
         }
 
+        // Age-restricted (18+) episodes come back non-playable with reason 'market' when no user token is
+        // supplied. The show lists the episode and it was matched by title/date, so keep it (#1795);
+        // every other non-playable reason (payment_required, absent) is still dropped.
+        if (SpotifyNonPlayableSkipLogger.IsMarketUnavailable(episode.GetSpotifyRestrictionReason()))
+        {
+            SpotifyNonPlayableSkipLogger.LogReturnedDespiteMarket(logger, episode, market);
+            return episode;
+        }
+
         SpotifyNonPlayableSkipLogger.Log(logger, episode, market);
         return null;
     }
