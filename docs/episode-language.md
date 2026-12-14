@@ -93,6 +93,14 @@ Capture `previousPodcastLanguage` **before** applying the podcast change request
 
 ---
 
+## Language names on Linux (ICU gap)
+
+Language names and codes come from `NeutralCultureLanguageLookup` (.NET neutral `CultureInfo`). Production is Azure Functions Flex Consumption on Linux, whose ICU data (Ubuntu 24.04, libicu 74.2 checked) has **no** neutral culture for `ss` (siSwati), `nr`, `st`, `tn`, `ts`, `ve` or `nso`; Windows has all seven, so a Windows-only test run hides the gap (#1793 / #1796).
+
+`FallbackLanguages` supplies those seven, merged **only for a code the platform did not supply**, so on Windows the stored names and `TryResolveByCode` are unchanged and a future ICU with the code takes over. The extra spellings below are added on every host (they also resolve on Windows and add `ListAll` rows there). Names are Windows' own `EnglishName`; ISO 639-3 reference names and a few endonyms (Swati, Swazi, Siswati, Southern Sotho, Tswana, Tsonga, Northern Sotho, Pedi, Tshivenda ...; never a name another culture already owns, e.g. isiNdebele is North Ndebele `nd`) are accepted as extra spellings. `CatalogueLanguageDetector` reuses the lookup for names and has function words for `ss` only. Do not add other languages here without a ticket and a source for the name and codes. Tests inject the platform culture list via `NeutralCultureLanguageIndex`, so the rules hold on any host; run them on Linux too.
+
+---
+
 ## Tests (integrity)
 
 - `EpisodeLanguageResolutionRules` — read anti-coalesce; `FollowsPodcastDefault` / default-change matrix
