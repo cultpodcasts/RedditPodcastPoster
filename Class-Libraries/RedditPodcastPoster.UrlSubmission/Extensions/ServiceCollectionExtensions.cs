@@ -71,6 +71,9 @@ public static class ServiceCollectionExtensions
 
         // The catalogue submitters measure the hero week window with this clock.
         services.TryAddSingleton(TimeProvider.System);
+        // #1792: the redirect store is Api-only configuration, so a host without one never blocks a create. The Api
+        // registers its redirect-backed guard after this, which replaces the default.
+        services.TryAddScoped<ICatalogueParentNameGuard, NoOpCatalogueParentNameGuard>();
         return services
             .AddSingleton<ICatalogueLanguageDetector, CatalogueLanguageDetector>()
             .AddScoped<ISupportedLanguageRegistrar, UnconfiguredSupportedLanguageRegistrar>()

@@ -39,6 +39,18 @@ public class PostSubmitUrlHandler(
                 await ctx.NotFound(new { message = result.Message }, c),
             SubmitUrlStatus.BadRequest =>
                 await ctx.BadRequest(new { message = result.Message }, c),
+            SubmitUrlStatus.RedirectConflict =>
+                await ctx.Conflict(
+                    new
+                    {
+                        message = result.Message,
+                        retryable = false,
+                        redirectKey = result.Result?.NameRedirectRefusal?.RedirectKey,
+                        redirectTarget = result.Result?.NameRedirectRefusal?.RedirectTarget
+                    },
+                    c),
+            SubmitUrlStatus.RedirectCheckUnavailable =>
+                await ctx.Json(HttpStatusCode.ServiceUnavailable, new { message = result.Message, retryable = true }, c),
             SubmitUrlStatus.Rejected =>
                 await ctx.BadRequest(
                     new SubmitDispositionResponse(

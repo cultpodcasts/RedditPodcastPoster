@@ -154,6 +154,16 @@ public class SubmitUrlService(
                 },
                 submitOptions);
 
+            if (result.NameRedirectRefusal is { } redirectRefusal)
+            {
+                return new SubmitUrlResult(
+                    redirectRefusal.IsRetryable
+                        ? SubmitUrlStatus.RedirectCheckUnavailable
+                        : SubmitUrlStatus.RedirectConflict,
+                    result,
+                    redirectRefusal.Message);
+            }
+
             if (result.Rejected)
             {
                 return new SubmitUrlResult(SubmitUrlStatus.Rejected, result);

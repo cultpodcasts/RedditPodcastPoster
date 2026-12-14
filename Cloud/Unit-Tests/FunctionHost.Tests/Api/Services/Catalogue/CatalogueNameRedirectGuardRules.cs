@@ -40,6 +40,7 @@ public class CatalogueNameRedirectGuardRules
     [InlineData(CatalogueRedirectKind.TvShow, "TV show")]
     [InlineData(CatalogueRedirectKind.TvShowToNewsShow, "TV show")]
     [InlineData(CatalogueRedirectKind.Film, "film")]
+    [InlineData(CatalogueRedirectKind.NewsShow, "news show")]
     public async Task name_that_is_a_redirect_source_is_blocked(CatalogueRedirectKind kind, string noun)
     {
         // Arrange

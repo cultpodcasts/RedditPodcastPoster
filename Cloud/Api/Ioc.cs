@@ -78,6 +78,8 @@ public static class Ioc
             .AddShortnerServices()
             .AddRedirectServices()
             .AddScoped<ICatalogueNameRedirectGuard, CatalogueNameRedirectGuard>()
+            // #1792: replaces AddUrlSubmission's no-op default so URL-submit creates read the redirect store (Api only).
+            .AddScoped<RedditPodcastPoster.UrlSubmission.Services.ICatalogueParentNameGuard, CatalogueParentNameGuardAdapter>()
             .AddPushSubscriptions()
             .AddScoped<IClientPrincipalFactory, ClientPrincipalFactory>()
             .AddAuth0Validation()
