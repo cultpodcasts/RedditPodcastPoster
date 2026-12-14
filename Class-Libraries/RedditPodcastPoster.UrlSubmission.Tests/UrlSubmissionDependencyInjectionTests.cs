@@ -75,8 +75,8 @@ public class UrlSubmissionDependencyInjectionTests
     }
 
     [Fact(DisplayName =
-        "AddUrlSubmission registers the no-op redirect-name guard by default, and a guard a host registers first (the Api's) is kept, " +
-        "so hosts without the redirect store (Discovery, Indexer, console apps) run unchanged and never block a create (#1792).")]
+        "AddUrlSubmission registers the no-op redirect-name guard by default, and a guard a host registers after it (the Api's) replaces it, " +
+        "so the hosts that call AddUrlSubmission without the redirect store (the SubmitUrl and EnrichExistingEpisodes console apps) run unchanged and never block a create (#1792).")]
     public async Task default_name_guard_is_a_no_op_and_a_host_registration_wins()
     {
         // Arrange

@@ -86,9 +86,10 @@ The URL-submit creation sites (`CatalogueKindSubmitter` for a film, a TV show or
 `CatalogueParentFromOwnerCreator` for a staged commit's new organisation or TV show) call the same rule through
 `ICatalogueParentNameGuard` in `RedditPodcastPoster.UrlSubmission`. Only the Api has the redirect store (the KV / Cloudflare
 settings behind `IRedirectService`), so the guard is a seam: `AddUrlSubmission` registers `NoOpCatalogueParentNameGuard` (always Clear)
-and the Api registers `CatalogueParentNameGuardAdapter` after it, which asks `ICatalogueNameRedirectGuard`. A host without the
-redirect store (Discovery, Indexer, the console apps) therefore runs unchanged and does **not** check redirect sources: the guard only
-protects the Api-initiated submit, staged commit and discovery curation, which all run in the Api.
+and the Api registers `CatalogueParentNameGuardAdapter` after it (replacing the default), which asks `ICatalogueNameRedirectGuard`.
+Only the Api, and the `SubmitUrl` and `EnrichExistingEpisodes` console apps, call `AddUrlSubmission` (Discovery and the Indexer do not),
+so the console apps get the no-op default and create parents **without** this guard. That is an accepted gap (a manual CLI, no redirect
+store there). The guard protects the Api-initiated submit, staged commit and discovery curation, which all run in the Api.
 
 - Order, per site: existing-parent / existing-film match first (an existing parent, a resume and a re-submit of a stored film never read
   the KV), then the guard, then the language gate, file key and save. A new parent whose name is taken (`NameTaken`) is reported before the guard.
@@ -96,7 +97,7 @@ protects the Api-initiated submit, staged commit and discovery curation, which a
   maps it to **409** `{ message, retryable: false, redirectKey, redirectTarget }`. Unreadable KV: `NameRedirectRefusal.Unavailable`, **503**
   `{ message, retryable: true }`. Nothing is written in either case (plan-only included). A cancelled check throws
   `OperationCanceledException` before any write (the Api reports Failed).
-- A path that only knows `Rejected` (staged `stage`, discovery curation) still refuses with the message; a staged commit of a new
+- A path that only knows `Rejected` (staged `stage`) still refuses with the message; discovery curation fails the item with the refusal text, stating "retry shortly" for an unreadable store and "not retryable" for a blocked name; a staged commit of a new
   organisation / TV show returns `RedirectConflict` / `RedirectCheckUnavailable` from `CatalogueParentFromOwnerCreator`, which the commit
   writer reports as a refusal, the lease reverting because no parent was written.
 - `NewsShowService.CreateAsync` now calls the same shared guard (`CatalogueRedirectKind.NewsShow`) instead of its own copy of the read;

@@ -26,6 +26,7 @@ using RedditPodcastPoster.PodcastServices.Handlers;
 using RedditPodcastPoster.Tubi.Matching;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
+using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Tests.Support;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Planning;
@@ -2136,12 +2137,36 @@ public class CatalogueKindSubmitRules
     }
 
     [Theory(DisplayName =
+        "A film, TV show or news organisation whose name is a live redirect source is refused before the language gate is evaluated, so a curator is never prompted for a language and only then refused (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task blocked_name_never_reaches_the_language_gate(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var gate = _mocker.GetMock<ICatalogueLanguageGate>();
+        var source = NamedSource(kind, _fixture.CreateTitle());
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!) with { EnforceLanguageGate = true });
+
+        // Assert
+        result!.NameRedirectRefusal.Should().NotBeNull();
+        result.LanguageHold.Should().BeNull();
+        gate.Invocations.Should().BeEmpty();
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
         "When the redirect check is cancelled, the submit throws OperationCanceledException (the Api reports Failed) and " +
         "nothing is saved, because the guard runs before any write (#1792).")]
     [MemberData(nameof(Kinds))]
     public async Task cancelled_redirect_check_writes_nothing(string kind)
     {
         // Arrange
+        // TrySubmit takes no CancellationToken, so the cancellation here comes from the (mocked) guard; the token-driven
+        // path is pinned on the creator, which does take one.
         UseEnabledFlag();
         _mocker.GetMock<ICatalogueParentNameGuard>()
             .Setup(x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -2158,7 +2183,7 @@ public class CatalogueKindSubmitRules
     }
 
     [Theory(DisplayName =
-        "With the default no-op guard (a host without the redirect store, such as Discovery or the Indexer) a film, TV " +
+        "With the default no-op guard (a host without the redirect store, such as the SubmitUrl and EnrichExistingEpisodes console apps) a film, TV " +
         "show or news organisation create is never blocked, so those hosts run unchanged (#1792).")]
     [MemberData(nameof(Kinds))]
     public async Task default_guard_never_blocks_a_create(string kind)

@@ -1032,6 +1032,29 @@ public class CatalogueParentFromOwnerCreatorRules
     }
 
     [Theory(DisplayName =
+        "A new organisation or TV show whose name is a live redirect source is refused before the language gate is evaluated, so a curator is never prompted for a language and only then refused (#1792).")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task blocked_name_never_reaches_the_language_gate(OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var gate = _mocker.GetMock<ICatalogueLanguageGate>();
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting() with { EnforceLanguageGate = true });
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.RedirectConflict);
+        gate.Invocations.Should().BeEmpty();
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
         "When the create is cancelled before the redirect check, the create throws OperationCanceledException and " +
         "nothing is allocated or saved (the Api reports Failed) (#1792).")]
     [MemberData(nameof(PlatformsAndKinds))]
@@ -1059,7 +1082,7 @@ public class CatalogueParentFromOwnerCreatorRules
 
     [Theory(DisplayName =
         "With the default no-op guard (a host without the redirect store) a new parent is created exactly as before, " +
-        "so Discovery and the Indexer run unchanged (#1792).")]
+        "so those hosts run unchanged (#1792).")]
     [MemberData(nameof(PlatformsAndKinds))]
     public async Task default_guard_never_blocks_a_create(OwnerPlatform platform, CatalogueParentKind kind)
     {

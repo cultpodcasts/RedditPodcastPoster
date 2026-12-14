@@ -301,6 +301,34 @@ public class DiscoveryKindClassificationRules
         thrown.Which.Message.Should().Contain(rejected ? "not accepted" : "curator");
     }
 
+    [Theory(DisplayName =
+        "A discovered item whose film, TV show or news organisation name is a live redirect source fails with a reason that says it is not retryable, and one whose redirect store could not be read fails with a reason that says retry shortly, so the curator can tell a hard refusal from a transient one (#1792).")]
+    [InlineData(false, "not retryable")]
+    [InlineData(true, "retry shortly")]
+    public async Task redirect_refusals_fail_with_a_retryability_reason(bool unavailable, string expected)
+    {
+        // Arrange
+        UseFlag(true);
+        var url = YouTubeUrl();
+        CategoriserReturns(url, NonPodcastItem(FilmSource()));
+        var refusal = new RedditPodcastPoster.UrlSubmission.Services.CatalogueNameRedirectRefusal(
+            unavailable
+                ? RedditPodcastPoster.UrlSubmission.Services.CatalogueParentNameOutcome.Unavailable
+                : RedditPodcastPoster.UrlSubmission.Services.CatalogueParentNameOutcome.Blocked,
+            "the redirect detail");
+        UseRecordingProcessor(new SubmitResult(SubmitResultState.None, SubmitResultState.None,
+            ContentKind: SubmitClassification.Film, Rejected: true, RejectionMessage: refusal.Message,
+            NameRedirectRefusal: refusal));
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+
+        // Act
+        var act = () => sut.Submit(Result(youTube: url), new IndexingContext(), DiscoveryOptions());
+
+        // Assert
+        var thrown = await act.Should().ThrowAsync<InvalidOperationException>();
+        thrown.Which.Message.Should().Contain(expected).And.Contain("the redirect detail");
+    }
+
     [Fact(DisplayName =
         "Signals a caller already supplied are kept, so discovery never overrides an explicit classification.")]
     public async Task caller_signals_are_kept()

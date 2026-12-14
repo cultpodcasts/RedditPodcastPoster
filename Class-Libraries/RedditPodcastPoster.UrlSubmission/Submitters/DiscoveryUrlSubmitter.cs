@@ -101,15 +101,25 @@ public class DiscoveryUrlSubmitter(
             return ProbeResult(submitResult);
         }
 
-        // Defensive: Reject / RequiresCurator come only from Netflix title hubs and Vimeo, which a discovery URL
-        // (Spotify / Apple / YouTube) cannot be today. A readable reason beats the adaptor's "Unknown state".
+        // A redirect-source name refusal (#1792): the film / TV show / news organisation this result would create has a
+        // name that is a live redirect source (Blocked), or the redirect store could not be read (Unavailable, retryable).
+        // Nothing was written. The message tells the curator which, so a retryable one is told to retry.
+        if (submitResult.NameRedirectRefusal is { } redirectRefusal)
+        {
+            throw new InvalidOperationException(
+                $"Discovery-result '{discoveryResult.Id}' was classified as {submitResult.ContentKind} but could not be created " +
+                (redirectRefusal.IsRetryable
+                    ? $"(retryable, retry shortly): {redirectRefusal.Message}"
+                    : $"(not retryable until the name or the stale redirect is changed): {redirectRefusal.Message}"));
+        }
+
+        // Defensive: otherwise Reject / RequiresCurator come only from Netflix title hubs and Vimeo, which a discovery
+        // URL (Spotify / Apple / YouTube) cannot be today. A readable reason beats the adaptor's "Unknown state".
         if (submitResult.Rejected || submitResult.RequiresCurator)
         {
             throw new InvalidOperationException(
                 $"Discovery-result '{discoveryResult.Id}' was classified as {submitResult.ContentKind} but " +
-                (submitResult.Rejected
-                    ? submitResult.NameRedirectRefusal?.Message ?? "the URL is not accepted for submit."
-                    : "needs a curator to confirm it."));
+                (submitResult.Rejected ? "the URL is not accepted for submit." : "needs a curator to confirm it."));
         }
 
         if (IsKind(submitResult.ContentKind) &&
