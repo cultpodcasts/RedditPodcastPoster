@@ -37,6 +37,8 @@ public class StagedSubmissionCommitterRules
     private StagedCommitWriteResult _writeResult = StagedCommitWriteResult.Written(parentCreated: false);
     private bool _etagRaceOnWrite;
     private int _writeCalls;
+    private readonly List<Uri> _attachedUrls = [];
+    private readonly Dictionary<Uri, StagedSubmissionUrlOutcome> _attachResults = [];
 
     public StagedSubmissionCommitterRules()
     {
@@ -66,6 +68,18 @@ public class StagedSubmissionCommitterRules
                 _writeRequests.Add(request);
             })
             .ReturnsAsync(() => _writeResult);
+        _mocker.GetMock<IStagedSubmissionCommitWriter>()
+            .Setup(x => x.AttachUrl(It.IsAny<StagedCommitWriteRequest>(), It.IsAny<Uri>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((StagedCommitWriteRequest _, Uri url, CancellationToken _) =>
+            {
+                var outcome = _attachResults.GetValueOrDefault(url, StagedSubmissionUrlOutcome.Attached);
+                if (outcome == StagedSubmissionUrlOutcome.Attached)
+                {
+                    _attachedUrls.Add(url);
+                }
+
+                return new StagedSubmissionCommitUrl { Url = url.ToString(), Outcome = outcome };
+            });
     }
 
     [Fact(DisplayName = "submitStaging off makes every commit action a no-op: nothing is read or written")]
@@ -1050,9 +1064,167 @@ public class StagedSubmissionCommitterRules
         _writeRequests.Should().HaveCount(2).And.OnlyContain(r => r.ParentId == thrown.ParentId && r.ChildId == thrown.ChildId);
     }
 
-    private StagedSubmission Staged(Uri? url = null, bool supervised = false) => _fixture
+    private const string SpotifyUrl = "https://open.spotify.com/episode/4abcXYZ";
+    private const string AppleUrl = "https://podcasts.apple.com/gb/podcast/show/id100?i=200";
+    private const string YouTubeUrl = "https://www.youtube.com/watch?v=abcdefghijk";
+
+    [Fact(DisplayName =
+        "committing a staged item with Spotify, Apple and YouTube URLs attaches every stored URL, not only the submitted one (#1686)")]
+    public async Task EveryStoredUrlIsAttachedAtCommit()
+    {
+        // Arrange
+        _document = Staged(storedUrls: [SpotifyUrl, AppleUrl, YouTubeUrl]);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, _etag, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        _attachedUrls.Should().Equal(new Uri(AppleUrl), new Uri(YouTubeUrl));
+        outcome.Urls.Should().HaveCount(2).And.OnlyContain(u => u.Outcome == StagedSubmissionUrlOutcome.Attached);
+        outcome.Urls!.Select(u => u.Url).Should().Equal(AppleUrl, YouTubeUrl);
+        _document.Commit!.Urls.Should().BeEquivalentTo(outcome.Urls);
+    }
+
+    [Fact(DisplayName =
+        "a stored URL that already belongs to a different item is reported as a Conflict for that URL only: the other URLs are still attached and the commit stands (#1686)")]
+    public async Task ConflictIsReportedPerUrlAndDoesNotAbortTheOthers()
+    {
+        // Arrange
+        _document = Staged(storedUrls: [SpotifyUrl, AppleUrl, YouTubeUrl]);
+        _mocker.GetMock<ICatalogueOwnershipGuard>()
+            .Setup(x => x.FindOwner(It.Is<Uri>(u => u.Host == "podcasts.apple.com"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CatalogueServiceUrlOwner(
+                ContentKind.Episode.ToString(), _fixture.Create<string>(), PlayableId: _fixture.Create<Guid>()));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, _etag, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        outcome.Urls!.Single(u => u.Url == AppleUrl).Outcome.Should().Be(StagedSubmissionUrlOutcome.Conflict);
+        outcome.Urls!.Single(u => u.Url == YouTubeUrl).Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        _attachedUrls.Should().Equal(new Uri(YouTubeUrl));
+        _document.State.Should().Be(StagedSubmissionState.Committed);
+    }
+
+    [Fact(DisplayName =
+        "a stored URL that cannot be attached (not matched, failed or invalid) is reported for that URL and never undoes the commit (#1686)")]
+    public async Task UnattachableUrlsAreReportedPerUrl()
+    {
+        // Arrange
+        _document = Staged(storedUrls: [SpotifyUrl, AppleUrl, YouTubeUrl, "not a url"]);
+        _attachResults[new Uri(AppleUrl)] = StagedSubmissionUrlOutcome.NotMatched;
+        _attachResults[new Uri(YouTubeUrl)] = StagedSubmissionUrlOutcome.Failed;
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, _etag, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        outcome.Urls!.Select(u => (u.Url, u.Outcome)).Should().Equal(
+            (AppleUrl, StagedSubmissionUrlOutcome.NotMatched),
+            (YouTubeUrl, StagedSubmissionUrlOutcome.Failed),
+            ("not a url", StagedSubmissionUrlOutcome.Failed));
+        _document.State.Should().Be(StagedSubmissionState.Committed);
+    }
+
+    [Fact(DisplayName =
+        "a writer that throws while attaching one stored URL does not stop the other URLs or the commit (#1686)")]
+    public async Task ThrowingAttachDoesNotAbortTheOthers()
+    {
+        // Arrange
+        _document = Staged(storedUrls: [SpotifyUrl, AppleUrl, YouTubeUrl]);
+        _mocker.GetMock<IStagedSubmissionCommitWriter>()
+            .Setup(x => x.AttachUrl(It.IsAny<StagedCommitWriteRequest>(), new Uri(AppleUrl), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("boom"));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, _etag, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        outcome.Urls!.Single(u => u.Url == AppleUrl).Outcome.Should().Be(StagedSubmissionUrlOutcome.Failed);
+        outcome.Urls!.Single(u => u.Url == YouTubeUrl).Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+    }
+
+    [Fact(DisplayName =
+        "a commit of an item with a single stored URL is unchanged: nothing is attached and no URL outcome is returned or stored (#1686)")]
+    public async Task SingleUrlCommitIsUnchanged()
+    {
+        // Arrange
+        _document = Staged();
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, _etag, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        outcome.Urls.Should().BeNull();
+        _document.Commit!.Urls.Should().BeNull();
+        _attachedUrls.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "a retry of a Committed multi-URL item returns AlreadyCommitted with the stored per-URL outcomes and attaches nothing again (#1686)")]
+    public async Task RetryOfCommittedReturnsStoredUrlOutcomesWithoutReattaching()
+    {
+        // Arrange
+        _document = Staged(storedUrls: [SpotifyUrl, AppleUrl]);
+        _document.State = StagedSubmissionState.Committed;
+        _document.Commit = Allocation(startedAgo: TimeSpan.FromMinutes(30), parentId: _podcast.Id);
+        _document.Commit.Urls =
+        [
+            new StagedSubmissionCommitUrl { Url = AppleUrl, Outcome = StagedSubmissionUrlOutcome.Conflict, Message = "taken" }
+        ];
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.AlreadyCommitted);
+        outcome.Urls.Should().BeEquivalentTo(_document.Commit.Urls);
+        _attachedUrls.Should().BeEmpty();
+        _writeCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName =
+        "resuming a commit that crashed after attaching a URL reports that URL Attached from its owner, without writing it again (#1686)")]
+    public async Task ResumeReportsAlreadyAttachedUrlWithoutWritingAgain()
+    {
+        // Arrange
+        _document = Staged(storedUrls: [SpotifyUrl, AppleUrl]);
+        _document.State = StagedSubmissionState.Committing;
+        _document.Decision = PodcastEpisode();
+        _document.Commit = Allocation(startedAgo: TimeSpan.FromMinutes(10), parentId: _podcast.Id);
+        var ownChild = _document.Commit.ChildId;
+        var owner = new CatalogueServiceUrlOwner(ContentKind.Episode.ToString(), _fixture.Create<string>(), PlayableId: ownChild);
+        _mocker.GetMock<ICatalogueOwnershipGuard>()
+            .Setup(x => x.FindOwner(It.IsAny<Uri>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(owner);
+        _writeResult = StagedCommitWriteResult.Exists(ownChild);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, null, _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        outcome.Urls.Should().ContainSingle().Which.Should().Match<StagedSubmissionCommitUrl>(
+            u => u.Url == AppleUrl && u.Outcome == StagedSubmissionUrlOutcome.Attached);
+        _attachedUrls.Should().BeEmpty();
+    }
+
+    private StagedSubmission Staged(Uri? url = null, bool supervised = false, string[]? storedUrls = null) => _fixture
         .Build<StagedSubmission>()
         .With(x => x.SubmittedUrl, url ?? new Uri(EpisodeLink))
+        .With(x => x.NormalisedUrls, storedUrls ?? [StagedSubmissionUrlNormaliser.Normalise(url ?? new Uri(EpisodeLink))])
         .With(x => x.State, StagedSubmissionState.Staged)
         .With(x => x.Submitter, new StagedSubmissionSubmitter
         {

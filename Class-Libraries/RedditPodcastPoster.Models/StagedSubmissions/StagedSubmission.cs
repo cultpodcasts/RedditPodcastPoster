@@ -542,4 +542,46 @@ public sealed class StagedSubmissionCommit
     [JsonPropertyName("error")]
     [JsonPropertyOrder(100)]
     public string? Error { get; set; }
+
+    /// <summary>
+    /// What happened to each stored URL other than the submitted one at commit (#1686: every stored URL is attached,
+    /// one outcome per URL). <c>null</c> when the item had only its submitted URL, or was committed before this field.
+    /// </summary>
+    [JsonPropertyName("urls")]
+    [JsonPropertyOrder(110)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionCommitUrl[]? Urls { get; set; }
+}
+
+/// <summary>What happened to one stored URL at commit (#1686). A non-attached URL never undoes the commit.</summary>
+public enum StagedSubmissionUrlOutcome
+{
+    /// <summary>The URL is on the committed item (added through the normal submit path, or already there).</summary>
+    Attached = 0,
+
+    /// <summary>The URL already belongs to a different item, so it was left alone.</summary>
+    Conflict,
+
+    /// <summary>The submit path found no stored item to add the URL to (it would have created a second item), so nothing was written.</summary>
+    NotMatched,
+
+    /// <summary>Attaching threw or was refused; the URL can be added later.</summary>
+    Failed
+}
+
+public sealed class StagedSubmissionCommitUrl
+{
+    [JsonPropertyName("url")]
+    [JsonPropertyOrder(10)]
+    public required string Url { get; set; }
+
+    [JsonPropertyName("outcome")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonPropertyOrder(20)]
+    public StagedSubmissionUrlOutcome Outcome { get; set; }
+
+    [JsonPropertyName("message")]
+    [JsonPropertyOrder(30)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Message { get; set; }
 }

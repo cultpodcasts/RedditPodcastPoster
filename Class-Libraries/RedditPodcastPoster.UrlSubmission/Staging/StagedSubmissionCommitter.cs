@@ -360,6 +360,8 @@ public sealed class StagedSubmissionCommitter(
         }
 
         allocation!.ParentCreated = result.ParentCreated;
+        var urls = await AttachStoredUrls(current, writeRequest, cancellationToken);
+        allocation.Urls = urls.Length == 0 ? null : urls;
         allocation.CompletedAt = DateTime.UtcNow;
         allocation.Steps = [.. allocation.Steps, "written"];
         allocation.Error = null;
@@ -387,7 +389,80 @@ public sealed class StagedSubmissionCommitter(
             allocation.Kind,
             allocation.ParentId,
             allocation.ChildId,
-            result.ParentCreated);
+            result.ParentCreated,
+            Urls: allocation.Urls);
+    }
+
+    /// <summary>
+    /// Attaches every stored URL other than the submitted one to the committed item (#1686, Jon option A): dropping them
+    /// would lose a discovered item's Apple or YouTube link. Each URL gets its own outcome and none can undo the commit.
+    /// A URL the catalogue already holds is decided here from its owner (this item: attached, another item: conflict);
+    /// an unowned URL goes to the writer, which enriches this item through the normal submit path. A retry that resumes
+    /// a crashed commit finds the URLs already on the item and reports them attached, so every step is idempotent.
+    /// </summary>
+    private async Task<StagedSubmissionCommitUrl[]> AttachStoredUrls(
+        StagedSubmission current,
+        StagedCommitWriteRequest writeRequest,
+        CancellationToken cancellationToken)
+    {
+        var submitted = StagedSubmissionUrlNormaliser.Normalise(current.SubmittedUrl);
+        var extras = current.NormalisedUrls
+            .Where(url => !string.Equals(url, submitted, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var results = new List<StagedSubmissionCommitUrl>(extras.Length);
+        foreach (var stored in extras)
+        {
+            if (!Uri.TryCreate(stored, UriKind.Absolute, out var url))
+            {
+                results.Add(new StagedSubmissionCommitUrl
+                {
+                    Url = stored, Outcome = StagedSubmissionUrlOutcome.Failed, Message = "The stored URL is not a valid absolute URL."
+                });
+                continue;
+            }
+
+            var result = await AttachStoredUrl(url, writeRequest, cancellationToken);
+            if (result.Outcome != StagedSubmissionUrlOutcome.Attached)
+            {
+                logger.LogWarning("Staged commit {StagedSubmissionId}: URL {Url} was {Outcome}: {Message}",
+                    current.Id, result.Url, result.Outcome, result.Message);
+            }
+
+            results.Add(result);
+        }
+
+        return [.. results];
+    }
+
+    private async Task<StagedSubmissionCommitUrl> AttachStoredUrl(
+        Uri url,
+        StagedCommitWriteRequest writeRequest,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var owner = await ownershipGuard.FindOwner(url, cancellationToken);
+            if (owner != null)
+            {
+                var onThisItem = owner.PlayableId == writeRequest.ChildId;
+                return new StagedSubmissionCommitUrl
+                {
+                    Url = url.ToString(),
+                    Outcome = onThisItem ? StagedSubmissionUrlOutcome.Attached : StagedSubmissionUrlOutcome.Conflict,
+                    Message = onThisItem ? null : "The URL already belongs to a different item."
+                };
+            }
+
+            return await writer.AttachUrl(writeRequest, url, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return new StagedSubmissionCommitUrl
+            {
+                Url = url.ToString(), Outcome = StagedSubmissionUrlOutcome.Failed, Message = exception.Message
+            };
+        }
     }
 
     /// <summary>
@@ -593,7 +668,8 @@ public sealed class StagedSubmissionCommitter(
     }
 
     private static StagedCommitOutcome Finished(StagedCommitOutcomeKind outcome, StagedSubmission current) =>
-        new(outcome, current.Commit?.Kind, current.Commit?.ParentId, current.Commit?.ChildId, current.Commit?.ParentCreated ?? false);
+        new(outcome, current.Commit?.Kind, current.Commit?.ParentId, current.Commit?.ChildId, current.Commit?.ParentCreated ?? false,
+            Urls: current.Commit?.Urls);
 
     private static bool IsEtagMismatch(string? etag, StagedSubmission current) =>
         etag is not null && !string.Equals(etag, current.ETag, StringComparison.Ordinal);

@@ -13,6 +13,18 @@ namespace RedditPodcastPoster.UrlSubmission.Staging;
 public interface IStagedSubmissionCommitWriter
 {
     Task<StagedCommitWriteResult> Write(StagedCommitWriteRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Attaches one more stored URL of the staged item to the item <see cref="Write"/> just wrote (#1686), through the
+    /// normal submit path: a plan-only submit decides whether the URL enriches this very item, and only then is it
+    /// persisted. A URL that belongs to a different item is a <see cref="StagedSubmissionUrlOutcome.Conflict"/>, a URL
+    /// that matches nothing is <see cref="StagedSubmissionUrlOutcome.NotMatched"/> (never created as a second item), and
+    /// a refused or throwing submit is <see cref="StagedSubmissionUrlOutcome.Failed"/>; none of them undoes the commit.
+    /// </summary>
+    Task<StagedSubmissionCommitUrl> AttachUrl(
+        StagedCommitWriteRequest request,
+        Uri url,
+        CancellationToken cancellationToken = default);
 }
 
 /// <param name="ParentId">The existing parent's id, or the pre-allocated id of a new parent. <c>null</c> for a film.</param>

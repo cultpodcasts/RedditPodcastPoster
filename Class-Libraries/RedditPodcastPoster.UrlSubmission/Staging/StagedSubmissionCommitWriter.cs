@@ -156,6 +156,79 @@ public sealed class StagedSubmissionCommitWriter(
         return StagedCommitWriteResult.Written(parentCreated);
     }
 
+    public async Task<StagedSubmissionCommitUrl> AttachUrl(
+        StagedCommitWriteRequest request,
+        Uri url,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(url);
+        try
+        {
+            return await AttachOne(request, url);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.Failed, ex.Message);
+        }
+    }
+
+    private async Task<StagedSubmissionCommitUrl> AttachOne(StagedCommitWriteRequest request, Uri url)
+    {
+        var decision = request.Decision;
+        var isEpisode = decision.Kind == ContentKind.Episode;
+        // The item exists now, so its parent is an existing one (a new parent was created before the child).
+        var parentTarget = request.ParentId is { } parentId
+            && decision.Kind != ContentKind.Film
+            && decision.ParentKind != StagedSubmissionParentKind.Podcast
+            ? new CatalogueParentTarget(ToCatalogueKind(decision.ParentKind!.Value), parentId)
+            : null;
+        SubmitOptions Options(bool planOnly) => new(
+            PodcastId: isEpisode ? request.ParentId : null,
+            MatchOtherServices: true,
+            Parent: parentTarget,
+            // As the discovery path does once an item exists: an extra URL may only enrich it, never become a second item.
+            EnrichOnly: parentTarget != null,
+            EnforceLanguageGate: true,
+            LanguageChoice: CatalogueLanguageChoices.Parse(decision.Language),
+            IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
+            SelectedIdentityKey: decision.SelectedIdentityKey,
+            PlanOnly: planOnly);
+
+        // Decide first without writing: only an enrich of this very item is persisted.
+        var planned = await urlSubmitter.Submit(url, request.IndexingContext, Options(planOnly: true));
+        if (planned.Rejected || planned.LanguageHold != null || planned.IdentityHold != null)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.Failed,
+                planned.RejectionMessage ?? "A language or identity decision is required for this URL.");
+        }
+
+        var matchedId = planned.Episode?.Id ?? planned.PlayableId;
+        if (matchedId is { } matched && matched != request.ChildId)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.Conflict, "The URL already belongs to a different item.");
+        }
+
+        if (matchedId is null || planned.EpisodeResult is not (SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists))
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.NotMatched, "The URL matched no stored item to add it to.");
+        }
+
+        if (planned.EpisodeResult == SubmitResultState.EpisodeAlreadyExists)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.Attached);
+        }
+
+        var enriched = await urlSubmitter.Submit(url, request.IndexingContext, Options(planOnly: false));
+        var enrichedId = enriched.Episode?.Id ?? enriched.PlayableId;
+        return enrichedId == request.ChildId
+            ? UrlResult(url, StagedSubmissionUrlOutcome.Attached)
+            : UrlResult(url, StagedSubmissionUrlOutcome.Conflict, "The URL already belongs to a different item.");
+    }
+
+    private static StagedSubmissionCommitUrl UrlResult(Uri url, StagedSubmissionUrlOutcome outcome, string? message = null) =>
+        new() { Url = url.ToString(), Outcome = outcome, Message = message };
+
     private SubmitPlanCommitter NewCommitter() => new(
         podcasts: podcasts,
         episodes: episodes,

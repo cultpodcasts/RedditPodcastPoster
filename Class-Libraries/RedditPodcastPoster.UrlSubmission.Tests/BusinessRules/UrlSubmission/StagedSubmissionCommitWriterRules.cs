@@ -264,6 +264,120 @@ public class StagedSubmissionCommitWriterRules
         _mocker.GetMock<IEpisodeRepository>().Verify(x => x.Save(It.IsAny<Episode>()), Times.Never);
     }
 
+    [Fact(DisplayName =
+        "an extra stored URL that the submit path matches to the committed item is persisted as an enrich of that item and reported Attached (#1686)")]
+    public async Task ExtraUrlThatEnrichesTheCommittedItemIsAttached()
+    {
+        // Arrange
+        var childId = _fixture.Create<Guid>();
+        var appleUrl = new Uri("https://podcasts.apple.com/gb/podcast/x/id1?i=2");
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, childId);
+        PlannedResult = EnrichResult(SubmitResultState.Enriched, childId);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.AttachUrl(request, appleUrl);
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        result.Url.Should().Be(appleUrl.ToString());
+        _submitOptions.Select(o => o.PlanOnly).Should().Equal(true, false);
+        _submitOptions.Should().OnlyContain(o => o.PodcastId == request.ParentId && o.MatchOtherServices);
+    }
+
+    [Fact(DisplayName =
+        "an extra stored URL already on the committed item is reported Attached without a second write (idempotent retry) (#1686)")]
+    public async Task ExtraUrlAlreadyOnTheItemIsAttachedWithoutWriting()
+    {
+        // Arrange
+        var childId = _fixture.Create<Guid>();
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, childId);
+        PlannedResult = EnrichResult(SubmitResultState.EpisodeAlreadyExists, childId);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.AttachUrl(request, new Uri("https://www.youtube.com/watch?v=abc"));
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        _submitOptions.Should().ContainSingle().Which.PlanOnly.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "an extra stored URL that belongs to a different item is a Conflict and is never persisted (#1686)")]
+    public async Task ExtraUrlOwnedByAnotherItemIsAConflict()
+    {
+        // Arrange
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, _fixture.Create<Guid>());
+        PlannedResult = EnrichResult(SubmitResultState.Enriched, _fixture.Create<Guid>());
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.AttachUrl(request, new Uri("https://podcasts.apple.com/gb/podcast/x/id1?i=2"));
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Conflict);
+        _submitOptions.Should().ContainSingle().Which.PlanOnly.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "an extra stored URL that matches no stored item is NotMatched and never created as a second item (#1686)")]
+    public async Task ExtraUrlThatMatchesNothingIsNotCreated()
+    {
+        // Arrange
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, _fixture.Create<Guid>());
+        PlannedResult = PlannedSave(new SubmitPlanSaveEpisode(_fixture.Create<Episode>()));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.AttachUrl(request, new Uri("https://podcasts.apple.com/gb/podcast/x/id1?i=2"));
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.NotMatched);
+        _submitOptions.Should().ContainSingle().Which.PlanOnly.Should().BeTrue();
+        _mocker.GetMock<IEpisodeRepository>().Verify(x => x.Save(It.IsAny<Episode>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "an extra stored URL for a TV show episode or news report may only enrich the item under its existing parent (#1686)")]
+    public async Task ExtraUrlUnderACatalogueParentIsEnrichOnly()
+    {
+        // Arrange
+        var childId = _fixture.Create<Guid>();
+        var showId = _fixture.Create<Guid>();
+        var request = Request(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow, showId, newParent: false, childId);
+        PlannedResult = EnrichResult(SubmitResultState.Enriched, childId);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.AttachUrl(request, new Uri("https://www.youtube.com/watch?v=abc"));
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        _submitOptions.Should().OnlyContain(o => o.EnrichOnly && o.Parent != null && o.Parent.Id == showId && o.PodcastId == null);
+    }
+
+    [Fact(DisplayName = "a refused or throwing extra URL is reported Failed and does not throw, so the other URLs and the commit stand (#1686)")]
+    public async Task ExtraUrlFailureIsReportedNotThrown()
+    {
+        // Arrange
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, _fixture.Create<Guid>());
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ThrowsAsync(new InvalidOperationException("boom"));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.AttachUrl(request, new Uri("https://podcasts.apple.com/gb/podcast/x/id1?i=2"));
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Failed);
+        result.Message.Should().Be("boom");
+    }
+
+    private static SubmitResult EnrichResult(SubmitResultState state, Guid matchedId) =>
+        new(state, SubmitResultState.None, PlayableId: matchedId);
+
     private SubmitResult PlannedSave(params SubmitPlanWrite[] writes) =>
         new(SubmitResultState.Created, SubmitResultState.Created, Plan: SubmitPlan.Of(writes));
 
