@@ -114,6 +114,30 @@ public class StagedSubmissionCommitWriterRules
         _mocker.GetMock<ITvShowEpisodeRepository>().Verify(x => x.Save(It.IsAny<TvShowEpisode>()), Times.Never);
     }
 
+    [Theory(DisplayName =
+        "a new TV show or news organisation refused because its name is a live redirect source, or the redirect store is unreadable, " +
+        "creates nothing and rejects with the refusal's message (parent not created, so the commit reverts and may retry) (#1792)")]
+    [InlineData(CreateParentFromOwnerOutcome.RedirectConflict, CatalogueParentNameOutcome.Blocked)]
+    [InlineData(CreateParentFromOwnerOutcome.RedirectCheckUnavailable, CatalogueParentNameOutcome.Unavailable)]
+    public async Task RedirectRefusedNewParentWritesNothing(
+        CreateParentFromOwnerOutcome outcome, CatalogueParentNameOutcome refusalOutcome)
+    {
+        // Arrange
+        CreatorResult = new CreateParentFromOwnerResult(
+            outcome, RedirectRefusal: new CatalogueNameRedirectRefusal(refusalOutcome, "name is a redirect source"));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.Write(Request(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow, _fixture.Create<Guid>(), newParent: true, _fixture.Create<Guid>()));
+
+        // Assert
+        result.Outcome.Should().Be(StagedCommitWriteOutcome.Rejected);
+        result.ParentCreated.Should().BeFalse();
+        result.Message.Should().Be("name is a redirect source");
+        _submitOptions.Should().BeEmpty();
+        _mocker.GetMock<ITvShowEpisodeRepository>().Verify(x => x.Save(It.IsAny<TvShowEpisode>()), Times.Never);
+    }
+
     [Fact(DisplayName = "a new podcast parent is created under its pre-allocated id with index-all-episodes off")]
     public async Task NewPodcastParentIsSavedWithIndexingOff()
     {

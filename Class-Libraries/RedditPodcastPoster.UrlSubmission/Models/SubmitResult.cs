@@ -4,6 +4,7 @@ using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.UrlSubmission.Languages;
+using RedditPodcastPoster.UrlSubmission.Services;
 
 namespace RedditPodcastPoster.UrlSubmission.Models;
 
@@ -30,7 +31,11 @@ public record SubmitResult(
     // #1416 overwrite: the new episode now holding the stored episode's old links. Saved; the host indexes it.
     Episode? SplitOffEpisode = null,
     // #1681: with SubmitOptions.PlanOnly, the writes this submit would make. Null on every committed submit.
-    SubmitPlan? Plan = null
+    SubmitPlan? Plan = null,
+    // #1792: nothing was written because the name of the organisation, TV show or film this submit would create is a
+    // live redirect source (Blocked), or the redirect store could not be read (Unavailable, retryable). Always set
+    // together with Rejected, so a path that only knows Rejected still refuses and writes nothing.
+    CatalogueNameRedirectRefusal? NameRedirectRefusal = null
 )
 {
     public override string ToString()
@@ -69,6 +74,11 @@ public record SubmitResult(
         if (RejectionMessage != null)
         {
             results.Add($"rejection-message: '{RejectionMessage}'");
+        }
+
+        if (NameRedirectRefusal != null)
+        {
+            results.Add($"name-redirect-refusal: '{NameRedirectRefusal.Outcome}'");
         }
 
         if (RequiresCurator)

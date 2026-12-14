@@ -895,6 +895,211 @@ public class CatalogueParentFromOwnerCreatorRules
         _writes.Should().BeEmpty();
     }
 
+    private Mock<ICatalogueParentNameGuard> NameGuard(CatalogueParentNameCheck check)
+    {
+        var guard = _mocker.GetMock<ICatalogueParentNameGuard>();
+        guard.Setup(x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(check);
+        return guard;
+    }
+
+    private static CatalogueCreationKind CreationKind(CatalogueParentKind kind) =>
+        kind == CatalogueParentKind.NewsOrganisation ? CatalogueCreationKind.NewsOrganisation : CatalogueCreationKind.TvShow;
+
+    [Theory(DisplayName =
+        "When the new parent's name is a live redirect source, nothing is allocated or saved and the result is " +
+        "RedirectConflict carrying the blocking key and target, because the new parent's URLs would be redirected " +
+        "to another item (#1792).")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task name_that_is_a_live_redirect_source_is_refused_and_writes_nothing(
+        OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        var name = _fixture.CreateTitle();
+        var guard = NameGuard(new CatalogueParentNameCheck(
+            CatalogueParentNameOutcome.Blocked, "blocked by a rename", "x/old", "new-target"));
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, kind, name, ClientOwnerIds: ids), new IndexingContext(), Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.RedirectConflict);
+        result.Succeeded.Should().BeFalse();
+        result.RedirectRefusal!.Message.Should().Be("blocked by a rename");
+        result.RedirectRefusal.RedirectKey.Should().Be("x/old");
+        result.RedirectRefusal.RedirectTarget.Should().Be("new-target");
+        result.RedirectRefusal.IsRetryable.Should().BeFalse();
+        _writes.Should().BeEmpty();
+        guard.Verify(x => x.Check(CreationKind(kind), name, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory(DisplayName =
+        "When the redirect store cannot be read, no parent is created and the result is the retryable " +
+        "RedirectCheckUnavailable, with nothing allocated or saved (#1792).")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task unreadable_redirect_store_is_refused_as_retryable_and_writes_nothing(
+        OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Unavailable, "retry shortly"));
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()), new IndexingContext(), Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.RedirectCheckUnavailable);
+        result.RedirectRefusal!.IsRetryable.Should().BeTrue();
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "A dry run (nothing persisted) still reports a redirect-source name as RedirectConflict, because every check " +
+        "runs before the persist decision (#1792).")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task dry_run_still_reports_a_redirect_conflict(OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()),
+            new IndexingContext(),
+            new SubmitOptions(null, MatchOtherServices: false, PersistToDatabase: false));
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.RedirectConflict);
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "A retry of a create that already saved the parent (same parent id) is AlreadyCreated without asking the " +
+        "redirect guard, even when the guard would now block the name, because a resume never reads the redirect store (#1792).")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task resume_onto_an_existing_parent_never_consults_the_guard(
+        OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        var request = new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle(), ParentId: _fixture.CreateGuid());
+        var sut = Sut();
+        await sut.Create(request, new IndexingContext(), Persisting());
+        var guard = NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        guard.Invocations.Clear(); // only calls after the first create count
+
+        // Act
+        var retry = await sut.Create(request, new IndexingContext(), Persisting());
+
+        // Assert
+        retry.Outcome.Should().Be(CreateParentFromOwnerOutcome.AlreadyCreated);
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When a parent already has the name (NameTaken) the redirect guard is not asked, so an existing-name conflict " +
+        "is reported before the redirect store is read (#1792).")]
+    public async Task name_taken_is_reported_before_the_guard_is_consulted()
+    {
+        // Arrange
+        var (url, ids) = Owner(OwnerPlatform.Spotify);
+        OwnerIs(url, ids);
+        var existing = new TvShow(_fixture.CreateTitle());
+        _shows.Add(existing);
+        var guard = NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, CatalogueParentKind.NewsOrganisation, existing.Name),
+            new IndexingContext(),
+            Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.NameTaken);
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "A new organisation or TV show whose name is a live redirect source is refused before the language gate is evaluated, so a curator is never prompted for a language and only then refused (#1792).")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task blocked_name_never_reaches_the_language_gate(OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var gate = _mocker.GetMock<ICatalogueLanguageGate>();
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting() with { EnforceLanguageGate = true });
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.RedirectConflict);
+        gate.Invocations.Should().BeEmpty();
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When the create is cancelled before the redirect check, the create throws OperationCanceledException and " +
+        "nothing is allocated or saved (the Api reports Failed) (#1792).")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task cancellation_before_the_redirect_check_writes_nothing(
+        OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var sut = Sut();
+
+        // Act
+        var act = () => sut.Create(
+            new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()),
+            new IndexingContext(),
+            Persisting(),
+            cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "With the default no-op guard (a host without the redirect store) a new parent is created exactly as before, " +
+        "so those hosts run unchanged (#1792).")]
+    [MemberData(nameof(PlatformsAndKinds))]
+    public async Task default_guard_never_blocks_a_create(OwnerPlatform platform, CatalogueParentKind kind)
+    {
+        // Arrange
+        var (url, ids) = Owner(platform);
+        OwnerIs(url, ids);
+        _mocker.Use<ICatalogueParentNameGuard>(new NoOpCatalogueParentNameGuard());
+
+        // Act
+        var result = await Sut().Create(
+            new CreateParentFromOwnerRequest(url, kind, _fixture.CreateTitle()), new IndexingContext(), Persisting());
+
+        // Assert
+        result.Outcome.Should().Be(CreateParentFromOwnerOutcome.Created);
+        result.RedirectRefusal.Should().BeNull();
+    }
+
     private CatalogueParentFromOwnerCreator Sut() => _mocker.CreateInstance<CatalogueParentFromOwnerCreator>();
 
     private static SubmitOptions Persisting() => new(null, MatchOtherServices: false, PersistToDatabase: true);

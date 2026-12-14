@@ -39,6 +39,7 @@ public class CatalogueKindSubmitter(
     IIdentityMetadataEnricher identityMetadata,
     IHeroEpisodePromoter heroEpisodePromoter,
     IFileKeyAllocator fileKeyAllocator,
+    ICatalogueParentNameGuard nameGuard,
     ICatalogueSubmitEnrichment enrichment,
     TimeProvider timeProvider,
     ILogger<CatalogueKindSubmitter> logger) : ICatalogueKindSubmitter
@@ -103,6 +104,15 @@ public class CatalogueKindSubmitter(
             if (submitOptions.TargetFilmId is Guid targetFilmId)
             {
                 return await AttachToFilm(targetFilmId, categorisedItem, submitOptions);
+            }
+
+            // #1792: after the existing-film match and the attach target, before the language gate and any write.
+            var filmName = RequiredTitle(source);
+            var filmRefusal = await RefuseIfRedirectSource(
+                CatalogueCreationKind.Film, filmName, SubmitClassification.Film);
+            if (filmRefusal != null)
+            {
+                return filmRefusal;
             }
 
             var filmAdmission = await AdmitOrStop(
@@ -230,6 +240,29 @@ public class CatalogueKindSubmitter(
             submitOptions.CreationSource);
     }
 
+    /// <summary>
+    /// #1792: refuses (writing nothing) a create whose name is a live redirect source, or whose redirect store could
+    /// not be read. <c>Rejected</c> is also set, so every consumer that only knows <c>Rejected</c> still refuses; the
+    /// Api maps <see cref="SubmitResult.NameRedirectRefusal"/> to 409 / 503. Null when clear.
+    /// </summary>
+    private async Task<SubmitResult?> RefuseIfRedirectSource(CatalogueCreationKind kind, string name, string contentKind)
+    {
+        var check = await nameGuard.Check(kind, name);
+        if (check.IsClear)
+        {
+            return null;
+        }
+
+        var refusal = CatalogueNameRedirectRefusal.From(check);
+        return new SubmitResult(
+            SubmitResultState.None,
+            SubmitResultState.None,
+            ContentKind: contentKind,
+            Rejected: true,
+            RejectionMessage: refusal.Message,
+            NameRedirectRefusal: refusal);
+    }
+
     /// <summary>Today's immediate path commits <paramref name="plan"/> now; <c>PlanOnly</c> returns it instead.</summary>
     private async Task<SubmitResult> CommitOrPlan(SubmitPlan plan, SubmitResult result, SubmitOptions submitOptions)
     {
@@ -315,6 +348,17 @@ public class CatalogueKindSubmitter(
         var show = creatingParent
             ? new TvShow(name) { PublisherName = TrimmedOrEmpty(source.Publisher) }
             : parents[0];
+        if (creatingParent)
+        {
+            // #1792: only a show this submit would create is checked; an existing show (and a resume) never reads the redirect store.
+            var refusal = await RefuseIfRedirectSource(
+                CatalogueCreationKind.TvShow, show.Name, SubmitClassification.TvShowEpisode);
+            if (refusal != null)
+            {
+                return (null, true, refusal, false, null, null, null);
+            }
+        }
+
         var admitted = await AdmitOrStop(
             CatalogueLanguageTextReader.ForParentAndChild(
                 show.Name,
@@ -464,6 +508,17 @@ public class CatalogueKindSubmitter(
                 Indexing = CatalogueIndexingSource.ApplyNewsOrganisationCreationDefaults(null)
             }
             : parents[0];
+        if (creatingParent)
+        {
+            // #1792: as for a TV show, only a new organisation is checked.
+            var refusal = await RefuseIfRedirectSource(
+                CatalogueCreationKind.NewsOrganisation, organisation.Name, SubmitClassification.NewsReport);
+            if (refusal != null)
+            {
+                return (null, true, refusal, false, null, null, null);
+            }
+        }
+
         var admitted = await AdmitOrStop(
             CatalogueLanguageTextReader.ForParentAndChild(
                 organisation.Name,
