@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Text;
+using RedditPodcastPoster.Models.Languages;
 
 namespace RedditPodcastPoster.UrlSubmission.Languages;
 
@@ -37,7 +37,10 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
         ["is"] = ["og", "að", "ekki", "það", "sem", "er", "til", "fyrir", "en", "við", "þetta"],
         ["cy"] = ["yn", "mae", "ar", "bod", "wedi", "ond", "fel", "gan", "hefyd", "am", "ni"],
         ["af"] = ["die", "van", "en", "is", "nie", "het", "vir", "wat", "met", "sy", "dat"],
-        ["sw"] = ["na", "ya", "wa", "kwa", "ni", "katika", "au", "hii", "hiyo", "yake", "lakini"]
+        ["sw"] = ["na", "ya", "wa", "kwa", "ni", "katika", "au", "hii", "hiyo", "yake", "lakini"],
+        // siSwati: only words Zulu, Xhosa, Southern Ndebele and Sesotho do not share (ngoba, noma, kanye,
+        // njengoba and lapho are shared and left out). Needs review by a siSwati reader (#1796).
+        ["ss"] = ["futsi", "kutsi", "kodvwa", "kantsi", "bantfu", "bantfwana", "sikhatsi", "ngenca", "tinsuku", "tintfo", "lokutsite", "kwetfu"]
     };
 
     private static readonly string[] ScriptOrder =
@@ -282,11 +285,6 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
     private static string Excerpt(string text) =>
         text.Length <= ExcerptLength ? text : text[..ExcerptLength].TrimEnd() + "…";
 
-    private static string EnglishName(string code)
-    {
-        var culture = CultureInfo.GetCultures(CultureTypes.NeutralCultures)
-            .FirstOrDefault(item =>
-                item.TwoLetterISOLanguageName.Equals(code, StringComparison.OrdinalIgnoreCase));
-        return string.IsNullOrWhiteSpace(culture?.EnglishName) ? code : culture.EnglishName;
-    }
+    private static string EnglishName(string code) =>
+        NeutralCultureLanguageLookup.TryResolveByCode(code, out var name) ? name : code;
 }
