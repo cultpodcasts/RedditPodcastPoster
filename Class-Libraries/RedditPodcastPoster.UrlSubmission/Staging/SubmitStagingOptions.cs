@@ -16,4 +16,11 @@ public sealed class SubmitStagingOptions
     /// loop; URLs not reached are reported Failed and can be added later. Default 120.
     /// </summary>
     public int UrlAttachBudgetSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// The wall-clock budget of one supervisor bulk approve call (#1802), in seconds, checked before each item. Once it is
+    /// spent no further item is started (an in-flight item finishes) and the rest are reported NotAttempted. It sits well
+    /// under the HTTP front end limit (about 230 s) because the last item started may run on after the budget. Default 150.
+    /// </summary>
+    public int BulkApproveBudgetSeconds { get; set; } = 150;
 }
