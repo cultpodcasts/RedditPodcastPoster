@@ -44,7 +44,8 @@ namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 /// Until now that was covered over the planner's result shapes only. Here the writer drives the real
 /// <see cref="UrlSubmitter"/>, <see cref="UrlCategoriser"/>, <see cref="CategorisedItemProcessor"/>,
 /// <see cref="PodcastProcessor"/>, <see cref="EpisodeEnricher"/>, <see cref="CatalogueLanguageGate"/>,
-/// <see cref="ServiceLinkConflictGate"/> and the real <see cref="EpisodeHelper"/> matcher over in-memory repositories.
+/// and the real <see cref="EpisodeHelper"/> matcher over in-memory repositories. The <see cref="ServiceLinkConflictGate"/> is wired but inert
+/// here (the writer uses the default CreateNew choice); a Conflict comes from the writer's matched-id check (#1823 tracks the gate path).
 /// The only fakes are the Spotify, Apple and YouTube lookups (the HTTP edge), which answer what the platform would for a URL,
 /// plus the subject and guest enrichers and the hero promoter, which this path does not exercise.
 /// </summary>
@@ -54,7 +55,7 @@ public class StagedSubmissionAttachUrlRealMatcherRules
     private const string AudioTitle = "Episode 44 Stories from the Stand";
     private const string YouTubeTitle = "The Cult on the Cape | Episode 44 - Stories from the Stand";
 
-    private static readonly DateTime AudioRelease = new(2026, 9, 22, 10, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime AudioRelease = DomainTestFixture.UtcAtTime(-100, new TimeSpan(10, 0, 0));
     private static readonly DateTime LateYouTubeRelease = AudioRelease.AddDays(82).AddHours(11);
     private static readonly TimeSpan AudioLength = new(0, 32, 37);
 
