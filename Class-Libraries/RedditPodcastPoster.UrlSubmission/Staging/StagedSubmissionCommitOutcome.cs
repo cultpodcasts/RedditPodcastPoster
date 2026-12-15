@@ -56,7 +56,10 @@ public enum StagedCommitOutcomeKind
     ReasonRequired,
 
     /// <summary>submitStaging is off, so the commit path does nothing.</summary>
-    Disabled
+    Disabled,
+
+    /// <summary>A bulk approve spent its time budget before reaching this item. Nothing was done to it: resend the same ETag.</summary>
+    NotAttempted
 }
 
 /// <summary>

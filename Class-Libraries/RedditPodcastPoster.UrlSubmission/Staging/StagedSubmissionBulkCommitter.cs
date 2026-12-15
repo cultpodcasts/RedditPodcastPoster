@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
@@ -17,6 +18,28 @@ public interface IStagedSubmissionBulkCommitter
         string actorSubject,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Supervisor bulk approve (#1802, slice B of #1686): approves each named item awaiting supervisor review, in order,
+    /// through the single-item <see cref="IStagedSubmissionCommitter.ApproveSupervisorReview"/>. At most
+    /// <see cref="StagedSubmissionBulkCommitter.MaxPerCall"/> distinct items; one bad item never aborts the others.
+    /// </summary>
+    Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
+        string approverSubject,
+        IReadOnlyList<StagedBulkApproveRequestItem> items,
+        IndexingContext indexingContext,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>One item of a bulk approve: the staged id and the ETag (If-Match value) the supervisor saw for it.</summary>
+public sealed record StagedBulkApproveRequestItem(Guid Id, string? ETag);
+
+/// <summary>One item's approve result: the single-item committer outcome, carried through untouched (ids, per-URL outcomes).</summary>
+public sealed record StagedBulkApproveItem(Guid StagedSubmissionId, StagedCommitOutcome Outcome)
+{
+    /// <summary>True only when the item is now committed; a refused, conflicting or failed item is not a success (#1749).</summary>
+    public bool Succeeded => Outcome.Outcome is StagedCommitOutcomeKind.Committed
+        or StagedCommitOutcomeKind.AlreadyCommitted;
 }
 
 /// <summary>One item's result: committed (with the committer outcome) or skipped with the reason it stays staged.</summary>
@@ -34,6 +57,8 @@ public sealed record StagedBulkCommitItem(
 public sealed class StagedSubmissionBulkCommitter(
     IStagedSubmissionService stagedSubmissionService,
     IStagedSubmissionCommitter stagedSubmissionCommitter,
+    TimeProvider timeProvider,
+    IOptions<SubmitStagingOptions> options,
     ILogger<StagedSubmissionBulkCommitter> logger) : IStagedSubmissionBulkCommitter
 {
     /// <summary>
@@ -140,6 +165,89 @@ public sealed class StagedSubmissionBulkCommitter(
             logger.LogInformation(
                 "Bulk staged commit: {Attempted} attempts, {Succeeded} succeeded, {Left} left for the next call (elapsed {ElapsedMs} ms).",
                 attempted, succeeded, leftForNextCall, stopwatch.ElapsedMilliseconds);
+        }
+
+        return results;
+    }
+
+    /// <summary>The message of an item sent without an ETag: it is skipped, never approved without the precondition.</summary>
+    /// <summary>The message of an item the time budget left unstarted.</summary>
+    public const string LeftForNextCallBudget = "Left for the next call (time budget spent); resend with the same ETag.";
+
+    /// <summary>Stable log prefix (App Insights keys off it): a bulk approve spent its time budget and left items unstarted.</summary>
+    public const string BudgetSpentLogPrefix = "BulkStagedApproveBudgetSpent:";
+
+    public const string ETagRequiredMessage = "An ETag is required for each item; read the item again.";
+
+    public async Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
+        string approverSubject,
+        IReadOnlyList<StagedBulkApproveRequestItem> items,
+        IndexingContext indexingContext,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(approverSubject);
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(indexingContext);
+
+        // A repeated id is approved once, with the first entry's ETag.
+        var distinct = items.DistinctBy(x => x.Id).ToArray();
+        if (distinct.Length > MaxPerCall)
+        {
+            throw new ArgumentException($"At most {MaxPerCall} distinct items may be approved in one call.", nameof(items));
+        }
+
+        var results = new List<StagedBulkApproveItem>(distinct.Length);
+        var started = timeProvider.GetUtcNow();
+        var budget = TimeSpan.FromSeconds(Math.Max(0, options.Value.BulkApproveBudgetSeconds));
+        var attempted = 0;
+        foreach (var item in distinct)
+        {
+            // The budget is checked only between items, so an item already started is never interrupted. The first item
+            // always runs, so every call makes progress even with a zero budget.
+            if (attempted > 0 && timeProvider.GetUtcNow() - started >= budget)
+            {
+                results.Add(new StagedBulkApproveItem(item.Id,
+                    StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotAttempted, LeftForNextCallBudget)));
+                continue;
+            }
+
+            // The committer reads a null ETag as "no check". A bulk item must always name the ETag the supervisor saw, so a
+            // blank one is skipped as a conflict instead of being forced through.
+            if (string.IsNullOrWhiteSpace(item.ETag))
+            {
+                results.Add(new StagedBulkApproveItem(item.Id,
+                    StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict, ETagRequiredMessage)));
+                continue;
+            }
+
+            attempted++;
+            try
+            {
+                var outcome = await stagedSubmissionCommitter.ApproveSupervisorReview(
+                    item.Id, item.ETag, approverSubject, indexingContext, cancellationToken);
+                results.Add(new StagedBulkApproveItem(item.Id, outcome));
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Bulk staged approve failed for {StagedSubmissionId}; the others continue.", item.Id);
+                results.Add(new StagedBulkApproveItem(item.Id,
+                    StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, "The approve failed; it can be retried.")));
+            }
+        }
+
+        var elapsedMs = (long)(timeProvider.GetUtcNow() - started).TotalMilliseconds;
+        var left = results.Count(r => r.Outcome.Outcome == StagedCommitOutcomeKind.NotAttempted);
+        if (left > 0)
+        {
+            logger.LogWarning(
+                "{Prefix} {Attempted} items attempted, {Left} left for the next call (budget {BudgetSeconds} s, elapsed {ElapsedMs} ms).",
+                BudgetSpentLogPrefix, attempted, left, budget.TotalSeconds, elapsedMs);
+        }
+        else
+        {
+            logger.LogInformation(
+                "Bulk staged approve: {Requested} items, {Committed} committed, {NotCommitted} not committed (elapsed {ElapsedMs} ms).",
+                results.Count, results.Count(r => r.Succeeded), results.Count(r => !r.Succeeded), elapsedMs);
         }
 
         return results;
