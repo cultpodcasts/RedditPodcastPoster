@@ -147,6 +147,22 @@ would hide the others. 400 is only for a malformed request (no body, no items, a
     roughly 2 to 5 s typically (one URL-attach budget is 120 s at worst, which is why 150 s is the budget and not
     200 s). The elapsed time of each call is logged so the number can be tuned.
 
+## Where a supervisor client gets the ETag (#1817)
+
+The ETag is read-model data on a query (not a command result). The contract is an **`etag` property on
+`StagedSubmissionDto`**, on the single GET (`GET StagedSubmissions/{id}`) **and on every list item**
+(`GET StagedSubmissions`), so a list alone can feed bulk-approve. It is in the `[ExportContract]` set (generated
+TypeScript, JSON Schema and Zod). The value is the stored Cosmos `_etag` verbatim, quotes included, which is exactly what
+the write routes validate. Send it back unchanged as `If-Match` on `approve`, `return` and `commit`, and as
+`items[].etag` on `bulk-approve`. Omitted when the stored item has none. Read it again after any change: a stale value is a
+`Conflict` (412 on the single routes, `Conflict` per item on bulk-approve).
+
+The single GET additionally sets an `ETag` response header with the same value (a convenience; the property is the
+contract, because a header cannot carry per-item values for a list).
+
+Api#351 (Worker) plan: pass the `etag` field through unchanged in the GET and list bodies. If the `ETag` header is
+forwarded too, browsers need `Access-Control-Expose-Headers: etag`. Forward `If-Match` on approve, return and commit.
+
 ## Companion
 
 The Api worker needs a forward for the new route (cultpodcasts/Api#351).
