@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.Languages;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Episodes.Logging;
@@ -278,19 +279,7 @@ public class DiscoveryCurationSubmitService(
                     result.Episode?.PodcastId ?? result.ParentId,
                     result.State.ToString(),
                     ContentKind: result.ContentKind));
-                if (result.CatalogueSearchSource is { } searchSource)
-                {
-                    // A news report / TV episode is not in the episodes container: index its document directly.
-                    await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, searchSource, logger,
-                        CancellationToken.None);
-                }
-
-                if (result.FilmSearchSource is { } film)
-                {
-                    // A film is not in the episodes container either: index its document directly.
-                    await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger,
-                        CancellationToken.None);
-                }
+                await IndexDirectly(result.CatalogueSearchSource, result.FilmSearchSource);
             }
             catch (Exception ex)
             {
@@ -303,6 +292,25 @@ public class DiscoveryCurationSubmitService(
         }
 
         return erroredResults.ToArray();
+    }
+
+    /// <summary>
+    /// A news report / TV episode or a film is not in the episodes container: index its document directly. Shared by the
+    /// flag-off ingest and the staging Immediate branch so both index the same way.
+    /// </summary>
+    private async Task IndexDirectly(CatalogueSearchSource? searchSource, Film? film)
+    {
+        if (searchSource != null)
+        {
+            await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, searchSource, logger,
+                CancellationToken.None);
+        }
+
+        if (film != null)
+        {
+            await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger,
+                CancellationToken.None);
+        }
     }
 
     /// <summary>
@@ -349,10 +357,12 @@ public class DiscoveryCurationSubmitService(
                 return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
                     DiscoverySubmitItemOutcomeMessages.Staged, StagedSubmissionId: staged.StagedSubmissionId);
             case StageOutcomeKind.Immediate when staged.ImmediateResult is { } immediate:
-                // Enrich, already-exists or removed: no plan to stage, so the submit ran as it does today.
+                // Enrich, already-exists or removed: no plan to stage, so the submit ran as it does today. Record the
+                // parent and index a news report / TV episode / film directly, exactly as the flag-off ingest does (#1803).
+                await IndexDirectly(immediate.CatalogueSearchSource, immediate.FilmSearchSource);
                 return new DiscoverySubmitItemOutcome(discoveryResult.Id,
                     immediate.Episode?.Id ?? immediate.PlayableId,
-                    immediate.Episode?.PodcastId,
+                    immediate.Episode?.PodcastId ?? immediate.CatalogueSearchSource?.Parent.Id,
                     immediate.EpisodeResult.ToString(),
                     ContentKind: immediate.ContentKind);
             default:
