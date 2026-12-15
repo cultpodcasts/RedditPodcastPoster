@@ -167,12 +167,58 @@ public sealed class StagedSubmissionBulkCommitter(
         return results;
     }
 
-    public Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
+    /// <summary>The message of an item sent without an ETag: it is skipped, never approved without the precondition.</summary>
+    public const string ETagRequiredMessage = "An ETag is required for each item; read the item again.";
+
+    public async Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
         string approverSubject,
         IReadOnlyList<StagedBulkApproveRequestItem> items,
         IndexingContext indexingContext,
-        CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("#1802 red run: not implemented yet.");
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(approverSubject);
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(indexingContext);
+
+        // A repeated id is approved once, with the first entry's ETag.
+        var distinct = items.DistinctBy(x => x.Id).ToArray();
+        if (distinct.Length > MaxPerCall)
+        {
+            throw new ArgumentException($"At most {MaxPerCall} distinct items may be approved in one call.", nameof(items));
+        }
+
+        var results = new List<StagedBulkApproveItem>(distinct.Length);
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var item in distinct)
+        {
+            // The committer reads a null ETag as "no check". A bulk item must always name the ETag the supervisor saw, so a
+            // blank one is skipped as a conflict instead of being forced through.
+            if (string.IsNullOrWhiteSpace(item.ETag))
+            {
+                results.Add(new StagedBulkApproveItem(item.Id,
+                    StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict, ETagRequiredMessage)));
+                continue;
+            }
+
+            try
+            {
+                var outcome = await stagedSubmissionCommitter.ApproveSupervisorReview(
+                    item.Id, item.ETag, approverSubject, indexingContext, cancellationToken);
+                results.Add(new StagedBulkApproveItem(item.Id, outcome));
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Bulk staged approve failed for {StagedSubmissionId}; the others continue.", item.Id);
+                results.Add(new StagedBulkApproveItem(item.Id,
+                    StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, "The approve failed; it can be retried.")));
+            }
+        }
+
+        logger.LogInformation(
+            "Bulk staged approve: {Requested} items, {Committed} committed, {NotCommitted} not committed (elapsed {ElapsedMs} ms).",
+            results.Count, results.Count(r => r.Succeeded), results.Count(r => !r.Succeeded), stopwatch.ElapsedMilliseconds);
+        return results;
+    }
 
     /// <summary>The one key a new parent is shared under (kind + trimmed name, case-insensitive); null when the decision names no new parent.</summary>
     private static string? NewParentKey(StagedSubmissionDecision decision) =>

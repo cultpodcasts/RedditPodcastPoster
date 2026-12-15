@@ -75,7 +75,7 @@ What the single path already guarantees per item (and so the bulk call inherits)
 - Permission-guarded: a supervisor not named on the item is `NotPermitted`.
 - Every committed item attaches **all** of its stored URLs (#1686 slice A, `docs/staged-submission-commit-urls.md`), and
   the per-URL outcomes (`Attached`, `Conflict`, `NotMatched`, `Failed`) are returned on the item's `result.urls`.
-- An item that throws is reported as `Rejected` ("The commit failed; it can be retried.") and the next item runs. A
+- An item that throws is reported as `Rejected` ("The approve failed; it can be retried.") and the next item runs. A
   cancelled request stops and propagates the cancellation instead.
 
 ## Response

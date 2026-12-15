@@ -208,14 +208,74 @@ public class StagedSubmissionsController(
             ct);
     }
 
+    /// <summary>
+    /// Supervisor bulk approve (#1802, slice B of #1686): approves the named items awaiting supervisor review, each through
+    /// the single-item approve with its own ETag. Same scopes as <c>approve</c> (supervise or admin, never curate:supervised).
+    /// At most <see cref="StagedSubmissionBulkCommitter.MaxPerCall"/> distinct items. Answers 200 with one outcome per item
+    /// (a command outcome, never the documents); one failing item never undoes the others.
+    /// </summary>
     [Function("StagedSubmissionBulkApprove")]
-    public Task<HttpResponseData> BulkApprove(
+    public async Task<HttpResponseData> BulkApprove(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/bulk-approve")]
         HttpRequestData req,
         [FromBody] StagedSubmissionBulkApproveRequest? body,
         FunctionContext _,
-        CancellationToken ct) =>
-        throw new NotImplementedException("#1802 red run: not implemented yet.");
+        CancellationToken ct
+    )
+    {
+        // The flag is checked before auth, so with submitStaging off every caller gets the same 404.
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        return await HandleRequest(
+            req,
+            SupervisorScopes,
+            body,
+            async (ctx, model, c) =>
+            {
+                if (!IsSupervisor(ctx) || string.IsNullOrWhiteSpace(ctx.Subject))
+                {
+                    return await Unauthorised(ctx, model, c);
+                }
+
+                if (model?.Items is not { Length: > 0 } || model.Items.Any(x => x is null))
+                {
+                    return await ctx.BadRequest(new { Message = "A bulk approve needs a non-empty list of items." }, c);
+                }
+
+                if (model.Items.Select(x => x.Id).Distinct().Count() > StagedSubmissionBulkCommitter.MaxPerCall)
+                {
+                    return await ctx.BadRequest(
+                        new { Message = $"At most {StagedSubmissionBulkCommitter.MaxPerCall} distinct items may be approved in one call." }, c);
+                }
+
+                var results = await stagedSubmissionBulkCommitter.ApproveSupervisorReviews(
+                    ctx.Subject,
+                    model.Items.Select(x => new StagedBulkApproveRequestItem(x.Id, x.ETag)).ToArray(),
+                    CuratorIndexingContext.Create(indexerOptions.Value),
+                    c);
+                var committed = results.Count(x => x.Succeeded);
+                logger.LogInformation(
+                    "Bulk staged approve: {Committed} committed, {NotCommitted} not committed.",
+                    committed, results.Count - committed);
+                return await ctx.Json(HttpStatusCode.OK, new StagedSubmissionBulkApproveResponse
+                {
+                    Items = results.Select(x => new StagedSubmissionBulkApproveItemDto
+                    {
+                        Id = x.StagedSubmissionId,
+                        Committed = x.Succeeded,
+                        Result = ToCommitOutcomeDto(x.Outcome)
+                    }).ToArray(),
+                    Committed = committed,
+                    NotCommitted = results.Count - committed
+                }, c);
+            },
+            Unauthorised,
+            ct);
+    }
+
 
     /// <summary>
     /// A supervisor sends an AwaitingSupervisorReview item back to Staged with a reason, clearing the stored decision
@@ -427,7 +487,11 @@ public class StagedSubmissionsController(
             _ => HttpStatusCode.BadRequest
         };
 
-        var body = new StagedSubmissionCommitOutcomeDto
+        return ctx.Json(status, ToCommitOutcomeDto(outcome), ct);
+    }
+
+    private static StagedSubmissionCommitOutcomeDto ToCommitOutcomeDto(StagedCommitOutcome outcome) =>
+        new()
         {
             Outcome = outcome.Outcome.ToString(),
             Kind = outcome.Kind?.ToString(),
@@ -439,9 +503,6 @@ public class StagedSubmissionsController(
                 .Select(x => new StagedSubmissionCommitUrlDto { Url = x.Url, Outcome = x.Outcome.ToString(), Message = x.Message })
                 .ToArray()
         };
-
-        return ctx.Json(status, body, ct);
-    }
 
     private static bool TryBuildDecision(
         StagedSubmissionCommitRequest? body,

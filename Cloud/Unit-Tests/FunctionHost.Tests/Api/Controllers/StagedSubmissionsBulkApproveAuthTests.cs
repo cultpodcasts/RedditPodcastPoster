@@ -71,6 +71,12 @@ public class StagedSubmissionsBulkApproveAuthTests
             .ToArray()
     };
 
+    private static Task<HttpResponseData> Call(StagedSubmissionsController sut, StagedSubmissionBulkApproveRequest body)
+    {
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+        return sut.BulkApprove(req.Object, body, req.Object.FunctionContext, CancellationToken.None);
+    }
+
     private void VerifyNothingApproved() =>
         _mocker.GetMock<IStagedSubmissionBulkCommitter>().Verify(
             b => b.ApproveSupervisorReviews(It.IsAny<string>(), It.IsAny<IReadOnlyList<StagedBulkApproveRequestItem>>(),
@@ -199,10 +205,10 @@ public class StagedSubmissionsBulkApproveAuthTests
         };
 
         // Act
-        var over = await sut.BulkApprove(req.Object, Body(cap + 1), req.Object.FunctionContext, CancellationToken.None);
+        var over = await Call(sut, Body(cap + 1));
         VerifyNothingApproved();
-        var atCap = await sut.BulkApprove(req.Object, Body(cap), req.Object.FunctionContext, CancellationToken.None);
-        var withDuplicate = await sut.BulkApprove(req.Object, duplicated, req.Object.FunctionContext, CancellationToken.None);
+        var atCap = await Call(sut, Body(cap));
+        var withDuplicate = await Call(sut, duplicated);
 
         // Assert
         over.StatusCode.Should().Be(HttpStatusCode.BadRequest);
