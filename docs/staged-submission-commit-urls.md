@@ -98,8 +98,12 @@ A language hold rejects that item's commit; the curator answers on the staged it
   drives the real `UrlSubmitter`, `UrlCategoriser`, `CategorisedItemProcessor`, `PodcastProcessor`, `EpisodeEnricher`,
   `EpisodeHelper` (including the #1806 late-upload rule), the language gate over in-memory
   repositories. The service-link conflict gate is wired but inert on this path (`AttachOne` uses the default `CreateNew`
-  choice, so it returns Proceed); the `Conflict` case comes from the matched-id check. The Spotify-title then Apple-id
-  conflict path is not covered here (follow-up #1823). Only the Spotify, Apple and YouTube lookups are fakes. It asserts the persisted episodes, not mock calls:
+  choice, so it returns Proceed, and a conflict hold can never come back, so `AttachOne` has no hold branch, #1823); the
+  `Conflict` case comes from the matched-id check. A URL carrying a different Apple or Spotify id than the one the
+  committed item holds (same title, release and duration) plans a second episode, so it is `NotMatched` and writes
+  nothing. When a Spotify title search finds the committed item's own Spotify id for an Apple URL whose Apple id
+  differs from the stored one, the current outcome is `Attached` with no write and the stored Apple id kept (pinned by a
+  test as current behaviour; whether that should be `Conflict` is an open question). Only the Spotify, Apple and YouTube lookups are fakes. It asserts the persisted episodes, not mock calls:
   a same-episode Apple URL and a late same-numbered YouTube URL are `Attached`; a different episode's Apple URL, and a
   different-numbered YouTube URL, are `NotMatched` and write nothing; an Apple URL held by another episode is a `Conflict`;
   a URL the item already holds is `Attached` without a write. No staging smoke is needed for these cases.
