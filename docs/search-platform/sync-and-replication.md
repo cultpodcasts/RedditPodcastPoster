@@ -96,7 +96,16 @@ flowchart LR
   `podcastSpotifyId` and `podcastYouTubeId` keys on episode documents, in the one writer that serialises every request
   (drip, reconcile, push mirror, episode move, rebuild load). The Worker rejects unknown keys with a 400, so switch it
   on only after Api migration `0007_podcast_ids.sql` is applied to production and the Worker from Api PR #384 is live.
-  While it is off, the keys are never sent and existing rows stay NULL; after it is on, hydrate then reconcile to backfill.
+  While it is off, the keys are never sent and existing rows stay NULL.
+  - **Durable flip:** `param d1SearchSendPodcastIds = true` in `Infrastructure/functions.bicepparam` (next to
+    `d1SearchProductionEnabled`), by a later PR. That is an `Infrastructure/**` change, so it runs a full provision (mind
+    `PROVISION_LATCH`). A hand-set app setting `d1Search__SendPodcastIds=true` is only a stop-gap: `deploy.yml` re-applies
+    the bicep default `false` on every provision and silently turns it off again.
+  - **Order after the flag is on:** run `HydrateEpisodePodcastProjections` (dry-run, then apply), then an incremental
+    reconcile. Run both only after the flag is on, or the re-sent documents carry no ids.
+  - **Churn while off:** until episodes are hydrated, every episode of a changed podcast that has a Spotify or YouTube id
+    is `IsBehind` and is re-sent as `ParentChanged`. With the flag off the wire body is identical, so this is D1 write
+    churn with no effect; it stops once the episodes are hydrated or re-saved.
 - **Switch:** `d1Search:Enabled` (bicep `d1SearchProductionEnabled`, **false** until Jon's OK). Enabled without
   endpoint or credentials is skipped with one warning. Other console apps have no D1 writer settings, so they never
   write D1. The one exception is `D1SearchReconcile` (SP-2.2): it reuses `api:Endpoint` and `auth0client:Domain` /
