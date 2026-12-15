@@ -216,12 +216,8 @@ public sealed class StagedSubmissionCommitWriter(
                 planned.RejectionMessage ?? "A language or identity decision is required for this URL.");
         }
 
-        if (planned.ServiceLinkConflict != null)
-        {
-            // The submit path found a stored item holding this service link and wants a decision: it is not this item.
-            return UrlResult(url, StagedSubmissionUrlOutcome.Conflict, "The URL already belongs to a different item.");
-        }
-
+        // No service-link conflict hold can arrive here: the hold exists only for the Prompt and Overwrite choices and
+        // this submit uses the default CreateNew (#1823). A different stored service id is the matched-id check below.
         // The state decides first: only an enrich or an already-stored match can be this item. A Created or empty
         // result carries a fresh id of its own, which must never be read as another item's.
         if (planned.EpisodeResult is not (SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists))
