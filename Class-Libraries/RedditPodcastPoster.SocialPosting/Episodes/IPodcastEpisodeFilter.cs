@@ -38,6 +38,7 @@ public interface IPodcastEpisodeFilter
         Podcast podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays);
+
     bool IsRecentlyExpiredDelayedPublishing(
         Podcast podcast,
         Episode episode);

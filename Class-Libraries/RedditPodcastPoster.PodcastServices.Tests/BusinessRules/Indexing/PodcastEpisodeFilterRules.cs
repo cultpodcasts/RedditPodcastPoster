@@ -344,25 +344,68 @@ public class PodcastEpisodeFilterRules
     }
 
     [Fact(DisplayName =
-        "A YouTube-authority podcast episode with Spotify but no YouTube URL is still not tweet-ready, because only catalogue playables take any URL (#1674 keeps the YouTube-authority rule).")]
-    public async Task youtube_authority_podcast_keeps_its_youtube_rule_for_tweets()
+        "A catalogue playable of a YouTube-authority parent with no YouTube URL is neither tweet-ready nor Bluesky-ready, because the YouTube-authority rule still holds for catalogue items (#1674).")]
+    public async Task youtube_authority_catalogue_playable_without_youtube_url_is_not_postable()
     {
         // Arrange
         var sut = CreateSut();
-        var podcast = CreateYouTubeAuthorityPodcast();
-        var episode = _fixture.CreateStoredEpisodeWithSpotifyOnly(
-            podcast,
+        var parent = CreateYouTubeAuthorityPodcast();
+        var spotifyOnly = _fixture.CreateStoredEpisodeWithSpotifyOnly(
+            parent,
+            release: DomainTestFixture.UtcAtTime(-2, _fixture.CreateNonMidnightTimeOfDay()));
+        var streamingOnly = CreateStreamingOnlyEpisode(parent);
+
+        // Act
+        var tweet = await sut.GetMostRecentUntweetedCataloguePlayables(parent, [spotifyOnly, streamingOnly], numberOfDays: 7);
+        var bluesky = await sut.GetMostRecentBlueskyReadyCataloguePlayables(parent, [spotifyOnly, streamingOnly], numberOfDays: 7);
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A catalogue playable of a YouTube-authority parent with a YouTube URL is tweet-ready and Bluesky-ready, because the YouTube-authority rule is met (#1674).")]
+    public async Task youtube_authority_catalogue_playable_with_youtube_url_is_postable()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var parent = CreateYouTubeAuthorityPodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(
+            parent,
             release: DomainTestFixture.UtcAtTime(-2, _fixture.CreateNonMidnightTimeOfDay()));
 
         // Act
-        var podcastRule = await sut.GetMostRecentUntweetedEpisodes(podcast, [episode], numberOfDays: 7);
-        var catalogueRule = await sut.GetMostRecentUntweetedCataloguePlayables(podcast, [episode], numberOfDays: 7);
+        var tweet = await sut.GetMostRecentUntweetedCataloguePlayables(parent, [episode], numberOfDays: 7);
+        var bluesky = await sut.GetMostRecentBlueskyReadyCataloguePlayables(parent, [episode], numberOfDays: 7);
 
         // Assert
-        podcastRule.Should().BeEmpty();
-        catalogueRule.Should().ContainSingle();
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(episode.Id);
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(episode.Id);
     }
 
+    [Fact(DisplayName =
+        "A catalogue playable of an audio-first parent with a positive YouTube delay is held inside the delay and selected once it has passed, because the publishing delay still applies to catalogue items (#1674).")]
+    public async Task catalogue_playable_respects_the_youtube_publishing_delay()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var parent = CreateAudioFirstPodcastWithPositiveDelay();
+        var insideDelay = _fixture.CreateStoredEpisodeWithSpotifyOnly(parent, release: DateTime.UtcNow.AddHours(-1));
+        var afterDelay = _fixture.CreateStoredEpisodeWithSpotifyOnly(parent, release: DateTime.UtcNow.AddDays(-2));
+
+        // Act
+        var tweetInside = await sut.GetMostRecentUntweetedCataloguePlayables(parent, [insideDelay], numberOfDays: 7);
+        var blueskyInside = await sut.GetMostRecentBlueskyReadyCataloguePlayables(parent, [insideDelay], numberOfDays: 7);
+        var tweetAfter = await sut.GetMostRecentUntweetedCataloguePlayables(parent, [afterDelay], numberOfDays: 7);
+        var blueskyAfter = await sut.GetMostRecentBlueskyReadyCataloguePlayables(parent, [afterDelay], numberOfDays: 7);
+
+        // Assert
+        tweetInside.Should().BeEmpty();
+        blueskyInside.Should().BeEmpty();
+        tweetAfter.Should().ContainSingle().Which.Episode.Id.Should().Be(afterDelay.Id);
+        blueskyAfter.Should().ContainSingle().Which.Episode.Id.Should().Be(afterDelay.Id);
+    }
     [Theory(DisplayName =
         "A streaming-only catalogue playable that is removed, ignored, held for approval, rejected, already tweeted, already posted to Bluesky or outside the days window is not selected, because the existing holds still apply (#1674).")]
     [InlineData("removed")]

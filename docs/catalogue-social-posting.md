@@ -7,7 +7,7 @@ TV episodes, news reports and films are posted to X and Bluesky by the same Twee
 | Item | Postable when |
 | --- | --- |
 | Podcast episode | Unchanged: a YouTube or Spotify URL; for a YouTube release-authority podcast, a YouTube URL only. |
-| TV episode, news report, film | It has **any** watch/listen URL (`EpisodeServicePresence.TryGetPreferredSocialPostUrl`: YouTube, Spotify, Apple, Netflix, HBO Max, Discovery+, iPlayer and so on). |
+| TV episode, news report, film | It has **any** watch/listen URL (`EpisodeServicePresence.TryGetPreferredSocialPostUrl`: YouTube, Spotify, Apple, Netflix, HBO Max, Discovery+, iPlayer and so on). A parent whose release authority is YouTube still needs a **YouTube** URL, as for podcasts. |
 
 A streaming-only item (for example HBO Max and Discovery+ only) is therefore posted. The post carries the preferred watch URL (`StreamingServiceCatalog.ImageCoalesceOrder`, then any other service) and always the CultPodcasts page link (`CataloguePlayableSiteLink`: `/tv`, `/news`, `/film`). That page link is not a watch/listen URL, so an item with no service URL at all is still not posted.
 
@@ -23,6 +23,8 @@ The catalogue path uses `IPodcastEpisodeFilter.GetMostRecentUntweetedCataloguePl
 
 ## Cost
 
-Each URL post costs about $0.20 on X. Widening eligibility does not change the shared max-posts budget; see #1203 for the X cost work. X still signs with OAuth 1.0a (`TwitterAuthMode.OAuth1`).
+Each URL post costs about $0.20 on X. Widening eligibility does not change the shared max-posts budget; see #1203 for the X cost work.
+
+Volume bound on the first run after deploy: candidates are only unposted catalogue items released within `postingCriteria__TweetDays` / `BlueSkyDays` (2 in `Infrastructure/functions.bicep`); podcasts go first; each Indexer run posts at most `twitter__MaxPosts` (2, about $0.40) to X and `bluesky__MaxPosts` (5) to Bluesky; posted flags (`TweetPost`, `BlueskyPost`) stop repeats. A service key from a host the catalogue does not know also counts as a watch/listen URL. X still signs with OAuth 1.0a (`TwitterAuthMode.OAuth1`).
 
 Tests: `CatalogueSocialPostRules` (Reddit.Tests) and `PodcastEpisodeFilterRules` (PodcastServices.Tests), `BusinessRules/**`.
