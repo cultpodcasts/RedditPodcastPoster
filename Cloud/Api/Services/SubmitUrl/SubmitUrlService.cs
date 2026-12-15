@@ -337,11 +337,6 @@ public class SubmitUrlService(
     private Task IndexCatalogueParentItem(CatalogueSearchSource source, CancellationToken cancellationToken) =>
         CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, source, logger, cancellationToken);
 
-    private async Task<IReadOnlyCollection<string>> SupportedLanguageCodes()
-    {
-        var pending = lookupRepository.GetSupportedLanguagesConfig();
-        var config = pending == null ? null : await pending;
-        config ??= SupportedLanguagesConfig.CreateDefault();
-        return config.Languages.Select(x => x.Code).ToArray();
-    }
+    private Task<IReadOnlyCollection<string>> SupportedLanguageCodes() =>
+        SupportedLanguageCodeSource.Load(lookupRepository);
 }
