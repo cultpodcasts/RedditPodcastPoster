@@ -18,6 +18,7 @@ using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Posting;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.People.Resolvers;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -94,15 +95,15 @@ public class CatalogueSocialPostRules
             Options.Create(new DelayedYouTubePublication { EvaluationThreshold = TimeSpan.FromDays(7) }),
             NullLogger<PodcastEpisodeFilter>.Instance);
         _mocker.GetMock<IPodcastEpisodeFilter>()
-            .Setup(x => x.GetMostRecentUntweetedEpisodes(
+            .Setup(x => x.GetMostRecentUntweetedCataloguePlayables(
                 It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
             .Returns((Podcast podcast, IEnumerable<Episode> episodes, int days) =>
-                realFilter.GetMostRecentUntweetedEpisodes(podcast, episodes, days));
+                realFilter.GetMostRecentUntweetedCataloguePlayables(podcast, episodes, days));
         _mocker.GetMock<IPodcastEpisodeFilter>()
-            .Setup(x => x.GetMostRecentBlueskyReadyEpisodes(
+            .Setup(x => x.GetMostRecentBlueskyReadyCataloguePlayables(
                 It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
             .Returns((Podcast podcast, IEnumerable<Episode> episodes, int days) =>
-                realFilter.GetMostRecentBlueskyReadyEpisodes(podcast, episodes, days));
+                realFilter.GetMostRecentBlueskyReadyCataloguePlayables(podcast, episodes, days));
         // No news show is active unless a test says so (the candidate read always asks the show repository).
         _mocker.GetMock<INewsShowRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
@@ -1046,7 +1047,7 @@ public class CatalogueSocialPostRules
         SetupNewsReportOnlyCatalogue(organisation, report);
         var unknownEpisodeId = _fixture.CreateGuid();
         _mocker.GetMock<IPodcastEpisodeFilter>()
-            .Setup(x => x.GetMostRecentUntweetedEpisodes(
+            .Setup(x => x.GetMostRecentUntweetedCataloguePlayables(
                 It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
             .ReturnsAsync((Podcast podcast, IEnumerable<Episode> _, int _) =>
                 [new PodcastEpisode(podcast, new Episode { Id = unknownEpisodeId })]);
@@ -1579,5 +1580,184 @@ public class CatalogueSocialPostRules
         // Assert
         filmItem.Episode.TweetPost.Should().Be(film.TweetPost);
         tvItem.Episode.TweetPost.Should().Be(tvEpisode.TweetPost);
+    }
+
+    // ---- #1674: streaming-only TV episodes, news reports and films --------------------------
+
+    private static readonly Uri MaxUrl = new("https://play.max.com/show/synthetic-streaming-only");
+    private static readonly Uri DiscoveryPlusUrl = new("https://www.discoveryplus.com/show/synthetic-streaming-only");
+
+    /// <summary>Leaves only HBO Max and Discovery+ links: no YouTube, Spotify or Apple, the shape of a streaming-only release.</summary>
+    private static Dictionary<string, ServiceLink> StreamingOnlyServices() =>
+        new()
+        {
+            ["hboMax"] = new() { Url = MaxUrl },
+            ["discoveryPlus"] = new() { Url = DiscoveryPlusUrl }
+        };
+
+    private void SetupTvOnlyCatalogue(TvShow show, params TvShowEpisode[] episodes)
+    {
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .Returns(() => new[] { show }.ToAsyncEnumerable());
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(x => x.GetByTvShowId(show.Id, It.IsAny<Expression<Func<TvShowEpisode, bool>>>()))
+            .Returns(() => episodes.ToAsyncEnumerable());
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
+            .Returns(() => Array.Empty<NewsOrganisation>().ToAsyncEnumerable());
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns(() => Array.Empty<Film>().ToAsyncEnumerable());
+    }
+
+    private void SetupFilmOnlyCatalogue(Film film)
+    {
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .Returns(() => Array.Empty<TvShow>().ToAsyncEnumerable());
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
+            .Returns(() => Array.Empty<NewsOrganisation>().ToAsyncEnumerable());
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns(() => new[] { film }.ToAsyncEnumerable());
+    }
+
+    [Fact(DisplayName =
+        "When a recent unposted TV episode has only streaming URLs (Max and Discovery+, no YouTube or Spotify), then GetUntweeted and GetBlueskyReady both select it, because catalogue playables are postable with any watch/listen URL (#1674).")]
+    public async Task streaming_only_tv_episode_is_selected_for_tweet_and_bluesky()
+    {
+        // Arrange
+        var (show, tvEpisode) = CreateTvEpisode();
+        tvEpisode.Services = StreamingOnlyServices();
+        SetupTvOnlyCatalogue(show, tvEpisode);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(tvEpisode.Id);
+        tweet[0].ContentKind.Should().Be("TvShowEpisode");
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(tvEpisode.Id);
+        bluesky[0].ContentKind.Should().Be("TvShowEpisode");
+    }
+
+    [Fact(DisplayName =
+        "When a recent unposted news report has only streaming URLs (Max and Discovery+, no YouTube or Spotify), then GetUntweeted and GetBlueskyReady both select it, because catalogue playables are postable with any watch/listen URL (#1674).")]
+    public async Task streaming_only_news_report_is_selected_for_tweet_and_bluesky()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        report.Services = StreamingOnlyServices();
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(report.Id);
+        tweet[0].ContentKind.Should().Be("NewsReport");
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(report.Id);
+        bluesky[0].ContentKind.Should().Be("NewsReport");
+    }
+
+    [Fact(DisplayName =
+        "When a recent unposted film has only streaming URLs (Max and Discovery+, no YouTube or Spotify), then GetUntweeted and GetBlueskyReady both select it, because a film is a catalogue playable (#1674).")]
+    public async Task streaming_only_film_is_selected_for_tweet_and_bluesky()
+    {
+        // Arrange
+        var film = CreateFilm();
+        film.Services = StreamingOnlyServices();
+        SetupFilmOnlyCatalogue(film);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
+        tweet[0].ContentKind.Should().Be("Film");
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
+        bluesky[0].ContentKind.Should().Be("Film");
+    }
+
+    [Fact(DisplayName =
+        "When a streaming-only TV episode is removed, ignored, already tweeted, already posted to Bluesky or outside the days window, then it is not selected, because the existing holds still apply (#1674).")]
+    public async Task streaming_only_tv_episode_keeps_every_hold()
+    {
+        // Arrange
+        var (show, removed) = CreateTvEpisode();
+        removed.Removed = true;
+        var ignored = CreateTvEpisode().Episode;
+        ignored.Ignored = true;
+        var tweeted = CreateTvEpisode().Episode;
+        tweeted.TweetPost = "1850000000000000201";
+        var blueskyPosted = CreateTvEpisode().Episode;
+        blueskyPosted.BlueskyPost = "at://did:plc:synthetic/app.bsky.feed.post/streaming";
+        var stale = CreateTvEpisode().Episode;
+        stale.SetRelease(CatalogueRelease.FromDateTimeUtc(DomainTestFixture.UtcDaysAgo(20)));
+        var all = new[] { removed, ignored, tweeted, blueskyPosted, stale };
+        foreach (var episode in all)
+        {
+            episode.Services = StreamingOnlyServices();
+        }
+
+        SetupTvOnlyCatalogue(show, all);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Select(x => x.Episode.Id).Should().Equal(blueskyPosted.Id);
+        bluesky.Select(x => x.Episode.Id).Should().Equal(tweeted.Id);
+    }
+
+    [Fact(DisplayName =
+        "When a streaming-only TV episode is tweeted, then the post links the streaming service and ends with the /tv site link, because the preferred watch URL is not assumed to be YouTube or Spotify (#1674).")]
+    public async Task streaming_only_tv_tweet_links_the_streaming_url_and_the_site()
+    {
+        // Arrange
+        var (show, tvEpisode) = CreateTvEpisode();
+        tvEpisode.Services = StreamingOnlyServices();
+        var item = CatalogueParentKindMapper.ToPostProjection(tvEpisode, show);
+        var siteLink = CataloguePlayableSiteLink.For(item);
+        var sut = _mocker.CreateInstance<TweetBuilder>();
+
+        // Act
+        var tweet = await sut.BuildTweet(item, siteLink);
+
+        // Assert
+        var lines = Lines(tweet);
+        lines[0].Should().Be($"\"{tvEpisode.Title}\"");
+        tweet.Should().Contain(MaxUrl.ToString());
+        lines[^1].Should().Be(siteLink.AbsoluteUri);
+    }
+
+    [Fact(DisplayName =
+        "When a streaming-only news report is posted to Bluesky, then the card links the streaming service as Other and the text carries the /news site link, because the preferred watch URL is not assumed to be YouTube or Spotify (#1674).")]
+    public async Task streaming_only_news_bluesky_post_cards_the_streaming_url()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        report.Services = StreamingOnlyServices();
+        var item = CatalogueParentKindMapper.ToPostProjection(report, organisation);
+        var siteLink = CataloguePlayableSiteLink.For(item);
+        var sut = _mocker.CreateInstance<BlueskyEmbedCardPostFactory>();
+
+        // Act
+        var post = await sut.Create(item, siteLink);
+
+        // Assert
+        post.Url.Should().Be(MaxUrl);
+        post.UrlService.Should().Be(Service.Other);
+        Lines(post.Text).Should().Contain(siteLink.AbsoluteUri);
     }
 }

@@ -35,7 +35,20 @@ public class PodcastEpisodeFilter(
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedEpisodes(
         Podcast podcast,
         IEnumerable<Episode> episodes,
-        int numberOfDays)
+        int numberOfDays) =>
+        GetMostRecentUntweeted(podcast, episodes, numberOfDays, cataloguePlayable: false);
+
+    public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedCataloguePlayables(
+        Podcast podcast,
+        IEnumerable<Episode> episodes,
+        int numberOfDays) =>
+        GetMostRecentUntweeted(podcast, episodes, numberOfDays, cataloguePlayable: true);
+
+    private Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweeted(
+        Podcast podcast,
+        IEnumerable<Episode> episodes,
+        int numberOfDays,
+        bool cataloguePlayable)
     {
         if (podcast.Removed == true)
         {
@@ -52,7 +65,7 @@ public class PodcastEpisodeFilter(
                 x.Episode.ReleaseUtc >= since &&
                 x.Episode is { Removed: false, Ignored: false, Tweeted: false } &&
                 !x.Episode.IsHeldForApproval() &&
-                HasSocialPostableUrl(x.Podcast, x.Episode) &&
+                HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
             .ToArray();
@@ -165,7 +178,20 @@ public class PodcastEpisodeFilter(
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyEpisodes(
         Podcast podcast,
         IEnumerable<Episode> episodes,
-        int numberOfDays)
+        int numberOfDays) =>
+        GetMostRecentBlueskyReady(podcast, episodes, numberOfDays, cataloguePlayable: false);
+
+    public Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyCataloguePlayables(
+        Podcast podcast,
+        IEnumerable<Episode> episodes,
+        int numberOfDays) =>
+        GetMostRecentBlueskyReady(podcast, episodes, numberOfDays, cataloguePlayable: true);
+
+    private Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReady(
+        Podcast podcast,
+        IEnumerable<Episode> episodes,
+        int numberOfDays,
+        bool cataloguePlayable)
     {
         if (podcast.Removed == true)
         {
@@ -184,7 +210,7 @@ public class PodcastEpisodeFilter(
                 !x.Episode.BlueskyPosted &&
                 x.Episode is { Removed: false, Ignored: false } &&
                 !x.Episode.IsHeldForApproval() &&
-                HasSocialPostableUrl(x.Podcast, x.Episode) &&
+                HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
             .ToArray();
@@ -199,11 +225,21 @@ public class PodcastEpisodeFilter(
     }
 
     /// <summary>
-    /// YouTube release-authority podcasts must have a YouTube URL before social posting.
-    /// Other authorities may post with Spotify or YouTube.
+    /// Podcast rule: YouTube release-authority podcasts must have a YouTube URL before social posting; other
+    /// authorities may post with Spotify or YouTube.
+    /// Catalogue playables (TV episode, news report, film; #1674) are not podcasts: a streaming-only item (Netflix,
+    /// Max, Discovery+, iPlayer and so on) is postable when it has any watch/listen URL, the post's primary link
+    /// (<see cref="EpisodeServicePresence.TryGetPreferredSocialPostUrl(Episode, out Uri, out Service)"/>). The
+    /// CultPodcasts page link is always added to a catalogue post but is not a watch/listen URL, so an item with
+    /// none stays unposted.
     /// </summary>
-    private static bool HasSocialPostableUrl(Podcast podcast, Episode episode)
+    private static bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable = false)
     {
+        if (cataloguePlayable)
+        {
+            return EpisodeServicePresence.TryGetPreferredSocialPostUrl(episode, out _, out _);
+        }
+
         if (podcast.ReleaseAuthority == Service.YouTube)
         {
             return EpisodeServicePresence.HasUrl(episode, ServiceKeys.YouTube);

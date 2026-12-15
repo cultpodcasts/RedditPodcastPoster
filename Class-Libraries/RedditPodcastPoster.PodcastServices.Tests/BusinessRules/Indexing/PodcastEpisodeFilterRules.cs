@@ -237,5 +237,182 @@ public class PodcastEpisodeFilterRules
         return podcast;
     }
 
+    // ---- #1674: streaming-only catalogue playables -------------------------------------------
+
+    /// <summary>A stored episode whose only services are HBO Max and Discovery+ (no YouTube, Spotify or Apple).</summary>
+    private Episode CreateStreamingOnlyEpisode(Podcast podcast, Action<Episode>? customise = null, int releasedDaysAgo = 2) =>
+        _fixture.CreateStoredEpisode(podcast, e =>
+        {
+            e.ReleaseUtc = DomainTestFixture.UtcAtTime(-releasedDaysAgo, _fixture.CreateNonMidnightTimeOfDay());
+            e.Services = null;
+            e.Ids = null;
+            EpisodeServicePresence.Upsert(e, "hboMax", new Uri($"https://play.max.com/show/{_fixture.CreateGuid():N}"), null);
+            EpisodeServicePresence.Upsert(e, "discoveryPlus",
+                new Uri($"https://www.discoveryplus.com/show/{_fixture.CreateGuid():N}"), null);
+            customise?.Invoke(e);
+        });
+
+    [Fact(DisplayName =
+        "A streaming-only catalogue playable (HBO Max and Discovery+ URLs, no YouTube or Spotify) is tweet-ready, because a TV episode, news report or film is posted with any watch/listen URL (#1674).")]
+    public async Task streaming_only_catalogue_playable_is_tweet_ready()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var parent = _fixture.CreatePodcast();
+        var episode = CreateStreamingOnlyEpisode(parent);
+
+        // Act
+        var ready = await sut.GetMostRecentUntweetedCataloguePlayables(parent, [episode], numberOfDays: 7);
+
+        // Assert
+        ready.Should().ContainSingle().Which.Episode.Id.Should().Be(episode.Id);
+    }
+
+    [Fact(DisplayName =
+        "A streaming-only catalogue playable (HBO Max and Discovery+ URLs, no YouTube or Spotify) is Bluesky-ready, because a TV episode, news report or film is posted with any watch/listen URL (#1674).")]
+    public async Task streaming_only_catalogue_playable_is_bluesky_ready()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var parent = _fixture.CreatePodcast();
+        var episode = CreateStreamingOnlyEpisode(parent);
+
+        // Act
+        var ready = await sut.GetMostRecentBlueskyReadyCataloguePlayables(parent, [episode], numberOfDays: 7);
+
+        // Assert
+        ready.Should().ContainSingle().Which.Episode.Id.Should().Be(episode.Id);
+    }
+
+    [Fact(DisplayName =
+        "A catalogue playable with no watch/listen URL at all is neither tweet-ready nor Bluesky-ready, because the CultPodcasts page link alone is not something to watch or listen to.")]
+    public async Task catalogue_playable_with_no_url_is_not_postable()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var parent = _fixture.CreatePodcast();
+        var episode = CreateStreamingOnlyEpisode(parent, e => e.Services = null);
+
+        // Act
+        var tweet = await sut.GetMostRecentUntweetedCataloguePlayables(parent, [episode], numberOfDays: 7);
+        var bluesky = await sut.GetMostRecentBlueskyReadyCataloguePlayables(parent, [episode], numberOfDays: 7);
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A podcast episode with only streaming-service URLs is not tweet-ready or Bluesky-ready, because the widened rule is for catalogue playables only (#1674).")]
+    public async Task streaming_only_podcast_episode_is_not_postable()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
+        var episode = CreateStreamingOnlyEpisode(podcast);
+
+        // Act
+        var tweet = await sut.GetMostRecentUntweetedEpisodes(podcast, [episode], numberOfDays: 7);
+        var bluesky = await sut.GetMostRecentBlueskyReadyEpisodes(podcast, [episode], numberOfDays: 7);
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A podcast episode with only an Apple URL is not tweet-ready or Bluesky-ready, because podcast posts still need a YouTube or Spotify URL (#1674 leaves podcasts unchanged).")]
+    public async Task apple_only_podcast_episode_is_not_postable()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
+        var episode = CreateStreamingOnlyEpisode(podcast, e =>
+        {
+            e.Services = null;
+            EpisodeServicePresence.Upsert(e, ServiceKeys.Apple,
+                new Uri($"https://podcasts.apple.com/podcast/id{_fixture.CreateAppleId()}"), null);
+        });
+
+        // Act
+        var tweet = await sut.GetMostRecentUntweetedEpisodes(podcast, [episode], numberOfDays: 7);
+        var bluesky = await sut.GetMostRecentBlueskyReadyEpisodes(podcast, [episode], numberOfDays: 7);
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A YouTube-authority podcast episode with Spotify but no YouTube URL is still not tweet-ready, because only catalogue playables take any URL (#1674 keeps the YouTube-authority rule).")]
+    public async Task youtube_authority_podcast_keeps_its_youtube_rule_for_tweets()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var podcast = CreateYouTubeAuthorityPodcast();
+        var episode = _fixture.CreateStoredEpisodeWithSpotifyOnly(
+            podcast,
+            release: DomainTestFixture.UtcAtTime(-2, _fixture.CreateNonMidnightTimeOfDay()));
+
+        // Act
+        var podcastRule = await sut.GetMostRecentUntweetedEpisodes(podcast, [episode], numberOfDays: 7);
+        var catalogueRule = await sut.GetMostRecentUntweetedCataloguePlayables(podcast, [episode], numberOfDays: 7);
+
+        // Assert
+        podcastRule.Should().BeEmpty();
+        catalogueRule.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName =
+        "A streaming-only catalogue playable that is removed, ignored, held for approval, rejected, already tweeted, already posted to Bluesky or outside the days window is not selected, because the existing holds still apply (#1674).")]
+    [InlineData("removed")]
+    [InlineData("ignored")]
+    [InlineData("awaiting-approval")]
+    [InlineData("rejected")]
+    [InlineData("tweeted")]
+    [InlineData("bluesky-posted")]
+    [InlineData("outside-window")]
+    public async Task streaming_only_catalogue_playable_keeps_every_hold(string hold)
+    {
+        // Arrange
+        var sut = CreateSut();
+        var parent = _fixture.CreatePodcast();
+        var episode = CreateStreamingOnlyEpisode(parent, e =>
+        {
+            switch (hold)
+            {
+                case "removed": e.Removed = true; break;
+                case "ignored": e.Ignored = true; break;
+                case "awaiting-approval": e.ApprovalStatus = ApprovalStatus.AwaitingApproval; break;
+                case "rejected": e.ApprovalStatus = ApprovalStatus.Rejected; break;
+                case "tweeted": e.TweetPost = _fixture.CreateGuid().ToString("N"); break;
+                case "bluesky-posted": e.BlueskyPost = $"at://did:plc:synthetic/app.bsky.feed.post/{_fixture.CreateGuid():N}"; break;
+            }
+        }, releasedDaysAgo: hold == "outside-window" ? 20 : 2);
+
+        // Act
+        var tweet = await sut.GetMostRecentUntweetedCataloguePlayables(parent, [episode], numberOfDays: 7);
+        var bluesky = await sut.GetMostRecentBlueskyReadyCataloguePlayables(parent, [episode], numberOfDays: 7);
+
+        // Assert
+        if (hold != "bluesky-posted")
+        {
+            tweet.Should().BeEmpty();
+        }
+        else
+        {
+            tweet.Should().ContainSingle("a Bluesky post does not hold the tweet");
+        }
+
+        if (hold != "tweeted")
+        {
+            bluesky.Should().BeEmpty();
+        }
+        else
+        {
+            bluesky.Should().ContainSingle("a tweet does not hold the Bluesky post");
+        }
+    }
+
     private Podcast CreateYouTubeAuthorityPodcast() =>        _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
 }
