@@ -35,7 +35,20 @@ public class PodcastEpisodeFilter(
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedEpisodes(
         Podcast podcast,
         IEnumerable<Episode> episodes,
-        int numberOfDays)
+        int numberOfDays) =>
+        GetMostRecentUntweeted(podcast, episodes, numberOfDays, cataloguePlayable: false);
+
+    public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedCataloguePlayables(
+        Podcast podcast,
+        IEnumerable<Episode> episodes,
+        int numberOfDays) =>
+        GetMostRecentUntweeted(podcast, episodes, numberOfDays, cataloguePlayable: true);
+
+    private Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweeted(
+        Podcast podcast,
+        IEnumerable<Episode> episodes,
+        int numberOfDays,
+        bool cataloguePlayable)
     {
         if (podcast.Removed == true)
         {
@@ -52,7 +65,7 @@ public class PodcastEpisodeFilter(
                 x.Episode.ReleaseUtc >= since &&
                 x.Episode is { Removed: false, Ignored: false, Tweeted: false } &&
                 !x.Episode.IsHeldForApproval() &&
-                HasSocialPostableUrl(x.Podcast, x.Episode) &&
+                HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
             .ToArray();
@@ -108,7 +121,7 @@ public class PodcastEpisodeFilter(
                 x.Episode.ReleaseUtc >= since &&
                 x.Episode is { Removed: false, Ignored: false, Tweeted: false } &&
                 !x.Episode.IsHeldForApproval() &&
-                HasSocialPostableUrl(x.Podcast, x.Episode) &&
+                HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable: false) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
             .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed, spotifyRefreshed))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
@@ -147,7 +160,7 @@ public class PodcastEpisodeFilter(
                 !x.Episode.BlueskyPosted &&
                 x.Episode is { Removed: false, Ignored: false } &&
                 !x.Episode.IsHeldForApproval() &&
-                HasSocialPostableUrl(x.Podcast, x.Episode) &&
+                HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable: false) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
             .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed, spotifyRefreshed))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
@@ -165,7 +178,20 @@ public class PodcastEpisodeFilter(
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyEpisodes(
         Podcast podcast,
         IEnumerable<Episode> episodes,
-        int numberOfDays)
+        int numberOfDays) =>
+        GetMostRecentBlueskyReady(podcast, episodes, numberOfDays, cataloguePlayable: false);
+
+    public Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyCataloguePlayables(
+        Podcast podcast,
+        IEnumerable<Episode> episodes,
+        int numberOfDays) =>
+        GetMostRecentBlueskyReady(podcast, episodes, numberOfDays, cataloguePlayable: true);
+
+    private Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReady(
+        Podcast podcast,
+        IEnumerable<Episode> episodes,
+        int numberOfDays,
+        bool cataloguePlayable)
     {
         if (podcast.Removed == true)
         {
@@ -184,7 +210,7 @@ public class PodcastEpisodeFilter(
                 !x.Episode.BlueskyPosted &&
                 x.Episode is { Removed: false, Ignored: false } &&
                 !x.Episode.IsHeldForApproval() &&
-                HasSocialPostableUrl(x.Podcast, x.Episode) &&
+                HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
             .ToArray();
@@ -199,10 +225,10 @@ public class PodcastEpisodeFilter(
     }
 
     /// <summary>
-    /// YouTube release-authority podcasts must have a YouTube URL before social posting.
-    /// Other authorities may post with Spotify or YouTube.
+    /// Podcast rule: YouTube release-authority podcasts must have a YouTube URL before social posting; other
+    /// authorities may post with Spotify or YouTube.
     /// </summary>
-    private static bool HasSocialPostableUrl(Podcast podcast, Episode episode)
+    private static bool HasPodcastPostableUrl(Podcast podcast, Episode episode)
     {
         if (podcast.ReleaseAuthority == Service.YouTube)
         {
@@ -213,6 +239,26 @@ public class PodcastEpisodeFilter(
                EpisodeServicePresence.HasUrl(episode, ServiceKeys.Spotify);
     }
 
+    /// <summary>
+    /// Catalogue rule (TV episode, news report, film; #1674): a YouTube release-authority parent still needs a
+    /// YouTube URL, so it never posts before its YouTube upload exists. Any other parent posts with any
+    /// watch/listen URL (YouTube, Spotify, Apple, Netflix, HBO Max, Discovery+, iPlayer and so on). The CultPodcasts
+    /// page link is always added to a catalogue post but is not a watch/listen URL, so an item with none stays unposted.
+    /// </summary>
+    private static bool HasCataloguePostableUrl(Podcast podcast, Episode episode)
+    {
+        if (podcast.ReleaseAuthority == Service.YouTube)
+        {
+            return EpisodeServicePresence.HasUrl(episode, ServiceKeys.YouTube);
+        }
+
+        return EpisodeServicePresence.TryGetPreferredSocialPostUrl(episode, out _, out _);
+    }
+
+    private static bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable) =>
+        cataloguePlayable
+            ? HasCataloguePostableUrl(podcast, episode)
+            : HasPodcastPostableUrl(podcast, episode);
     private bool IsReadyToPost(Podcast podcast, Episode episode, DateTime since)
     {
         // #1484: an episode held for curator approval is never posted, whatever its other flags say.
