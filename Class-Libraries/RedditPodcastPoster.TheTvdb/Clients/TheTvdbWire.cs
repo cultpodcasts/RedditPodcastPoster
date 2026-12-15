@@ -116,6 +116,9 @@ internal sealed class TheTvdbEpisodeDto
     [JsonPropertyName("year")]
     public string? Year { get; init; }
 
+    [JsonPropertyName("aired")]
+    public string? Aired { get; init; }
+
     [JsonPropertyName("remoteIds")]
     public List<TheTvdbRemoteId>? RemoteIds { get; init; }
 }
