@@ -23,6 +23,13 @@ public enum TvShowEpisodeListDiffStatus
     /// <summary>The show is removed; a removed show never gains episodes.</summary>
     SkippedShowRemoved,
 
+    /// <summary>
+    /// TheTVDB returned no episodes (an unknown or deleted series answers 404, which the client maps to an empty list,
+    /// and a series past the client's page cap is truncated). <see cref="TvShowEpisodeListDiffReport.Missing"/> is
+    /// empty and means nothing: it is not "nothing is missing".
+    /// </summary>
+    UpstreamEmpty,
+
     /// <summary>The upstream read failed. <see cref="TvShowEpisodeListDiffReport.Missing"/> is empty and means nothing.</summary>
     UpstreamFailed
 }
@@ -103,6 +110,7 @@ public sealed record TvShowEpisodeListDiffReport(
     int SpecialsSkippedCount,
     int AlreadyStagedCount)
 {
+    /// <summary>True only when the upstream list was read and non-empty, so <see cref="Missing"/> is authoritative.</summary>
     public bool IsComplete => Status == TvShowEpisodeListDiffStatus.Completed;
 
     public static TvShowEpisodeListDiffReport Skipped(

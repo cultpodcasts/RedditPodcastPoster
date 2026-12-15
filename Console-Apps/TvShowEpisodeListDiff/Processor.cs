@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.TvShows;
 using RedditPodcastPoster.Models.TvShows;
@@ -12,7 +13,15 @@ public class Processor(
     ITvShowEpisodeListDiff diff,
     ILogger<Processor> logger)
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    /// <summary>The <c>--json</c> document: enums as strings so it survives enum reordering and reads plainly.</summary>
+    public static string ToJson(IReadOnlyList<TvShowEpisodeListDiffReport> reports) =>
+        JsonSerializer.Serialize(reports, JsonOptions);
 
     public async Task<int> Process(TvShowEpisodeListDiffRequest request, CancellationToken cancellationToken)
     {
@@ -57,7 +66,7 @@ public class Processor(
 
         if (request.Json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(reports, JsonOptions));
+            Console.WriteLine(ToJson(reports));
         }
         else
         {
@@ -72,6 +81,11 @@ public class Processor(
         Console.WriteLine(
             $"{report.TvShowName} ({report.TvShowId}) tvdb={report.TvdbSeriesId} status={report.Status}" +
             (report.Error is null ? "" : $" error={report.Error}"));
+        if (report.Status == TvShowEpisodeListDiffStatus.UpstreamEmpty)
+        {
+            Console.WriteLine($"  WARNING: TheTVDB listed no episodes (stored={report.StoredCount}); nothing can be concluded.");
+        }
+
         if (!report.IsComplete)
         {
             return;

@@ -369,10 +369,8 @@ public class TvShowEpisodeListDiffRules
 
         // Assert
         var repository = _mocker.GetMock<ITvShowEpisodeRepository>();
-        repository.Verify(r => r.Save(It.IsAny<TvShowEpisode>()), Times.Never);
-        repository.Verify(r => r.Save(It.IsAny<IEnumerable<TvShowEpisode>>()), Times.Never);
-        repository.Verify(r => r.Delete(It.IsAny<Guid>(), It.IsAny<Guid>()), Times.Never);
-        repository.Verify(r => r.TryReplace(It.IsAny<TvShowEpisode>(), It.IsAny<string>()), Times.Never);
+        repository.Verify(r => r.GetByTvShowId(_show.Id), Times.Once);
+        repository.VerifyNoOtherCalls();
     }
 
     [Fact(DisplayName =
@@ -395,6 +393,165 @@ public class TvShowEpisodeListDiffRules
         report.IsComplete.Should().BeFalse();
         report.Error.Should().Contain(message);
         report.Missing.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "An HttpClient timeout (a TaskCanceledException while the caller's token is still live) yields an " +
+        "UpstreamFailed result, not an escaping exception, because one slow TheTVDB read must not abort a whole --all run.")]
+    public async Task upstream_timeout_with_live_token_is_upstream_failed()
+    {
+        // Arrange
+        _mocker.GetMock<ITheTvdbClient>()
+            .Setup(client => client.GetEpisodesAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException(_fixture.CreateTitle()));
+        var sut = _mocker.CreateInstance<TvShowEpisodeListDiff>();
+
+        // Act
+        var report = await sut.DiffAsync(_show, cancellationToken: CancellationToken.None);
+
+        // Assert
+        report.Status.Should().Be(TvShowEpisodeListDiffStatus.UpstreamFailed);
+    }
+
+    [Fact(DisplayName =
+        "A cancelled caller token still cancels: the OperationCanceledException propagates, because cancellation is " +
+        "the caller's decision and not an upstream failure.")]
+    public async Task caller_cancellation_propagates()
+    {
+        // Arrange
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        _mocker.GetMock<ITheTvdbClient>()
+            .Setup(client => client.GetEpisodesAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+        var sut = _mocker.CreateInstance<TvShowEpisodeListDiff>();
+
+        // Act
+        var act = async () => await sut.DiffAsync(_show, cancellationToken: cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact(DisplayName =
+        "A failure reading the stored episodes propagates and is never labelled UpstreamFailed, because Cosmos is " +
+        "not TheTVDB and a console must not blame the provider for it.")]
+    public async Task repository_failure_is_not_reported_as_upstream_failure()
+    {
+        // Arrange
+        _upstream.Add(Aired());
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(repository => repository.GetByTvShowId(It.IsAny<Guid>()))
+            .Returns(ThrowingEpisodes);
+        var sut = _mocker.CreateInstance<TvShowEpisodeListDiff>();
+
+        // Act
+        var act = async () => await sut.DiffAsync(_show);
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact(DisplayName =
+        "An empty TheTVDB list is reported as UpstreamEmpty, never as a complete diff with nothing missing, because " +
+        "an unknown (404) or truncated series would otherwise read as 'nothing is missing'.")]
+    public async Task empty_upstream_list_is_not_a_complete_diff()
+    {
+        // Arrange
+        _storedRows.Add(new TvShowEpisode(_fixture.CreateTitle()));
+        var sut = _mocker.CreateInstance<TvShowEpisodeListDiff>();
+
+        // Act
+        var report = await sut.DiffAsync(_show);
+
+        // Assert
+        report.Status.Should().Be(TvShowEpisodeListDiffStatus.UpstreamEmpty);
+        report.IsComplete.Should().BeFalse();
+        report.StoredCount.Should().Be(1);
+        report.Missing.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Matching runs tier by tier across the whole list: a stored row that one upstream episode matches by TMDB id " +
+        "is not consumed first by an earlier same-title same-day upstream episode, because the outcome must not " +
+        "depend on upstream order.")]
+    public void id_match_wins_over_an_earlier_weak_title_match()
+    {
+        // Arrange
+        var title = _fixture.CreateTitle();
+        var tmdbId = _fixture.CreateTmdbId();
+        var weak = Aired(number: 1, title: title, daysAgo: 5);
+        var byId = Aired(number: 2, title: title, daysAgo: 5, tmdbId: tmdbId);
+        _upstream.AddRange([weak, byId]);
+        var stored = Stored(tmdbId: tmdbId, title: title, release: _today.AddDays(-5));
+
+        // Act
+        var report = Diff([stored]);
+
+        // Assert
+        report.Matched.Should().ContainSingle(m => m.TvdbEpisodeId == byId.Id && m.MatchKind == TvEpisodeMatchKind.TmdbId);
+        report.Missing.Should().ContainSingle(m => m.TvdbEpisodeId == weak.Id);
+    }
+
+    [Fact(DisplayName =
+        "A stored row that carries another TheTVDB id is not claimed by a TMDB id match either, because it is a " +
+        "different TheTVDB episode.")]
+    public void row_with_other_tvdb_id_is_not_claimed_by_tmdb_id()
+    {
+        // Arrange
+        var tmdbId = _fixture.CreateTmdbId();
+        var episode = Aired(tmdbId: tmdbId);
+        _upstream.Add(episode);
+        var stored = Stored(tvdbId: _fixture.CreateTvdbId(), tmdbId: tmdbId);
+
+        // Act
+        var report = Diff([stored]);
+
+        // Assert
+        report.Missing.Should().ContainSingle(m => m.TvdbEpisodeId == episode.Id);
+    }
+
+    [Fact(DisplayName =
+        "Among several title and date candidates the nearest release wins, because a same-title row a day away " +
+        "must not take the episode from the row on the exact date.")]
+    public void nearest_release_wins_the_title_tier()
+    {
+        // Arrange
+        var title = _fixture.CreateTitle();
+        _upstream.Add(Aired(title: title, daysAgo: 5));
+        var farther = Stored(title: title, release: _today.AddDays(-4));
+        var exact = Stored(title: title, release: _today.AddDays(-5));
+
+        // Act
+        var report = Diff([farther, exact]);
+
+        // Assert
+        report.Matched.Single().StoredEpisodeId.Should().Be(exact.Id);
+    }
+
+    [Fact(DisplayName =
+        "A stored TvShowEpisode projects with no season or episode number, because the model does not store them, " +
+        "so the position key is dormant in production until they are recorded.")]
+    public void stored_projection_has_no_position()
+    {
+        // Arrange
+        var episode = new TvShowEpisode(_fixture.CreateTitle());
+
+        // Act
+        var projection = StoredTvEpisode.From(episode);
+
+        // Assert
+        projection.SeasonNumber.Should().BeNull();
+        projection.EpisodeNumber.Should().BeNull();
+    }
+
+    private static async IAsyncEnumerable<TvShowEpisode> ThrowingEpisodes()
+    {
+        await Task.Yield();
+        throw new InvalidOperationException("cosmos down");
+#pragma warning disable CS0162
+        yield break;
+#pragma warning restore CS0162
     }
 
     [Fact(DisplayName =

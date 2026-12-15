@@ -22,16 +22,16 @@ public static class TvShowEpisodeListDiffer
         TvShowEpisodeListDiffOptions options,
         DateOnly today)
     {
-        var consumed = new HashSet<Guid>();
+        var matches = MatchTierByTier(upstream, stored);
         var matched = new List<MatchedUpstreamEpisode>();
         var missing = new List<MissingUpstreamEpisode>();
         int notYetAired = 0, undated = 0, specialsSkipped = 0, alreadyStaged = 0;
 
-        foreach (var episode in upstream)
+        for (var index = 0; index < upstream.Count; index++)
         {
-            if (TryMatch(episode, stored, consumed) is { } hit)
+            var episode = upstream[index];
+            if (matches.TryGetValue(index, out var hit))
             {
-                consumed.Add(hit.Row.Id);
                 matched.Add(new MatchedUpstreamEpisode(
                     episode.Id, hit.Row.Id, hit.Kind, hit.Row.Removed || hit.Row.Ignored));
                 continue;
@@ -89,58 +89,79 @@ public static class TvShowEpisodeListDiffer
             alreadyStaged);
     }
 
-    private static (StoredTvEpisode Row, TvEpisodeMatchKind Kind)? TryMatch(
-        TheTvdbEpisode episode,
-        IReadOnlyList<StoredTvEpisode> stored,
-        HashSet<Guid> consumed)
+    /// <summary>
+    /// Runs each tier across the whole upstream list before the next, so a weak title match on one episode can never
+    /// consume a stored row that another episode matches by id. Rows are consumed as they match.
+    /// </summary>
+    private static Dictionary<int, (StoredTvEpisode Row, TvEpisodeMatchKind Kind)> MatchTierByTier(
+        IReadOnlyList<TheTvdbEpisode> upstream,
+        IReadOnlyList<StoredTvEpisode> stored)
     {
-        var open = stored.Where(row => !consumed.Contains(row.Id)).ToArray();
+        var matches = new Dictionary<int, (StoredTvEpisode Row, TvEpisodeMatchKind Kind)>();
+        var consumed = new HashSet<Guid>();
 
-        // Provider ids first, strongest first.
-        if (open.FirstOrDefault(row => row.TvdbId == episode.Id) is { } byTvdb)
+        void Pass(TvEpisodeMatchKind kind, Func<TheTvdbEpisode, IEnumerable<StoredTvEpisode>> candidates)
         {
-            return (byTvdb, TvEpisodeMatchKind.TvdbId);
-        }
-
-        if (episode.TmdbEpisodeId is { } tmdbId &&
-            open.FirstOrDefault(row => row.TmdbId == tmdbId) is { } byTmdb)
-        {
-            return (byTmdb, TvEpisodeMatchKind.TmdbId);
-        }
-
-        if (!string.IsNullOrWhiteSpace(episode.ImdbTitleId) &&
-            open.FirstOrDefault(row => string.Equals(
-                row.ImdbId, episode.ImdbTitleId, StringComparison.OrdinalIgnoreCase)) is { } byImdb)
-        {
-            return (byImdb, TvEpisodeMatchKind.ImdbId);
-        }
-
-        // Fallback keys apply only to rows whose TheTVDB identity is unresolved: a row that already carries another
-        // TheTVDB id is a different episode.
-        var unresolved = open.Where(row => row.TvdbId is null).ToArray();
-
-        if (episode is { SeasonNumber: { } season, EpisodeNumber: { } number } &&
-            unresolved.FirstOrDefault(row => row.SeasonNumber == season && row.EpisodeNumber == number) is
-                { } byPosition)
-        {
-            return (byPosition, TvEpisodeMatchKind.SeasonAndEpisodeNumber);
-        }
-
-        // A title only ever counts when the air date corroborates it (within a day for timezone slip).
-        if (episode.AirDate is { } airDate)
-        {
-            var title = NormaliseTitle(episode.Name);
-            if (title.Length > 0 &&
-                unresolved.FirstOrDefault(row =>
-                    row.ReleaseDate is { } release &&
-                    Math.Abs(release.DayNumber - airDate.DayNumber) <= 1 &&
-                    NormaliseTitle(row.Title) == title) is { } byTitle)
+            for (var index = 0; index < upstream.Count; index++)
             {
-                return (byTitle, TvEpisodeMatchKind.TitleAndAirDate);
+                if (matches.ContainsKey(index))
+                {
+                    continue;
+                }
+
+                var row = candidates(upstream[index]).FirstOrDefault(r => !consumed.Contains(r.Id));
+                if (row is null)
+                {
+                    continue;
+                }
+
+                consumed.Add(row.Id);
+                matches[index] = (row, kind);
             }
         }
 
-        return null;
+        // A row carrying another TheTVDB id is a different episode, so only rows with no TheTVDB id (or this one)
+        // can match on the other keys.
+        bool CouldBe(StoredTvEpisode row, TheTvdbEpisode episode) => row.TvdbId is null || row.TvdbId == episode.Id;
+
+        Pass(TvEpisodeMatchKind.TvdbId, e => stored.Where(r => r.TvdbId == e.Id));
+        Pass(TvEpisodeMatchKind.TmdbId,
+            e => e.TmdbEpisodeId is { } id
+                ? stored.Where(r => r.TmdbId == id && CouldBe(r, e))
+                : []);
+        Pass(TvEpisodeMatchKind.ImdbId,
+            e => string.IsNullOrWhiteSpace(e.ImdbTitleId)
+                ? []
+                : stored.Where(r => string.Equals(r.ImdbId, e.ImdbTitleId, StringComparison.OrdinalIgnoreCase) &&
+                                    CouldBe(r, e)));
+        Pass(TvEpisodeMatchKind.SeasonAndEpisodeNumber,
+            e => e is { SeasonNumber: { } season, EpisodeNumber: { } number }
+                ? stored.Where(r => r.TvdbId is null && r.SeasonNumber == season && r.EpisodeNumber == number)
+                : []);
+
+        // A title only ever counts when the air date corroborates it (within a day for timezone slip); the nearest
+        // release wins.
+        Pass(TvEpisodeMatchKind.TitleAndAirDate, e =>
+        {
+            if (e.AirDate is not { } airDate)
+            {
+                return [];
+            }
+
+            var title = NormaliseTitle(e.Name);
+            if (title.Length == 0)
+            {
+                return [];
+            }
+
+            return stored
+                .Where(r => r.TvdbId is null && r.ReleaseDate is { } release &&
+                            Math.Abs(release.DayNumber - airDate.DayNumber) <= 1 &&
+                            NormaliseTitle(r.Title) == title)
+                .OrderBy(r => Math.Abs(r.ReleaseDate!.Value.DayNumber - airDate.DayNumber));
+        });
+
+        return matches;
     }
 
     private static string NormaliseTitle(string title)

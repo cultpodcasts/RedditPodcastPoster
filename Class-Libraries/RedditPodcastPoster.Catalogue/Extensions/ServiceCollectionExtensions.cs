@@ -28,7 +28,6 @@ public static class ServiceCollectionExtensions
             .AddScoped<ICatalogueAuthorityPreviewer, CatalogueAuthorityPreviewer>()
             .AddScoped<ICatalogueIdentityEnricher, CatalogueIdentityEnricher>()
             .AddScoped<IIdentityMetadataEnricher, IdentityMetadataEnricher>()
-            .AddTvShowEpisodeListDiff()
             .AddScoped<IEpisodeProvider, EpisodeProvider>()
             .AddSingleton<IFoundEpisodeFilter, FoundEpisodeFilter>()
             .AddScoped<IEpisodeResolver, EpisodeResolver>()
@@ -37,7 +36,7 @@ public static class ServiceCollectionExtensions
     }
 
     /// <summary>
-    /// The read-only TV episode-list diff (RPP #1673 slice a). Needs <c>AddTheTvdbClient</c> and the repositories.
+    /// The read-only TV episode-list diff (RPP #1673 slice a). Needs <c>AddTheTvdbClient</c> and the repositories. Registered by the TvShowEpisodeListDiff console only, not by <see cref="AddCatalogueServices"/>.
     /// </summary>
     public static IServiceCollection AddTvShowEpisodeListDiff(this IServiceCollection services)
     {

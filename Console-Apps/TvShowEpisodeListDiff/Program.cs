@@ -3,11 +3,9 @@ using CommandLine;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using RedditPodcastPoster.Catalogue.Extensions;
+using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Configuration;
 using RedditPodcastPoster.Configuration.Extensions;
-using RedditPodcastPoster.Persistence.Extensions;
-using RedditPodcastPoster.TheTvdb.Extensions;
 using TvShowEpisodeListDiff;
 
 if (VersionInfo.TryHandleVersionRequest(args))
@@ -25,13 +23,9 @@ builder.Configuration
     .AddCommandLine(args)
     .AddSecrets(Assembly.GetExecutingAssembly());
 
-builder.Services
-    .AddLogging()
-    .AddRepositories()
-    .AddTheTvdbClient()
-    .AddTvShowEpisodeListDiff()
-    .AddScoped<Processor>()
-    .AddHttpClient();
+// Logs go to stderr so that stdout carries only the report (--json is meant to be redirected).
+builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
+builder.Services.AddTvShowEpisodeListDiffConsoleServices();
 
 using var host = builder.Build();
 
