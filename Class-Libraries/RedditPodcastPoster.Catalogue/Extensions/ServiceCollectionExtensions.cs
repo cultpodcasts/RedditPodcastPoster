@@ -1,9 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Authority.Imdb;
 using RedditPodcastPoster.Catalogue.Episodes;
 using RedditPodcastPoster.Catalogue.Identity;
 using RedditPodcastPoster.Catalogue.Podcasts;
+using RedditPodcastPoster.Catalogue.TvShows;
 using RedditPodcastPoster.TheTvdb.Extensions;
 using RedditPodcastPoster.Tmdb.Extensions;
 
@@ -31,5 +33,14 @@ public static class ServiceCollectionExtensions
             .AddScoped<IEpisodeResolver, EpisodeResolver>()
             .AddSingleton<IPodcastFilter, PodcastFilter>()
             .AddScoped<IPodcastFactory, PodcastFactory>();
+    }
+
+    /// <summary>
+    /// The read-only TV episode-list diff (RPP #1673 slice a). Needs <c>AddTheTvdbClient</c> and the repositories. Registered by the TvShowEpisodeListDiff console only, not by <see cref="AddCatalogueServices"/>.
+    /// </summary>
+    public static IServiceCollection AddTvShowEpisodeListDiff(this IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        return services.AddScoped<ITvShowEpisodeListDiff, TvShowEpisodeListDiff>();
     }
 }
