@@ -34,7 +34,7 @@ public class CataloguePlayableSocialPosts(
         return await FilterReady(
             candidates,
             _postingCriteria.TweetDays,
-            podcastEpisodeFilter.GetMostRecentUntweetedEpisodes);
+            podcastEpisodeFilter.GetMostRecentUntweetedCataloguePlayables);
     }
 
     public async Task<IReadOnlyList<PodcastEpisode>> GetBlueskyReady()
@@ -43,7 +43,7 @@ public class CataloguePlayableSocialPosts(
         return await FilterReady(
             candidates,
             _postingCriteria.BlueSkyDays,
-            podcastEpisodeFilter.GetMostRecentBlueskyReadyEpisodes);
+            podcastEpisodeFilter.GetMostRecentBlueskyReadyCataloguePlayables);
     }
 
     public Task MarkTweeted(PodcastEpisode item, string? tweetPost) =>
@@ -189,7 +189,7 @@ public class CataloguePlayableSocialPosts(
     }
 
     /// <summary>
-    /// Applies the same podcast readiness rules via <see cref="IPodcastEpisodeFilter"/>, then restores
+    /// Applies the podcast readiness rules (holds, window, YouTube delay) via the catalogue methods of <see cref="IPodcastEpisodeFilter"/>, which accept any watch/listen URL (#1674), then restores
     /// <see cref="PodcastEpisode.ContentKind"/> (the filter rewraps pairs without it).
     /// </summary>
     private async Task<IReadOnlyList<PodcastEpisode>> FilterReady(
