@@ -45,7 +45,8 @@ namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 /// <see cref="UrlSubmitter"/>, <see cref="UrlCategoriser"/>, <see cref="CategorisedItemProcessor"/>,
 /// <see cref="PodcastProcessor"/>, <see cref="EpisodeEnricher"/>, <see cref="CatalogueLanguageGate"/>,
 /// and the real <see cref="EpisodeHelper"/> matcher over in-memory repositories. The <see cref="ServiceLinkConflictGate"/> is wired but inert
-/// here (the writer uses the default CreateNew choice); a Conflict comes from the writer's matched-id check (#1823 tracks the gate path).
+/// here (the writer uses the default CreateNew choice); a Conflict comes from the writer's matched-id check. #1823 pins the
+/// different-service-id shapes (NotMatched, never Conflict) and the Spotify-title-search shape through the same chain.
 /// The only fakes are the Spotify, Apple and YouTube lookups (the HTTP edge), which answer what the platform would for a URL,
 /// plus the subject and guest enrichers and the hero promoter, which this path does not exercise.
 /// </summary>
@@ -237,10 +238,142 @@ public class StagedSubmissionAttachUrlRealMatcherRules
         EpisodeServicePresence.YouTubeEpisodeId(stored.Single()).Should().BeNull();
     }
 
-    private async Task<StagedSubmissionCommitUrl> Attach(Uri url)
+    [Fact(DisplayName =
+        "An Apple URL carrying a DIFFERENT Apple id than the one the committed item holds, with the same title, release and " +
+        "duration, is NotMatched: the attach uses the default CreateNew choice, so the submit plans a second episode instead of " +
+        "matching, and nothing is written (the shape the service-link conflict gate exists for is never a Conflict here).")]
+    public async Task apple_url_with_a_different_apple_id_than_the_committed_item_is_not_matched()
     {
-        var writer = CreateWriter();
-        var request = new StagedCommitWriteRequest(
+        // Arrange
+        var heldAppleId = _fixture.CreateAppleId();
+        var heldAppleUrl = _fixture.DefaultAppleUrl(heldAppleId);
+        HoldApple(heldAppleId, heldAppleUrl);
+        var otherAppleId = _fixture.CreateAppleId();
+        var otherAppleUrl = _fixture.DefaultAppleUrl(otherAppleId);
+        _apple.Serve(otherAppleUrl, AppleItem(otherAppleId, otherAppleUrl, AudioTitle, AudioRelease, AudioLength));
+
+        // Act
+        var result = await Attach(otherAppleUrl);
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.NotMatched);
+        _episodes.SavedEpisodes.Should().BeEmpty("a NotMatched URL writes nothing");
+        var stored = await StoredEpisodes();
+        stored.Should().ContainSingle().Which.Id.Should().Be(_committed.Id);
+        EpisodeServicePresence.AppleEpisodeId(stored.Single()).Should().Be(heldAppleId);
+    }
+
+    [Fact(DisplayName =
+        "A Spotify URL carrying a DIFFERENT Spotify id than the one the committed item holds, with the same title, release and " +
+        "duration, is NotMatched: the attach uses the default CreateNew choice, so the submit plans a second episode instead of " +
+        "matching, and nothing is written.")]
+    public async Task spotify_url_with_a_different_spotify_id_than_the_committed_item_is_not_matched()
+    {
+        // Arrange
+        var otherSpotifyId = _fixture.CreateSpotifyId();
+        var otherSpotifyUrl = _fixture.DefaultSpotifyUrl(otherSpotifyId);
+        _spotify.Serve(otherSpotifyUrl, SpotifyItem(otherSpotifyId, otherSpotifyUrl, AudioTitle, AudioRelease, AudioLength));
+
+        // Act
+        var result = await Attach(otherSpotifyUrl);
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.NotMatched);
+        _episodes.SavedEpisodes.Should().BeEmpty("a NotMatched URL writes nothing");
+        var stored = await StoredEpisodes();
+        stored.Should().ContainSingle().Which.Id.Should().Be(_committed.Id);
+        EpisodeServicePresence.SpotifyEpisodeId(stored.Single()).Should().Be(_spotifyId);
+    }
+
+    [Fact(DisplayName =
+        "An Apple URL of the committed episode's own Apple-less audio, where the Spotify title search finds the committed " +
+        "item's Spotify id, is Attached: the Spotify id found by criteria search identifies the committed item and the " +
+        "stored episode gains the Apple link.")]
+    public async Task apple_url_whose_spotify_title_search_finds_the_committed_item_attaches()
+    {
+        // Arrange
+        var appleId = _fixture.CreateAppleId();
+        var appleUrl = _fixture.DefaultAppleUrl(appleId);
+        _apple.Serve(appleUrl, AppleItem(appleId, appleUrl, AudioTitle, AudioRelease, AudioLength));
+        ServeSpotifySearchFindingCommittedItem();
+
+        // Act
+        var result = await Attach(appleUrl);
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        var stored = await StoredEpisodes();
+        stored.Should().ContainSingle().Which.Id.Should().Be(_committed.Id);
+        EpisodeServicePresence.AppleEpisodeId(stored.Single()).Should().Be(appleId);
+    }
+
+    [Fact(DisplayName =
+        "CURRENT BEHAVIOUR (open question #1823): an Apple URL with a DIFFERENT Apple id than the committed item's, whose Spotify " +
+        "title search finds the committed item's own Spotify id, is reported Attached with no write: the Spotify id identifies the " +
+        "committed item, nothing is enriched, and the stored Apple id is kept, so the submitted Apple URL is not stored on it.")]
+    public async Task apple_url_whose_spotify_title_search_finds_the_committed_item_but_apple_id_differs()
+    {
+        // Arrange
+        var heldAppleId = _fixture.CreateAppleId();
+        HoldApple(heldAppleId, _fixture.DefaultAppleUrl(heldAppleId));
+        var otherAppleId = _fixture.CreateAppleId();
+        var otherAppleUrl = _fixture.DefaultAppleUrl(otherAppleId);
+        _apple.Serve(otherAppleUrl, AppleItem(otherAppleId, otherAppleUrl, AudioTitle, AudioRelease, AudioLength));
+        ServeSpotifySearchFindingCommittedItem();
+
+        // Act
+        var result = await Attach(otherAppleUrl);
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        _episodes.SavedEpisodes.Should().BeEmpty("the matched item already exists, so the plan writes nothing");
+        var stored = await StoredEpisodes();
+        stored.Should().ContainSingle().Which.Id.Should().Be(_committed.Id);
+        EpisodeServicePresence.AppleEpisodeId(stored.Single()).Should().Be(heldAppleId, "the held Apple id is never overwritten");
+        EpisodeServicePresence.TryGetUrl(stored.Single(), ServiceKeys.Apple).Should().NotBe(otherAppleUrl);
+    }
+
+    [Fact(DisplayName =
+        "Attaching a URL always submits with the default CreateNew service-link conflict choice and no held-episode answer, so " +
+        "the service-link conflict gate returns Proceed on this path and a conflict hold can never come back to the writer.")]
+    public async Task attach_submits_with_the_default_create_new_conflict_choice()
+    {
+        // Arrange
+        SubmitOptions? seen = null;
+        var submitter = _mocker.GetMock<IUrlSubmitter>();
+        submitter.Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .Callback<Uri, IndexingContext, SubmitOptions>((_, _, options) => seen = options)
+            .ReturnsAsync(new SubmitResult(SubmitResultState.None, SubmitResultState.None));
+        var writer = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await writer.AttachUrl(AttachRequest(), _fixture.DefaultAppleUrl(_fixture.CreateAppleId()));
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.NotMatched);
+        seen.Should().NotBeNull();
+        seen!.ServiceLinkConflict.Should().Be(ServiceLinkConflictChoice.CreateNew);
+        seen.ServiceLinkConflictEpisodeId.Should().BeNull();
+        seen.PlanOnly.Should().BeTrue();
+    }
+
+    private void HoldApple(long appleId, Uri appleUrl)
+    {
+        var held = _episodes.GetByPodcastId(_podcast.Id).ToListAsync().AsTask().GetAwaiter().GetResult().Single();
+        EpisodeServicePresence.SetAppleIdentity(held, appleId);
+        EpisodeServicePresence.Upsert(held, ServiceKeys.Apple, appleUrl, null);
+        _episodes.Seed(held);
+    }
+
+    private void ServeSpotifySearchFindingCommittedItem() =>
+        _spotify.ServeSearch(SpotifyItem(
+            _spotifyId, _fixture.DefaultSpotifyUrl(_spotifyId), AudioTitle, AudioRelease, AudioLength));
+
+    private async Task<StagedSubmissionCommitUrl> Attach(Uri url) =>
+        await CreateWriter().AttachUrl(AttachRequest(), url);
+
+    private StagedCommitWriteRequest AttachRequest() =>
+        new(
             _fixture.DefaultSpotifyUrl(_spotifyId),
             new IndexingContext(),
             new StagedSubmissionDecision
@@ -255,8 +388,6 @@ public class StagedSubmissionAttachUrlRealMatcherRules
             ChildTitle: null,
             ChildDescription: null,
             NewParentName: null);
-        return await writer.AttachUrl(request, url);
-    }
 
     private async Task<List<Episode>> StoredEpisodes() => await _episodes.GetByPodcastId(_podcast.Id).ToListAsync();
 
@@ -339,18 +470,34 @@ public class StagedSubmissionAttachUrlRealMatcherRules
         new(1L, id, PodcastName, string.Empty, string.Empty, title, "A discussion of the Cult on the Cape trial.",
             release, length, url, false, null);
 
+    private ResolvedSpotifyItem SpotifyItem(string id, Uri url, string title, DateTime release, TimeSpan length) =>
+        new(_fixture.CreateSpotifyId(), id, PodcastName, string.Empty, string.Empty, title,
+            "A discussion of the Cult on the Cape trial.", release, length, url, false, null);
+
     private ResolvedYouTubeItem YouTubeItem(string id, Uri url, string title, DateTime release, TimeSpan length) =>
         new(_fixture.CreateYouTubeChannelId(), id, PodcastName, string.Empty, string.Empty, title,
             "A discussion of the Cult on the Cape trial.", release, length, url, false, null, null);
 
-    /// <summary>What Spotify answers: the item for a served URL; a catalogue search by criteria finds nothing.</summary>
+    /// <summary>
+    /// What Spotify answers: the item for a served URL; a catalogue search by criteria finds nothing unless
+    /// <see cref="ServeSearch"/> names what the title search would find.
+    /// </summary>
     private sealed class FakeSpotifyEdge : ISpotifyUrlCategoriser
     {
+        private readonly Dictionary<Uri, ResolvedSpotifyItem> _byUrl = [];
+        private ResolvedSpotifyItem? _searchFinds;
+
+        public void Serve(Uri url, ResolvedSpotifyItem item) => _byUrl[url] = item;
+
+        public void ServeSearch(ResolvedSpotifyItem item) => _searchFinds = item;
+
         public Task<ResolvedSpotifyItem> Resolve(Podcast? podcast, IEnumerable<Episode> episodes, Uri url,
-            IndexingContext indexingContext) => throw new InvalidOperationException($"Spotify was not asked for '{url}'.");
+            IndexingContext indexingContext) => _byUrl.TryGetValue(url, out var item)
+            ? Task.FromResult(item)
+            : throw new InvalidOperationException($"Spotify was not asked for '{url}'.");
 
         public Task<ResolvedSpotifyItem?> Resolve(PodcastServiceSearchCriteria criteria, Podcast? matchingPodcast,
-            IndexingContext indexingContext) => Task.FromResult<ResolvedSpotifyItem?>(null);
+            IndexingContext indexingContext) => Task.FromResult(_searchFinds);
     }
 
     /// <summary>What Apple answers: the item for a served URL; a catalogue search by criteria finds nothing.</summary>
