@@ -9,6 +9,7 @@ using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Models.TvShows;
@@ -169,6 +170,31 @@ public class DiscoveryImmediateBranchRules
         outcome.ContentKind.Should().Be(SubmitClassification.NewsReport);
         _uploaded.Should().ContainSingle().Which.ContentKind.Should().Be(SearchContentKind.NewsReport);
         _indexedEpisodeIds.Should().NotContain(episode.Id);
+    }
+
+    [Fact(DisplayName =
+        "With submitStaging on, an Immediate discovery result stored as a film has no parent id, keeps its Film content kind and is indexed straight away as a Film document, not through the podcast-episode indexer, as the flag-off ingest does.")]
+    public async Task immediate_film_has_no_parent_and_is_indexed_directly()
+    {
+        // Arrange
+        var request = ArrangeOneResult();
+        var film = new Film("Synthetic Film " + _fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        StageReturnsImmediate(new SubmitResult(SubmitResultState.Created, SubmitResultState.None,
+            ContentKind: SubmitClassification.Film, PlayableId: film.Id, FilmSearchSource: film));
+        var sut = _mocker.CreateDiscoveryCurationSubmitService(staging: true);
+
+        // Act
+        var result = await sut.SubmitAsync(request, CancellationToken.None);
+
+        // Assert
+        var outcome = result.Outcome!.Results.Should().ContainSingle().Subject;
+        outcome.EpisodeId.Should().Be(film.Id);
+        outcome.PodcastId.Should().BeNull();
+        outcome.ContentKind.Should().Be(SubmitClassification.Film);
+        var uploaded = _uploaded.Should().ContainSingle().Subject;
+        uploaded.Id.Should().Be(film.Id.ToString());
+        uploaded.ContentKind.Should().Be(SearchContentKind.Film);
+        _indexedEpisodeIds.Should().NotContain(film.Id);
     }
 
     [Fact(DisplayName =
