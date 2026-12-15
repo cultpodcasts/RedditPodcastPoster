@@ -308,16 +308,16 @@ public class StagedSubmissionAttachUrlRealMatcherRules
     }
 
     [Fact(DisplayName =
-        "CURRENT BEHAVIOUR (open question #1823): an Apple URL with a DIFFERENT Apple id than the committed item's, whose Spotify " +
-        "title search finds the committed item's own Spotify id, is reported Attached with no write: the Spotify id identifies the " +
-        "committed item, nothing is enriched, and the stored Apple id is kept, so the submitted Apple URL is not stored on it.")]
-    public async Task apple_url_whose_spotify_title_search_finds_the_committed_item_but_apple_id_differs()
+        "An Apple URL with a DIFFERENT Apple id than the committed item holds, whose Spotify title search finds the committed " +
+        "item's own Spotify id, is a Conflict (the URL carries a different Apple id than this item holds), not Attached: the plan " +
+        "writes nothing, the held Apple id is kept, and the submitted Apple URL is not stored on the item (#1828).")]
+    public async Task apple_url_whose_spotify_title_search_finds_the_committed_item_but_apple_id_differs_is_a_conflict()
     {
         // Arrange
         var heldAppleId = _fixture.CreateAppleId();
-        HoldApple(heldAppleId, _fixture.DefaultAppleUrl(heldAppleId));
+        HoldApple(heldAppleId, EpisodeAppleUrl(heldAppleId));
         var otherAppleId = _fixture.CreateAppleId();
-        var otherAppleUrl = _fixture.DefaultAppleUrl(otherAppleId);
+        var otherAppleUrl = EpisodeAppleUrl(otherAppleId);
         _apple.Serve(otherAppleUrl, AppleItem(otherAppleId, otherAppleUrl, AudioTitle, AudioRelease, AudioLength));
         ServeSpotifySearchFindingCommittedItem();
 
@@ -325,12 +325,43 @@ public class StagedSubmissionAttachUrlRealMatcherRules
         var result = await Attach(otherAppleUrl);
 
         // Assert
-        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Conflict);
+        result.Message.Should().Be("The URL carries a different Apple id than this item holds.");
         _episodes.SavedEpisodes.Should().BeEmpty("the matched item already exists, so the plan writes nothing");
         var stored = await StoredEpisodes();
         stored.Should().ContainSingle().Which.Id.Should().Be(_committed.Id);
         EpisodeServicePresence.AppleEpisodeId(stored.Single()).Should().Be(heldAppleId, "the held Apple id is never overwritten");
         EpisodeServicePresence.TryGetUrl(stored.Single(), ServiceKeys.Apple).Should().NotBe(otherAppleUrl);
+    }
+
+    [Fact(DisplayName =
+        "A URL conflicting on a different held service id never aborts the other stored URLs: after the different-Apple-id " +
+        "URL is a Conflict, a later late same-numbered YouTube URL of the same item is still Attached (#1828, #1686).")]
+    public async Task conflicting_different_service_id_url_does_not_stop_a_later_url_attaching()
+    {
+        // Arrange
+        var heldAppleId = _fixture.CreateAppleId();
+        HoldApple(heldAppleId, EpisodeAppleUrl(heldAppleId));
+        var otherAppleId = _fixture.CreateAppleId();
+        var otherAppleUrl = EpisodeAppleUrl(otherAppleId);
+        _apple.Serve(otherAppleUrl, AppleItem(otherAppleId, otherAppleUrl, AudioTitle, AudioRelease, AudioLength));
+        ServeSpotifySearchFindingCommittedItem();
+        var youTubeId = _fixture.CreateYouTubeId();
+        var youTubeUrl = _fixture.DefaultYouTubeUrl(youTubeId);
+        _youTube.Serve(youTubeUrl, YouTubeItem(
+            youTubeId, youTubeUrl, YouTubeTitle, LateYouTubeRelease, AudioLength + TimeSpan.FromSeconds(1)));
+        var writer = CreateWriter();
+
+        // Act
+        var apple = await writer.AttachUrl(AttachRequest(), otherAppleUrl);
+        var youTube = await writer.AttachUrl(AttachRequest(), youTubeUrl);
+
+        // Assert
+        apple.Outcome.Should().Be(StagedSubmissionUrlOutcome.Conflict);
+        youTube.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        var stored = (await StoredEpisodes()).Single();
+        EpisodeServicePresence.YouTubeEpisodeId(stored).Should().Be(youTubeId);
+        EpisodeServicePresence.AppleEpisodeId(stored).Should().Be(heldAppleId);
     }
 
     [Fact(DisplayName =
@@ -356,6 +387,10 @@ public class StagedSubmissionAttachUrlRealMatcherRules
         seen.ServiceLinkConflictEpisodeId.Should().BeNull();
         seen.PlanOnly.Should().BeTrue();
     }
+
+    // A real Apple episode URL carries the episode id in the "i" query parameter (the fixture default has none).
+    private static Uri EpisodeAppleUrl(long appleId) =>
+        new($"https://podcasts.apple.com/gb/podcast/x/id1?i={appleId}");
 
     private void HoldApple(long appleId, Uri appleUrl)
     {

@@ -15,7 +15,7 @@ others), not only `SubmittedUrl`. Dropping the others was a bug, not a choice.
 | Outcome | Meaning |
 | --- | --- |
 | `Attached` | The URL is on the committed item: added through the normal submit path, or already there. |
-| `Conflict` | The URL already belongs to a **different** item. It is left alone; the other URLs and the commit stand. |
+| `Conflict` | The URL already belongs to a **different** item, or carries a different service id than the item already holds for that service (so it cannot be stored on it). It is left alone; the other URLs and the commit stand. |
 | `NotMatched` | The submit path found no stored item to add it to (it would have created a second item), so nothing was written. |
 | `Failed` | The submit was refused, threw, the stored URL is not a valid absolute URL, or the attach time budget ran out before it was tried. It can be added later. |
 
@@ -102,8 +102,12 @@ A language hold rejects that item's commit; the curator answers on the staged it
   `Conflict` case comes from the matched-id check. A URL carrying a different Apple or Spotify id than the one the
   committed item holds (same title, release and duration) plans a second episode, so it is `NotMatched` and writes
   nothing. When a Spotify title search finds the committed item's own Spotify id for an Apple URL whose Apple id
-  differs from the stored one, the current outcome is `Attached` with no write and the stored Apple id kept (pinned by a
-  test as current behaviour; whether that should be `Conflict` is an open question). Only the Spotify, Apple and YouTube lookups are fakes. It asserts the persisted episodes, not mock calls:
+  differs from the stored one, the matched item already exists and the plan writes nothing (the held id is never
+  overwritten), so the URL is **not stored**: the outcome is `Conflict` ("The URL carries a different Apple id than this
+  item holds", #1828, Jon's decision). The rule is generic: when the plan reports the item already exists, `AttachOne`
+  compares the URL's Spotify, Apple or YouTube id with the id the matched episode holds for that service, and a
+  different held id is a `Conflict`; an equal id (an idempotent retry) or a service the item holds no id for stays
+  `Attached`. The other stored URLs are unaffected. Only the Spotify, Apple and YouTube lookups are fakes. It asserts the persisted episodes, not mock calls:
   a same-episode Apple URL and a late same-numbered YouTube URL are `Attached`; a different episode's Apple URL, and a
   different-numbered YouTube URL, are `NotMatched` and write nothing; an Apple URL held by another episode is a `Conflict`;
   a URL the item already holds is `Attached` without a write. No staging smoke is needed for these cases.
