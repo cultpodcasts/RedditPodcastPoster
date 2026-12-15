@@ -101,6 +101,30 @@ Language names and codes come from `NeutralCultureLanguageLookup` (.NET neutral 
 
 ---
 
+## Adding a detector word list
+
+`CatalogueLanguageDetector.LatinWords` maps a language code to 10-13 function words. The detector names a language only with at least 3 hits, 2 distinct matched words and 2 more hits than the runner-up, so a list that shares most words with a related language can never win (#1797, from #1793 / #1796). Checklist for a new list:
+
+1. **The words come from a native or fluent reader.** Never write, guess or "recall" words for a language nobody on the team reads. An agent may not supply them: ask Jon or a reader for the list, and record who in the review entry below.
+2. **Size and shape**: 10-13 entries; each lowercase, one run of letters of two or more characters (the detector splits on every non-letter and drops one-letter tokens), no empty, whitespace or repeated entries.
+3. **Choose words the related languages do not use.** The list needs at least 2 words that no other registered list holds (this follows from the margin rule) and, as conservative engineering thresholds for 10-13 word lists rather than consequences of that rule, at least 2 words each sibling lacks. A list flagged for native review may share at most 2 words with any one other list (the siSwati list shares none; that is the precedent). Zulu and Xhosa style overlap is the reason: shared words give both languages the same hits and the margin rule returns no language. **The harness compares only against registered lists**: `zu`, `xh` and other unregistered neighbours are never compared, so ask the reader whether the words are shared with Zulu, Xhosa and the neighbouring languages.
+4. **Flag it.** Add `["xx"] = WordListReview.Pending("<issue or PR>")` to `CatalogueLanguageWordListReviews.ByCode` (in the test project, `WordListReviews.cs`: nothing in production reads it), and add the code to the pending list below. A list is marked reviewed only with `WordListReview.ReviewedBy(reviewerName, date, reference)`: a name and a date are required, and the code cannot build a review without them. When the reader confirms, change the entry and remove the code from the pending list below, in the same PR.
+5. **Run the harness**: `dotnet test Class-Libraries/RedditPodcastPoster.UrlSubmission.Tests --filter "FullyQualifiedName~CatalogueLanguage"`. The word-data guards are `CatalogueLanguageWordListRegistryRules` (size, shape, unique-word, subset and overlap thresholds for every registered list, plus the shared-word report for every pair in the test output) and, in `CatalogueLanguageConfusionRules`, the shared-words-alone-are-ambiguous and unique-words-name-their-language tests. The first confusion test (a language's own words never name another language) only guards the detector's margin logic and cannot fail because of a word list. All run over the registry, so a new list is covered with no test edits.
+6. **Add language-specific tests** next to `CatalogueLanguageSwatiRules`: a sentence in the language names it, and a sentence in each related language does not. Use real text only from a reader.
+7. **Do not weaken the harness for a new list.** The only exemptions are existing lists, each pinned to its measured state: `es` (15) and `fr` (14) predate the 10-13 bound and work fine, and `da`/`no` share ten of eleven words, a known defect tracked in #1815 (exemptions are on `LanguageWordListRules`). Fix those lists, with a reader, and delete the exemption.
+
+### Word lists pending native review
+
+A language listed here has a word list that no native or fluent reader has confirmed. `CatalogueLanguageWordListReviewRules` fails if this list and `CatalogueLanguageWordListReviews` disagree.
+
+- `ss` (siSwati): twelve words written in #1796 / PR #1799 without a siSwati reader; no review has taken place.
+
+Lists registered before the review rule (`af cs cy da de en es fi fil fr hu id is it ms nl no pl pt ro sk sv sw tr vi`) have no reviewer recorded and none is claimed.
+
+The lists for `nr`, `st`, `tn`, `ts`, `ve` and `nso` (#1797) are not written and may not be written by an agent: they wait for a reader to supply the words.
+
+---
+
 ## Tests (integrity)
 
 - `EpisodeLanguageResolutionRules` — read anti-coalesce; `FollowsPodcastDefault` / default-change matrix
