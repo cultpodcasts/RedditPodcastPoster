@@ -183,7 +183,7 @@ public class YouTubeItemResolver(
     /// Every YouTube id carried by another live episode of the podcast: the podcast's stored ids (an id-only,
     /// partition-pinned projection of non-removed episodes, cached per podcast for this resolver's lifetime) plus the
     /// request's own episodes, read live on every call because they may hold ids attached earlier in the same pass
-    /// (#1675). Reads the nested <c>ids.youtube</c> only, as the rest of the pipeline does.
+    /// (#1675). Each id is the nested <c>ids.youtube</c>, falling back to the video id in <c>services.youtube.url</c> for a pre-backfill row (#1824).
     /// </summary>
     private async Task<IReadOnlySet<string>> GetYouTubeIdsOwnedByOtherEpisodes(EnrichmentRequest request)
     {
@@ -219,11 +219,14 @@ public class YouTubeItemResolver(
         await foreach (var row in episodeRepository.GetByPodcastId(
                            podcastId,
                            x => !x.Removed,
-                           x => new EpisodeYouTubeIdsRow { Id = x.Id, Ids = x.Ids }))
+                           x => new EpisodeYouTubeIdsRow { Id = x.Id, Ids = x.Ids, Services = x.Services }))
         {
-            if (!string.IsNullOrWhiteSpace(row.Ids?.YouTube))
+            // ids.youtube wins; a pre-backfill row with only services.youtube.url is read through its url (#1824).
+            var youTubeId = RedditPodcastPoster.Models.Episodes.EpisodeServicePresence.YouTubeEpisodeId(
+                new RedditPodcastPoster.Models.Episodes.Episode { Ids = row.Ids, Services = row.Services });
+            if (!string.IsNullOrWhiteSpace(youTubeId))
             {
-                stored.Add(new StoredYouTubeId(row.Id, row.Ids.YouTube));
+                stored.Add(new StoredYouTubeId(row.Id, youTubeId));
             }
         }
 
