@@ -109,3 +109,53 @@ public sealed class StagedSubmissionCommitUrlDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Message { get; init; }
 }
+
+/// <summary>
+/// Body of POST StagedSubmissions/bulk-approve (#1802, slice B of #1686): the items a supervisor approves, each with the
+/// ETag (the single-item <c>If-Match</c> value) the supervisor saw. At most 50 distinct items per call. Not an
+/// <c>[ExportContract]</c> type yet, like the single commit DTOs: the TypeScript shape follows with the Api forward (Api#351).
+/// </summary>
+public sealed class StagedSubmissionBulkApproveRequest
+{
+    [JsonPropertyName("items")]
+    public StagedSubmissionBulkApproveRequestItem[]? Items { get; set; }
+}
+
+/// <summary>One item to approve. A blank <c>etag</c> is not forced: that item is reported as a conflict and nothing is committed.</summary>
+public sealed class StagedSubmissionBulkApproveRequestItem
+{
+    [JsonPropertyName("id")]
+    public Guid Id { get; set; }
+
+    [JsonPropertyName("etag")]
+    public string? ETag { get; set; }
+}
+
+/// <summary>The command outcome of a bulk approve: one outcome per item and the count that committed. Never the documents.</summary>
+public sealed class StagedSubmissionBulkApproveResponse
+{
+    [JsonPropertyName("items")]
+    public required IReadOnlyList<StagedSubmissionBulkApproveItemDto> Items { get; init; }
+
+    /// <summary>How many items are now committed; a conflict, refusal or failure is not counted (#1749).</summary>
+    [JsonPropertyName("committed")]
+    public required int Committed { get; init; }
+
+    /// <summary>How many items were not committed.</summary>
+    [JsonPropertyName("notCommitted")]
+    public required int NotCommitted { get; init; }
+}
+
+public sealed class StagedSubmissionBulkApproveItemDto
+{
+    [JsonPropertyName("id")]
+    public required Guid Id { get; init; }
+
+    /// <summary>True only when this item is now committed.</summary>
+    [JsonPropertyName("committed")]
+    public required bool Committed { get; init; }
+
+    /// <summary>The single-item approve outcome: the same shape <c>POST StagedSubmissions/{id}/approve</c> answers, including per-URL outcomes.</summary>
+    [JsonPropertyName("result")]
+    public required StagedSubmissionCommitOutcomeDto Result { get; init; }
+}

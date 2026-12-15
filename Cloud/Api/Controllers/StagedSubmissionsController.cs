@@ -208,6 +208,15 @@ public class StagedSubmissionsController(
             ct);
     }
 
+    [Function("StagedSubmissionBulkApprove")]
+    public Task<HttpResponseData> BulkApprove(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/bulk-approve")]
+        HttpRequestData req,
+        [FromBody] StagedSubmissionBulkApproveRequest? body,
+        FunctionContext _,
+        CancellationToken ct) =>
+        throw new NotImplementedException("#1802 red run: not implemented yet.");
+
     /// <summary>
     /// A supervisor sends an AwaitingSupervisorReview item back to Staged with a reason, clearing the stored decision
     /// (S8, #1685). Route and scopes as for approve. Needs <c>If-Match</c> and a non-blank reason.

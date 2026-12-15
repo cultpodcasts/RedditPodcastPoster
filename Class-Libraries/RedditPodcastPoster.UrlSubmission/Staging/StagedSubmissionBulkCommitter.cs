@@ -17,6 +17,28 @@ public interface IStagedSubmissionBulkCommitter
         string actorSubject,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Supervisor bulk approve (#1802, slice B of #1686): approves each named item awaiting supervisor review, in order,
+    /// through the single-item <see cref="IStagedSubmissionCommitter.ApproveSupervisorReview"/>. At most
+    /// <see cref="StagedSubmissionBulkCommitter.MaxPerCall"/> distinct items; one bad item never aborts the others.
+    /// </summary>
+    Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
+        string approverSubject,
+        IReadOnlyList<StagedBulkApproveRequestItem> items,
+        IndexingContext indexingContext,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>One item of a bulk approve: the staged id and the ETag (If-Match value) the supervisor saw for it.</summary>
+public sealed record StagedBulkApproveRequestItem(Guid Id, string? ETag);
+
+/// <summary>One item's approve result: the single-item committer outcome, carried through untouched (ids, per-URL outcomes).</summary>
+public sealed record StagedBulkApproveItem(Guid StagedSubmissionId, StagedCommitOutcome Outcome)
+{
+    /// <summary>True only when the item is now committed; a refused, conflicting or failed item is not a success (#1749).</summary>
+    public bool Succeeded => Outcome.Outcome is StagedCommitOutcomeKind.Committed
+        or StagedCommitOutcomeKind.AlreadyCommitted;
 }
 
 /// <summary>One item's result: committed (with the committer outcome) or skipped with the reason it stays staged.</summary>
@@ -144,6 +166,13 @@ public sealed class StagedSubmissionBulkCommitter(
 
         return results;
     }
+
+    public Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
+        string approverSubject,
+        IReadOnlyList<StagedBulkApproveRequestItem> items,
+        IndexingContext indexingContext,
+        CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException("#1802 red run: not implemented yet.");
 
     /// <summary>The one key a new parent is shared under (kind + trimmed name, case-insensitive); null when the decision names no new parent.</summary>
     private static string? NewParentKey(StagedSubmissionDecision decision) =>
