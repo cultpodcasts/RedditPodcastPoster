@@ -64,6 +64,16 @@ The Indexer path admits them too: `EpisodeProvider` -> `SpotifyEpisodeRetrievalH
 `SpotifyNonPlayableSkipLogger.IsKeptDespiteMarket`, no second log) -> `SpotifyPodcastEpisodesProvider`. Submit/enrich/resolver use the resolver
 and enrichers above. `SpotifySearcher` (title/discovery search) still drops every non-playable episode, by design unchanged.
 
+## Late YouTube upload of a numbered audio episode (#1806)
+
+The lookups above resolve Spotify and Apple items. Matching an incoming **YouTube video** to a stored **audio episode**
+that has no YouTube id is a separate decision (`EpisodePlatformMatcher` for the indexer, `EpisodeHelper.IsMatchingEpisode`
+for submit, discovery accept and staged commit). When the video is uploaded weeks or months after the audio, no release
+window can hold, so `LateYouTubeUploadMatch` accepts the pair on a shared `Episode N` marker, the same title stem
+(podcast name and marker removed) and a duration inside the YouTube-audio band. It is `Heuristic`, so the merge scorer
+still guards it, and it only runs for a YouTube video enriching stored audio: Spotify/Apple lookups, the catalogue
+matcher and the enrichers are unchanged. Rule, guards, audit and limits: [docs/late-youtube-upload-matching.md](../../docs/late-youtube-upload-matching.md).
+
 ## How to adjust it
 
 | Change | Where | Test to add first |
