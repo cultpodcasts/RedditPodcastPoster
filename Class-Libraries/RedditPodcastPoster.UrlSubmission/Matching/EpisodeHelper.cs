@@ -154,7 +154,8 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
             return true;
         }
 
-        return IsCrossPlatformMatch(episode, authority, categorisedItem.MatchingPodcast);
+        return IsCrossPlatformMatch(episode, authority, categorisedItem.MatchingPodcast) ||
+               IsLateYouTubeUploadMatch(episode, authority, categorisedItem.MatchingPodcast);
     }
 
     public IReadOnlyList<string> ConflictingServiceKeys(Episode episode, CategorisedItem categorisedItem)
@@ -270,6 +271,32 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
                ReleaseAndDurationAgree(episode, authority, podcast) &&
                FuzzyMatcher.Score(authority.Title, NormaliseTitle(episode.Title)) >=
                MinCrossPlatformFuzzyTitleMatch;
+    }
+
+    /// <summary>
+    /// #1806: a submitted YouTube video uploaded long after the stored audio episode (no YouTube on it). The release
+    /// windows of <see cref="IsCrossPlatformMatch"/> cannot hold, so the shared <c>Episode N</c> marker, the same title
+    /// stem and a duration in the YouTube-audio band decide (<see cref="LateYouTubeUploadMatch"/>, the indexer's rule).
+    /// A submitted URL is explicit curator intent, but the same evidence is still required: only a YouTube authority
+    /// qualifies, a podcast episode-match regex that says the numbers differ wins, and a stored episode that already
+    /// holds YouTube is never a candidate (<see cref="IsYouTubeAudioPair"/>).
+    /// </summary>
+    private static bool IsLateYouTubeUploadMatch(Episode episode, ResolvedAuthority authority, Podcast? podcast)
+    {
+        if (authority.Service != Service.YouTube || !IsYouTubeAudioPair(episode, authority.Service))
+        {
+            return false;
+        }
+
+        var episodeTitle = NormaliseTitle(episode.Title);
+        var regex = EpisodeMatchRegexes.TryCreate(podcast?.EpisodeMatchRegex);
+        if (EpisodeNumbers.Compare(authority.Title, episodeTitle, regex) == EpisodeNumberVerdict.Different)
+        {
+            return false;
+        }
+
+        return LateYouTubeUploadMatch.IsSameEpisode(
+            episodeTitle, episode.Length, authority.Title, authority.Duration, podcast?.Name);
     }
 
     /// <summary>

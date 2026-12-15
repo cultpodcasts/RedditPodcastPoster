@@ -139,8 +139,32 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
             return true;
         }
 
-        return MatchesByReleaseAndDuration(existingEpisode, incomingEpisode, podcast);
+        if (MatchesByReleaseAndDuration(existingEpisode, incomingEpisode, podcast))
+        {
+            return true;
+        }
+
+        return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast);
     }
+
+    /// <summary>
+    /// #1806: an incoming YouTube video uploaded long after a stored audio episode that lacks YouTube. No release
+    /// window can hold for a late upload, so the shared <c>Episode N</c> marker, the same title stem and a duration in
+    /// the YouTube-audio band stand in for it (<see cref="LateYouTubeUploadMatch"/>). Only this direction (a YouTube
+    /// video enriching stored audio) is covered, and the result is <see cref="EpisodeMatchKind.Heuristic"/> so the
+    /// merge scorer still guards it. A different YouTube id on the stored episode never reaches here (<c>Classify</c>).
+    /// </summary>
+    private static bool MatchesByLateYouTubeUpload(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast) =>
+        IsYouTubeToMissingAudioPlatformPair(incomingEpisode, existingEpisode) &&
+        LateYouTubeUploadMatch.IsSameEpisode(
+            existingEpisode.Title,
+            existingEpisode.Length,
+            incomingEpisode.Title,
+            incomingEpisode.Length,
+            podcast.Name);
 
     private bool MatchesByFuzzyTitleAndDuration(
         Episode existingEpisode,

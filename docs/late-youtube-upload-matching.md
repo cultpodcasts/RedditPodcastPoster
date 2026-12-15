@@ -1,0 +1,72 @@
+# Late YouTube upload matching (#1806)
+
+A channel sometimes uploads the video of an audio episode weeks or months after the audio was indexed. The YouTube
+publish time is then far outside every release window the matchers use, so the video was added as a second,
+YouTube-only episode instead of enriching the stored audio episode.
+
+Incident: The Cult on the Cape episode 44. Audio (Spotify and Apple) released 2026-09-22T10:00:00Z, 00:32:37, title
+`Episode 44 Stories from the Stand`. Video published 2026-12-13T21:03:17Z (82 days later), 00:32:38, title
+`The Cult on the Cape | Episode 44 - Stories from the Stand`. Podcast language null, no episode-match regex decision.
+
+## Why the existing rules cannot match it
+
+| Rule | Window | Result for 82 days |
+|---|---|---|
+| `ExactReleaseMatchStrategy`, zero publishing delay | `\|gap\| < 14 days` (`YouTubeAuthorityToAudioReleaseConsiderationThreshold`) | no |
+| `ExactReleaseMatchStrategy`, delay configured | YouTube within 1 day of audio + delay | no |
+| `EpisodeHelper.IsMatchingEpisode` title-only | fuzzy title at 95 | no (the ` - ` and the podcast-name prefix) |
+| `EpisodeHelper.IsMatchingEpisode` cross-platform | same release window, same calendar day or delay-aligned | no |
+
+## The rule
+
+`LateYouTubeUploadMatch.IsSameEpisode` (in `RedditPodcastPoster.Episodes/Matching`) is the one definition. A YouTube
+video enriches a stored audio episode that has no YouTube id, whatever the release gap, when all of these hold:
+
+1. No episode-match regex decision applies. In the indexer matcher the regex branch returns before this rule when it
+   extracts a number (or a `title` group) from both titles. A regex that is silent on these titles does not block it.
+2. Both titles carry the same `Episode N` marker (`EpisodeTitlePartMarkers.SameEpisodeNumber`: `ep` / `episode`,
+   same number set, and no part or trailing `(N)` marker differs). A missing marker on either side is never "same".
+3. The titles have a non-empty, equal (or fuzzy score of at least 70) stem once the podcast name and the marker are
+   removed and punctuation is collapsed (`LateYouTubeUploadMatch.Stem`).
+4. Both lengths are known and differ by less than `EpisodeDurationTolerance.TitleSupportedYouTubeAudio` (the greater of
+   5 minutes and 12% of the longer length).
+
+Negative guards, each with a business-rules test: a different number, a different part, a different stem, a duration
+outside the band, a stored episode that already holds a different YouTube id (`Classify` returns `None` before the
+title rules), and an ambiguous pair (two stored candidates go to the existing tie-break and are never both enriched).
+
+```mermaid
+flowchart TD
+    A[Incoming YouTube video, stored audio episode lacks YouTube] --> B{Platform ids decide?}
+    B -- yes --> Z[Certain / None as before]
+    B -- no --> C{Episode-match regex extracts both numbers?}
+    C -- yes --> Z
+    C -- no --> D[Exact title / fuzzy title + release / release + duration as before]
+    D -- no match --> E{LateYouTubeUploadMatch}
+    E -- same Episode N, same stem, duration in band --> F[Heuristic]
+    E -- otherwise --> G[None: added as new]
+    F --> H{EpisodeMergeCandidateScorer single heuristic score at least 36?}
+    H -- yes --> I[Enrich stored episode]
+    H -- no --> G
+```
+
+## Where it applies
+
+| Path | Applies | Why |
+|---|---|---|
+| Indexer / `EpisodeMerger` (`PodcastUpdater`, Api hub and backlog index, Index CLI, `CatalogueParentsUpdater`) | yes | `EpisodePlatformMatcher.MatchesByDefaultHeuristics`, incoming YouTube only. Result `Heuristic`, so the merge scorer (`SingleHeuristicMinScore` 36) still rejects a weak pair |
+| URL submit, discovery accept, staged commit `AttachUrl` (`EpisodeHelper.IsMatchingEpisode`) | yes, YouTube authority only | a submitted YouTube URL is explicit curator intent for an episode; the same evidence is still required |
+| Spotify / Apple / BBC enrichers, `CatalogueEpisodeMatcher`, `FindCatalogueMatchByLength` | no | audio arriving after a YouTube-first row is the reverse direction and is not part of #1806 |
+| YouTube finders (`PlaylistItemFinder`, `YouTubeSearchResultFinder`) | no change | they only see stored episodes inside the index window; the number logic there is unchanged |
+| `ConflictingServiceKeys` / `ServiceLinkConflictGate` | no change | gated on Spotify or Apple authority; the rule only runs for YouTube authority |
+
+## Limits
+
+The merge scorer still has the last word. A pair whose duration gap is near the 5 minute window scores below 36
+(duration credit falls to zero, release credit is zero for a gap over 30 days) unless description or subjects agree,
+and is then added as a new episode as before. That is deliberate: a number plus a wide duration band must not
+attach a compilation. Episodes already duplicated need the data repair (`docs/merge-duplicate-episodes.md`); this
+rule only stops new duplicates.
+
+Log prefixes are unchanged: `Episode merge single heuristic match rejected:` and `Episode merge tie-broken:` in
+`EpisodeMerger`, and `Service-link conflict candidate` in `EpisodeHelper`. App Insights keys off them.
