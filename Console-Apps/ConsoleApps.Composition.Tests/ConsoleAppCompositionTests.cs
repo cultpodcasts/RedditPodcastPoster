@@ -5,6 +5,7 @@ using AddAudioPodcast;
 using CosmosDbDownloader;
 using CreateSearchIndex;
 using D1SearchReconcile;
+using TvShowEpisodeListDiff;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using EnrichExistingEpisodesFromPodcastServices;
 using SubmitUrl;
@@ -107,6 +108,46 @@ public class ConsoleAppCompositionTests
 
         // Assert
         await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "TvShowEpisodeListDiff console app: its service registration resolves the processor and the diff behind it, " +
+        "because a missing registration (repositories, TheTVDB client, clock) would crash every run at startup.")]
+    public async Task tv_show_episode_list_diff_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(
+            s => s.AddTvShowEpisodeListDiffConsoleServices());
+
+        // Act
+        var act = async () =>
+        {
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(
+                services, typeof(global::TvShowEpisodeListDiff.Processor));
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(
+                services, typeof(RedditPodcastPoster.Catalogue.TvShows.ITvShowEpisodeListDiff));
+        };
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "TvShowEpisodeListDiff --json writes enums as their names, because a number breaks when the enum is " +
+        "reordered and tells a reader nothing.")]
+    public void tv_show_episode_list_diff_json_writes_enums_as_strings()
+    {
+        // Arrange
+        var report = new RedditPodcastPoster.Catalogue.TvShows.TvShowEpisodeListDiffReport(
+            Guid.NewGuid(), "show", null,
+            RedditPodcastPoster.Catalogue.TvShows.TvShowEpisodeListDiffStatus.UpstreamEmpty,
+            null, 0, 0, [], [], 0, 0, 0, 0);
+
+        // Act
+        var json = global::TvShowEpisodeListDiff.Processor.ToJson([report]);
+
+        // Assert
+        json.Should().Contain("\"Status\": \"UpstreamEmpty\"");
     }
 
     [Fact(DisplayName =
