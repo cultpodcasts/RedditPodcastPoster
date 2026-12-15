@@ -1,4 +1,6 @@
-namespace RedditPodcastPoster.UrlSubmission.Languages;
+using RedditPodcastPoster.UrlSubmission.Languages;
+
+namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 
 internal enum WordListReviewStatus
 {
@@ -12,7 +14,8 @@ internal enum WordListReviewStatus
 /// <summary>
 /// Whether a <see cref="CatalogueLanguageDetector.LatinWords"/> list has been confirmed by a native or
 /// fluent reader (#1797). A list can only be marked reviewed with a reviewer name and a date, so a review
-/// cannot be claimed without saying who did it and when. Metadata only: the detector never reads it.
+/// cannot be claimed without saying who did it and when. Test-project metadata on purpose: nothing in production
+/// reads it, so it does not ship in the Function assemblies (review of PR #1814); move it if a consumer appears.
 /// </summary>
 internal sealed record WordListReview
 {

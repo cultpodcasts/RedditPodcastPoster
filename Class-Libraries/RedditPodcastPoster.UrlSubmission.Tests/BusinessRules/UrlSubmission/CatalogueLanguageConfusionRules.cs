@@ -5,30 +5,27 @@ using Xunit;
 namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 
 /// <summary>
-/// Confusion scaffolding for every registered language pair (#1797): text made only of one language's words may
-/// name that language or no language, never a sibling. Reusable as lists are added: the pairs come from the registry.
+/// Confusion scaffolding over the registry (#1797). The word-data guards are the unique-word and shared-word tests
+/// here and the registry rules; the first test only guards the detector's margin logic. Pairs and languages come
+/// from the registry, so a new list is covered with no test edits.
 /// </summary>
 public class CatalogueLanguageConfusionRules
 {
     private readonly CatalogueLanguageDetector _detector = new();
 
-    // Lists whose own words cannot name them (see the registry rules). Held to their measured state.
-    // KNOWN: likely defect, reported in #1797 and not changed by the harness.
-    private static readonly string[] ListsWithoutEnoughUniqueWords = ["da", "no"];
-
     private string? Detect(string text) => _detector.Detect(LanguageWordListAnalysis.AsTexts(text)).Code;
 
     [Fact(DisplayName =
-        "Text made only of language A's words never names a sibling B, for every ordered pair of registered languages and every sample shape, because A's words score A at least as many hits as any other list and the margin rule needs 2 more.")]
-    public void a_text_never_names_a_sibling()
+        "Text made only of one language's own words names that language or no language, for every registered language, because no list can score more hits than the language the words come from and the margin rule needs 2 more; this guards the detector's margin logic, not the word data.")]
+    public void a_languages_own_words_never_name_another_language()
     {
         // Arrange
         var confusions = new List<string>();
 
         // Act
-        foreach (var (a, b) in LanguageWordListAnalysis.OrderedPairs())
+        foreach (var a in LanguageWordListAnalysis.Codes)
         {
-            foreach (var (shape, text) in LanguageWordListAnalysis.SentencesFrom(a, b))
+            foreach (var (shape, text) in LanguageWordListAnalysis.SentencesFrom(a))
             {
                 var code = Detect(text);
                 if (code != null && code != a)
@@ -72,7 +69,7 @@ public class CatalogueLanguageConfusionRules
         var wrong = new List<string>();
 
         // Act
-        foreach (var code in LanguageWordListAnalysis.Codes.Where(code => !ListsWithoutEnoughUniqueWords.Contains(code)))
+        foreach (var code in LanguageWordListAnalysis.Codes.Where(code => !LanguageWordListRules.KnownFewUniqueWordLists.Contains(code)))
         {
             var unique = LanguageWordListAnalysis.UniqueToLanguage(code);
             var expected = code == LanguageWordListAnalysis.EnglishCode ? null : code;
@@ -92,7 +89,7 @@ public class CatalogueLanguageConfusionRules
     public void danish_and_norwegian_lists_remain_ambiguous()
     {
         // Arrange
-        // KNOWN: likely defect, reported in #1797 and not changed by the harness.
+        // KNOWN defect, see #1815; not changed by the harness.
         var norwegian = string.Join(' ', LanguageWordListAnalysis.Registry["no"]);
 
         // Act

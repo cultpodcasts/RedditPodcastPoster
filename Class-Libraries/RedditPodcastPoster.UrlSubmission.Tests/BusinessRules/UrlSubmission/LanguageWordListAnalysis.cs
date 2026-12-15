@@ -21,10 +21,6 @@ internal static class LanguageWordListAnalysis
     internal static string[] Shared(string a, string b) =>
         Registry[a].Where(word => Registry[b].Contains(word)).ToArray();
 
-    /// <summary>Words of <paramref name="a"/> that <paramref name="b"/> does not hold.</summary>
-    internal static string[] DistinctiveAgainst(string a, string b) =>
-        Registry[a].Where(word => !Registry[b].Contains(word)).ToArray();
-
     /// <summary>Words of <paramref name="a"/> that no other registered list holds.</summary>
     internal static string[] UniqueToLanguage(string a) =>
         Registry[a]
@@ -44,28 +40,15 @@ internal static class LanguageWordListAnalysis
             childNoun: "Episode");
 
     /// <summary>
-    /// Sample texts made only of <paramref name="a"/>'s words, to check against <paramref name="b"/>.
-    /// A text built from A's words scores at least as many hits for A as for any other list, so the
-    /// detector's margin rule means the answer may only be A or no language, never B.
+    /// Sample texts made only of <paramref name="a"/>'s words. Every token scores A a hit, so no other list can
+    /// score more, and the detector's margin rule means the answer may only be A or no language.
     /// </summary>
-    internal static IEnumerable<(string Shape, string Text)> SentencesFrom(string a, string b)
+    internal static IEnumerable<(string Shape, string Text)> SentencesFrom(string a)
     {
         var words = Registry[a];
         yield return ("all words in order", string.Join(' ', words));
         yield return ("all words reversed", string.Join(' ', words.Reverse()));
         yield return ("every word twice", string.Join(' ', words.Concat(words)));
-
-        var distinctive = DistinctiveAgainst(a, b);
-        if (distinctive.Length > 0)
-        {
-            yield return ($"words {b} lacks, twice", string.Join(' ', distinctive.Concat(distinctive)));
-        }
-
-        var shared = Shared(a, b);
-        if (shared.Length > 0)
-        {
-            yield return ($"words shared with {b}, repeated", Repeat(shared, 6));
-        }
     }
 
     /// <summary>A text of the words shared by two lists, long enough to clear the hit count (3).</summary>

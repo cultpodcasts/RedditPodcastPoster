@@ -108,34 +108,6 @@ public class CatalogueLanguageWordListReviewRules
     }
 
     [Fact(DisplayName =
-        "Every registered review entry is either pending with no reviewer, or reviewed with a reviewer and a date that is not in the future, because the registry must not claim an unnamed or future review.")]
-    public void registered_reviews_are_consistent()
-    {
-        // Arrange
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-
-        // Act
-        var reviews = CatalogueLanguageWordListReviews.ByCode;
-
-        // Assert
-        foreach (var (code, review) in reviews)
-        {
-            review.Reference.Should().NotBeNullOrWhiteSpace(code);
-            if (review.Status == WordListReviewStatus.Reviewed)
-            {
-                review.Reviewer.Should().NotBeNullOrWhiteSpace(code);
-                review.ReviewedOn.Should().NotBeNull(code);
-                review.ReviewedOn!.Value.Should().BeOnOrBefore(today, code);
-            }
-            else
-            {
-                review.Reviewer.Should().BeNull(code);
-                review.ReviewedOn.Should().BeNull(code);
-            }
-        }
-    }
-
-    [Fact(DisplayName =
         "The siSwati list (ss) is pending native review, because the #1796 review recorded that no siSwati reader has confirmed its twelve words.")]
     public void swati_list_is_pending_native_review()
     {

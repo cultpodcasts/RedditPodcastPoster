@@ -9,16 +9,17 @@ namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 /// Every registered function-word list obeys the same shape and overlap rules, so a new list (nr, st, tn, ts,
 /// ve, nso: #1797) cannot make related languages read as each other. The rules run over the real registry and,
 /// to prove each one catches what it claims to, over small broken registries.
-/// Thresholds come from the detector's margin rule: 3 hits, 2 distinct words, 2 more hits than the runner-up.
+/// Only the unique-word minimum follows from the detector's margin rule; the other thresholds are conservative judgements.
 /// </summary>
 public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
 {
-    // Lists that predate the harness and break a rule. Each is held to its measured state: the matching test
-    // fails if the list is fixed and still named here, or if another list starts to break the same rule.
-    // KNOWN: likely defects in existing lists, reported in #1797 and not changed by the harness.
+    // Existing lists that break a rule, each held to its measured state: the matching test fails if the list is
+    // fixed and still named here, or if another list starts to break the same rule.
+    // es and fr predate the 10-13 size bound (the ticket sets it for new lists); they work and are not defects.
     private static readonly string[] OversizeLists = ["es", "fr"];
-    private static readonly string[] FewUniqueWordLists = ["da", "no"];
-    private static readonly string[] FewDistinctivePairs = ["da>no", "no>da"];
+    // KNOWN defect, see #1815: the da and no lists share ten of eleven words. Exemptions live on LanguageWordListRules.
+    private static readonly string[] FewUniqueWordLists = LanguageWordListRules.KnownFewUniqueWordLists;
+    private static readonly string[] FewDistinctivePairs = LanguageWordListRules.KnownFewDistinctivePairs;
 
     private static IReadOnlyDictionary<string, string[]> Real => LanguageWordListAnalysis.Registry;
 
@@ -134,7 +135,11 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
             report.Should().Contain($"{code}: {registry[code].Length} words");
         }
 
-        report.Should().Contain("da no 10: ", "the Danish and Norwegian lists share ten words");
+        var (a, b) = LanguageWordListAnalysis.OrderedPairs()
+            .First(pair => string.CompareOrdinal(pair.A, pair.B) < 0
+                           && LanguageWordListAnalysis.Shared(pair.A, pair.B).Length > 0
+                           && !LanguageWordListRules.KnownFewUniqueWordLists.Contains(pair.A));
+        report.Should().Contain($"{a} {b} {LanguageWordListAnalysis.Shared(a, b).Length}: ");
     }
 
     [Fact(DisplayName =
@@ -152,7 +157,7 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
     }
 
     [Fact(DisplayName =
-        "Empty, whitespace, repeated, upper-case, multi-token and one-letter entries are reported, because each can never match a token or shadows another entry.")]
+        "Empty, whitespace, repeated, upper-case, multi-token, one-letter and decomposed-accent entries and a malformed language key are reported, because each can never match a token or shadows another entry.")]
     public void harness_catches_malformed_entries()
     {
         // Arrange
@@ -165,13 +170,15 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
             ("ee", [.. words, "two words"]),
             ("ff", [.. words, "a"]),
             ("gg", [.. words, "it's"]),
-            ("hh", words));
+            ("hh", words),
+            ("ii", [.. words, "cafe\u0301"]),
+            ("Abcd", words));
 
         // Act
         var violations = LanguageWordListRules.FormatViolations(registry);
 
         // Assert
-        Keys(violations).Distinct().Should().Equal("aa", "bb", "cc", "dd", "ee", "ff", "gg");
+        Keys(violations).Distinct().Should().Equal("Abcd", "aa", "bb", "cc", "dd", "ee", "ff", "gg", "ii");
     }
 
     [Fact(DisplayName =

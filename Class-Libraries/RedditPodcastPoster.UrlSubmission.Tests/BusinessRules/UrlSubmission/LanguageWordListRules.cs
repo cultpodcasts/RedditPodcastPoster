@@ -7,27 +7,34 @@ internal sealed record WordListViolation(string Key, string Message);
 
 /// <summary>
 /// The word-list rules, written as pure functions over a registry so the harness can be shown to catch a broken
-/// list by running it on a synthetic registry, and run on the real one (#1797). Thresholds are derived from the
-/// detector's margin rule: a language is returned only with at least 3 hits, 2 distinct matched words, and
-/// 2 more hits than the runner-up. So a list needs at least 2 words that its sibling lacks, or text in that
-/// language can never beat the sibling by the margin.
+/// list by running it on a synthetic registry, and run on the real one (#1797). One threshold follows from the
+/// detector's margin rule (at least 3 hits, 2 distinct matched words, 2 more hits than the runner-up): a list
+/// needs at least 2 words no other list holds to win alone. The pairwise and shared-word thresholds are
+/// conservative engineering judgements for lists of 10-13 words, not consequences of the margin rule. A subset
+/// list can never beat its sibling, which does follow from it.
 /// </summary>
 internal static class LanguageWordListRules
 {
-    /// <summary>Ticket #1797: each list holds 10-13 function words.</summary>
+    /// <summary>Existing lists with fewer than <see cref="MinimumUniqueWords"/> unique words. Tracked in #1815; remove when fixed.</summary>
+    internal static readonly string[] KnownFewUniqueWordLists = ["da", "no"];
+
+    /// <summary>Existing ordered pairs with too few distinctive words. Tracked in #1815; remove when fixed.</summary>
+    internal static readonly string[] KnownFewDistinctivePairs = ["da>no", "no>da"];
+
+    /// <summary>Ticket #1797: each new list holds 10-13 function words.</summary>
     internal const int MinimumWords = 10;
 
     internal const int MaximumWords = 13;
 
-    /// <summary>Words no other list holds. Two are the least that can win alone: 2 distinct words, 3 hits.</summary>
+    /// <summary>Derived from the margin rule: 2 distinct matched words and 3 hits is the least that can win alone.</summary>
     internal const int MinimumUniqueWords = 2;
 
-    /// <summary>Words one list holds that a given other list lacks (the margin rule's 2 distinct words).</summary>
+    /// <summary>Conservative judgement: words one list holds that a given other list lacks.</summary>
     internal const int MinimumDistinctiveAgainstSibling = 2;
 
     /// <summary>
-    /// Shared words a new or flagged list may have with any one other list. Zero is the siSwati precedent;
-    /// two still leaves at least 8 of 10 words distinctive.
+    /// Conservative judgement: shared words a new or flagged list may have with any one other list. Zero is the
+    /// siSwati precedent; two still leaves at least 8 of 10 words distinctive.
     /// </summary>
     internal const int MaximumSharedForNewLists = 2;
 
