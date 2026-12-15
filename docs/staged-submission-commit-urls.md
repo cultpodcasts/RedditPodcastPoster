@@ -92,7 +92,7 @@ A language hold rejects that item's commit; the curator answers on the staged it
 
 ## Not in this slice
 
-- Supervisor bulk approve (#1802) and the Immediate-branch fixes for discovery staging (#1803) are separate tickets.
+- Supervisor bulk approve is #1802. The discovery Immediate branch (#1803) now records the parent id and indexes a news report, TV episode or film directly, exactly as the flag-off ingest does.
 - The real episode matcher is covered end to end by `StagedSubmissionAttachUrlRealMatcherRules` (#1805). The writer's `AttachUrl`
   drives the real `UrlSubmitter`, `UrlCategoriser`, `CategorisedItemProcessor`, `PodcastProcessor`, `EpisodeEnricher`,
   `EpisodeHelper` (including the #1806 late-upload rule), the language gate over in-memory
