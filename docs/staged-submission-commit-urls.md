@@ -93,6 +93,7 @@ A language hold rejects that item's commit; the curator answers on the staged it
 ## Not in this slice
 
 - Supervisor bulk approve is #1802. The discovery Immediate branch (#1803) now records the parent id and indexes a news report, TV episode or film directly, exactly as the flag-off ingest does.
+- The discovery Immediate branch also reports the flag-off message vocabulary (`DiscoverySubmitResultState` names via `ISubmitResultAdaptor`) and turns a refused or held persisting submit into an `Error` outcome (#1821). A discovery submit never sets a service-link conflict choice (it keeps `CreateNew`), so a `ServiceLinkConflict` hold or a `SplitOffEpisode` cannot come back from it; the hold is still guarded as an error, and `SplitOffEpisode` indexing (a toolbar `SubmitUrlService` concern) is not needed here (`DiscoveryImmediateVocabularyRules`).
 - The real episode matcher is covered end to end by `StagedSubmissionAttachUrlRealMatcherRules` (#1805). The writer's `AttachUrl`
   drives the real `UrlSubmitter`, `UrlCategoriser`, `CategorisedItemProcessor`, `PodcastProcessor`, `EpisodeEnricher`,
   `EpisodeHelper` (including the #1806 late-upload rule), the language gate over in-memory
