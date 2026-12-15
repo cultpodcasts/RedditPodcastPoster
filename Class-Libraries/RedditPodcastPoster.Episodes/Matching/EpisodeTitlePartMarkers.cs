@@ -73,6 +73,23 @@ public static partial class EpisodeTitlePartMarkers
     public static bool PartsConflict(string left, string right) =>
         Differs(Parts(left), Parts(right)) || Differs(Trailing(left), Trailing(right));
 
+    /// <summary>
+    /// The positive counterpart of <see cref="Conflict"/> for the late-upload rule (#1806): both titles carry an
+    /// <c>ep</c> / <c>episode</c> number, the numbers are the same, and no part or trailing <c>(N)</c> marker differs.
+    /// Absence of a marker on either side is never "same".
+    /// </summary>
+    public static bool SameEpisodeNumber(string left, string right)
+    {
+        var leftEpisodes = Episodes(left);
+        return leftEpisodes.Count > 0 &&
+               leftEpisodes.SetEquals(Episodes(right)) &&
+               !PartsConflict(left, right);
+    }
+
+    /// <summary>The title with every <c>ep</c> / <c>episode</c> marker (and its number) replaced by a space.</summary>
+    public static string WithoutEpisodeMarkers(string title) =>
+        string.IsNullOrEmpty(title) ? string.Empty : EpisodePattern().Replace(title, " ");
+
     public static IReadOnlySet<int> Parts(string title) => Extract(PartPattern(), title);
 
     public static IReadOnlySet<int> Episodes(string title) => Extract(EpisodePattern(), title);
