@@ -24,6 +24,8 @@ param searchIndexWriterClientId string
 param searchIndexWriterClientSecret string
 @description('D1 search sync (SP-2.1) to the production search index (api Worker POST /search/admin/docs). Off until Jon switches it on.')
 param d1SearchProductionEnabled bool = false
+@description('Send the parent podcast ids on D1 episode documents (RPP #1706). Off until Api migration 0007 (Api PR #384) is applied to production and its Worker is live: the Worker rejects unknown keys.')
+param d1SearchSendPodcastIds bool = false
 @description('Disables discover and indexer timer functions so a host start cannot run schedules. Production passes false.')
 param disableScheduledFunctions bool = false
 @secure()
@@ -236,6 +238,7 @@ var auth0Client= {
 // Key Vault (SearchIndex-Writer-ClientId / -ClientSecret) like the other Auth0 secrets.
 var d1Search= {
     d1Search__Enabled: string(d1SearchProductionEnabled)
+    d1Search__SendPodcastIds: string(d1SearchSendPodcastIds)
     d1Search__ClientId: searchIndexWriterClientId
     d1Search__ClientSecret: searchIndexWriterClientSecret
 }

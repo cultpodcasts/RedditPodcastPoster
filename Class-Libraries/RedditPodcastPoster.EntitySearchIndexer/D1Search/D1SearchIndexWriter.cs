@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EdgeApi.Clients;
 
@@ -58,15 +59,42 @@ public sealed partial class D1SearchIndexWriter(
     private const string InventoryRoute = "search/admin/docs/inventory";
     public const int InventoryPageSize = 5000;
 
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
     private readonly D1SearchConnection _connection = connection;
+
+    /// <summary>
+    /// Every body this writer sends is serialised here, so the #1706 podcast id keys are gated in one place: they are
+    /// written only while <see cref="D1SearchConnection.SendPodcastIds"/> is on (default off), because the Worker
+    /// rejects unknown keys until Api migration 0007 and the Worker that accepts them are live.
+    /// </summary>
+    private readonly JsonSerializerOptions _json = CreateJson(connection);
     private int _loggedUnusable;
 
     public bool IsActive => _connection.IsActive;
+
+    private static JsonSerializerOptions CreateJson(D1SearchConnection connection)
+    {
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(typeInfo =>
+        {
+            if (typeInfo.Type != typeof(D1SearchDocument))
+            {
+                return;
+            }
+
+            foreach (var property in typeInfo.Properties)
+            {
+                if (property.Name is D1SearchDocument.PodcastSpotifyIdKey or D1SearchDocument.PodcastYouTubeIdKey)
+                {
+                    property.ShouldSerialize = (_, value) => connection.SendPodcastIds && value is not null;
+                }
+            }
+        });
+        return new JsonSerializerOptions
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            TypeInfoResolver = resolver
+        };
+    }
 
     public async Task<D1SearchWriteResult> Write(
         IReadOnlyCollection<D1SearchDocument> upserts,
@@ -195,7 +223,7 @@ public sealed partial class D1SearchIndexWriter(
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (body is not null)
         {
-            request.Content = JsonContent.Create(body, body.GetType(), options: Json);
+            request.Content = JsonContent.Create(body, body.GetType(), options: _json);
         }
 
         var client = httpClientFactory.CreateClient(HttpClientName);
@@ -212,7 +240,7 @@ public sealed partial class D1SearchIndexWriter(
             throw new D1SearchHttpException(response.StatusCode, Describe(response.StatusCode, text, challenged), challenged);
         }
 
-        return JsonSerializer.Deserialize<T>(text, Json)
+        return JsonSerializer.Deserialize<T>(text, _json)
                ?? throw new D1SearchWriteException("The search index answered 200 with no body.");
     }
 

@@ -31,17 +31,20 @@ public sealed class D1SearchDocument
     [JsonPropertyName("appleId")] public string? AppleId { get; init; }
     [JsonPropertyName("podcastAppleId")] public string? PodcastAppleId { get; init; }
 
-    /// <summary>
-    /// The parent podcast's Spotify show id (column <c>podcast_spotify_id</c>). The Api schema must accept it before
-    /// this is sent (#1706).
-    /// </summary>
-    [JsonPropertyName("podcastSpotifyId")] public string? PodcastSpotifyId { get; init; }
+    public const string PodcastSpotifyIdKey = "podcastSpotifyId";
+    public const string PodcastYouTubeIdKey = "podcastYouTubeId";
 
     /// <summary>
-    /// The parent podcast's main YouTube channel id (column <c>podcast_youtube_id</c>). The Api schema must accept it
-    /// before this is sent (#1706).
+    /// The parent podcast's Spotify show id (column <c>podcast_spotify_id</c>, Api migration <c>0007_podcast_ids.sql</c>,
+    /// Api PR #384). Sent only while <c>d1Search:SendPodcastIds</c> is on (#1706).
     /// </summary>
-    [JsonPropertyName("podcastYouTubeId")] public string? PodcastYouTubeId { get; init; }
+    [JsonPropertyName(PodcastSpotifyIdKey)] public string? PodcastSpotifyId { get; init; }
+
+    /// <summary>
+    /// The parent podcast's main YouTube channel id (column <c>podcast_youtube_id</c>, Api migration
+    /// <c>0007_podcast_ids.sql</c>, Api PR #384). Sent only while <c>d1Search:SendPodcastIds</c> is on (#1706).
+    /// </summary>
+    [JsonPropertyName(PodcastYouTubeIdKey)] public string? PodcastYouTubeId { get; init; }
     [JsonPropertyName("youtubeId")] public string? YoutubeId { get; init; }
     [JsonPropertyName("bbc")] public string? Bbc { get; init; }
     [JsonPropertyName("internetArchive")] public string? InternetArchive { get; init; }

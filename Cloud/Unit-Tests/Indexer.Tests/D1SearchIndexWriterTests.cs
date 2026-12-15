@@ -323,6 +323,82 @@ public class D1SearchIndexWriterTests
         _handler.Paths.Should().BeEmpty();
     }
 
+    [Fact(DisplayName =
+        "With d1Search:SendPodcastIds on, the request carries podcastSpotifyId and podcastYouTubeId when the document " +
+        "has them, because the search Worker stores the parent podcast ids from those keys (#1706).")]
+    public async Task sends_the_podcast_id_keys_when_the_flag_is_on_and_the_ids_are_present()
+    {
+        // Arrange
+        _options.SendPodcastIds = true;
+        var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
+        var document = DocumentWithPodcastIds("4mhwtKjyV3b5JgS2Ck7yqB", "UCabcdefghijklmnopqrstuv");
+
+        // Act
+        await sut.Write([document], [], CancellationToken.None);
+
+        // Assert
+        var sent = _handler.Bodies.Single().GetProperty("upserts")[0];
+        sent.GetProperty("podcastSpotifyId").GetString().Should().Be("4mhwtKjyV3b5JgS2Ck7yqB");
+        sent.GetProperty("podcastYouTubeId").GetString().Should().Be("UCabcdefghijklmnopqrstuv");
+    }
+
+    [Fact(DisplayName =
+        "With d1Search:SendPodcastIds on, a document without podcast ids sends neither key, because a missing id is " +
+        "absent on the wire, not an empty string (#1706).")]
+    public async Task omits_the_podcast_id_keys_when_the_flag_is_on_and_the_ids_are_missing()
+    {
+        // Arrange
+        _options.SendPodcastIds = true;
+        var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
+
+        // Act
+        await sut.Write([Document()], [], CancellationToken.None);
+
+        // Assert
+        var sent = _handler.Bodies.Single().GetProperty("upserts")[0];
+        sent.TryGetProperty("podcastSpotifyId", out _).Should().BeFalse();
+        sent.TryGetProperty("podcastYouTubeId", out _).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "With d1Search:SendPodcastIds off (the default), neither podcast id key is sent even when the document has " +
+        "them, because the search Worker rejects unknown keys until Api migration 0007 and its Worker are live (#1706).")]
+    public async Task sends_no_podcast_id_keys_when_the_flag_is_off()
+    {
+        // Arrange
+        _options.SendPodcastIds.Should().BeFalse("the flag defaults to off");
+        var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
+        var document = DocumentWithPodcastIds("4mhwtKjyV3b5JgS2Ck7yqB", "UCabcdefghijklmnopqrstuv");
+
+        // Act
+        var result = await sut.Write([document], [], CancellationToken.None);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        var sent = _handler.Bodies.Single().GetProperty("upserts")[0];
+        sent.TryGetProperty("podcastSpotifyId", out _).Should().BeFalse();
+        sent.TryGetProperty("podcastYouTubeId", out _).Should().BeFalse();
+        sent.GetProperty("title").GetString().Should().Be(document.Title);
+    }
+
+    [Fact(DisplayName =
+        "With d1Search:SendPodcastIds off, a rebuild load also sends neither podcast id key, because every body the " +
+        "writer sends goes through one gate (#1706).")]
+    public async Task rebuild_load_sends_no_podcast_id_keys_when_the_flag_is_off()
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
+        var document = DocumentWithPodcastIds("4mhwtKjyV3b5JgS2Ck7yqB", "UCabcdefghijklmnopqrstuv");
+
+        // Act
+        await sut.Load(_fixture.CreateGuid().ToString(), [document], CancellationToken.None);
+
+        // Assert
+        var sent = _handler.Bodies.Single().GetProperty("upserts")[0];
+        sent.TryGetProperty("podcastSpotifyId", out _).Should().BeFalse();
+        sent.TryGetProperty("podcastYouTubeId", out _).Should().BeFalse();
+    }
+
     private D1SearchOptions Configured() => new()
     {
         Enabled = true,
@@ -333,6 +409,17 @@ public class D1SearchIndexWriterTests
 
     private D1SearchConnection Connection(bool requireEnabled = true) =>
         new(_options, _api, _auth0, requireEnabled);
+
+    private D1SearchDocument DocumentWithPodcastIds(string spotifyId, string youTubeId) => new()
+    {
+        Id = _fixture.CreateGuid().ToString(),
+        Title = _fixture.CreateTitle(),
+        Release = DateTimeOffset.UtcNow,
+        Duration = "00:10:00",
+        ModifiedAt = 1,
+        PodcastSpotifyId = spotifyId,
+        PodcastYouTubeId = youTubeId
+    };
 
     private D1SearchDocument Document(string? id = null) => new()
     {

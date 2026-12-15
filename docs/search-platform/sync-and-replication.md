@@ -92,6 +92,11 @@ flowchart LR
   returned unchanged.
 - **One index:** the Functions write the **production** D1 index only (there are no preview Functions; Jon,
   17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`.
+- **Podcast ids (#1706):** `d1Search:SendPodcastIds` (bicep `d1SearchSendPodcastIds`, **false** by default) gates the
+  `podcastSpotifyId` and `podcastYouTubeId` keys on episode documents, in the one writer that serialises every request
+  (drip, reconcile, push mirror, episode move, rebuild load). The Worker rejects unknown keys with a 400, so switch it
+  on only after Api migration `0007_podcast_ids.sql` is applied to production and the Worker from Api PR #384 is live.
+  While it is off, the keys are never sent and existing rows stay NULL; after it is on, hydrate then reconcile to backfill.
 - **Switch:** `d1Search:Enabled` (bicep `d1SearchProductionEnabled`, **false** until Jon's OK). Enabled without
   endpoint or credentials is skipped with one warning. Other console apps have no D1 writer settings, so they never
   write D1. The one exception is `D1SearchReconcile` (SP-2.2): it reuses `api:Endpoint` and `auth0client:Domain` /
