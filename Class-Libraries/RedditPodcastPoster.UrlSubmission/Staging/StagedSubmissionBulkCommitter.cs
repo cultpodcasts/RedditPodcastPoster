@@ -174,6 +174,9 @@ public sealed class StagedSubmissionBulkCommitter(
     /// <summary>The message of an item the time budget left unstarted.</summary>
     public const string LeftForNextCallBudget = "Left for the next call (time budget spent); resend with the same ETag.";
 
+    /// <summary>Stable log prefix (App Insights keys off it): a bulk approve spent its time budget and left items unstarted.</summary>
+    public const string BudgetSpentLogPrefix = "BulkStagedApproveBudgetSpent:";
+
     public const string ETagRequiredMessage = "An ETag is required for each item; read the item again.";
 
     public async Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
@@ -182,7 +185,6 @@ public sealed class StagedSubmissionBulkCommitter(
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default)
     {
-        _ = (timeProvider, options.Value); // red-run stub: the budget is not applied yet
         ArgumentException.ThrowIfNullOrWhiteSpace(approverSubject);
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(indexingContext);
@@ -195,9 +197,20 @@ public sealed class StagedSubmissionBulkCommitter(
         }
 
         var results = new List<StagedBulkApproveItem>(distinct.Length);
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var started = timeProvider.GetUtcNow();
+        var budget = TimeSpan.FromSeconds(Math.Max(0, options.Value.BulkApproveBudgetSeconds));
+        var attempted = 0;
         foreach (var item in distinct)
         {
+            // The budget is checked only between items, so an item already started is never interrupted. The first item
+            // always runs, so every call makes progress even with a zero budget.
+            if (attempted > 0 && timeProvider.GetUtcNow() - started >= budget)
+            {
+                results.Add(new StagedBulkApproveItem(item.Id,
+                    StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotAttempted, LeftForNextCallBudget)));
+                continue;
+            }
+
             // The committer reads a null ETag as "no check". A bulk item must always name the ETag the supervisor saw, so a
             // blank one is skipped as a conflict instead of being forced through.
             if (string.IsNullOrWhiteSpace(item.ETag))
@@ -207,6 +220,7 @@ public sealed class StagedSubmissionBulkCommitter(
                 continue;
             }
 
+            attempted++;
             try
             {
                 var outcome = await stagedSubmissionCommitter.ApproveSupervisorReview(
@@ -221,9 +235,21 @@ public sealed class StagedSubmissionBulkCommitter(
             }
         }
 
-        logger.LogInformation(
-            "Bulk staged approve: {Requested} items, {Committed} committed, {NotCommitted} not committed (elapsed {ElapsedMs} ms).",
-            results.Count, results.Count(r => r.Succeeded), results.Count(r => !r.Succeeded), stopwatch.ElapsedMilliseconds);
+        var elapsedMs = (long)(timeProvider.GetUtcNow() - started).TotalMilliseconds;
+        var left = results.Count(r => r.Outcome.Outcome == StagedCommitOutcomeKind.NotAttempted);
+        if (left > 0)
+        {
+            logger.LogWarning(
+                "{Prefix} {Attempted} items attempted, {Left} left for the next call (budget {BudgetSeconds} s, elapsed {ElapsedMs} ms).",
+                BudgetSpentLogPrefix, attempted, left, budget.TotalSeconds, elapsedMs);
+        }
+        else
+        {
+            logger.LogInformation(
+                "Bulk staged approve: {Requested} items, {Committed} committed, {NotCommitted} not committed (elapsed {ElapsedMs} ms).",
+                results.Count, results.Count(r => r.Succeeded), results.Count(r => !r.Succeeded), elapsedMs);
+        }
+
         return results;
     }
 

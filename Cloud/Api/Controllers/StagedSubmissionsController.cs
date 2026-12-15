@@ -257,9 +257,10 @@ public class StagedSubmissionsController(
                     CuratorIndexingContext.Create(indexerOptions.Value),
                     c);
                 var committed = results.Count(x => x.Succeeded);
+                var notAttempted = results.Count(x => x.Outcome.Outcome == StagedCommitOutcomeKind.NotAttempted);
                 logger.LogInformation(
-                    "Bulk staged approve: {Committed} committed, {NotCommitted} not committed.",
-                    committed, results.Count - committed);
+                    "Bulk staged approve: {Committed} committed, {NotCommitted} not committed, {NotAttempted} not attempted.",
+                    committed, results.Count - committed - notAttempted, notAttempted);
                 return await ctx.Json(HttpStatusCode.OK, new StagedSubmissionBulkApproveResponse
                 {
                     Items = results.Select(x => new StagedSubmissionBulkApproveItemDto
@@ -269,8 +270,8 @@ public class StagedSubmissionsController(
                         Result = ToCommitOutcomeDto(x.Outcome)
                     }).ToArray(),
                     Committed = committed,
-                    NotCommitted = results.Count - committed,
-                    NotAttempted = 0
+                    NotCommitted = results.Count - committed - notAttempted,
+                    NotAttempted = notAttempted
                 }, c);
             },
             Unauthorised,
