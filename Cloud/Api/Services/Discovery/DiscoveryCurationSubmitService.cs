@@ -13,6 +13,7 @@ using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.UrlSubmission.Adaptors;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Models;
@@ -35,6 +36,7 @@ public class DiscoveryCurationSubmitService(
     ILookupRepository lookupRepository,
     IDiscoveryKindSuggester discoveryKindSuggester,
     IStagedSubmissionService stagedSubmissionService,
+    ISubmitResultAdaptor submitResultAdaptor,
     IOptions<SubmitStagingOptions> submitStagingOptions,
     ILogger<DiscoveryCurationSubmitService> logger) : IDiscoveryCurationSubmitService
 {
@@ -359,11 +361,21 @@ public class DiscoveryCurationSubmitService(
             case StageOutcomeKind.Immediate when staged.ImmediateResult is { } immediate:
                 // Enrich, already-exists or removed: no plan to stage, so the submit ran as it does today. Record the
                 // parent and index a news report / TV episode / film directly, exactly as the flag-off ingest does (#1803).
+                if (ImmediateRefusal(discoveryResult, immediate) is { } refusal)
+                {
+                    erroredResults.Add(discoveryResult.Id);
+                    return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                        DiscoverySubmitItemOutcomeMessages.Error, refusal);
+                }
+
+                // The same state names as the flag-off ingest (#1821). A state the adaptor cannot name (for example a
+                // removed podcast) throws, which the ingest loop records as an Error outcome, as it does flag-off.
+                var state = submitResultAdaptor.ToDiscoverySubmitResultState(immediate);
                 await IndexDirectly(immediate.CatalogueSearchSource, immediate.FilmSearchSource);
                 return new DiscoverySubmitItemOutcome(discoveryResult.Id,
                     immediate.Episode?.Id ?? immediate.PlayableId,
                     immediate.Episode?.PodcastId ?? immediate.CatalogueSearchSource?.Parent.Id,
-                    immediate.EpisodeResult.ToString(),
+                    state.ToString(),
                     ContentKind: immediate.ContentKind);
             default:
                 erroredResults.Add(discoveryResult.Id);
@@ -371,6 +383,37 @@ public class DiscoveryCurationSubmitService(
                     DiscoverySubmitItemOutcomeMessages.Error,
                     staged.RejectionMessage ?? $"The discovery result could not be staged ({staged.Kind}).");
         }
+    }
+
+    /// <summary>
+    /// Why a persisting submit on the Immediate branch wrote nothing, or null when it did not refuse. The flag-off
+    /// ingest throws for these (<c>DiscoveryUrlSubmitter</c>), which becomes an Error outcome; the staging Immediate
+    /// branch gets them as flags on the result, so it reports the same Error instead of a success (#1821). A service-link
+    /// conflict hold cannot come from discovery (it never asks for one) and is guarded all the same.
+    /// </summary>
+    private static string? ImmediateRefusal(DiscoveryResult discoveryResult, SubmitResult immediate)
+    {
+        if (immediate.NameRedirectRefusal is { } redirectRefusal)
+        {
+            return redirectRefusal.IsRetryable
+                ? $"Discovery-result '{discoveryResult.Id}' could not be created (retryable, retry shortly): {redirectRefusal.Message}"
+                : $"Discovery-result '{discoveryResult.Id}' could not be created (not retryable until the name or the stale redirect is changed): {redirectRefusal.Message}";
+        }
+
+        if (immediate.Rejected)
+        {
+            return immediate.RejectionMessage ??
+                   $"Discovery-result '{discoveryResult.Id}': the URL is not accepted for submit.";
+        }
+
+        if (immediate.RequiresCurator)
+        {
+            return $"Discovery-result '{discoveryResult.Id}' needs a curator to confirm it.";
+        }
+
+        return immediate.ServiceLinkConflict != null
+            ? $"Discovery-result '{discoveryResult.Id}' holds on a service-link conflict with episode '{immediate.ServiceLinkConflict.EpisodeId}'; nothing was written."
+            : null;
     }
 
     /// <summary>
