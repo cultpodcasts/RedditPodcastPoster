@@ -86,8 +86,7 @@ submit would not.
 | `SupportedLanguageCodes` | `SupportedLanguageCodeSource` | `SupportedLanguageCodeSource` |
 | `LanguageChoice` | the curator's `add` / `continue` / `cancel` | the staged decision's `language`, parsed the same way |
 
-The staged commit does not hold: an unanswered language prompt rejects the commit and the curator answers on the staged
-item. The ticket's real-catalogue verification is covered by non-production fixtures in
+A language hold rejects that item's commit; the curator answers on the staged item and recommits. The ticket's real-catalogue verification is covered by non-production fixtures in
 `StagedSubmissionCommitLanguageGateRules` (the real `CatalogueLanguageGate` over the writer's options) and
 `StagedCommitOptionsParityRules` (both option sets built from the same inputs).
 

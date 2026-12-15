@@ -89,8 +89,8 @@ public class StagedSubmissionCommitLanguageGateRules
         return _submitOptions.First();
     }
 
-    private static CatalogueLanguageGate GateDetecting(string code, Mock<ISupportedLanguageRegistrar>? registrar = null) =>
-        new(new FakeDetector(code), (registrar ?? new Mock<ISupportedLanguageRegistrar>()).Object);
+    private CatalogueLanguageGate GateDetecting(string code) =>
+        new(new FakeDetector(code), _mocker.GetMock<ISupportedLanguageRegistrar>().Object);
 
     private static Task<CatalogueLanguageAdmission> Admit(CatalogueLanguageGate gate, SubmitOptions options) =>
         gate.Evaluate(CatalogueLanguageTexts.From("Parent", null, "Episode", null, "Show", "Episode"), false, options);
@@ -102,10 +102,13 @@ public class StagedSubmissionCommitLanguageGateRules
     [InlineData("attach")]
     public async Task EveryStagedCommitOptionSetCarriesTheStoredSupportedLanguages(string path)
     {
+        // Arrange
         StoreSupported("fr", "de");
 
+        // Act
         var options = await OptionsFor(path, null);
 
+        // Assert
         options.EnforceLanguageGate.Should().BeTrue();
         options.SupportedLanguageCodes.Should().BeEquivalentTo("fr", "de");
     }
@@ -117,8 +120,13 @@ public class StagedSubmissionCommitLanguageGateRules
     [InlineData("attach")]
     public async Task NoStoredListFallsBackToTheDefaultList(string path)
     {
+        // Arrange
+        // (no stored list)
+
+        // Act
         var options = await OptionsFor(path, null);
 
+        // Assert
         options.SupportedLanguageCodes.Should().BeEquivalentTo(
             SupportedLanguagesConfig.CreateDefault().Languages.Select(l => l.Code));
         options.SupportedLanguageCodes.Should().NotBeEmpty();
@@ -131,11 +139,14 @@ public class StagedSubmissionCommitLanguageGateRules
     [InlineData("attach")]
     public async Task SupportedNonEnglishLanguageIsAdmitted(string path)
     {
+        // Arrange
         StoreSupported("fr");
         var options = await OptionsFor(path, null);
 
+        // Act
         var admission = await Admit(GateDetecting("fr"), options);
 
+        // Assert
         admission.Hold.Should().BeFalse();
     }
 
@@ -146,11 +157,14 @@ public class StagedSubmissionCommitLanguageGateRules
     [InlineData("attach")]
     public async Task UnsupportedLanguageHoldsUntilAnswered(string path)
     {
+        // Arrange
         StoreSupported("fr");
         var options = await OptionsFor(path, null);
 
+        // Act
         var admission = await Admit(GateDetecting("sw"), options);
 
+        // Assert
         admission.Hold.Should().BeTrue();
         admission.Prompt!.Code.Should().Be("sw");
     }
@@ -168,14 +182,16 @@ public class StagedSubmissionCommitLanguageGateRules
     [InlineData("attach", "add", false, true)]
     public async Task CuratorAnswerIsHonoured(string path, string answer, bool expectHold, bool expectRegistered)
     {
+        // Arrange
         StoreSupported("fr");
         var options = await OptionsFor(path, answer);
-        var registrar = new Mock<ISupportedLanguageRegistrar>();
 
-        var admission = await Admit(GateDetecting("sw", registrar), options);
+        // Act
+        var admission = await Admit(GateDetecting("sw"), options);
 
+        // Assert
         admission.Hold.Should().Be(expectHold);
-        registrar.Verify(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
+        _mocker.GetMock<ISupportedLanguageRegistrar>().Verify(r => r.RegisterAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
             expectRegistered ? Times.Once : Times.Never);
     }
 

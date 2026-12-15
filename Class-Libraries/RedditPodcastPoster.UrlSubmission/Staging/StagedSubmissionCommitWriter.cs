@@ -39,23 +39,25 @@ public sealed class StagedSubmissionCommitWriter(
     {
         ArgumentNullException.ThrowIfNull(request);
         var parentKind = request.Decision.ParentKind;
+        // One read of the supported-language list serves the whole commit (the new parent and its child plan).
+        var supported = await SupportedLanguageCodeSource.Load(lookupRepository);
         if (request.NewParent && parentKind is StagedSubmissionParentKind.TvShow or StagedSubmissionParentKind.NewsOrganisation)
         {
-            return await WriteUnderNewCatalogueParent(request, cancellationToken);
+            return await WriteUnderNewCatalogueParent(request, supported, cancellationToken);
         }
 
-        return await WritePlan(request, cancellationToken);
+        return await WritePlan(request, supported, cancellationToken);
     }
 
     /// <summary>R2: the owner's new TV show or news organisation first (stable id), then its child.</summary>
     private async Task<StagedCommitWriteResult> WriteUnderNewCatalogueParent(
         StagedCommitWriteRequest request,
+        IReadOnlyCollection<string> supported,
         CancellationToken cancellationToken)
     {
         var parentKind = request.Decision.ParentKind == StagedSubmissionParentKind.TvShow
             ? CatalogueParentKind.TvShow
             : CatalogueParentKind.NewsOrganisation;
-        var supported = await SupportedLanguageCodeSource.Load(lookupRepository);
         var created = await parentFromOwnerCreator.Create(
             new CreateParentFromOwnerRequest(
                 request.Url,
@@ -91,7 +93,7 @@ public sealed class StagedSubmissionCommitWriter(
 
         // The parent exists now (created, or an earlier attempt under the same id), so the child files under it.
         // Every failure from here on keeps the lease: the parent is already written.
-        var child = await WritePlan(request with { NewParent = false }, cancellationToken);
+        var child = await WritePlan(request with { NewParent = false }, supported, cancellationToken);
         return child.Outcome == StagedCommitWriteOutcome.Written
             ? StagedCommitWriteResult.Written(parentCreated: true)
             : child with { ParentCreated = true };
@@ -99,6 +101,7 @@ public sealed class StagedSubmissionCommitWriter(
 
     private async Task<StagedCommitWriteResult> WritePlan(
         StagedCommitWriteRequest request,
+        IReadOnlyCollection<string> supported,
         CancellationToken cancellationToken)
     {
         var decision = request.Decision;
@@ -110,7 +113,6 @@ public sealed class StagedSubmissionCommitWriter(
             ? new CatalogueParentTarget(ToCatalogueKind(decision.ParentKind!.Value), parentId)
             : null;
 
-        var supported = await SupportedLanguageCodeSource.Load(lookupRepository);
         var planned = await urlSubmitter.Submit(
             request.Url,
             request.IndexingContext,
