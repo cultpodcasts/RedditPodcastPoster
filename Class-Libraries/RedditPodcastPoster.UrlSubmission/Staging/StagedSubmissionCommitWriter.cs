@@ -30,7 +30,8 @@ public sealed class StagedSubmissionCommitWriter(
     INewsOrganisationRepository newsOrganisations,
     INewsReportRepository newsReports,
     IFileKeyAllocator fileKeyAllocator,
-    ICatalogueIdentityEnricher identityEnricher) : IStagedSubmissionCommitWriter
+    ICatalogueIdentityEnricher identityEnricher,
+    ILookupRepository lookupRepository) : IStagedSubmissionCommitWriter
 {
     public async Task<StagedCommitWriteResult> Write(
         StagedCommitWriteRequest request,
@@ -38,17 +39,20 @@ public sealed class StagedSubmissionCommitWriter(
     {
         ArgumentNullException.ThrowIfNull(request);
         var parentKind = request.Decision.ParentKind;
+        // One read of the supported-language list serves the whole commit (the new parent and its child plan).
+        var supported = await SupportedLanguageCodeSource.Load(lookupRepository);
         if (request.NewParent && parentKind is StagedSubmissionParentKind.TvShow or StagedSubmissionParentKind.NewsOrganisation)
         {
-            return await WriteUnderNewCatalogueParent(request, cancellationToken);
+            return await WriteUnderNewCatalogueParent(request, supported, cancellationToken);
         }
 
-        return await WritePlan(request, cancellationToken);
+        return await WritePlan(request, supported, cancellationToken);
     }
 
     /// <summary>R2: the owner's new TV show or news organisation first (stable id), then its child.</summary>
     private async Task<StagedCommitWriteResult> WriteUnderNewCatalogueParent(
         StagedCommitWriteRequest request,
+        IReadOnlyCollection<string> supported,
         CancellationToken cancellationToken)
     {
         var parentKind = request.Decision.ParentKind == StagedSubmissionParentKind.TvShow
@@ -67,7 +71,8 @@ public sealed class StagedSubmissionCommitWriter(
                 null,
                 MatchOtherServices: true,
                 LanguageChoice: CatalogueLanguageChoices.Parse(request.Decision.Language),
-                EnforceLanguageGate: true),
+                EnforceLanguageGate: true,
+                SupportedLanguageCodes: supported),
             cancellationToken);
 
         if (created.LanguageHold != null)
@@ -88,7 +93,7 @@ public sealed class StagedSubmissionCommitWriter(
 
         // The parent exists now (created, or an earlier attempt under the same id), so the child files under it.
         // Every failure from here on keeps the lease: the parent is already written.
-        var child = await WritePlan(request with { NewParent = false }, cancellationToken);
+        var child = await WritePlan(request with { NewParent = false }, supported, cancellationToken);
         return child.Outcome == StagedCommitWriteOutcome.Written
             ? StagedCommitWriteResult.Written(parentCreated: true)
             : child with { ParentCreated = true };
@@ -96,6 +101,7 @@ public sealed class StagedSubmissionCommitWriter(
 
     private async Task<StagedCommitWriteResult> WritePlan(
         StagedCommitWriteRequest request,
+        IReadOnlyCollection<string> supported,
         CancellationToken cancellationToken)
     {
         var decision = request.Decision;
@@ -116,6 +122,7 @@ public sealed class StagedSubmissionCommitWriter(
                 CreatePodcast: isEpisode && request.NewParent,
                 Parent: parentTarget,
                 EnforceLanguageGate: true,
+                SupportedLanguageCodes: supported,
                 LanguageChoice: CatalogueLanguageChoices.Parse(decision.Language),
                 IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
                 SelectedIdentityKey: decision.SelectedIdentityKey,
@@ -188,6 +195,7 @@ public sealed class StagedSubmissionCommitWriter(
         // no second match that could differ from this one, so nothing can be created or enriched other than the item.
         // EnrichOnly only constrains a TV show or news parent (it is the planner's own switch for those); a podcast
         // episode's constraint is the plan check below.
+        var supported = await SupportedLanguageCodeSource.Load(lookupRepository);
         var planned = await urlSubmitter.Submit(
             url,
             request.IndexingContext,
@@ -197,6 +205,7 @@ public sealed class StagedSubmissionCommitWriter(
                 Parent: parentTarget,
                 EnrichOnly: parentTarget != null,
                 EnforceLanguageGate: true,
+                SupportedLanguageCodes: supported,
                 LanguageChoice: CatalogueLanguageChoices.Parse(decision.Language),
                 IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
                 SelectedIdentityKey: decision.SelectedIdentityKey,
