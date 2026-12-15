@@ -363,7 +363,15 @@ public class StagedSubmissionsController(
             return ctx.NotFound();
         }
 
-        return await ctx.Ok(StagedSubmissionDto.From(submission), ct);
+        var response = await ctx.Ok(StagedSubmissionDto.From(submission), ct);
+        if (!string.IsNullOrWhiteSpace(submission.ETag))
+        {
+            // Same value as the body's etag (#1817): what approve, return and commit validate as If-Match.
+            response.Headers.Remove("ETag");
+            response.Headers.Add("ETag", submission.ETag);
+        }
+
+        return response;
     }
 
     private async Task<HttpResponseData> HandleList(IHandlerContext ctx, CancellationToken ct)

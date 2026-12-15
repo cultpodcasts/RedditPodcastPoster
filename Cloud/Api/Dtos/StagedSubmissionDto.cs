@@ -27,6 +27,15 @@ public sealed class StagedSubmissionDto
     [JsonPropertyName("normalisedUrls")]
     public required string[] NormalisedUrls { get; init; }
 
+    /// <summary>
+    /// The item's Cosmos ETag (#1817): the exact value the write routes validate. Send it back verbatim as <c>If-Match</c> on
+    /// approve, return and commit, and as <c>items[].etag</c> on bulk-approve. On the single GET and on every list item.
+    /// Omitted when the stored item has none.
+    /// </summary>
+    [JsonPropertyName("etag")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ETag { get; init; }
+
     [JsonPropertyName("service")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Service { get; init; }
@@ -55,6 +64,7 @@ public sealed class StagedSubmissionDto
         Source = submission.Source.ToString(),
         SubmittedUrl = submission.SubmittedUrl.ToString(),
         NormalisedUrls = submission.NormalisedUrls,
+        ETag = submission.ETag,
         Service = submission.Service,
         CreatedAt = UtcDateTimes.ToUtc(submission.CreatedAt),
         UpdatedAt = UtcDateTimes.ToUtc(submission.UpdatedAt),
