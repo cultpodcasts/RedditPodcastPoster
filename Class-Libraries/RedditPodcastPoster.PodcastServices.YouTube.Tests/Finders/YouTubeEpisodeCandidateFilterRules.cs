@@ -246,6 +246,76 @@ public class YouTubeEpisodeCandidateFilterRules
         result.Should().BeSameAs(candidates);
     }
 
+    [Theory(DisplayName =
+        "A stored episode whose only YouTube link is services.youtube.url (a watch or youtu.be url, no ids.youtube) " +
+        "still owns that video, so the resolver does not offer it as a candidate to another episode (#1677, #1824).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resolver_excludes_a_video_owned_by_a_stored_episode_through_its_url_only(bool shortUrl)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.YouTubePlaylistId = _fixture.CreateYouTubePlaylistId());
+        var ownedId = _fixture.CreateYouTubeId();
+        var freeId = _fixture.CreateYouTubeId();
+        var episode = _fixture.BuildEpisode().Create();
+        var storedOwner = BuildUrlOnlyEpisode(
+            new Uri(shortUrl ? $"https://youtu.be/{ownedId}" : $"https://www.youtube.com/watch?v={ownedId}"));
+        storedOwner.PodcastId = podcast.Id;
+        var repository = new InMemoryEpisodeRepository();
+        repository.Seed(storedOwner);
+        _mocker.Use<IEpisodeRepository>(repository);
+        var offered = SetUpPlaylist([ownedId, freeId]);
+        var sut = _mocker.CreateInstance<YouTubeItemResolver>();
+
+        // Act
+        await sut.FindEpisode(new EnrichmentRequest(podcast, [episode], episode), new IndexingContext());
+
+        // Assert
+        offered()!.Select(x => x.GetVideoId()).Should().Equal(freeId);
+    }
+
+    [Fact(DisplayName =
+        "When a stored episode has both ids.youtube and a services.youtube.url for another video, only the id counts " +
+        "as owned, and a blank or non-video url owns nothing and does not throw (#1677, #1824).")]
+    public async Task Resolver_prefers_the_stored_id_and_tolerates_unparseable_urls()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.YouTubePlaylistId = _fixture.CreateYouTubePlaylistId());
+        var idOwned = _fixture.CreateYouTubeId();
+        var urlOnlyOther = _fixture.CreateYouTubeId();
+        var episode = _fixture.BuildEpisode().Create();
+        var both = BuildEpisode(idOwned);
+        both.Services = new Dictionary<string, RedditPodcastPoster.Models.Services.ServiceLink>(StringComparer.Ordinal)
+        {
+            [ServiceKeys.YouTube] = new() { Url = new Uri($"https://www.youtube.com/watch?v={urlOnlyOther}") }
+        };
+        both.PodcastId = podcast.Id;
+        var playlistUrl = BuildUrlOnlyEpisode(new Uri("https://www.youtube.com/playlist?list=PLabcdef"));
+        playlistUrl.PodcastId = podcast.Id;
+        var repository = new InMemoryEpisodeRepository();
+        repository.Seed(both, playlistUrl);
+        _mocker.Use<IEpisodeRepository>(repository);
+        var offered = SetUpPlaylist([idOwned, urlOnlyOther]);
+        var sut = _mocker.CreateInstance<YouTubeItemResolver>();
+
+        // Act
+        await sut.FindEpisode(new EnrichmentRequest(podcast, [episode], episode), new IndexingContext());
+
+        // Assert
+        offered()!.Select(x => x.GetVideoId()).Should().Equal(urlOnlyOther);
+    }
+
+    private EpisodeModel BuildUrlOnlyEpisode(Uri url)
+    {
+        var episode = _fixture.BuildEpisode().Create();
+        EpisodeServicePresence.SetYouTubeIdentity(episode, null);
+        episode.Services = new Dictionary<string, RedditPodcastPoster.Models.Services.ServiceLink>(StringComparer.Ordinal)
+        {
+            [ServiceKeys.YouTube] = new() { Url = url }
+        };
+        return episode;
+    }
+
     private Func<IList<PlaylistItem>?> SetUpPlaylist(IEnumerable<string> videoIds)
     {
         var playlistItems = videoIds.Select(CreatePlaylistItem).ToList();

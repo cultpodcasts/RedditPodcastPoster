@@ -428,7 +428,7 @@ strategy still needs the existing duration gate and the threshold score (`requir
 compilation, a livestream replay or a shorter other-season upload of the same number is rejected; a same-length upload of
 the same number from another season cannot be told apart and needs a curator to attach the right video. A podcast without a
 regex keeps its existing matching, with no new veto. The catalogue matcher (`CatalogueLookup.EpisodeMatchRegex`) uses the
-regex first and falls back to the ep / # / part markers. A YouTube video already carried (`ids.youtube`) by any other
+regex first and falls back to the ep / # / part markers. A YouTube video already carried (`ids.youtube`, or the video id in `services.youtube.url` for a pre-backfill row) by any other
 episode of the podcast, read by an id-only projection in `YouTubeItemResolver` (not just the episodes in the request),
 is never offered to the finders (`YouTubeEpisodeCandidateFilter`).
 
