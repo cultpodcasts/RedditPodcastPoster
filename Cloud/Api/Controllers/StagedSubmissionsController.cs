@@ -425,7 +425,10 @@ public class StagedSubmissionsController(
             ParentId = outcome.ParentId,
             ChildId = outcome.ChildId,
             ParentCreated = outcome.ParentCreated,
-            Message = outcome.Message
+            Message = outcome.Message,
+            Urls = outcome.Urls?
+                .Select(x => new StagedSubmissionCommitUrlDto { Url = x.Url, Outcome = x.Outcome.ToString(), Message = x.Message })
+                .ToArray()
         };
 
         return ctx.Json(status, body, ct);

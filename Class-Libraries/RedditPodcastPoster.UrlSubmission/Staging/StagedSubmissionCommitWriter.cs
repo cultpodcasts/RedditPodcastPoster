@@ -156,6 +156,125 @@ public sealed class StagedSubmissionCommitWriter(
         return StagedCommitWriteResult.Written(parentCreated);
     }
 
+    public async Task<StagedSubmissionCommitUrl> AttachUrl(
+        StagedCommitWriteRequest request,
+        Uri url,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(url);
+        try
+        {
+            return await AttachOne(request, url);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.Failed, ex.Message);
+        }
+    }
+
+    private async Task<StagedSubmissionCommitUrl> AttachOne(StagedCommitWriteRequest request, Uri url)
+    {
+        var decision = request.Decision;
+        var isEpisode = decision.Kind == ContentKind.Episode;
+        // The item exists now, so its parent is an existing one (a new parent was created before the child).
+        var parentTarget = request.ParentId is { } parentId
+            && decision.Kind != ContentKind.Film
+            && decision.ParentKind != StagedSubmissionParentKind.Podcast
+            ? new CatalogueParentTarget(ToCatalogueKind(decision.ParentKind!.Value), parentId)
+            : null;
+
+        // One plan-only submit decides everything, and the plan it returns is the only thing ever persisted: there is
+        // no second match that could differ from this one, so nothing can be created or enriched other than the item.
+        // EnrichOnly only constrains a TV show or news parent (it is the planner's own switch for those); a podcast
+        // episode's constraint is the plan check below.
+        var planned = await urlSubmitter.Submit(
+            url,
+            request.IndexingContext,
+            new SubmitOptions(
+                PodcastId: isEpisode ? request.ParentId : null,
+                MatchOtherServices: true,
+                Parent: parentTarget,
+                EnrichOnly: parentTarget != null,
+                EnforceLanguageGate: true,
+                LanguageChoice: CatalogueLanguageChoices.Parse(decision.Language),
+                IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
+                SelectedIdentityKey: decision.SelectedIdentityKey,
+                PlanOnly: true));
+        if (planned.Rejected || planned.LanguageHold != null || planned.IdentityHold != null)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.Failed,
+                planned.RejectionMessage ?? "A language or identity decision is required for this URL.");
+        }
+
+        if (planned.ServiceLinkConflict != null)
+        {
+            // The submit path found a stored item holding this service link and wants a decision: it is not this item.
+            return UrlResult(url, StagedSubmissionUrlOutcome.Conflict, "The URL already belongs to a different item.");
+        }
+
+        // The state decides first: only an enrich or an already-stored match can be this item. A Created or empty
+        // result carries a fresh id of its own, which must never be read as another item's.
+        if (planned.EpisodeResult is not (SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists))
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.NotMatched, "The URL matched no stored item to add it to.");
+        }
+
+        var matchedId = planned.Episode?.Id ?? planned.PlayableId;
+        if (matchedId is null)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.NotMatched, "The URL matched no stored item to add it to.");
+        }
+
+        if (matchedId != request.ChildId)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.Conflict, "The URL already belongs to a different item.");
+        }
+
+        if (planned.EpisodeResult == SubmitResultState.EpisodeAlreadyExists)
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.Attached);
+        }
+
+        if (planned.Plan is not { IsEmpty: false } plan || !WritesOnlyThisItem(plan, request))
+        {
+            return UrlResult(url, StagedSubmissionUrlOutcome.NotMatched,
+                "Adding the URL would write something other than this item, so nothing was written.");
+        }
+
+        await NewCommitter().Commit(plan);
+        return UrlResult(url, StagedSubmissionUrlOutcome.Attached);
+    }
+
+    /// <summary>
+    /// True when every write of the plan is this item's own save (the child's episode or playable, plus the podcast
+    /// it was filed under when the enrich also touched it). Anything else (a new item, another id, a new parent) is refused.
+    /// </summary>
+    private static bool WritesOnlyThisItem(SubmitPlan plan, StagedCommitWriteRequest request)
+    {
+        var ownsChild = false;
+        foreach (var write in plan.Writes)
+        {
+            switch (write)
+            {
+                case SubmitPlanSaveEpisode save when save.Episode.Id == request.ChildId:
+                case SubmitPlanSavePlayable playable when playable.Playable.Id == request.ChildId:
+                    ownsChild = true;
+                    break;
+                case SubmitPlanSavePodcast podcast when request.Decision.Kind == ContentKind.Episode
+                                                         && podcast.Podcast.Id == request.ParentId:
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        return ownsChild;
+    }
+
+    private static StagedSubmissionCommitUrl UrlResult(Uri url, StagedSubmissionUrlOutcome outcome, string? message = null) =>
+        new() { Url = url.ToString(), Outcome = outcome, Message = message };
+
     private SubmitPlanCommitter NewCommitter() => new(
         podcasts: podcasts,
         episodes: episodes,
