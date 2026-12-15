@@ -78,6 +78,7 @@ public class StagedSubmissionRegistrationRules
         services.AddSingleton(Mock.Of<INewsShowRepository>());
         services.AddSingleton(Mock.Of<IFileKeyAllocator>());
         services.AddSingleton(Mock.Of<ICatalogueIdentityEnricher>());
+        services.AddSingleton(Mock.Of<ILookupRepository>());
         services.AddSingleton(Mock.Of<ICatalogueOwnershipGuard>());
         services.AddSingleton(Mock.Of<ICatalogueParentLookup>());
         services.AddSingleton(Mock.Of<ICatalogueParentFromOwnerCreator>());
