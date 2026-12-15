@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
@@ -56,6 +57,8 @@ public sealed record StagedBulkCommitItem(
 public sealed class StagedSubmissionBulkCommitter(
     IStagedSubmissionService stagedSubmissionService,
     IStagedSubmissionCommitter stagedSubmissionCommitter,
+    TimeProvider timeProvider,
+    IOptions<SubmitStagingOptions> options,
     ILogger<StagedSubmissionBulkCommitter> logger) : IStagedSubmissionBulkCommitter
 {
     /// <summary>
@@ -168,6 +171,9 @@ public sealed class StagedSubmissionBulkCommitter(
     }
 
     /// <summary>The message of an item sent without an ETag: it is skipped, never approved without the precondition.</summary>
+    /// <summary>The message of an item the time budget left unstarted.</summary>
+    public const string LeftForNextCallBudget = "Left for the next call (time budget spent); resend with the same ETag.";
+
     public const string ETagRequiredMessage = "An ETag is required for each item; read the item again.";
 
     public async Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
@@ -176,6 +182,7 @@ public sealed class StagedSubmissionBulkCommitter(
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default)
     {
+        _ = (timeProvider, options.Value); // red-run stub: the budget is not applied yet
         ArgumentException.ThrowIfNullOrWhiteSpace(approverSubject);
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(indexingContext);

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -20,6 +21,10 @@ public class StagedSubmissionBulkApproveRules
     private readonly List<(Guid Id, string? ETag, string Approver)> _approvals = [];
     private readonly Dictionary<Guid, StagedCommitOutcome> _outcomes = [];
     private readonly HashSet<Guid> _throwOn = [];
+    private readonly ManualClock _clock = new();
+    private TimeSpan _eachItemTakes = TimeSpan.Zero;
+    private int _budgetSeconds = 150;
+    private bool _configured;
 
     public StagedSubmissionBulkApproveRules()
     {
@@ -29,6 +34,7 @@ public class StagedSubmissionBulkApproveRules
             .ReturnsAsync((Guid id, string? etag, string approver, IndexingContext _, CancellationToken _) =>
             {
                 _approvals.Add((id, etag, approver));
+                _clock.Advance(_eachItemTakes);
                 if (_throwOn.Contains(id))
                 {
                     throw new InvalidOperationException("synthetic failure");
@@ -42,7 +48,32 @@ public class StagedSubmissionBulkApproveRules
 
     private static StagedBulkApproveRequestItem Request(string? etag = "\"e\"") => new(Guid.NewGuid(), etag);
 
-    private Task<IReadOnlyList<StagedBulkApproveItem>> Run(params StagedBulkApproveRequestItem[] items) =>
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 12, 15, 9, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan by) => _now += by;
+    }
+
+    private Task<IReadOnlyList<StagedBulkApproveItem>> Run(params StagedBulkApproveRequestItem[] items)
+    {
+        Configure();
+        return RunCore(items);
+    }
+
+    private void Configure()
+    {
+        if (_configured)
+        {
+            return;
+        }
+
+        _configured = true;
+        _mocker.Use<TimeProvider>(_clock);
+        _mocker.Use(Options.Create(new SubmitStagingOptions { BulkApproveBudgetSeconds = _budgetSeconds }));
+    }
+
+    private Task<IReadOnlyList<StagedBulkApproveItem>> RunCore(StagedBulkApproveRequestItem[] items) =>
         _mocker.CreateInstance<StagedSubmissionBulkCommitter>()
             .ApproveSupervisorReviews("supervisor|1", items, new IndexingContext(), CancellationToken.None);
 
@@ -233,10 +264,70 @@ public class StagedSubmissionBulkApproveRules
             });
 
         // Act
+        Configure();
         var act = () => _mocker.CreateInstance<StagedSubmissionBulkCommitter>()
             .ApproveSupervisorReviews("supervisor|1", [item], new IndexingContext(), cts.Token);
 
         // Assert
         await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact(DisplayName =
+        "Once the time budget is spent no further item is started: the rest are reported NotAttempted (not Conflict, not committed), the committer is not called for them, and they can be resent with the same ETag.")]
+    public async Task items_after_the_budget_are_not_attempted()
+    {
+        // Arrange: budget 100 s, each item takes 40 s, so items start at 0, 40 and 80 s and the fourth would start at 120 s.
+        _budgetSeconds = 100;
+        _eachItemTakes = TimeSpan.FromSeconds(40);
+        var items = Enumerable.Range(0, 5).Select(_ => Request()).ToArray();
+
+        // Act
+        var results = await Run(items);
+
+        // Assert
+        _approvals.Select(a => a.Id).Should().Equal(items.Take(3).Select(i => i.Id));
+        results.Should().HaveCount(5);
+        results.Take(3).Should().OnlyContain(r => r.Succeeded);
+        var left = results.Skip(3).ToArray();
+        left.Select(r => r.StagedSubmissionId).Should().Equal(items.Skip(3).Select(i => i.Id));
+        left.Should().OnlyContain(r => r.Outcome.Outcome == StagedCommitOutcomeKind.NotAttempted && !r.Succeeded);
+        left.Should().OnlyContain(r => r.Outcome.Message == StagedSubmissionBulkCommitter.LeftForNextCallBudget);
+    }
+
+    [Fact(DisplayName =
+        "The time budget is checked only between items: an item already started is never interrupted and keeps its real outcome even when it runs far past the budget.")]
+    public async Task an_in_flight_item_is_never_interrupted()
+    {
+        // Arrange
+        _budgetSeconds = 10;
+        _eachItemTakes = TimeSpan.FromSeconds(1000);
+        var first = Request();
+        var second = Request();
+
+        // Act
+        var results = await Run(first, second);
+
+        // Assert
+        results[0].Outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        results[1].Outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotAttempted);
+        _approvals.Select(a => a.Id).Should().Equal(first.Id);
+    }
+
+    [Fact(DisplayName =
+        "Even with a budget of zero the first item is always attempted, so every call makes progress and a retry of the rest cannot loop forever.")]
+    public async Task the_first_item_always_runs()
+    {
+        // Arrange
+        _budgetSeconds = 0;
+        var first = Request();
+        var second = Request();
+
+        // Act
+        var results = await Run(first, second);
+
+        // Assert
+        results[0].Succeeded.Should().BeTrue();
+        results[1].Outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotAttempted);
+        _approvals.Select(a => a.Id).Should().Equal(first.Id);
     }
 }

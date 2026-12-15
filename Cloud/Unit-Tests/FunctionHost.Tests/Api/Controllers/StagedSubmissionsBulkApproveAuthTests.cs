@@ -286,4 +286,26 @@ public class StagedSubmissionsBulkApproveAuthTests
         json.RootElement.GetProperty("committed").GetInt32().Should().Be(1);
         json.RootElement.GetProperty("notCommitted").GetInt32().Should().Be(3);
     }
+
+    [Fact(DisplayName =
+        "Items the time budget left unstarted are counted as notAttempted and never as committed or notCommitted, so the supervisor knows to resend only those.")]
+    public async Task not_attempted_items_are_counted_separately()
+    {
+        // Arrange
+        var sut = Build(true, ["supervise"], "sup|1", [
+            new StagedBulkApproveItem(Guid.NewGuid(), StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed)),
+            new StagedBulkApproveItem(Guid.NewGuid(), StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict)),
+            new StagedBulkApproveItem(Guid.NewGuid(), StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotAttempted)),
+            new StagedBulkApproveItem(Guid.NewGuid(), StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotAttempted))
+        ]);
+
+        // Act
+        var result = await Call(sut, Body(4));
+
+        // Assert
+        using var json = await ReadBody(result);
+        json.RootElement.GetProperty("committed").GetInt32().Should().Be(1);
+        json.RootElement.GetProperty("notCommitted").GetInt32().Should().Be(1);
+        json.RootElement.GetProperty("notAttempted").GetInt32().Should().Be(2);
+    }
 }

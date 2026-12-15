@@ -40,7 +40,8 @@ a supervisor can approve many items awaiting supervisor review in one call.
 gap: a client can only supply a value it has been given, and none is exposed. This slice does not invent a new contract:
 it mirrors the single route's per-item precondition exactly and flags the gap. Exposing the ETag on the staged read
 model (or an `ETag` header on GET) is a separate, cross-repo change (Api#351 / website), and it unblocks the single
-approve and return routes as well as this one.
+approve and return routes as well as this one. It is tracked as #1817 (expose the ETag on the staged read model); until it
+lands, no client can obtain the ETags this route needs.
 
 ## Processing
 
@@ -102,15 +103,16 @@ would hide the others. 400 is only for a malformed request (no body, no items, a
     { "id": "9d4e...", "committed": false, "result": { "outcome": "Conflict", "parentCreated": false } }
   ],
   "committed": 1,
-  "notCommitted": 1
+  "notCommitted": 1,
+  "notAttempted": 0
 }
 ```
 
 - `result` is the same `StagedSubmissionCommitOutcomeDto` the single approve answers. The issue's categories map to
   `outcome`: committed `Committed`, conflict `Conflict`, not permitted `NotPermitted`, not found `NotFound`, failed
-  `Rejected` (a thrown or refused commit); `NotStaged`, `InProgress`, `AlreadyExists` and the validation outcomes can also
+  `Rejected` (a thrown or refused commit), and `NotAttempted` (left unstarted by the time bound, see Limits); `NotStaged`, `InProgress`, `AlreadyExists` and the validation outcomes can also
   appear exactly as on the single route.
-- `committed` per item, and the `committed` / `notCommitted` totals, count **only** items now committed (#1749). A
+- `committed` per item, and the `committed` / `notCommitted` totals, count **only** items now committed (#1749); `notCommitted` is attempted items that did not commit, and `notAttempted` is the items the time bound left unstarted. A
   conflict, a refusal and a failure are never successes.
 - CQRS: this is a command. The body carries outcomes and the ids written, never the staged documents; the caller GETs an
   item to read it.
@@ -119,7 +121,8 @@ would hide the others. 400 is only for a malformed request (no body, no items, a
 
 - Approving a committed item again does not write anything again: its ETag has moved on, so a retry of the same batch
   reports those items `Conflict` (or `NotStaged`), and only items that did not commit are attempted afresh. A client
-  that lost a response re-reads the items, then sends the remainder with their new ETags.
+  that lost a response re-reads the items for their new ETags (possible only once #1817 exposes them), then sends the
+  remainder. An item reported `NotAttempted` was never touched, so it is resent with its **same** ETag.
 - A repeated id inside one request is approved once.
 - Each item is its own unit: a failure never rolls back an item that already committed.
 
@@ -130,6 +133,19 @@ would hide the others. 400 is only for a malformed request (no body, no items, a
   parent between same-name items, #1752; approve runs from stored decisions and does not rewrite them.)
 - The 50 cap is on distinct ids per request, not on successes: an explicit list cannot starve later items the way an
   open-ended list could (#1753).
+- **Time bound.** A call has a wall-clock budget of `submitStaging:BulkApproveBudgetSeconds` (default **150 s**), checked
+  *between* items against an injected `TimeProvider`. The HTTP front end gives up at about 230 s and `host.json` sets no
+  `functionTimeout`; if it gave up mid-batch the supervisor would get no outcomes while commits kept running, and a
+  retry would report them `Conflict`. Once the budget is spent no further item is started, and each remaining item is
+  reported **`NotAttempted`** ("Left for the next call (time budget spent); resend with the same ETag."): never
+  `Conflict`, never counted as committed or as not committed, counted in the response's `notAttempted`. The supervisor
+  resends only those items with the same ETags. An item already started is never interrupted, and the **first item
+  always runs** even with a zero budget, so every call makes progress. A `BulkStagedApproveBudgetSpent:` warning is
+  logged (stable prefix, App Insights keys off it) with how many were left.
+  - *Estimate, not a measurement:* the last item can start at 150 s and still run on, so the budget leaves about 80 s
+    for it. A multi-URL commit is about a catalogue write, a lease renewal, a lookup per extra URL and indexing, so
+    roughly 2 to 5 s typically (one URL-attach budget is 120 s at worst, which is why 150 s is the budget and not
+    200 s). The elapsed time of each call is logged so the number can be tuned.
 
 ## Companion
 

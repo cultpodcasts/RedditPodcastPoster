@@ -269,13 +269,13 @@ public class StagedSubmissionsController(
                         Result = ToCommitOutcomeDto(x.Outcome)
                     }).ToArray(),
                     Committed = committed,
-                    NotCommitted = results.Count - committed
+                    NotCommitted = results.Count - committed,
+                    NotAttempted = 0
                 }, c);
             },
             Unauthorised,
             ct);
     }
-
 
     /// <summary>
     /// A supervisor sends an AwaitingSupervisorReview item back to Staged with a reason, clearing the stored decision

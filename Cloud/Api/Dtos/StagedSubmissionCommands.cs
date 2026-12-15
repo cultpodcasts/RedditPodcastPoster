@@ -141,9 +141,13 @@ public sealed class StagedSubmissionBulkApproveResponse
     [JsonPropertyName("committed")]
     public required int Committed { get; init; }
 
-    /// <summary>How many items were not committed.</summary>
+    /// <summary>How many items were attempted and not committed (conflict, refusal, failure). Not the ones in <c>notAttempted</c>.</summary>
     [JsonPropertyName("notCommitted")]
     public required int NotCommitted { get; init; }
+
+    /// <summary>How many items the time budget left unstarted (outcome <c>NotAttempted</c>): resend only those, with the same ETags.</summary>
+    [JsonPropertyName("notAttempted")]
+    public required int NotAttempted { get; init; }
 }
 
 public sealed class StagedSubmissionBulkApproveItemDto
