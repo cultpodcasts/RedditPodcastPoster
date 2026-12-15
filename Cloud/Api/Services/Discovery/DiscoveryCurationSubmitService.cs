@@ -665,13 +665,8 @@ public class DiscoveryCurationSubmitService(
             TargetNewsReportId: kindApplication?.TargetNewsReportId);
     }
 
-    private async Task<IReadOnlyCollection<string>> SupportedLanguageCodes()
-    {
-        var pending = lookupRepository.GetSupportedLanguagesConfig();
-        var config = pending == null ? null : await pending;
-        config ??= SupportedLanguagesConfig.CreateDefault();
-        return config.Languages.Select(x => x.Code).ToArray();
-    }
+    private Task<IReadOnlyCollection<string>> SupportedLanguageCodes() =>
+        SupportedLanguageCodeSource.Load(lookupRepository);
 
     /// <summary>
     /// True when the podcast that owns this stored result is removed. A live playlist-scoped show counts only when

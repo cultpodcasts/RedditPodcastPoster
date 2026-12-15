@@ -70,6 +70,27 @@ If the Api Worker re-shapes this body, it must pass `urls` through (cultpodcasts
 `StagedSubmissionCommitOutcomeDto` is not an `[ExportContract]` type yet, so the
 TypeScript contracts do not change.
 
+## Submit options are aligned with the immediate submit (#1701)
+
+Every `SubmitOptions` the commit writer builds (a new TV show / news organisation parent, the plan-only submit of the
+child, and each `AttachUrl` plan-only submit) enforces the language gate and carries `SupportedLanguageCodes`. The list
+comes from `SupportedLanguageCodeSource.Load`, the same source `SubmitUrlService` and `DiscoveryCurationSubmitService`
+use: the stored `SupportedLanguagesConfig` singleton in `LookUps`, or `SupportedLanguagesConfig.CreateDefault()` when
+none is stored. Without it every non-English language looked unsupported and a staged commit held where the immediate
+submit would not.
+
+| Option | Immediate submit | Staged commit |
+| --- | --- | --- |
+| `MatchOtherServices` | `true`, whether the owner is known or not | `true`, whether the parent exists or is new |
+| `EnforceLanguageGate` | `true` | `true` |
+| `SupportedLanguageCodes` | `SupportedLanguageCodeSource` | `SupportedLanguageCodeSource` |
+| `LanguageChoice` | the curator's `add` / `continue` / `cancel` | the staged decision's `language`, parsed the same way |
+
+The staged commit does not hold: an unanswered language prompt rejects the commit and the curator answers on the staged
+item. The ticket's real-catalogue verification is covered by non-production fixtures in
+`StagedSubmissionCommitLanguageGateRules` (the real `CatalogueLanguageGate` over the writer's options) and
+`StagedCommitOptionsParityRules` (both option sets built from the same inputs).
+
 ## Not in this slice
 
 - Supervisor bulk approve (#1802) and the Immediate-branch fixes for discovery staging (#1803) are separate tickets.

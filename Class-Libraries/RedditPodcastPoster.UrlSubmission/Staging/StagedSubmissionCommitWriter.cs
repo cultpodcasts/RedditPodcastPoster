@@ -30,7 +30,8 @@ public sealed class StagedSubmissionCommitWriter(
     INewsOrganisationRepository newsOrganisations,
     INewsReportRepository newsReports,
     IFileKeyAllocator fileKeyAllocator,
-    ICatalogueIdentityEnricher identityEnricher) : IStagedSubmissionCommitWriter
+    ICatalogueIdentityEnricher identityEnricher,
+    ILookupRepository lookupRepository) : IStagedSubmissionCommitWriter
 {
     public async Task<StagedCommitWriteResult> Write(
         StagedCommitWriteRequest request,
@@ -54,6 +55,7 @@ public sealed class StagedSubmissionCommitWriter(
         var parentKind = request.Decision.ParentKind == StagedSubmissionParentKind.TvShow
             ? CatalogueParentKind.TvShow
             : CatalogueParentKind.NewsOrganisation;
+        var supported = await SupportedLanguageCodeSource.Load(lookupRepository);
         var created = await parentFromOwnerCreator.Create(
             new CreateParentFromOwnerRequest(
                 request.Url,
@@ -67,7 +69,8 @@ public sealed class StagedSubmissionCommitWriter(
                 null,
                 MatchOtherServices: true,
                 LanguageChoice: CatalogueLanguageChoices.Parse(request.Decision.Language),
-                EnforceLanguageGate: true),
+                EnforceLanguageGate: true,
+                SupportedLanguageCodes: supported),
             cancellationToken);
 
         if (created.LanguageHold != null)
@@ -107,6 +110,7 @@ public sealed class StagedSubmissionCommitWriter(
             ? new CatalogueParentTarget(ToCatalogueKind(decision.ParentKind!.Value), parentId)
             : null;
 
+        var supported = await SupportedLanguageCodeSource.Load(lookupRepository);
         var planned = await urlSubmitter.Submit(
             request.Url,
             request.IndexingContext,
@@ -116,6 +120,7 @@ public sealed class StagedSubmissionCommitWriter(
                 CreatePodcast: isEpisode && request.NewParent,
                 Parent: parentTarget,
                 EnforceLanguageGate: true,
+                SupportedLanguageCodes: supported,
                 LanguageChoice: CatalogueLanguageChoices.Parse(decision.Language),
                 IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
                 SelectedIdentityKey: decision.SelectedIdentityKey,
@@ -188,6 +193,7 @@ public sealed class StagedSubmissionCommitWriter(
         // no second match that could differ from this one, so nothing can be created or enriched other than the item.
         // EnrichOnly only constrains a TV show or news parent (it is the planner's own switch for those); a podcast
         // episode's constraint is the plan check below.
+        var supported = await SupportedLanguageCodeSource.Load(lookupRepository);
         var planned = await urlSubmitter.Submit(
             url,
             request.IndexingContext,
@@ -197,6 +203,7 @@ public sealed class StagedSubmissionCommitWriter(
                 Parent: parentTarget,
                 EnrichOnly: parentTarget != null,
                 EnforceLanguageGate: true,
+                SupportedLanguageCodes: supported,
                 LanguageChoice: CatalogueLanguageChoices.Parse(decision.Language),
                 IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
                 SelectedIdentityKey: decision.SelectedIdentityKey,
