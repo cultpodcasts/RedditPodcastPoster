@@ -93,6 +93,12 @@ A language hold rejects that item's commit; the curator answers on the staged it
 ## Not in this slice
 
 - Supervisor bulk approve (#1802) and the Immediate-branch fixes for discovery staging (#1803) are separate tickets.
-- The real episode matcher (an Apple or YouTube URL matching the committed Spotify episode) is covered by rules over the real planner result shapes only; the end-to-end matcher check is #1805.
+- The real episode matcher is covered end to end by `StagedSubmissionAttachUrlRealMatcherRules` (#1805). The writer's `AttachUrl`
+  drives the real `UrlSubmitter`, `UrlCategoriser`, `CategorisedItemProcessor`, `PodcastProcessor`, `EpisodeEnricher`,
+  `EpisodeHelper` (including the #1806 late-upload rule), the language gate and the service-link conflict gate over in-memory
+  repositories. Only the Spotify, Apple and YouTube lookups are fakes. It asserts the persisted episodes, not mock calls:
+  a same-episode Apple URL and a late same-numbered YouTube URL are `Attached`; a different episode's Apple URL, and a
+  different-numbered YouTube URL, are `NotMatched` and write nothing; an Apple URL held by another episode is a `Conflict`;
+  a URL the item already holds is `Attached` without a write. No staging smoke is needed for these cases.
 - The bulk high-confidence commit route still reports per-item outcomes only; its URL outcomes are in each item's
   `commit.urls`.
