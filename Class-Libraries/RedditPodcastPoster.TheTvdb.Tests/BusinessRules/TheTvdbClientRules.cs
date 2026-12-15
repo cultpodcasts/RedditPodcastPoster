@@ -115,6 +115,48 @@ public class TheTvdbClientRules
     }
 
     [Fact(DisplayName =
+        "A TheTVDB episode list maps the aired calendar date, and leaves the air date null when TheTVDB has none, because an undated episode must never be treated as aired (#1673).")]
+    public async Task episode_list_maps_aired_date_and_null_when_absent()
+    {
+        // Arrange
+        var seriesId = _fixture.CreateAppleId();
+        var datedId = _fixture.CreateAppleId();
+        var undatedId = _fixture.CreateAppleId();
+        var aired = DateOnly.FromDateTime(DomainTestFixture.UtcDaysAgo(9));
+        _handler.Enqueue(HttpStatusCode.OK, LoginJson());
+        _handler.Enqueue(HttpStatusCode.OK,
+            new JsonObject
+            {
+                ["data"] = new JsonObject
+                {
+                    ["series"] = new JsonObject { ["id"] = seriesId },
+                    ["episodes"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["id"] = datedId, ["seriesId"] = seriesId, ["name"] = _fixture.CreateTitle(),
+                            ["seasonNumber"] = 1, ["number"] = 1, ["aired"] = aired.ToString("yyyy-MM-dd")
+                        },
+                        new JsonObject
+                        {
+                            ["id"] = undatedId, ["seriesId"] = seriesId, ["name"] = _fixture.CreateTitle(),
+                            ["seasonNumber"] = 1, ["number"] = 2, ["aired"] = ""
+                        }
+                    }
+                }
+            }.ToJsonString());
+        _handler.Enqueue(HttpStatusCode.OK, """{"data":{"series":{},"episodes":[]}}""");
+        var sut = _mocker.CreateInstance<TheTvdbClient>();
+
+        // Act
+        var episodes = await sut.GetEpisodesAsync(seriesId);
+
+        // Assert
+        episodes.Single(e => e.Id == datedId).AirDate.Should().Be(aired);
+        episodes.Single(e => e.Id == undatedId).AirDate.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
         "A TheTVDB series extended record maps the IMDb id and the TheMovieDB.com title id, and ignores an empty id and a collection id that shares that source name.")]
     public async Task series_extended_maps_imdb_and_tmdb_title_id()
     {
