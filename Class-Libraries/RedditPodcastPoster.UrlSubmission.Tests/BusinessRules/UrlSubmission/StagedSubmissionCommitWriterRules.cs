@@ -414,8 +414,8 @@ public class StagedSubmissionCommitWriterRules
     }
 
     [Fact(DisplayName =
-        "an extra stored URL that holds a service link of another stored item is a Conflict and nothing is saved (#1686)")]
-    public async Task ExtraUrlWithServiceLinkConflictIsAConflict()
+        "an extra stored URL whose submit returns a service-link conflict hold shape (unreachable: the attach uses CreateNew, #1823) matches no item and nothing is saved (#1686)")]
+    public async Task ExtraUrlWithServiceLinkConflictHoldShapeIsNotMatchedAndSavesNothing()
     {
         // Arrange
         var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, _fixture.Create<Guid>());
@@ -427,7 +427,7 @@ public class StagedSubmissionCommitWriterRules
         var result = await sut.AttachUrl(request, new Uri("https://podcasts.apple.com/gb/podcast/x/id1?i=2"));
 
         // Assert
-        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Conflict);
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.NotMatched);
         _mocker.GetMock<IEpisodeRepository>().Verify(x => x.Save(It.IsAny<Episode>()), Times.Never);
     }
 
