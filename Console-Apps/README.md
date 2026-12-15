@@ -799,6 +799,19 @@ Pending (#1040, to apply after the next weekly publish has been pushed):
 
 Once both are committed to PublicDatabase `main`, remove this "Pending" list and close #1040.
 
+### TvShowEpisodeListDiff
+
+**Purpose:** Read-only dry run of a TV show's TheTVDB episode list against its stored episodes (#1673 slice a): reports aired episodes that exist upstream and are missing from the catalogue. Writes nothing. Rules: [docs/tv-episode-list-diff.md](../docs/tv-episode-list-diff.md).
+
+**Run:** `dotnet run --project Console-Apps/TvShowEpisodeListDiff --` · needs the shared user secrets (Cosmos, `thetvdb`).
+
+| Option | Meaning |
+| --- | --- |
+| `--tv-show-id <guid,...>` | Shows to diff |
+| `--all` | Every non-removed show with a TheTVDB id |
+| `--include-specials` | Report season 0 as candidates |
+| `--json` | JSON instead of text |
+
 ## Ops utilities
 
 ### KVWriter
