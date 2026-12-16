@@ -361,8 +361,11 @@ public class IndexPodcastHandlerTests
         "preview route, so a catch-all that steals the typed route still answers it (#1629 pattern).")]
     public void catch_all_resolves_the_backlog_status_route()
     {
+        // Arrange
+        const string identifier = "index/My Show/backlog/status";
+
         // Act
-        var resolution = PodcastGetRouteResolver.ForCatchAll("index/My Show/backlog/status");
+        var resolution = PodcastGetRouteResolver.ForCatchAll(identifier);
 
         // Assert
         resolution.ContinuesAs.Should().Be(PodcastGetContinuation.IndexBacklogStatus);

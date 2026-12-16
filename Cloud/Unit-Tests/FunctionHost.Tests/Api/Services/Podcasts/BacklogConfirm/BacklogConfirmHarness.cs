@@ -95,9 +95,13 @@ internal sealed class InMemoryBacklogConfirmQueue : IPodcastBacklogConfirmQueue
 
     public Task EnqueueAsync(PodcastBacklogConfirmQueueMessage message, CancellationToken cancellationToken)
     {
+        // Arrange
+        var failure = Fail ? new InMemoryBacklogConfirmQueueFailure() : null;
+
+        // Act
         if (Fail)
         {
-            return Task.FromException(new InMemoryBacklogConfirmQueueFailure());
+            return Task.FromException(failure!);
         }
 
         Messages.Add(message);
