@@ -49,4 +49,20 @@ public class SubmitUrlLookupResponse
     [JsonPropertyName("message")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Message { get; init; }
+
+    /// <summary>
+    /// The active staged item for this URL, only with <c>submitStaging:Enabled</c> and only for its own submitter or a
+    /// curator; omitted otherwise (#1813).
+    /// </summary>
+    [JsonPropertyName("staged")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SubmitUrlLookupStagedDto? Staged { get; init; }
+
+    /// <summary>
+    /// The server-derived channel / show owner of an unknown platform link no podcast or parent claims; only with
+    /// <c>submitStaging:Enabled</c>, omitted otherwise (#1813).
+    /// </summary>
+    [JsonPropertyName("owner")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SubmitUrlLookupOwnerDto? Owner { get; init; }
 }
