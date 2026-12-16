@@ -112,6 +112,17 @@ A write that returns the resource read model is a CQRS breach. A query that chan
 
 ---
 
+## Staged submissions
+
+`StagedSubmissionsController` serves the staged-submit routes (`StagedSubmissions`, `…/{id}`, `…/{id}/commit|discard|approve|return`, `bulk-approve`, `commit-high-confidence`). Entry doc: [`docs/staged-submissions.md`](../../docs/staged-submissions.md); decision: [ADR 0007](../../docs/adr/0007-staged-submissions-container-and-lifecycle.md).
+
+- **Flag before auth.** Each function first checks `submitStaging:Enabled` and answers 404 when off, before `HandleRequest` runs any scope check, so a caller cannot tell the routes exist. Only the Api host reads the flag.
+- **Scopes** are passed to `HandleRequest`: read `curate`, `curate:supervised`, `submit`; commit `curate`, `curate:supervised` (only `curate` commits, `curate:supervised` moves the item to `AwaitingSupervisorReview`); discard adds `submit`; approve, return and bulk-approve `supervise`, `admin` (and never `curate:supervised`); `commit-high-confidence` `curate` only.
+- **CQRS.** GET and list return `StagedSubmissionDto` (the read model, including `etag`; the single GET also sets the `ETag` header). Commit, approve, return and bulk-approve answer a command outcome (`StagedSubmissionCommitOutcomeDto`, with per-URL `urls`) and never the document; discard answers an empty 202. Writes need `If-Match` (428 without, 412 on a stale ETag).
+- **Layers.** The controller stays thin: `IStagedSubmissionService` (stage, read, discard), `IStagedSubmissionCommitter` (commit, approve, return) and `IStagedSubmissionBulkCommitter` live in `RedditPodcastPoster.UrlSubmission/Staging`. Discovery curation stages through `DiscoveryCurationSubmitService` when the flag is on.
+
+---
+
 ## Folder layout
 
 ```
@@ -315,6 +326,7 @@ Prefer mocking `IMemoryProbeOrchestrator.Start` → `IMemoryProbeScope` when exe
 | Episode mutate | `Models/EpisodeChangeRequest.cs`, `Services/Episodes/EpisodeChangeApplier.cs` |
 | Response mapping | `Dtos/Extensions/PersonExtension.cs`, `Dtos/Mapping/EpisodeDtoMapper.cs` |
 | Errors | `Dtos/ApiErrorResponse.cs` |
+| Staged submissions | `Controllers/StagedSubmissionsController.cs`, `Dtos/StagedSubmissionDto.cs`, `Dtos/StagedSubmissionCommands.cs` |
 | HTTP JSON helper | `Extensions/ResponseExtensions.cs` |
 
 ---
