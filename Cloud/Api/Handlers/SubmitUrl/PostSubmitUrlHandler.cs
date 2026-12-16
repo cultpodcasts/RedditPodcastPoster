@@ -5,6 +5,7 @@ using Api.Dtos;
 using Api.Models;
 using Api.Services.Discovery;
 using Api.Services.SubmitUrl;
+using RedditPodcastPoster.Models.StagedSubmissions;
 
 namespace Api.Handlers.SubmitUrl;
 
@@ -12,6 +13,9 @@ public class PostSubmitUrlHandler(
     ISubmitUrlService submitUrlService,
     ILogger<PostSubmitUrlHandler> logger) : IPostSubmitUrlHandler
 {
+    /// <summary>The Auth0 permission of a caller who may submit but not curate (the website Submitter).</summary>
+    private const string SubmitPermission = "submit";
+
     public async Task<HttpResponseData> Handle(
         IHandlerContext ctx,
         Api.Models.SubmitUrlRequest submitUrlModel,
@@ -19,9 +23,25 @@ public class PostSubmitUrlHandler(
     {
         // #1416: only a curator resolves a service-link conflict; the flag never comes from the body.
         submitUrlModel.CanResolveServiceLinkConflict = ctx.HasScope(DiscoveryPermissions.Curate);
+        // #1813: a header-on submit is staged under the caller's own subject, with the permission the token grants. No
+        // subject means no attribution, which the service refuses rather than submitting immediately.
+        submitUrlModel.StagingSubmitter = submitUrlModel.StageRequested && !string.IsNullOrWhiteSpace(ctx.Subject)
+            ? new StagedSubmissionSubmitter
+            {
+                Subject = ctx.Subject,
+                Permission = ctx.HasScope(DiscoveryPermissions.Curate)
+                    ? DiscoveryPermissions.Curate
+                    : SubmitPermission,
+                Supervised = false
+            }
+            : null;
         var result = await submitUrlService.SubmitAsync(submitUrlModel, c);
         return result.Status switch
         {
+            SubmitUrlStatus.Staged =>
+                await ctx.Ok(SubmitUrlStagedResponse.From(result.Staged!), c),
+            SubmitUrlStatus.AlreadyAwaitingReview =>
+                await ctx.Conflict(new { message = result.Message }, c),
             SubmitUrlStatus.Ok =>
                 await ctx.Ok(SubmitUrlResponse.Successful(result.Result!), c),
             SubmitUrlStatus.LanguageDecisionRequired =>
