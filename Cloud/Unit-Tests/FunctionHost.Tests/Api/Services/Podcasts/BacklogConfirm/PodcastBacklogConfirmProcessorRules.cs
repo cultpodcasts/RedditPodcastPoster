@@ -296,6 +296,47 @@ public class PodcastBacklogConfirmProcessorRules
     }
 
     [Fact(DisplayName =
+        "When a worker loses the index lease while another worker now owns the job, then it leaves that worker's job " +
+        "state untouched, because a loser must not overwrite or fail the winner.")]
+    public async Task a_worker_that_lost_the_lease_does_not_overwrite_the_winners_job()
+    {
+        // Arrange
+        var message = await Accept(100);
+        var winner = Guid.NewGuid();
+        _h.Indexer.ForcedStatus = IndexStatus.AlreadyRunning;
+        _h.Indexer.BeforeBatch = _ =>
+        {
+            var stored = _h.Jobs.GetSync(_h.PodcastId);
+            stored.WorkerId = winner;
+            _h.Jobs.Save(stored).GetAwaiter().GetResult();
+        };
+
+        // Act
+        await _h.Processor.ProcessAsync(message, CancellationToken.None);
+
+        // Assert
+        var job = (await _h.Jobs.Get(_h.PodcastId))!;
+        job.WorkerId.Should().Be(winner);
+        job.Phase.Should().Be(BacklogConfirmJobPhase.Running);
+        job.FailureReason.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "The stale window is longer than the queue visibility timeout, because a redelivered message must find the " +
+        "previous worker either still fresh or already stale, never dropped at the boundary.")]
+    public void the_stale_window_exceeds_the_queue_visibility_timeout()
+    {
+        // Arrange
+        var visibility = TimeSpan.FromMinutes(5);
+
+        // Act
+        var stale = BacklogConfirmJobRules.StaleAfter;
+
+        // Assert
+        stale.Should().BeGreaterThan(visibility);
+    }
+
+    [Fact(DisplayName =
         "A batch even one episode wide keeps timing out, so the job stops Failed with the timed-out reason and its " +
         "progress kept, because it must stop rather than loop.")]
     public async Task an_unmeetable_budget_fails_the_job_resumably()

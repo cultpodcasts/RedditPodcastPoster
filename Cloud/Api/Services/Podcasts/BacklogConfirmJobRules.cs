@@ -17,9 +17,10 @@ public static class BacklogConfirmJobRules
     /// <summary>
     /// A Queued or Running job with no write for this long belongs to a worker that died (or never started). A batch is
     /// bounded by the on-demand budget plus its abandon grace and drain (~195 s), and the worker writes before and
-    /// after each batch, so a live worker never goes this long without a write.
+    /// after each batch, so a live worker never goes this long without a write. Longer than the queue visibility timeout
+    /// (5 min in host.json) so a redelivered message finds the previous worker either fresh or stale, never dropped at the boundary.
     /// </summary>
-    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(7);
 
     /// <summary>
     /// How long a job keeps the preview hand-off it works through, from when it is accepted and again whenever a worker

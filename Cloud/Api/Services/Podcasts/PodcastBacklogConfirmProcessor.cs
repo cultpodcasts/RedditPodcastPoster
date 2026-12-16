@@ -299,6 +299,16 @@ public class PodcastBacklogConfirmProcessor(
 
     private async Task Fail(BacklogConfirmJob job, string reason)
     {
+        // A worker that no longer owns the job (another worker claimed it) must not overwrite the owner's state.
+        if (job.WorkerId is { } workerId && !await StillOwns(job, workerId, CancellationToken.None))
+        {
+            logger.LogWarning(
+                BacklogConfirmJobRules.JobSupersededMessagePrefix +
+                " podcast-id='{PodcastId}'. Another worker owns the job; not recording failure '{Reason}'.",
+                job.PodcastId, reason);
+            return;
+        }
+
         job.Phase = BacklogConfirmJobPhase.Failed;
         job.FailureReason = reason;
         job.CompletedUtc = Now;
