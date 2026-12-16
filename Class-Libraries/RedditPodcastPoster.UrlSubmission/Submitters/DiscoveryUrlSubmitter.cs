@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Episodes.Logging;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Adaptors;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
@@ -22,6 +23,7 @@ public class DiscoveryUrlSubmitter(
     ICatalogueParentSubmitter catalogueParentSubmitter,
     ICatalogueParentLookup catalogueParentLookup,
     ISubmitResultAdaptor submitResultAdaptor,
+    IPodcastRepository podcastRepository,
     ILogger<DiscoveryUrlSubmitter> logger
 ) : IDiscoveryUrlSubmitter
 {
@@ -58,9 +60,9 @@ public class DiscoveryUrlSubmitter(
             return await SubmitToParent(discoveryResult, routes, indexingContext, submitOptions);
         }
 
-        var spotify = await Route(discoveryResult.Urls.Spotify, indexingContext);
-        var apple = await Route(discoveryResult.Urls.Apple, indexingContext);
-        var youTube = await Route(discoveryResult.Urls.YouTube, indexingContext);
+        var spotify = await Route(discoveryResult.Urls.Spotify, indexingContext, submitOptions.PodcastId);
+        var apple = await Route(discoveryResult.Urls.Apple, indexingContext, submitOptions.PodcastId);
+        var youTube = await Route(discoveryResult.Urls.YouTube, indexingContext, submitOptions.PodcastId);
         RoutedUrl?[] routed = [spotify, apple, youTube];
         var present = routed.Where(x => x != null).Select(x => x!).ToArray();
 
@@ -165,8 +167,33 @@ public class DiscoveryUrlSubmitter(
             FilmSearchSource: submitResult.FilmSearchSource);
     }
 
-    private async Task<RoutedUrl?> Route(Uri? url, IndexingContext indexingContext) =>
-        url == null ? null : new RoutedUrl(url, await episodeUrlRouter.RouteByOwner(url, indexingContext));
+    /// <summary>
+    /// Routes the URL by its owner. When that is ambiguous (several playlist-scoped podcasts share the YouTube channel and
+    /// none holds the video) and the curator chose one of the named candidates (<paramref name="chosenPodcastId"/>, the
+    /// answer to a discovery identity hold, #1703), the chosen podcast keeps the URL. A choice that is not one of the
+    /// candidates, and any ambiguity with no choice, still throws, so a choice never overrides a decided owner.
+    /// </summary>
+    private async Task<RoutedUrl?> Route(Uri? url, IndexingContext indexingContext, Guid? chosenPodcastId)
+    {
+        if (url == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return new RoutedUrl(url, await episodeUrlRouter.RouteByOwner(url, indexingContext));
+        }
+        catch (AmbiguousPodcastNameException ex) when
+            (chosenPodcastId is { } chosen && ex.PodcastIds.Contains(chosen))
+        {
+            var podcast = await podcastRepository.GetPodcast(chosen) ?? throw new SubmitPodcastNotFoundException(chosen);
+            logger.LogInformation(
+                "'{Url}' is ambiguous between podcasts {PodcastIds}; the curator chose podcast '{PodcastId}'.",
+                url, string.Join(", ", ex.PodcastIds), chosen);
+            return new RoutedUrl(url, new EpisodeUrlRoute(Owner: null, Podcast: podcast, Parent: null));
+        }
+    }
 
     /// <summary>
     /// Stores the item under the news organisation / TV show through the toolbar's parent submitter: the first owned

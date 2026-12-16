@@ -181,6 +181,10 @@ public static class ServiceCollectionExtensions
                     new BacklogConfirmJobStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateBacklogConfirmJobsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BacklogConfirmJobStore>>()))
+                .AddSingleton<IDiscoveryIdentityHoldStore>(s =>
+                    new DiscoveryIdentityHoldStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateDiscoveryIdentityHoldsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<DiscoveryIdentityHoldStore>>()))
                 .AddSingleton<IFilmSearchPushWatermarkStore>(s =>
                     new FilmSearchPushWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))

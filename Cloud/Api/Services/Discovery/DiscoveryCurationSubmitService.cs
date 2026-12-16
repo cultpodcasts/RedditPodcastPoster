@@ -38,6 +38,7 @@ public class DiscoveryCurationSubmitService(
     IStagedSubmissionService stagedSubmissionService,
     ISubmitResultAdaptor submitResultAdaptor,
     IOptions<SubmitStagingOptions> submitStagingOptions,
+    IDiscoveryIdentityHoldRecorder identityHoldRecorder,
     ILogger<DiscoveryCurationSubmitService> logger) : IDiscoveryCurationSubmitService
 {
     public async Task<DiscoveryCurationSubmitResult> SubmitAsync(
@@ -276,12 +277,30 @@ public class DiscoveryCurationSubmitService(
                     continue;
                 }
 
+                if (request.SelectedPodcastIds?.ContainsKey(discoveryResult.Id) == true &&
+                    result.State is DiscoverySubmitResultState.NoUrls or DiscoverySubmitResultState.DifferentPodcasts)
+                {
+                    // A hold resolve (#1703) that ingested nothing must not stamp the result accepted.
+                    erroredResults.Add(discoveryResult.Id);
+                    submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                        DiscoverySubmitItemOutcomeMessages.Error,
+                        $"The chosen podcast could not take the result: {result.State}."));
+                    continue;
+                }
+
                 submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id,
                     result.Episode?.Id ?? result.PlayableId,
                     result.Episode?.PodcastId ?? result.ParentId,
                     result.State.ToString(),
                     ContentKind: result.ContentKind));
                 await IndexDirectly(result.CatalogueSearchSource, result.FilmSearchSource);
+            }
+            catch (AmbiguousPodcastNameException ex)
+            {
+                // A shared channel no playlist settles: hold the video for the curator's choice instead of failing
+                // (#1703). Stamped AcceptError like the identity decision hold, never accepted.
+                erroredResults.Add(discoveryResult.Id);
+                submitResults.Add(await HoldAmbiguity(discoveryResult, request, ex));
             }
             catch (Exception ex)
             {
@@ -294,6 +313,30 @@ public class DiscoveryCurationSubmitService(
         }
 
         return erroredResults.ToArray();
+    }
+
+    /// <summary>
+    /// Records the identity hold for an ambiguous result. If the hold cannot be recorded (for example the container is
+    /// not provisioned yet) the item falls back to the plain <c>Error</c> outcome it had before holds existed.
+    /// </summary>
+    private async Task<DiscoverySubmitItemOutcome> HoldAmbiguity(
+        DiscoveryResult discoveryResult, DiscoverySubmitRequest request, AmbiguousPodcastNameException ambiguity)
+    {
+        try
+        {
+            await identityHoldRecorder.RecordAsync(
+                request.DiscoveryResultsDocumentIds, discoveryResult, ambiguity, CancellationToken.None);
+            return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.IdentityHoldOpen);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "{method} Failure recording the identity hold for discovery-result '{discoveryResultId}'.",
+                nameof(IngestResults), discoveryResult.Id);
+            return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.Error, Describe(ambiguity));
+        }
     }
 
     /// <summary>
@@ -635,6 +678,7 @@ public class DiscoveryCurationSubmitService(
             SelectedIdentityKeys = request.SelectedIdentityKeys,
             KindDecisions = request.KindDecisions,
             SelectedKindKeys = request.SelectedKindKeys,
+            SelectedPodcastIds = request.SelectedPodcastIds,
             StagingSubmitter = request.StagingSubmitter
         };
     }
@@ -698,8 +742,14 @@ public class DiscoveryCurationSubmitService(
             selectedKey = kindIdentityKey;
         }
 
+        // The curator's answer to a discovery identity hold: it only settles an ambiguous shared channel (#1703).
+        Guid? chosenPodcastId = request.SelectedPodcastIds != null &&
+                                request.SelectedPodcastIds.TryGetValue(resultId, out var chosen)
+            ? chosen
+            : null;
+
         return new SubmitOptions(
-            null,
+            chosenPodcastId,
             true,
             PersistToDatabase: !probe,
             CreationSource: EpisodeCreationSource.Discovery,

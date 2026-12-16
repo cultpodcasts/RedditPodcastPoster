@@ -109,6 +109,7 @@ dotnet user-secrets set "cosmosdb:LookUpsContainer" "LookUps" --project Cloud/In
   "cosmosdb:ParentKindTransferJobsContainer": "ParentKindTransferJobs",
   "cosmosdb:IndexPreviewHandoffsContainer": "IndexPreviewHandoffs",
   "cosmosdb:BacklogConfirmJobsContainer": "BacklogConfirmJobs",
+  "cosmosdb:DiscoveryIdentityHoldsContainer": "DiscoveryIdentityHolds",
   "cosmosdb:StagedSubmissionsContainer": "StagedSubmissions",
   "cosmosdb:StagedSubmissionClaimsContainer": "StagedSubmissionClaims",
   "cosmosdb:UseGateway": false,

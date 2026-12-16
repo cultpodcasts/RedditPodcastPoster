@@ -138,6 +138,12 @@ public class CosmosDbContainerFactory(
         return GetContainer(cosmosDbSettings.BacklogConfirmJobsContainer, "cosmosdb:BacklogConfirmJobsContainer");
     }
 
+    public Container CreateDiscoveryIdentityHoldsContainer()
+    {
+        return GetContainer(cosmosDbSettings.DiscoveryIdentityHoldsContainer,
+            "cosmosdb:DiscoveryIdentityHoldsContainer");
+    }
+
     public Container CreateStagedSubmissionsContainer()
     {
         return GetContainer(cosmosDbSettings.StagedSubmissionsContainer, "cosmosdb:StagedSubmissionsContainer");
