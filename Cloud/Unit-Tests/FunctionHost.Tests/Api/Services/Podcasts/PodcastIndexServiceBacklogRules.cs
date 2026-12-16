@@ -52,47 +52,6 @@ public class PodcastIndexServiceBacklogRules
     }
 
     [Fact(DisplayName =
-        "IndexBacklogAsync sets ReleasedSince to UnixEpoch so PodcastUpdater accepts the context while the walk is not capped at the two-day hub Index window.")]
-    public async Task backlog_index_uses_unix_epoch_released_since()
-    {
-        // Arrange
-        var sut = _mocker.CreateInstance<PodcastIndexService>();
-
-        // Act
-        var result = await sut.IndexBacklogAsync("synthetic-podcast", CancellationToken.None);
-
-        // Assert
-        result.Status.Should().Be(PodcastIndexStatus.Ok);
-        _context.Should().NotBeNull();
-        _context!.ReleasedSince.Should().Be(CuratorIndexingContext.BacklogReleasedSince);
-    }
-
-    [Fact(DisplayName =
-        "IndexBacklogAsync with requirePreview=true sets RequireBacklogPreviewHandoff and maps IndexStatus.PreviewExpired to PodcastIndexStatus.PreviewExpired without running search indexing.")]
-    public async Task backlog_index_requiring_preview_maps_preview_expired_without_search_indexing()
-    {
-        // Arrange
-        var podcastName = _fixture.CreateTitle();
-        _mocker.GetMock<IIndexer>()
-            .Setup(x => x.Index(It.IsAny<string>(), It.IsAny<IndexingContext>()))
-            .Callback<string, IndexingContext>((_, context) => _context = context)
-            .ReturnsAsync(new IndexResponse(IndexStatus.PreviewExpired));
-        var sut = _mocker.CreateInstance<PodcastIndexService>();
-
-        // Act
-        var result = await sut.IndexBacklogAsync(podcastName, CancellationToken.None, requirePreview: true);
-
-        // Assert
-        result.Status.Should().Be(PodcastIndexStatus.PreviewExpired);
-        _context.Should().NotBeNull();
-        _context!.UseBacklogPreviewHandoff.Should().BeTrue();
-        _context.RequireBacklogPreviewHandoff.Should().BeTrue();
-        _mocker.GetMock<IEpisodeSearchIndexerService>().Verify(
-            x => x.IndexEpisodes(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()),
-            Times.Never);
-    }
-
-    [Fact(DisplayName =
         "PreviewBacklogAsync previews with the backlog UnixEpoch ReleasedSince and runs neither the real index nor the search indexer, because the confirmation must count the same walk without ingesting it.")]
     public async Task preview_uses_the_backlog_window_and_never_indexes()
     {

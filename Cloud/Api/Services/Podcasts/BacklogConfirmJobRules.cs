@@ -1,3 +1,5 @@
+using RedditPodcastPoster.Models.Catalogue;
+
 namespace Api.Services.Podcasts;
 
 /// <summary>Tunables and stable log prefixes of the backlog-confirm job (#1668). App Insights keys off the prefixes.</summary>
@@ -24,6 +26,13 @@ public static class BacklogConfirmJobRules
     /// takes it (the hand-off itself lives 10 minutes).
     /// </summary>
     public static readonly TimeSpan HandoffRetention = TimeSpan.FromHours(2);
+
+    /// <summary>The latest write of the job: its heartbeat, else its start, else when it was accepted.</summary>
+    public static DateTime LastActivityUtc(BacklogConfirmJob job) =>
+        new[] { job.EnqueuedUtc, job.StartedUtc ?? default, job.LastProgressUtc ?? default }.Max();
+
+    /// <summary>True when a Queued or Running job has had no write for <see cref="StaleAfter"/>.</summary>
+    public static bool IsStale(BacklogConfirmJob job, DateTime nowUtc) => nowUtc - LastActivityUtc(job) >= StaleAfter;
 
     public const string AcceptedMessagePrefix = "BacklogConfirmAccepted";
     public const string BatchPersistedMessagePrefix = "BacklogConfirmBatchPersisted";

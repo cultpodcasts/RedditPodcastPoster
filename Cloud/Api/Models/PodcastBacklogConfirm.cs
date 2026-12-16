@@ -40,7 +40,10 @@ public enum PodcastBacklogConfirmJobQueryStatus
     Running,
     Completed,
     Failed,
-    NotFound
+    NotFound,
+
+    /// <summary>The name matches no single podcast that can be backlog-indexed (HTTP 400).</summary>
+    NotPerformed
 }
 
 public sealed record PodcastBacklogConfirmJobStatusResult(

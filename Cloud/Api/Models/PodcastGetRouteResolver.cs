@@ -20,7 +20,10 @@ public enum PodcastGetContinuation
     /// <summary>
     /// Typed <c>GET podcast/index/{name}/backlog/preview</c> was stolen by the catch-all (App Insights #1629).
     /// </summary>
-    IndexBacklogPreview
+    IndexBacklogPreview,
+
+    /// <summary>Typed <c>GET podcast/index/{name}/backlog/status</c> (#1668) taken by the catch-all, like the preview route.</summary>
+    IndexBacklogStatus
 }
 
 /// <summary>
@@ -59,6 +62,9 @@ public static class PodcastGetRouteResolver
     /// </summary>
     public const string IndexBacklogPreviewSuffix = "/backlog/preview";
 
+    /// <summary>Suffix of a catch-all path that is the typed backlog-confirm status route (#1668).</summary>
+    public const string IndexBacklogStatusSuffix = "/backlog/status";
+
     /// <summary>
     /// Prefix of a catch-all path that is under the typed index routes (<c>podcast/index/…</c>).
     /// </summary>
@@ -77,6 +83,14 @@ public static class PodcastGetRouteResolver
                 PodcastGetFunction.PodcastGetSlash,
                 PodcastGetContinuation.IndexBacklogPreview,
                 PodcastGetRequest.FromRouteIdentifier(backlogPodcastName));
+        }
+
+        if (TryParseIndexSuffix(podcastIdentifier, IndexBacklogStatusSuffix, out var statusPodcastName))
+        {
+            return new(
+                PodcastGetFunction.PodcastGetSlash,
+                PodcastGetContinuation.IndexBacklogStatus,
+                PodcastGetRequest.FromRouteIdentifier(statusPodcastName));
         }
 
         if (PodcastEpisodePathParser.TrySplitTrailingEpisodeId(
@@ -100,17 +114,20 @@ public static class PodcastGetRouteResolver
     /// When PodcastGetSlash steals <c>GET podcast/index/{name}/backlog/preview</c>, the catch-all
     /// identifier is <c>index/{name}/backlog/preview</c> (cultpodcasts/RedditPodcastPoster#1629).
     /// </summary>
-    public static bool TryParseIndexBacklogPreview(string podcastIdentifier, out string podcastName)
+    public static bool TryParseIndexBacklogPreview(string podcastIdentifier, out string podcastName) =>
+        TryParseIndexSuffix(podcastIdentifier, IndexBacklogPreviewSuffix, out podcastName);
+
+    private static bool TryParseIndexSuffix(string podcastIdentifier, string suffix, out string podcastName)
     {
         podcastName = string.Empty;
         if (string.IsNullOrEmpty(podcastIdentifier) ||
             !podcastIdentifier.StartsWith(IndexRoutePrefix, StringComparison.OrdinalIgnoreCase) ||
-            !podcastIdentifier.EndsWith(IndexBacklogPreviewSuffix, StringComparison.OrdinalIgnoreCase))
+            !podcastIdentifier.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        var nameLength = podcastIdentifier.Length - IndexRoutePrefix.Length - IndexBacklogPreviewSuffix.Length;
+        var nameLength = podcastIdentifier.Length - IndexRoutePrefix.Length - suffix.Length;
         if (nameLength <= 0)
         {
             return false;

@@ -20,7 +20,11 @@ public class PodcastBacklogConfirmProcessorRules
 
     private async Task<PodcastBacklogConfirmQueueMessage> Accept(int episodes, bool requirePreview = true)
     {
-        await _h.Preview(_h.NewEpisodes(episodes));
+        if (episodes > 0)
+        {
+            await _h.Preview(_h.NewEpisodes(episodes));
+        }
+
         (await _h.Confirm(requirePreview)).Status.Should().Be(PodcastBacklogConfirmEnqueueStatus.Queued);
         return _h.LastMessage;
     }
