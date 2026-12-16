@@ -317,6 +317,25 @@ public class SubmitUrlLookupStagedOwnerRules
     }
 
     [Fact(DisplayName =
+        "A rejected link (BBC News page) gets neither staged nor owner, and neither the staged repository nor the owner router is called.")]
+    public async Task rejected_link_omits_staged_and_owner()
+    {
+        // Arrange
+        var url = new Uri($"https://www.bbc.com/news/{_fixture.CreateGuid():N}");
+        var rejected = new UrlMembershipLookupResult(
+            false, UrlMembershipLookupKinds.Unrecognised, Rejected: true, RejectionMessage: "rejected");
+
+        // Act
+        var (_, body) = await Lookup(url, rejected, true, OwnerSubject, "curate");
+
+        // Assert
+        body.TryGetProperty("staged", out _).Should().BeFalse();
+        body.TryGetProperty("owner", out _).Should().BeFalse();
+        _mocker.GetMock<IStagedSubmissionRepository>().VerifyNoOtherCalls();
+        _mocker.GetMock<IEpisodeUrlRouter>().VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName =
         "A known link (an episode already in the catalogue) gets no owner and the owner lookup is not run.")]
     public async Task owner_is_omitted_for_a_known_link()
     {
@@ -417,7 +436,7 @@ public class SubmitUrlLookupStagedOwnerRules
             l => l.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((v, _) => (v.ToString() ?? string.Empty).StartsWith("SubmitLookupOwnerFailed:")),
+                It.Is<It.IsAnyType>((v, _) => $"{v}".StartsWith("SubmitLookupOwnerFailed:")),
                 It.IsAny<Exception>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
