@@ -398,7 +398,7 @@ public class StagedSubmissionsController(
         }
 
         var items = await stagedSubmissionService.List(state, subjectFilter, ct);
-        return await ctx.Ok(items.Select(StagedSubmissionDto.From).ToArray(), ct);
+        return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false)).ToArray(), ct);
     }
 
     private async Task<HttpResponseData> HandleCommit(

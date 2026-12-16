@@ -45,6 +45,24 @@ Known gap: the read scopes do not include `supervise`, so a supervisor who holds
 `StagedSubmissionDto` carries the item's Cosmos ETag as `etag` (single GET and every list item; omitted when the stored item has none). The single GET also sets the same value as the
 `ETag` header. Send it back verbatim as `If-Match` on commit, approve and return, and as `items[].etag` on bulk-approve. A stale or wrong ETag is 412 (`Conflict`). The client never has to guess it.
 
+### Read model: `guess`, `scraped`, `owner`, `proposedParent` (#1845 / S8d)
+
+`StagedSubmissionDto` (single GET and every list item) also carries what the Add dialog (website #756) and the pending page (#757) need. Query only: no command changes, and visibility is unchanged (a submitter reads only their own item, another subject is 404).
+
+| Field | Shape | When omitted |
+| --- | --- | --- |
+| `guess` | `{ kind, confidence, reasons? }` (`kind`: `Episode`, `TvShowEpisode`, `Film`, `NewsReport`; `confidence`: `Low`, `Medium`, `High`) | no guess stored; `reasons` omitted when empty. `alternatives` stay server-side |
+| `scraped` | the stored scrape summary: `title?`, `description?`, `showName?`, `publisher?`, `release?` (UTC `Z`), `duration?` (`hh:mm:ss`), `explicit?`, `madeAsFilm?`, `image?`, `services` (always an object), `language? { detected?, hold? { code?, name?, signals[] } }`, `identity? { target?, query?, candidates[] }` | always present; unset members omitted |
+| `owner` | `{ title?, spotifyShowId?, applePodcastId?, youTubeChannelId? }` | the URL has no platform owner; unset ids omitted |
+| `proposedParent` | `{ mode, kind, id?, name?, draft? { name, publisher?, language? }, candidateIds? }` (`mode`: `Existing`, `New`, `Ambiguous`; `kind`: `Podcast`, `TvShow`, `NewsOrganisation`, `NewsShow`) | none proposed (a film) |
+
+Names are camelCase, enums are strings, null members are omitted (WhenWritingNull). **Not exposed:** `submitter` (subject, permission, supervisor subjects), `decision`, `commit`, `discoveryResultId`, `discardedBy`, `ttl`, claims and `guess.alternatives`.
+**List items omit `scraped.description`** (the full text is several KB and the list is unpaged); the single GET keeps it. Identity candidates also carry an optional `description`.
+`scraped` is the stored summary, never a raw scrape payload. It exposes the whole summary because the Add dialog header, the kind forms and the inline language and identity prompts are built from every part of it; the cost is limited by the list omission above.
+
+Companions: Api#351 (Worker routes) passes these fields through unchanged, and website #756 and #757 consume them. Deploy order RPP, then Api, then website. `scraped` (with `services`, `returns`, hold `signals` and identity `candidates`) is **required** in the schema: Api#351 Worker fixtures and website #756/#757 fixtures of a staged item must include it after the contracts bump, or Zod parsing fails. Submit-only callers see `guess.reasons`, `owner` and `proposedParent` on their own items (curation hints, no PII or internal subjects).
+Regenerated TypeScript contracts need a `contracts/package.json` release-line bump follow-up (the publish workflow assigns the patch).
+
 ### Command outcomes
 
 A commit, approve or return answers `{ outcome, kind?, parentId?, childId?, parentCreated, message?, urls? }`. Status mapping: `Committed`, `AlreadyCommitted`, `AwaitingSupervisorReview`, `Returned` are 202;
@@ -55,6 +73,29 @@ A commit, approve or return answers `{ outcome, kind?, parentId?, childId?, pare
 Committing attaches **every** stored URL (`normalisedUrls`), not only `submittedUrl`, with one outcome per other URL in `urls`: `Attached`, `Conflict`, `NotMatched`, `Failed`.
 A conflicting or failed URL never aborts the others or the commit (Jon, 12 Dec 2026). `Conflict` also covers a URL that carries a **different service id** than the committed item already holds for that
 service (#1828 / #1830): it cannot be stored on the item, so it is left alone. Detail and flowchart: [staged-submission-commit-urls.md](staged-submission-commit-urls.md).
+
+### Submit lookup: `staged` and `owner` (#1813 PR B / #1851)
+
+`GET api/SubmitUrl?url=` (scopes `curate`, `submit`) gains two optional fields **only while the flag is on**. With the flag off the response is exactly the pre-staging one and neither the staged repository nor the owner router is called. The lookup stays a query: it reads and never writes. These DTOs are not `[ExportContract]` (like the other submit DTOs), so the wire shape is documented here.
+
+```json
+{
+  "known": false,
+  "kind": "podcast-service",
+  "staged": { "id": "5b0c0c1e-0d3f-4c7e-9a52-3c1f5f0f9b11", "kind": "Episode" },
+  "owner": {
+    "title": "Some Channel",
+    "ids": { "youTubeChannelId": "UCxxxxxxxxxxxxxxxxxxxxxx" }
+  }
+}
+```
+
+- `staged { id, kind }`: an active item (Staged, AwaitingSupervisorReview, Committing) exists for the normalised URL (`StagedSubmissionUrlNormaliser`). `kind` is the item's `guess.kind` (omitted when it has none). Visibility matches `GET StagedSubmissions/{id}`: a curator (`curate`, `curate:supervised`) or `supervise` caller sees any item (the lookup route itself admits only `curate` and `submit`), anyone else only their own (non-blank subject), and `staged` is omitted otherwise. A rejected link (BBC News) never has one.
+- `owner { title, ids }`: only when the link is **unknown** (`known: false`), not `ambiguous`, not `rejected`, a Spotify, Apple or YouTube podcast-platform link, and `IEpisodeUrlRouter.RouteByOwner` finds **no podcast and no news organisation / TV show**. `ids` has the `StagedSubmissionOwner` shape (`spotifyShowId`, `applePodcastId`, `youTubeChannelId`, each omitted when absent) and is derived server-side only, never from the client. `title` is the YouTube channel title; it is `null` for Spotify and Apple (Jon, 2026-12-16). `RouteByOwner` calls provider APIs, so a flag-on lookup of an unknown platform link costs those calls; if it throws, `owner` is omitted, the lookup still answers 200 and a Warning prefixed `SubmitLookupOwnerFailed:` is logged.
+
+`staged` is per caller: the Worker (Api#352) must not cache or share a flag-on lookup response across users (a shared cache would leak one submitter's staged id to another).
+
+Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRules.cs`.
 
 ## Jon's hard rules (recorded on #1687)
 
