@@ -203,14 +203,14 @@ Feature entry doc: [`staged-submissions.md`](staged-submissions.md). The flag is
 
 | App setting | Default | Notes |
 |-------------|---------|-------|
-| `submitStaging__Enabled` | off (not in bicep until the flip PR, #1687) | Gates every staged route, staging in discovery curation and the commit path. Read by the **Api host** (`api-infra`) only: Discover and Indexer do not register `UrlSubmission`. |
+| `submitStaging__Enabled` | off (not in bicep until the flip PR, #1687) | Gates staging in discovery curation and the staged read and supervisor routes. Commit and discard of a pending item do not depend on it (#1844). Read by the **Api host** (`api-infra`) only: Discover and Indexer do not register `UrlSubmission`. |
 | `submitStaging__UrlAttachBudgetSeconds` | `120` | Optional. Time budget for attaching the extra stored URLs of one commit (#1686). Leave unset. |
 | `submitStaging__BulkApproveBudgetSeconds` | `150` | Optional. Wall-clock budget of one supervisor bulk approve (#1802). Leave unset. |
 
 **Rollout order** (Jon runs every deploy; an agent never deploys, provisions or flips):
 
 1. `StagedSubmissions` and `StagedSubmissionClaims` exist in the production Cosmos database (`cosmos-db.bicep`), and `cosmosdb__StagedSubmissionsContainer` / `cosmosdb__StagedSubmissionClaimsContainer` are on `api-infra`. A missing claims container makes every stage fail.
-2. RPP code deployed with the flag still off (containers present; routes answer 404). The website submit path needs RPP #1813 first (pending).
+2. RPP code deployed with the flag still off (containers present; read and supervisor routes answer 404; commit and discard of a pending item work). The website submit path needs RPP #1813 first (pending).
 3. Api Worker deployed (Api#351 routes, Api#352 passthrough; pending). The Worker is flag-agnostic: Azure answers 404 while off.
 4. Website deployed (#756, #757; pending). The UI is unchanged until a `staged` outcome arrives.
 5. Merge the flip PR (`submitStaging__Enabled: 'true'` in `functions.bicep`) and provision through the normal Actions **Provision and Deploy** path (`run_provision=true` when needed).
@@ -219,7 +219,7 @@ Feature entry doc: [`staged-submissions.md`](staged-submissions.md). The flag is
 Preconditions to tick before step 5: `supervise` exists in the production Auth0 tenant and is assigned (no Auth0 apply by agents); the next CosmosDbDownloader backup includes `StagedSubmissions` and excludes the claims container; Jon has decided whether open follow-ups (#1803, #1805) gate the flip.
 
 **Rollback.** Put `submitStaging__Enabled: 'false'` (or remove the block) in `functions.bicep` and provision. Do not edit the portal setting by hand: `app-settings.bicep` writes `union(currentAppSettings, appSettings)`, so a later provision restores whatever bicep names. Staged documents are not deleted
-and expire by ttl (pending 14 days), but while the flag is off every staged route answers 404 and the committer returns `Disabled`, so nobody can commit, approve, return, discard or read them; re-enabling the flag within the ttl restores access.
+and expire by ttl (pending 14 days), but while the flag is off the staged read and supervisor routes answer 404 (the committer's approve and return return `Disabled`): pending items can still be committed and discarded (#1844) but not read, approved or returned; re-enabling the flag within the ttl restores reads and supervisor actions.
 Do not use `bypass_provision_latch`, `PROVISION_LATCH` changes or the local deploy scripts for any of this (see [Provision latch](#provision-latch-provision_latch--hard-for-agents)).
 
 ### Episode JSON cutover (Phase 1 dual-key queries)
