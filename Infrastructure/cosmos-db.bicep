@@ -292,6 +292,26 @@ resource parentKindTransferJobsContainer 'Microsoft.DocumentDB/databaseAccounts/
   }
 }
 
+// Durable backlog-confirm job status (#1668): one doc per podcast (id = BacklogConfirmJob.IdFor, which is also the
+// jobId the API returns). Opt-in TTL (defaultTtl -1): every job document carries its own 7-day `ttl` (604800 s),
+// refreshed on each progress write. Dedicated container (not LookUps) so short-lived resumable operational state stays
+// out of lookups, backups, DatabasePublisher and search. Serverless account: no standing RU cost.
+resource backlogConfirmJobsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'BacklogConfirmJobs'
+  properties: {
+    resource: {
+      id: 'BacklogConfirmJobs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
 // Ephemeral backlog-index preview hand-off (#1656): header + episode chunks per podcast, each carrying
 // a 10-minute Cosmos `ttl` (600 s). Dedicated container so ephemeral operational state stays out of LookUps.
 resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {

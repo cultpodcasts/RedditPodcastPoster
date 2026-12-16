@@ -15,4 +15,11 @@ public interface IIndexer
     /// indexing lease. Same on-demand time budget as an index (<see cref="IndexStatus.TimedOut"/>).
     /// </summary>
     Task<IndexPreviewResponse> Preview(string podcastName, IndexingContext indexingContext);
+
+    /// <summary>
+    /// Resolves the single podcast an on-demand index of <paramref name="podcastName"/> acts on (the same rules as
+    /// <see cref="Index(string, IndexingContext)"/>), without indexing. Lets the backlog-confirm job (#1668) key its
+    /// durable state by podcast id before any work runs.
+    /// </summary>
+    Task<IndexTargetResolution> ResolveTarget(string podcastName);
 }

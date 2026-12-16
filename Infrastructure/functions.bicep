@@ -303,6 +303,7 @@ var cosmosdb= {
     cosmosdb__EpisodeLookupMissesContainer: 'EpisodeLookupMisses'
     cosmosdb__ParentKindTransferJobsContainer: 'ParentKindTransferJobs'
     cosmosdb__IndexPreviewHandoffsContainer: 'IndexPreviewHandoffs'
+    cosmosdb__BacklogConfirmJobsContainer: 'BacklogConfirmJobs'
     cosmosdb__StagedSubmissionsContainer: 'StagedSubmissions'
     cosmosdb__StagedSubmissionClaimsContainer: 'StagedSubmissionClaims'
     cosmosdb__UseGateway: 'false'

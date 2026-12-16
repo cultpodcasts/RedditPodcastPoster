@@ -30,9 +30,6 @@ public class IndexPodcastHandlerTests
             .Setup(s => s.IndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _result);
         _mocker.GetMock<IPodcastIndexService>()
-            .Setup(s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
-            .ReturnsAsync(() => _result);
-        _mocker.GetMock<IPodcastIndexService>()
             .Setup(s => s.PreviewBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _previewResult);
         _ctx = _mocker.GetMock<IHandlerContext>();
@@ -81,52 +78,6 @@ public class IndexPodcastHandlerTests
     }
 
     [Fact(DisplayName =
-        "When the controller routes backlog index, the handler calls IndexBacklogAsync so Azure walks the full catalogue.")]
-    public async Task backlog_route_calls_index_backlog_async()
-    {
-        // Arrange
-        _result = new PodcastIndexResult(PodcastIndexStatus.AlreadyRunning);
-        var podcastName = _fixture.CreateTitle();
-
-        // Act
-        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(podcastName), CancellationToken.None);
-
-        // Assert
-        _mocker.GetMock<IPodcastIndexService>().Verify(
-            s => s.IndexBacklogAsync(podcastName, It.IsAny<CancellationToken>(), false),
-            Times.Once);
-        _mocker.GetMock<IPodcastIndexService>().Verify(
-            s => s.IndexAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never);
-        _ctx.Verify(c => c.Query(It.IsAny<string>()), Times.Never);
-    }
-
-    [Fact(DisplayName =
-        "When HandleBacklog receives RequirePreview=true, it forwards requirePreview to IndexBacklogAsync so an expired preview does not fall back to a slow walk.")]
-    public async Task backlog_route_forwards_require_preview_flag()
-    {
-        // Arrange
-        _result = new PodcastIndexResult(PodcastIndexStatus.PreviewExpired);
-        var podcastName = _fixture.CreateTitle();
-
-        // Act
-        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(podcastName, RequirePreview: true), CancellationToken.None);
-
-        // Assert
-        _mocker.GetMock<IPodcastIndexService>().Verify(
-            s => s.IndexBacklogAsync(podcastName, It.IsAny<CancellationToken>(), true),
-            Times.Once);
-        _ctx.Verify(x => x.Conflict(
-            It.Is<CatalogueIndexRejection>(r =>
-                r.Reason == CatalogueIndexRejection.PreviewExpired &&
-                r.Message == CatalogueIndexRejection.PreviewExpiredMessage),
-            It.IsAny<CancellationToken>()), Times.Once);
-        _ctx.Verify(x => x.InternalError(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact(DisplayName =
         "When the controller routes default hub Index, the handler calls IndexAsync so ReleasedDaysAgo lookback stays.")]
     public async Task default_route_calls_index_async()
     {
@@ -142,9 +93,6 @@ public class IndexPodcastHandlerTests
         _mocker.GetMock<IPodcastIndexService>().Verify(
             s => s.IndexAsync(podcastName, It.IsAny<CancellationToken>()),
             Times.Once);
-        _mocker.GetMock<IPodcastIndexService>().Verify(
-            s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
-            Times.Never);
         _ctx.Verify(c => c.Query(It.IsAny<string>()), Times.Never);
     }
 
@@ -170,9 +118,6 @@ public class IndexPodcastHandlerTests
         _mocker.GetMock<IPodcastIndexService>().Verify(
             s => s.PreviewBacklogAsync(podcastName, It.IsAny<CancellationToken>()),
             Times.Once);
-        _mocker.GetMock<IPodcastIndexService>().Verify(
-            s => s.IndexBacklogAsync(It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
-            Times.Never);
     }
 
     [Fact(DisplayName =
@@ -236,29 +181,6 @@ public class IndexPodcastHandlerTests
     }
 
     [Fact(DisplayName =
-        "A timed-out backlog confirm is a 504 { reason: TimedOut } whose message says some episodes may be saved, notes pull-indexer search sync, and explains retrying confirm or re-previewing within the lifetime (#1656).")]
-    public async Task backlog_confirm_timed_out_is_504_with_an_actionable_message()
-    {
-        // Arrange
-        _result = new PodcastIndexResult(PodcastIndexStatus.TimedOut);
-
-        // Act
-        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(_fixture.CreateTitle()), CancellationToken.None);
-
-        // Assert
-        _ctx.Verify(x => x.Json(HttpStatusCode.GatewayTimeout,
-            It.Is<CatalogueIndexRejection>(r =>
-                r.Reason == CatalogueIndexRejection.TimedOut &&
-                r.Message == CatalogueIndexRejection.BacklogTimedOutMessage),
-            It.IsAny<CancellationToken>()), Times.Once);
-        _ctx.Verify(x => x.InternalError(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
-        CatalogueIndexRejection.BacklogTimedOutMessage.Should().Contain("preview");
-        CatalogueIndexRejection.BacklogTimedOutMessage.Should().Contain("some of the episodes may already be saved");
-        CatalogueIndexRejection.BacklogTimedOutMessage.Should().Contain("pull-indexer run");
-    }
-
-    [Fact(DisplayName =
         "The backlog confirm's timed-out message names the same number of minutes as the preview hand-off lifetime, because it tells the curator how long a preview stays usable.")]
     public void backlog_timed_out_message_names_the_handoff_lifetime()
     {
@@ -315,45 +237,6 @@ public class IndexPodcastHandlerTests
     }
 
     [Fact(DisplayName =
-        "A backlog confirm that saved its preview's episodes answers usedPreview with the note that later episodes are not included, because the curator must be told the run matched the count and not what was published since.")]
-    public async Task backlog_confirm_that_used_the_preview_says_so()
-    {
-        // Arrange
-        _result = new PodcastIndexResult(
-            PodcastIndexStatus.Ok,
-            new IndexResponse(IndexStatus.Performed, [], UsedPreviewHandoff: true));
-
-        // Act
-        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(_fixture.CreateTitle()), CancellationToken.None);
-
-        // Assert
-        _ctx.Verify(x => x.Ok(
-            It.Is<IndexPodcastResponse>(r =>
-                r.UsedPreview && r.Message == IndexPodcastResponse.UsedPreviewMessage),
-            It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact(DisplayName =
-        "A backlog confirm that discovered for itself answers no usedPreview and no note, because the note about the preview's episodes would be untrue.")]
-    public async Task backlog_confirm_that_discovered_for_itself_says_nothing_about_a_preview()
-    {
-        // Arrange
-        _result = new PodcastIndexResult(
-            PodcastIndexStatus.Ok,
-            new IndexResponse(IndexStatus.Performed, []));
-
-        // Act
-        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
-        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest(_fixture.CreateTitle()), CancellationToken.None);
-
-        // Assert
-        _ctx.Verify(x => x.Ok(
-            It.Is<IndexPodcastResponse>(r => !r.UsedPreview && r.Message == null),
-            It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact(DisplayName =
         "The index response omits usedPreview and message from its JSON unless a preview was used, because the existing clients of every other index must see the unchanged body.")]
     public void index_response_omits_preview_members_unless_used()
     {
@@ -375,5 +258,117 @@ public class IndexPodcastHandlerTests
         plainJson.ContainsKey("message").Should().BeFalse();
         usedJson["usedPreview"]!.GetValue<bool>().Should().BeTrue();
         usedJson["message"]!.GetValue<string>().Should().Be(IndexPodcastResponse.UsedPreviewMessage);
+    }
+
+    private void Enqueue(PodcastBacklogConfirmEnqueueStatus status, Guid? jobId = null) =>
+        _mocker.GetMock<IPodcastBacklogConfirmEnqueueService>()
+            .Setup(s => s.EnqueueAsync(It.IsAny<PodcastBacklogIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PodcastBacklogConfirmEnqueueResult(
+                status, jobId, _fixture.CreateGuid(), "name", DomainTestFixture.UtcDaysAgo(1)));
+
+    [Fact(DisplayName =
+        "An accepted backlog confirm is always a 202 whose body carries the job id and the status path, never a 200 " +
+        "with the indexed episodes, because the command only acknowledges and the client GETs the status (CQRS).")]
+    public async Task backlog_confirm_is_accepted_with_job_id_and_status_path()
+    {
+        // Arrange
+        var jobId = _fixture.CreateGuid();
+        Enqueue(PodcastBacklogConfirmEnqueueStatus.Queued, jobId);
+
+        // Act
+        await _mocker.CreateInstance<IndexPodcastHandler>()
+            .HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest("name"), CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Accepted(
+            It.Is<IndexPodcastBacklogAcceptedResponse>(r =>
+                r.JobId == jobId && r.Status == "Queued" && r.StatusPath == "podcast/index/name/backlog/status"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Ok(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm of an expired preview is still a 409 { reason: previewExpired } and a busy podcast a 409 " +
+        "indexingInProgress, because the old rejection contract is preserved on the asynchronous path.")]
+    public async Task backlog_confirm_keeps_the_409_contracts()
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
+
+        // Act
+        Enqueue(PodcastBacklogConfirmEnqueueStatus.PreviewExpired);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest("name", true), CancellationToken.None);
+        Enqueue(PodcastBacklogConfirmEnqueueStatus.AlreadyRunning);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest("name", true), CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<CatalogueIndexRejection>(r => r.Reason == CatalogueIndexRejection.PreviewExpired),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Conflict(
+            It.Is<CatalogueIndexRejection>(r => r.Reason == CatalogueIndexRejection.IndexingInProgress),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A backlog confirm for an unknown podcast is a 404, one that cannot be indexed a 400 and a failed accept a 500, " +
+        "as the synchronous confirm answered.")]
+    public async Task backlog_confirm_keeps_404_400_500()
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
+
+        // Act
+        Enqueue(PodcastBacklogConfirmEnqueueStatus.NotFound);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest("name"), CancellationToken.None);
+        Enqueue(PodcastBacklogConfirmEnqueueStatus.NotPerformed);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest("name"), CancellationToken.None);
+        Enqueue(PodcastBacklogConfirmEnqueueStatus.Failed);
+        await sut.HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest("name"), CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.NotFound(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.BadRequest(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.InternalError(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "The backlog status query answers 200 with the job read model for any known podcast (Idle included) and 404 " +
+        "for an unknown one, and never changes state.")]
+    public async Task backlog_status_is_a_query()
+    {
+        // Arrange
+        var statusService = _mocker.GetMock<IPodcastBacklogConfirmStatusService>();
+        statusService.SetupSequence(s => s.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PodcastBacklogConfirmJobStatusResult(PodcastBacklogConfirmJobQueryStatus.Running, TotalEpisodes: 9))
+            .ReturnsAsync(new PodcastBacklogConfirmJobStatusResult(PodcastBacklogConfirmJobQueryStatus.NotFound));
+        var sut = _mocker.CreateInstance<IndexPodcastHandler>();
+
+        // Act
+        await sut.HandleBacklogStatus(_ctx.Object, "name", CancellationToken.None);
+        await sut.HandleBacklogStatus(_ctx.Object, "name", CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Ok(
+            It.Is<IndexPodcastBacklogJobStatusResponse>(r => r.Status == "Running" && r.TotalEpisodes == 9),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.NotFound(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<IPodcastBacklogConfirmEnqueueService>().VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName =
+        "The catch-all route resolver hands GET podcast/index/{name}/backlog/status to the status query, like the " +
+        "preview route, so a catch-all that steals the typed route still answers it (#1629 pattern).")]
+    public void catch_all_resolves_the_backlog_status_route()
+    {
+        // Arrange
+        const string identifier = "index/My Show/backlog/status";
+
+        // Act
+        var resolution = PodcastGetRouteResolver.ForCatchAll(identifier);
+
+        // Assert
+        resolution.ContinuesAs.Should().Be(PodcastGetContinuation.IndexBacklogStatus);
+        resolution.HandlerRequest.PodcastName.Should().Be("My Show");
     }
 }
