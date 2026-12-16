@@ -109,7 +109,7 @@ public static class DiscoverySubmissionExtensions
                 Id = r.Id,
                 DiscoveryBegan = r.DiscoveryBegan,
                 State = r.State.ToString(),
-                Results = r.DiscoveryResults.Select(x => x.ToDiscoveryResponseItem(podcasts)).ToArray()
+                Results = r.DiscoveryResults.Select(x => x.ToDiscoveryResponseItem(podcasts, detail.Podcasts)).ToArray()
             }).ToArray(),
             History = s.History.Select(h => new DiscoverySubmissionHistoryDto
             {

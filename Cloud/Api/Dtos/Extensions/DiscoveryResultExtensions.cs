@@ -24,7 +24,7 @@ public static class DiscoveryResultExtensions
         {
             Ids = data.Ids,
             Results = data.Results
-                .Select(x => x.ToDiscoveryResponseItem(podcastsLookup))
+                .Select(x => x.ToDiscoveryResponseItem(podcastsLookup, data.Podcasts))
                 .OrderByDescending(x => x.AcceptProbability ?? -1f)
                 .ThenBy(x => x.Released),
             HiddenCount = data.HiddenCount,
@@ -41,12 +41,13 @@ public static class DiscoveryResultExtensions
 
     public static DiscoveryResponse.Item ToDiscoveryResponseItem(
         this DiscoveryResult item,
-        IDictionary<Guid, DiscoveryResponse.Item.MatchingPodcast> podcasts)
+        IDictionary<Guid, DiscoveryResponse.Item.MatchingPodcast> podcasts,
+        IReadOnlyDictionary<Guid, DiscoveryPodcastInfo>? podcastInfo = null)
     {
         var result = new DiscoveryResponse.Item();
         result.Urls = item.Urls.ToDto();
         result.Released = item.Released;
-        result.Description = item.Description;
+        result.Description = DiscoveryDescriptionRegex.Apply(item, podcastInfo);
         result.ShowDescription = item.ShowDescription;
         result.EnrichedTimeFromApple = item.EnrichedTimeFromApple;
         result.EnrichedUrlFromSpotify = item.EnrichedUrlFromSpotify;
