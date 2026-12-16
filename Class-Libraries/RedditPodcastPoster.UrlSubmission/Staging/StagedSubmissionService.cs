@@ -83,7 +83,8 @@ public sealed class StagedSubmissionService(
 
         if (BbcNewsSubmitRejection.Applies(url))
         {
-            return StageOutcome.Rejected(BbcNewsSubmitRejection.Result().RejectionMessage);
+            var bbc = BbcNewsSubmitRejection.Result();
+            return StageOutcome.Rejected(bbc.RejectionMessage, bbc.ContentKind);
         }
 
         var normalisedUrls = allUrls.Select(StagedSubmissionUrlNormaliser.Normalise).Distinct().ToArray();
@@ -100,8 +101,8 @@ public sealed class StagedSubmissionService(
         if (existing != null)
         {
             return string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
-                ? StageOutcome.AlreadyStaged(existing.Id)
-                : StageOutcome.ByOther(existing.Id);
+                ? StageOutcome.AlreadyStaged(existing.Id, existing.Guess)
+                : StageOutcome.ByOther(existing.Id, existing.Guess);
         }
 
         // Route and categorise once for an owner-routed submit (#1697). Only that submit takes its podcast from the
@@ -198,7 +199,7 @@ public sealed class StagedSubmissionService(
             }
 
             await repository.Save(submission);
-            return StageOutcome.Staged(submission.Id);
+            return StageOutcome.Staged(submission.Id, submission.Guess);
         }
         finally
         {
@@ -310,8 +311,8 @@ public sealed class StagedSubmissionService(
 
     private static StageOutcome OutcomeFor(StagedSubmission existing, StagedSubmissionSubmitter submitter) =>
         string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
-            ? StageOutcome.AlreadyStaged(existing.Id)
-            : StageOutcome.ByOther(existing.Id);
+            ? StageOutcome.AlreadyStaged(existing.Id, existing.Guess)
+            : StageOutcome.ByOther(existing.Id, existing.Guess);
 
     private async Task<StagedSubmission?> FindActive(string normalised, CancellationToken cancellationToken)
     {
