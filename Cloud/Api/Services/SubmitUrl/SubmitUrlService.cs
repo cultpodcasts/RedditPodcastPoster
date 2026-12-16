@@ -13,6 +13,7 @@ using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Services;
+using RedditPodcastPoster.UrlSubmission.Staging;
 using RedditPodcastPoster.UrlSubmission.Submitters;
 using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 
@@ -25,7 +26,9 @@ public class SubmitUrlService(
     ILookupRepository lookupRepository,
     ILogger<SubmitUrlService> logger,
     IPlayableSearchDocumentSwap playableSearch,
-    IOptions<SubmitContentTypesOptions>? submitContentTypes = null) : ISubmitUrlService
+    IOptions<SubmitContentTypesOptions>? submitContentTypes = null,
+    IStagedSubmissionService? stagedSubmissions = null,
+    IOptions<SubmitStagingOptions>? submitStaging = null) : ISubmitUrlService
 {
     public async Task<SubmitUrlResult> SubmitAsync(
         SubmitUrlRequest submitUrlModel,
@@ -94,9 +97,37 @@ public class SubmitUrlService(
                 }
             }
 
+            // #1813: the header (set by the controller, never the body) stages the submit when submitStaging is on.
+            var staging = submitUrlModel.StageRequested && submitStaging?.Value is { Enabled: true } &&
+                          stagedSubmissions != null;
+            if (staging && submitUrlModel.StagingSubmitter == null)
+            {
+                // Flag on but nobody to attribute the staged item to: refused, never an immediate submit.
+                logger.LogWarning("{RunName}: Refused staged submit of '{Url}': the caller has no subject.",
+                    nameof(SubmitAsync), submitUrlModel.Url);
+                return new SubmitUrlResult(SubmitUrlStatus.BadRequest,
+                    Message: "Staging a submit needs the submitting caller's subject.");
+            }
+
             var supported = await SupportedLanguageCodes();
             var choice = CatalogueLanguageChoices.Parse(submitUrlModel.LanguageDecision);
             var identityChoice = CatalogueIdentityChoices.Parse(submitUrlModel.IdentityDecision);
+            if (staging && (choice == CatalogueLanguageChoice.Cancel || identityChoice == CatalogueIdentityChoice.Cancel))
+            {
+                logger.LogInformation("{RunName}: Staged submit of '{Url}' answered cancel: nothing staged.",
+                    nameof(SubmitAsync), submitUrlModel.Url);
+                return new SubmitUrlResult(SubmitUrlStatus.Cancelled,
+                    new SubmitResult(SubmitResultState.None, SubmitResultState.None));
+            }
+
+            if (staging)
+            {
+                // The language, identity and service-link answers are given when the staged item is committed, so a
+                // header-on request carrying them does not apply them at stage time (#1813).
+                choice = CatalogueLanguageChoice.Unset;
+                identityChoice = CatalogueIdentityChoices.Parse(null);
+            }
+
             var serviceLinkConflictChoice = ServiceLinkConflictChoice.CreateNew;
             Guid? serviceLinkConflictEpisodeId = null;
             if (submitUrlModel.CanResolveServiceLinkConflict)
@@ -130,6 +161,12 @@ public class SubmitUrlService(
                     nameof(SubmitAsync), submitUrlModel.ServiceLinkConflictDecision);
             }
 
+            if (staging)
+            {
+                serviceLinkConflictChoice = ServiceLinkConflictChoice.CreateNew;
+                serviceLinkConflictEpisodeId = null;
+            }
+
             var submitOptions = new SubmitOptions(
                 podcastId,
                 true,
@@ -140,100 +177,31 @@ public class SubmitUrlService(
                 SupportedLanguageCodes: supported,
                 LanguageChoice: choice,
                 IdentityChoice: identityChoice,
-                SelectedIdentityKey: submitUrlModel.SelectedIdentityKey,
+                SelectedIdentityKey: staging ? null : submitUrlModel.SelectedIdentityKey,
                 // A curator is asked before a conflicting episode is created or overwritten (#1416).
                 ServiceLinkConflict: serviceLinkConflictChoice,
                 ServiceLinkConflictEpisodeId: serviceLinkConflictEpisodeId);
-            var result = await urlSubmitter.Submit(
-                submitUrlModel.Url,
-                new IndexingContext
-                {
-                    SkipPodcastDiscovery = false,
-                    SkipExpensiveYouTubeQueries = false,
-                    SkipExpensiveSpotifyQueries = false
-                },
-                submitOptions);
-
-            if (result.NameRedirectRefusal is { } redirectRefusal)
+            var indexingContext = new IndexingContext
             {
-                return new SubmitUrlResult(
-                    redirectRefusal.IsRetryable
-                        ? SubmitUrlStatus.RedirectCheckUnavailable
-                        : SubmitUrlStatus.RedirectConflict,
-                    result,
-                    redirectRefusal.Message);
+                SkipPodcastDiscovery = false,
+                SkipExpensiveYouTubeQueries = false,
+                SkipExpensiveSpotifyQueries = false
+            };
+            if (staging)
+            {
+                var outcome = await stagedSubmissions!.Stage(
+                    submitUrlModel.Url,
+                    submitUrlModel.StagingSubmitter!,
+                    indexingContext,
+                    submitOptions,
+                    cancellationToken);
+                return await ToStagedResult(
+                    submitUrlModel, outcome, choice, identityChoice, serviceLinkConflictChoice, cancellationToken);
             }
 
-            if (result.Rejected)
-            {
-                return new SubmitUrlResult(SubmitUrlStatus.Rejected, result);
-            }
-
-            if (result.RequiresCurator)
-            {
-                return new SubmitUrlResult(SubmitUrlStatus.RequiresCurator, result);
-            }
-
-            if (choice == CatalogueLanguageChoice.Cancel || identityChoice == CatalogueIdentityChoice.Cancel ||
-                serviceLinkConflictChoice == ServiceLinkConflictChoice.Cancel)
-            {
-                return new SubmitUrlResult(SubmitUrlStatus.Cancelled, result);
-            }
-
-            if (result.LanguageHold is { Code: { Length: > 0 } })
-            {
-                return new SubmitUrlResult(SubmitUrlStatus.LanguageDecisionRequired, result);
-            }
-
-            if (result.IdentityHold is { Candidates.Count: > 0 })
-            {
-                return new SubmitUrlResult(SubmitUrlStatus.IdentityDecisionRequired, result);
-            }
-
-            if (result.ServiceLinkConflict != null)
-            {
-                return new SubmitUrlResult(SubmitUrlStatus.ServiceLinkConflictDecisionRequired, result);
-            }
-
-            var episodeId = result.Episode?.Id;
-            if (result.CatalogueSearchSource is { } searchSource)
-            {
-                await IndexCatalogueParentItem(searchSource, cancellationToken);
-            }
-
-            if (result.FilmSearchSource is { } film)
-            {
-                await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger, cancellationToken);
-            }
-
-            if (result.PlayableId.HasValue && result.Episode == null)
-            {
-                return new SubmitUrlResult(SubmitUrlStatus.Ok, result);
-            }
-
-            if (result.SplitOffEpisode is { } splitOff)
-            {
-                // #1484: the overwritten episode and its split-off in one indexing call. The split-off is hidden
-                // (removed) until a curator approves it, so indexing it keeps it out of search.
-                await IndexEpisodes(
-                    episodeId.HasValue ? [episodeId.Value, splitOff.Id] : [splitOff.Id], cancellationToken);
-            }
-            else if (result.EpisodeResult is SubmitResultState.Created or SubmitResultState.Enriched)
-            {
-                if (episodeId.HasValue)
-                {
-                    await IndexEpisode(episodeId.Value, cancellationToken);
-                }
-                else
-                {
-                    logger.LogError(
-                        "Submit result indicated episode state '{EpisodeResult}' but no episode id was returned. Url: '{Url}'.",
-                        result.EpisodeResult,
-                        submitUrlModel.Url);
-                }
-            }
-
-            return new SubmitUrlResult(SubmitUrlStatus.Ok, result);
+            var result = await urlSubmitter.Submit(submitUrlModel.Url, indexingContext, submitOptions);
+            return await CompleteSubmit(
+                submitUrlModel, result, choice, identityChoice, serviceLinkConflictChoice, cancellationToken);
         }
         catch (AmbiguousPodcastNameException ex)
         {
@@ -306,6 +274,143 @@ public class SubmitUrlService(
             logger.LogError(ex, "{RunName}: Failed to submit url '{Url}'.", nameof(SubmitAsync), submitUrlModel.Url);
             return new SubmitUrlResult(SubmitUrlStatus.Failed, Message: "Failure");
         }
+    }
+
+    /// <summary>
+    /// Maps a stage outcome (#1813). A staged, already-staged or other-subject item is the staged result (a submit-only
+    /// caller cannot read another subject's item, so it is told the link is awaiting review and given no id); an
+    /// immediate outcome runs the identical post-submit tail as the flag-off submit; a rejection answers as the
+    /// flag-off rejection does.
+    /// </summary>
+    private async Task<SubmitUrlResult> ToStagedResult(
+        SubmitUrlRequest submitUrlModel,
+        StageOutcome outcome,
+        CatalogueLanguageChoice choice,
+        CatalogueIdentityChoice identityChoice,
+        ServiceLinkConflictChoice serviceLinkConflictChoice,
+        CancellationToken cancellationToken)
+    {
+        switch (outcome.Kind)
+        {
+            case StageOutcomeKind.Immediate when outcome.ImmediateResult is { } immediate:
+                return await CompleteSubmit(
+                    submitUrlModel, immediate, choice, identityChoice, serviceLinkConflictChoice, cancellationToken);
+            case StageOutcomeKind.Staged or StageOutcomeKind.AlreadyStaged or StageOutcomeKind.StagedByOther
+                when outcome.StagedSubmissionId == null || outcome.Guess == null:
+                logger.LogError(
+                    "{RunName}: Stage outcome {Kind} for '{Url}' carries no staged id or guess.",
+                    nameof(SubmitAsync), outcome.Kind, submitUrlModel.Url);
+                return new SubmitUrlResult(SubmitUrlStatus.Failed, Message: "Failure");
+            case StageOutcomeKind.StagedByOther
+                when !string.Equals(submitUrlModel.StagingSubmitter?.Permission, "curate", StringComparison.Ordinal):
+                return new SubmitUrlResult(SubmitUrlStatus.AlreadyAwaitingReview,
+                    Message: "This link is already awaiting review.");
+            case StageOutcomeKind.Staged or StageOutcomeKind.AlreadyStaged or StageOutcomeKind.StagedByOther:
+                return new SubmitUrlResult(SubmitUrlStatus.Staged, Staged: outcome);
+            default:
+                return new SubmitUrlResult(
+                    SubmitUrlStatus.Rejected,
+                    new SubmitResult(
+                        SubmitResultState.None,
+                        SubmitResultState.None,
+                        ContentKind: outcome.RejectionContentKind,
+                        Rejected: true,
+                        RejectionMessage: outcome.RejectionMessage));
+        }
+    }
+
+    /// <summary>
+    /// What follows a persisting submit: refusals, decision holds, search indexing and the status. Shared by the
+    /// immediate submit and a stage outcome that ran immediately, so the two answer identically.
+    /// </summary>
+    private async Task<SubmitUrlResult> CompleteSubmit(
+        SubmitUrlRequest submitUrlModel,
+        SubmitResult result,
+        CatalogueLanguageChoice choice,
+        CatalogueIdentityChoice identityChoice,
+        ServiceLinkConflictChoice serviceLinkConflictChoice,
+        CancellationToken cancellationToken)
+    {
+        if (result.NameRedirectRefusal is { } redirectRefusal)
+        {
+            return new SubmitUrlResult(
+                redirectRefusal.IsRetryable
+                    ? SubmitUrlStatus.RedirectCheckUnavailable
+                    : SubmitUrlStatus.RedirectConflict,
+                result,
+                redirectRefusal.Message);
+        }
+
+        if (result.Rejected)
+        {
+            return new SubmitUrlResult(SubmitUrlStatus.Rejected, result);
+        }
+
+        if (result.RequiresCurator)
+        {
+            return new SubmitUrlResult(SubmitUrlStatus.RequiresCurator, result);
+        }
+
+        if (choice == CatalogueLanguageChoice.Cancel || identityChoice == CatalogueIdentityChoice.Cancel ||
+            serviceLinkConflictChoice == ServiceLinkConflictChoice.Cancel)
+        {
+            return new SubmitUrlResult(SubmitUrlStatus.Cancelled, result);
+        }
+
+        if (result.LanguageHold is { Code: { Length: > 0 } })
+        {
+            return new SubmitUrlResult(SubmitUrlStatus.LanguageDecisionRequired, result);
+        }
+
+        if (result.IdentityHold is { Candidates.Count: > 0 })
+        {
+            return new SubmitUrlResult(SubmitUrlStatus.IdentityDecisionRequired, result);
+        }
+
+        if (result.ServiceLinkConflict != null)
+        {
+            return new SubmitUrlResult(SubmitUrlStatus.ServiceLinkConflictDecisionRequired, result);
+        }
+
+        var episodeId = result.Episode?.Id;
+        if (result.CatalogueSearchSource is { } searchSource)
+        {
+            await IndexCatalogueParentItem(searchSource, cancellationToken);
+        }
+
+        if (result.FilmSearchSource is { } film)
+        {
+            await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger, cancellationToken);
+        }
+
+        if (result.PlayableId.HasValue && result.Episode == null)
+        {
+            return new SubmitUrlResult(SubmitUrlStatus.Ok, result);
+        }
+
+        if (result.SplitOffEpisode is { } splitOff)
+        {
+            // #1484: the overwritten episode and its split-off in one indexing call. The split-off is hidden
+            // (removed) until a curator approves it, so indexing it keeps it out of search.
+            await IndexEpisodes(
+                episodeId.HasValue ? [episodeId.Value, splitOff.Id] : [splitOff.Id], cancellationToken);
+        }
+        else if (result.EpisodeResult is SubmitResultState.Created or SubmitResultState.Enriched)
+        {
+            if (episodeId.HasValue)
+            {
+                await IndexEpisode(episodeId.Value, cancellationToken);
+            }
+            else
+            {
+                logger.LogError(
+                    "Submit result indicated episode state '{EpisodeResult}' but no episode id was returned. Url: '{Url}'.",
+                    result.EpisodeResult,
+                    submitUrlModel.Url);
+            }
+        }
+
+        return new SubmitUrlResult(SubmitUrlStatus.Ok, result);
     }
 
     private async Task IndexEpisode(Guid episodeId, CancellationToken cancellationToken)

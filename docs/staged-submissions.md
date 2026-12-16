@@ -116,11 +116,23 @@ Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRul
 
 Only the **Api host** reads the flag in production: `UrlSubmission` (`AddUrlSubmission`) is registered by `Cloud/Api` and the console `SubmitUrl`; the Discover and Indexer hosts do not register it.
 
+## Submit with staging (`POST api/SubmitUrl`, #1813)
+
+`POST api/SubmitUrl` (scopes `curate`, `submit`) stages the submit when the request carries the header **`X-Submit-Staging: 1`** (exactly `1`; `0`, `true`, blank or no header leave staging off) **and** `submitStaging:Enabled` is on.
+The controller reads the header and sets a server-only `StageRequested` on the domain request; a body field can never request staging. With the flag off, or without the header, the submit is exactly the immediate submit and no `staged` key is ever returned.
+
+- **Outcome** (HTTP 200): `{ "staged": { "id": "<guid>", "kind": "Episode|TvShowEpisode|Film|NewsReport", "confidence": "Low|Medium|High" } }` and nothing else. It is a command acknowledgement (CQRS): the client GETs `StagedSubmissions/{id}` for the item. `kind` and `confidence` are the stored guess (`StageOutcome.Guess`). An unrecognised Spotify or Apple owner stages as `Episode` with `Medium`; no signals stage as `Episode` with `Low`.
+- **Attribution.** The staged item is attributed to the caller's subject with `permission: curate` when the token holds `curate`, otherwise `submit`. A token with no subject is refused with 400 (never an immediate submit).
+- **Duplicates.** The same subject staging an already-staged link gets the same `staged` body (idempotent). Another subject's active item: a curator gets that item's id; a `submit`-only caller cannot read it, so it gets 409 `{ "message": "This link is already awaiting review." }` with no id. A lost staging claim (another request is staging the link) stays the existing 400 rejected disposition for now.
+- **Immediate outcomes.** Enrich, already-exists and removed (no plan to stage) run the identical post-submit path as the flag-off submit: the normal success body, search indexing and the same refusals. A BBC News page answers the flag-off 400 `{ contentKind: "NewsReport", rejected: true, message }`.
+- **Decisions are not applied at stage time.** `languageDecision`, `identityDecision`, `selectedIdentityKey` and `serviceLinkConflict*` on a header-on request are ignored (the answers are given when the item is committed); a `cancel` answer still short-circuits to `cancelled` with nothing staged.
+- **Header-gated.** Staging is strictly header-gated: a `submit`-only caller can omit the header and get the immediate submit. Whether the server should force staging for callers without `curate` is an open point for Jon.
+- Pre-submit validation (parent target, podcast name lookup and its 409 candidates, BBC rejection) runs before staging, exactly as for an immediate submit.
+
 ## Pending (not shipped yet)
 
 | Item | Ticket | Status |
 | --- | --- | --- |
-| `POST /submit` with the `X-Submit-Staging` header and a `staged` outcome (website submit goes through staging) | RPP #1813 | Open. On `main`, the staging callers are discovery curation (`DiscoveryCurationSubmitService`) and the SubmitUrl console. |
 | Worker routes for the staged endpoints | Api#351 | Merged on the Api side, **not deployed**. |
 | Worker passthrough for the submit header and outcome | Api#352 | Open. |
 | Website Add dialog and pending page | website #756, #757 | Open. |
