@@ -128,5 +128,8 @@ public enum ModelType
     D1SearchPushRetry = 41,
 
     [JsonPropertyName(nameof(BacklogConfirmJob))]
-    BacklogConfirmJob = 42
+    BacklogConfirmJob = 42,
+
+    [JsonPropertyName(nameof(DiscoveryIdentityHold))]
+    DiscoveryIdentityHold = 43
 }

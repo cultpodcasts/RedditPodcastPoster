@@ -142,6 +142,20 @@ Future discovery runs drop an episode when the podcast that owns it, or a catalo
 
 ---
 
+### Discovery identity holds (`DiscoveryCuration/holds`)
+
+A video on a YouTube channel shared by several playlist-scoped podcasts, none of whose playlists contain it, no longer fails the item. Save records a **hold** and the item's result message is `IdentityHoldOpen` (stamped `AcceptError` on the processed report, no error text). The curator chooses the podcast. Design, TTL and companions: [discovery-identity-holds.md](discovery-identity-holds.md).
+
+| Route | Permission | Kind | Result |
+|-------|------------|------|--------|
+| `GET DiscoveryCuration/holds` | `curate` | query | `{ "count": 2, "holds": [ DiscoveryIdentityHoldDto ] }`, open holds oldest first. `count` is the Discovery tab badge. |
+| `POST DiscoveryCuration/holds/{holdId}/resolve` body `{ "podcastId": "<guid>" }` | `curate` (403 if the caller also holds `curate:supervised`) | command | **202**, no body. Re-submits the held result with that podcast, then closes the hold. 400 not a candidate, 404 unknown hold, 409 closed the other way / different podcast already chosen / report not processed, 500 ingest failed (hold stays open). Repeating the same choice is 202. |
+| `POST DiscoveryCuration/holds/{holdId}/dismiss` | `curate` | command | **202**, no body. Closes the hold without ingesting; 404 unknown, 409 already resolved. Repeating is 202. |
+
+`holdId` is the discovery result id. `DiscoveryIdentityHoldDto`: `id`, `discoveryResultsDocumentId`, `createdUtc`, `videoId`, `videoUrl`, `title`, `thumbnailUrl`, `channelId`, `channelTitle`, `candidates[] { podcastId, name }`, `preselectedPodcastId` (omitted unless one candidate is obvious). After a 202 the client GETs `holds` again; a resolved hold has left the list. Submit URL still answers the same ambiguity with its 409 candidates.
+
+---
+
 ### POST `DiscoveryCuration/submit-outcome`
 
 **CQRS query** (POST-with-body; no GET). Reads durable per-result stamps after Save so the UI can reconcile a lost HTTP response without re-ingesting. Does **not** change Cosmos state.
