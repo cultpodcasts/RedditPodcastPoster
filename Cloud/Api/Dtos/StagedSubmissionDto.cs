@@ -77,7 +77,8 @@ public sealed class StagedSubmissionDto
     [JsonPropertyName("returns")]
     public required StagedSubmissionReturnDto[] Returns { get; init; }
 
-    public static StagedSubmissionDto From(StagedSubmission submission) => new()
+    /// <summary>Maps a stored item. List items pass <c>includeScrapedDescription: false</c> (full text stays on the single GET).</summary>
+    public static StagedSubmissionDto From(StagedSubmission submission, bool includeScrapedDescription = true) => new()
     {
         Id = submission.Id,
         State = submission.State.ToString(),
@@ -91,7 +92,7 @@ public sealed class StagedSubmissionDto
         ExpiresAt = UtcDateTimes.ToUtc(submission.ExpiresAt),
         DiscardReason = submission.DiscardReason,
         Guess = submission.Guess is null ? null : StagedSubmissionGuessDto.From(submission.Guess),
-        Scraped = StagedSubmissionScrapedDto.From(submission.Scraped),
+        Scraped = StagedSubmissionScrapedDto.From(submission.Scraped, includeScrapedDescription),
         Owner = submission.Owner is null ? null : StagedSubmissionOwnerDto.From(submission.Owner),
         ProposedParent = submission.ProposedParent is null
             ? null

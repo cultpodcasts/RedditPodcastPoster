@@ -183,6 +183,10 @@ public sealed class StagedSubmissionIdentityCandidateDto
     [JsonPropertyName("kind")]
     public required string Kind { get; init; }
 
+    [JsonPropertyName("description")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; init; }
+
     [JsonPropertyName("source")]
     public required string Source { get; init; }
 
@@ -274,10 +278,14 @@ public sealed class StagedSubmissionScrapedDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionIdentityDto? Identity { get; init; }
 
-    public static StagedSubmissionScrapedDto From(StagedSubmissionScrapedItem scraped) => new()
+    /// <summary>Maps the stored scrape. <paramref name="includeDescription"/> is false on list items (the full text is several KB each).</summary>
+    public static StagedSubmissionScrapedDto From(StagedSubmissionScrapedItem? scraped, bool includeDescription = true)
+    {
+        scraped ??= new StagedSubmissionScrapedItem();
+        return new StagedSubmissionScrapedDto
     {
         Title = scraped.Title,
-        Description = scraped.Description,
+        Description = includeDescription ? scraped.Description : null,
         ShowName = scraped.ShowName,
         Publisher = scraped.Publisher,
         Release = scraped.Release is { } release ? UtcDateTimes.ToUtc(release) : null,
@@ -285,7 +293,7 @@ public sealed class StagedSubmissionScrapedDto
         Explicit = scraped.Explicit,
         MadeAsFilm = scraped.MadeAsFilm,
         Image = scraped.Image,
-        Services = new Dictionary<string, Uri>(scraped.Services),
+        Services = new Dictionary<string, Uri>(scraped.Services ?? new Dictionary<string, Uri>()),
         Language = scraped.Language is null
             ? null
             : new StagedSubmissionLanguageDto
@@ -297,7 +305,7 @@ public sealed class StagedSubmissionScrapedDto
                     {
                         Code = scraped.Language.Hold.Code,
                         Name = scraped.Language.Hold.Name,
-                        Signals = scraped.Language.Hold.Signals
+                        Signals = (scraped.Language.Hold.Signals ?? [])
                             .Select(s => new StagedSubmissionLanguageSignalDto
                             {
                                 Field = s.Field, Label = s.Label, Excerpt = s.Excerpt, Reason = s.Reason
@@ -311,13 +319,14 @@ public sealed class StagedSubmissionScrapedDto
             {
                 Target = scraped.Identity.Target,
                 Query = scraped.Identity.Query,
-                Candidates = scraped.Identity.Candidates
+                Candidates = (scraped.Identity.Candidates ?? [])
                     .Select(c => new StagedSubmissionIdentityCandidateDto
                     {
-                        Key = c.Key, Title = c.Title, Year = c.Year, Kind = c.Kind, Source = c.Source,
+                        Key = c.Key, Title = c.Title, Year = c.Year, Kind = c.Kind, Description = c.Description, Source = c.Source,
                         TmdbId = c.TmdbId, TvdbId = c.TvdbId, PageUrl = c.PageUrl, ThumbnailUrl = c.ThumbnailUrl
                     })
                     .ToArray()
             }
     };
+    }
 }

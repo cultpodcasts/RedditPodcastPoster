@@ -94,7 +94,7 @@ public class StagedSubmissionReadModelRules
                 Candidates =
                 [
                     new StagedSubmissionIdentityCandidate
-                        { Key = "tmdb:1", Title = "Some Film", Kind = "Film", Source = "tmdb", TmdbId = 1, Year = 1999 }
+                        { Key = "tmdb:1", Title = "Some Film", Kind = "Film", Description = "A film", Source = "tmdb", TmdbId = 1, Year = 1999 }
                 ]
             }
         };
@@ -279,6 +279,13 @@ public class StagedSubmissionReadModelRules
         var scraped = doc.RootElement.GetProperty("scraped");
         scraped.GetProperty("title").GetString().Should().Be("Episode one");
         scraped.GetProperty("showName").GetString().Should().Be("The Show");
+        scraped.GetProperty("description").GetString().Should().Be("About it");
+        scraped.GetProperty("publisher").GetString().Should().Be("A Publisher");
+        scraped.GetProperty("madeAsFilm").GetBoolean().Should().BeFalse();
+        scraped.GetProperty("language").GetProperty("hold").GetProperty("code").GetString().Should().Be("fr");
+        scraped.GetProperty("language").GetProperty("hold").GetProperty("name").GetString().Should().Be("French");
+        scraped.GetProperty("identity").GetProperty("candidates")[0].GetProperty("description").GetString()
+            .Should().Be("A film");
         scraped.GetProperty("release").GetString().Should().EndWith("Z");
         scraped.GetProperty("duration").GetString().Should().Be("00:45:00");
         scraped.GetProperty("explicit").GetBoolean().Should().BeTrue();
@@ -352,6 +359,54 @@ public class StagedSubmissionReadModelRules
         first.GetProperty("scraped").GetProperty("title").GetString().Should().Be("Episode one");
         first.GetProperty("owner").GetProperty("spotifyShowId").GetString().Should().Be("show1");
         first.GetProperty("proposedParent").GetProperty("mode").GetString().Should().Be("New");
+    }
+
+    [Fact(DisplayName =
+        "List items omit scraped.description (the full text is several KB each) while the single GET keeps it, so the unpaged list stays small.")]
+    public async Task list_omits_scraped_description_but_get_keeps_it()
+    {
+        // Arrange
+        var item = Full(Guid.NewGuid());
+        StoreForGet(item);
+        _mocker.GetMock<IStagedSubmissionService>()
+            .Setup(s => s.List(It.IsAny<StagedSubmissionState?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<StagedSubmission> { item });
+        var sut = Build("curate", "cur|1");
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
+        req.Setup(r => r.Query).Returns(new NameValueCollection());
+
+        // Act
+        var listed = await sut.List(req.Object, req.Object.FunctionContext, CancellationToken.None);
+        using var list = await Body(listed);
+        using var single = await Get(sut, item.Id);
+
+        // Assert
+        list.RootElement[0].GetProperty("scraped").TryGetProperty("description", out _).Should().BeFalse();
+        list.RootElement[0].GetProperty("scraped").GetProperty("title").GetString().Should().Be("Episode one");
+        single.RootElement.GetProperty("scraped").GetProperty("description").GetString().Should().Be("About it");
+    }
+
+    [Fact(DisplayName =
+        "A stored item with explicit-null scraped, services, hold signals or identity candidates still maps (empty collections), so one bad document cannot 500 the whole list.")]
+    public async Task explicit_null_collections_do_not_throw()
+    {
+        // Arrange
+        var item = Full(Guid.NewGuid());
+        item.Scraped.Services = null!;
+        item.Scraped.Language!.Hold!.Signals = null!;
+        item.Scraped.Identity!.Candidates = null!;
+        var nullScraped = Bare(Guid.NewGuid());
+        nullScraped.Scraped = null!;
+
+        // Act
+        var dto = StagedSubmissionDto.From(item);
+        var bare = StagedSubmissionDto.From(nullScraped);
+
+        // Assert
+        dto.Scraped.Services.Should().BeEmpty();
+        dto.Scraped.Language!.Hold!.Signals.Should().BeEmpty();
+        dto.Scraped.Identity!.Candidates.Should().BeEmpty();
+        bare.Scraped.Services.Should().BeEmpty();
     }
 
     [Fact(DisplayName =

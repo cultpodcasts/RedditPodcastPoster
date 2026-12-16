@@ -57,9 +57,11 @@ Known gap: the read scopes do not include `supervise`, so a supervisor who holds
 | `proposedParent` | `{ mode, kind, id?, name?, draft? { name, publisher?, language? }, candidateIds? }` (`mode`: `Existing`, `New`, `Ambiguous`; `kind`: `Podcast`, `TvShow`, `NewsOrganisation`, `NewsShow`) | none proposed (a film) |
 
 Names are camelCase, enums are strings, null members are omitted (WhenWritingNull). **Not exposed:** `submitter` (subject, permission, supervisor subjects), `decision`, `commit`, `discoveryResultId`, `discardedBy`, `ttl`, claims and `guess.alternatives`.
-`scraped` is the stored summary, never a raw scrape payload. It exposes the whole summary because the Add dialog header, the kind forms and the inline language and identity prompts are built from every part of it; a `scraped.description` can be long.
+**List items omit `scraped.description`** (the full text is several KB and the list is unpaged); the single GET keeps it. Identity candidates also carry an optional `description`.
+`scraped` is the stored summary, never a raw scrape payload. It exposes the whole summary because the Add dialog header, the kind forms and the inline language and identity prompts are built from every part of it; the cost is limited by the list omission above.
 
-Companions: Api#351 (Worker routes) passes these fields through unchanged, and website #756 and #757 consume them. Deploy order RPP, then Api, then website. Regenerated TypeScript contracts need a `contracts/package.json` release-line bump follow-up (the publish workflow assigns the patch).
+Companions: Api#351 (Worker routes) passes these fields through unchanged, and website #756 and #757 consume them. Deploy order RPP, then Api, then website. `scraped` (with `services`, `returns`, hold `signals` and identity `candidates`) is **required** in the schema: Api#351 Worker fixtures and website #756/#757 fixtures of a staged item must include it after the contracts bump, or Zod parsing fails. Submit-only callers see `guess.reasons`, `owner` and `proposedParent` on their own items (curation hints, no PII or internal subjects).
+Regenerated TypeScript contracts need a `contracts/package.json` release-line bump follow-up (the publish workflow assigns the patch).
 
 ### Command outcomes
 
