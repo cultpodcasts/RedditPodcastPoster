@@ -162,6 +162,39 @@ resource discoverySubmissionApplyPoisonQueue 'Microsoft.Storage/storageAccounts/
   name: 'discovery-submission-apply-poison'
 }
 
+// #1854: every [QueueTrigger] queue must exist before the host starts. The scale
+// controller calls GetProperties on each trigger queue on every host start, and the
+// producers only CreateIfNotExists on first enqueue, so a missing queue logs
+// "Error querying for queue scale status" (404). Names mirror
+// DiscoverySubmissionApplyQueueMessage.QueueName, PodcastBacklogConfirmQueueMessage.QueueName
+// and PodcastKindTransferQueueMessage.QueueName; a FunctionHost.Tests business rule
+// (QueueTriggerDeclarationRules) fails when a trigger queue is not declared here.
+// The -poison queues are declared too so the host never meets a 404 on them.
+resource discoverySubmissionApplyQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'discovery-submission-apply'
+}
+
+resource podcastBacklogConfirmQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-backlog-confirm'
+}
+
+resource podcastBacklogConfirmPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-backlog-confirm-poison'
+}
+
+resource podcastKindTransferQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-kind-transfer'
+}
+
+resource podcastKindTransferPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-kind-transfer-poison'
+}
+
 resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing = {
   name: 'ai-${suffix}'
 }
