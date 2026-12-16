@@ -93,6 +93,53 @@ public sealed class InMemoryIndexPreviewHandoffStore : IIndexPreviewHandoffStore
         }
     }
 
+    public Task<IndexPreviewHandoffHeader?> Peek(
+        Guid podcastId,
+        DateTime nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_handoffs)
+        {
+            return Task.FromResult(
+                _handoffs.TryGetValue(podcastId, out var handoff) && handoff.ExpiresUtc > nowUtc
+                    ? new IndexPreviewHandoffHeader(
+                        podcastId,
+                        handoff.AttemptId,
+                        handoff.CreatedUtc,
+                        handoff.ExpiresUtc,
+                        handoff.NewEpisodeCount,
+                        handoff.IgnoredEpisodeCount,
+                        handoff.Episodes.Count)
+                    : null);
+        }
+    }
+
+    public Task<DateTime?> Retain(
+        Guid podcastId,
+        Guid expectedAttemptId,
+        DateTime nowUtc,
+        TimeSpan lifetime,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_handoffs)
+        {
+            if (!_handoffs.TryGetValue(podcastId, out var existing) ||
+                existing.AttemptId != expectedAttemptId ||
+                existing.ExpiresUtc <= nowUtc)
+            {
+                return Task.FromResult<DateTime?>(null);
+            }
+
+            var expiresUtc = nowUtc.Add(lifetime);
+            if (expiresUtc > existing.ExpiresUtc)
+            {
+                _handoffs[podcastId] = existing with { ExpiresUtc = expiresUtc };
+            }
+
+            return Task.FromResult<DateTime?>(_handoffs[podcastId].ExpiresUtc);
+        }
+    }
+
     public async Task Delete(
         Guid podcastId,
         Guid expectedAttemptId,

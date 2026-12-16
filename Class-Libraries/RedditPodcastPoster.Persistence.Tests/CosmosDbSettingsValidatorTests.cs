@@ -417,6 +417,37 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("cosmosdb__StagedSubmissionClaimsContainer");
     }
 
+    [Fact(DisplayName =
+        "Succeeds when BacklogConfirmJobsContainer is not configured and defaults to BacklogConfirmJobs, because the " +
+        "backlog-confirm job code ships before the app setting exists (#1668).")]
+    public void Succeeds_when_BacklogConfirmJobsContainer_is_not_configured()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.BacklogConfirmJobsContainer.Should().Be("BacklogConfirmJobs");
+    }
+
+    [Fact(DisplayName = "Fails when BacklogConfirmJobsContainer is set to blank")]
+    public void Fails_when_BacklogConfirmJobsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.BacklogConfirmJobsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("cosmosdb__BacklogConfirmJobsContainer");
+    }
+
     [Fact(DisplayName = "Fails when IndexPreviewHandoffsContainer is blank")]
     public void Fails_when_IndexPreviewHandoffsContainer_is_blank()
     {

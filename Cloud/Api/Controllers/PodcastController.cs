@@ -118,6 +118,24 @@ public class PodcastController(
             Unauthorised,
             ct);
 
+    /// <summary>
+    /// Admin-only query (#1668): the status of the podcast's backlog-confirm job (progress, Failed reason). The confirm
+    /// <see cref="IndexBacklog"/> only accepts (202) and runs in the background; the client polls this.
+    /// </summary>
+    [Function("PodcastIndexBacklogStatus")]
+    public Task<HttpResponseData> GetIndexBacklogStatus(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "podcast/index/{podcastName}/backlog/status")]
+        HttpRequestData req,
+        string podcastName,
+        CancellationToken ct
+    ) => HandleRequest(
+            req,
+            [BacklogIndexRole],
+            PodcastRouteNameNormalizer.Normalize(podcastName),
+            indexPodcastHandler.HandleBacklogStatus,
+            Unauthorised,
+            ct);
+
     [Function("PodcastGet")]
     public Task<HttpResponseData> GetByIdentifier(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "podcast/{podcastIdentifier}")]
@@ -172,6 +190,11 @@ public class PodcastController(
         {
             // Typed PodcastIndexBacklogPreview lost to this catch-all (App Insights #1629).
             return PreviewIndexBacklog(req, resolution.HandlerRequest.PodcastName!, ct);
+        }
+
+        if (resolution.ContinuesAs == PodcastGetContinuation.IndexBacklogStatus)
+        {
+            return GetIndexBacklogStatus(req, resolution.HandlerRequest.PodcastName!, ct);
         }
 
         if (resolution.ContinuesAs == PodcastGetContinuation.GetWithEpisodeId)
