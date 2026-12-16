@@ -85,20 +85,59 @@ public class StagedSubmissionCommitterRules
             });
     }
 
-    [Fact(DisplayName = "submitStaging off makes every commit action a no-op: nothing is read or written")]
-    public async Task FlagOffCommitsNothing()
+    [Fact(DisplayName =
+        "with submitStaging off a pending staged item is still committed and attaches every stored URL, with the same per-URL outcomes as with the flag on (#1844)")]
+    public async Task FlagOffStillCommitsAndAttachesEveryStoredUrl()
     {
         // Arrange
         _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = false }));
-        _document = Staged();
+        _document = Staged(storedUrls: [SpotifyUrl, AppleUrl, YouTubeUrl]);
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+        var outcome = await sut.Commit(_document.Id, _etag, PodcastEpisode(), _subject, new IndexingContext());
 
         // Assert
-        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Disabled);
-        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.GetById(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        _attachedUrls.Should().Equal(new Uri(AppleUrl), new Uri(YouTubeUrl));
+        outcome.Urls.Should().HaveCount(2).And.OnlyContain(u => u.Outcome == StagedSubmissionUrlOutcome.Attached);
+        _document.State.Should().Be(StagedSubmissionState.Committed);
+        _document.Commit!.Urls.Should().BeEquivalentTo(outcome.Urls);
+    }
+
+    [Fact(DisplayName =
+        "with submitStaging off a supervised curator's Add still moves the item to AwaitingSupervisorReview (#1844)")]
+    public async Task FlagOffStillSubmitsForSupervisorReview()
+    {
+        // Arrange
+        _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = false }));
+        _document = Staged(supervised: true);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.SubmitForSupervisorReview(_document.Id, _etag, _subject, PodcastEpisode(), null);
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.AwaitingSupervisorReview);
+        _document.State.Should().Be(StagedSubmissionState.AwaitingSupervisorReview);
+    }
+
+    [Fact(DisplayName =
+        "with submitStaging off the supervisor approve and return stay behind the flag: they are not part of the #1844 commit/discard change")]
+    public async Task FlagOffKeepsSupervisorApproveAndReturnDisabled()
+    {
+        // Arrange
+        _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = false }));
+        _document = Staged(supervised: true);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var approve = await sut.ApproveSupervisorReview(_document.Id, _etag, _subject, new IndexingContext());
+        var returned = await sut.ReturnSupervisorReview(_document.Id, _etag, _subject, "reason");
+
+        // Assert
+        approve.Outcome.Should().Be(StagedCommitOutcomeKind.Disabled);
+        returned.Outcome.Should().Be(StagedCommitOutcomeKind.Disabled);
         _writeCalls.Should().Be(0);
     }
 
