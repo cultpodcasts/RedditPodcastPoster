@@ -312,6 +312,27 @@ resource backlogConfirmJobsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlD
   }
 }
 
+// Discovery identity holds (#1703): one doc per held discovery result (id = the discovery result id), an ambiguous
+// shared-channel YouTube video waiting for a curator to choose a podcast. Opt-in TTL (defaultTtl -1): each hold
+// carries its own `ttl` (Open 30 days, Resolved/Dismissed 7 days), set by the store on every write. Dedicated
+// container (not LookUps) so operational curator state stays out of lookups, backups, DatabasePublisher, PublishR2
+// and search. Serverless account: no standing RU cost.
+resource discoveryIdentityHoldsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'DiscoveryIdentityHolds'
+  properties: {
+    resource: {
+      id: 'DiscoveryIdentityHolds'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
 // Ephemeral backlog-index preview hand-off (#1656): header + episode chunks per podcast, each carrying
 // a 10-minute Cosmos `ttl` (600 s). Dedicated container so ephemeral operational state stays out of LookUps.
 resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {

@@ -158,6 +158,12 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.BacklogConfirmJobsContainer)} must not be blank when set (config key: cosmosdb__BacklogConfirmJobsContainer; omit it to use '{CosmosDbSettings.DefaultBacklogConfirmJobsContainer}').");
         }
 
+        if (string.IsNullOrWhiteSpace(options.DiscoveryIdentityHoldsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.DiscoveryIdentityHoldsContainer)} must not be blank when set (config key: cosmosdb__DiscoveryIdentityHoldsContainer; omit it to use '{CosmosDbSettings.DefaultDiscoveryIdentityHoldsContainer}').");
+        }
+
         if (string.IsNullOrWhiteSpace(options.StagedSubmissionClaimsContainer))
         {
             return ValidateOptionsResult.Fail(
