@@ -620,6 +620,7 @@ Container names: `podcasts`, `episodes`, `lookups`, `titlecasing`, `subjects`, `
 | `EpisodeLookupMisses` | Index-miss cache (#1558), rebuilt by indexing |
 | `ParentKindTransferJobs` | Curator job status with a 7 day ttl (#1665) |
 | `BacklogConfirmJobs` | Backlog-confirm job status with a 7 day ttl (#1668) |
+| `DiscoveryIdentityHolds` | Discovery identity holds with a 30 day (open) / 7 day (finished) ttl (#1703) |
 | `IndexPreviewHandoffs` | Ephemeral preview hand-off with a 10 minute ttl (#1656) |
 | `StagedSubmissionClaims` | 120 second per-URL claim leases (#1698), excluded by design |
 

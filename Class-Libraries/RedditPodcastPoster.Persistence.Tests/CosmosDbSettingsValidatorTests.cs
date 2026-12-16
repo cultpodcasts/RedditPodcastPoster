@@ -448,6 +448,37 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("cosmosdb__BacklogConfirmJobsContainer");
     }
 
+    [Fact(DisplayName =
+        "Succeeds when DiscoveryIdentityHoldsContainer is not configured and defaults to DiscoveryIdentityHolds, because the " +
+        "discovery identity hold code ships before the app setting exists (#1703).")]
+    public void Succeeds_when_DiscoveryIdentityHoldsContainer_is_not_configured()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.DiscoveryIdentityHoldsContainer.Should().Be("DiscoveryIdentityHolds");
+    }
+
+    [Fact(DisplayName = "Fails when DiscoveryIdentityHoldsContainer is set to blank")]
+    public void Fails_when_DiscoveryIdentityHoldsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.DiscoveryIdentityHoldsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("cosmosdb__DiscoveryIdentityHoldsContainer");
+    }
+
     [Fact(DisplayName = "Fails when IndexPreviewHandoffsContainer is blank")]
     public void Fails_when_IndexPreviewHandoffsContainer_is_blank()
     {

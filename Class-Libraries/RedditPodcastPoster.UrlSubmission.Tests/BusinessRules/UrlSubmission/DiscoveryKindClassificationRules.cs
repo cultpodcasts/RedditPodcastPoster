@@ -501,6 +501,7 @@ public class DiscoveryKindClassificationRules
             parentSubmitter,
             _mocker.Get<ICatalogueParentLookup>(),
             _mocker.Get<ISubmitResultAdaptor>(),
+            _mocker.Get<RedditPodcastPoster.Persistence.Abstractions.Repositories.IPodcastRepository>(),
             _mocker.Get<Microsoft.Extensions.Logging.ILogger<DiscoveryUrlSubmitter>>());
         var options = new SubmitOptions(
             null,
