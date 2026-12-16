@@ -392,4 +392,40 @@ public class EpisodeMergingRules
         added.Language.Should().Be("pl");
         added.PublisherLanguage.Should().Be("pl");
     }
+
+    [Fact(DisplayName =
+        "Merge does not merge Part 1 and Part 2 of the same EpisodeMatchRegex number: the incoming Part 2 is added " +
+        "as its own episode and the stored Part 1 is left unchanged (#1837).")]
+    public void Merge_does_not_merge_parts_of_the_same_episode_number()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        podcast.EpisodeMatchRegex = @"Episode (?'episodematch'\d+)";
+        var sharedRelease = DomainTestFixture.UtcDaysAgo(30);
+        var length = _fixture.CreateDuration();
+        var stored = _fixture.CreateStoredEpisode(podcast, e =>
+        {
+            e.Title = "Episode 6 Part 1";
+            e.ReleaseUtc = sharedRelease;
+            e.Length = length;
+        });
+        var expected = EpisodeExpectation.From(stored);
+        var spotifyInput = _fixture.CreateSpotifyCatalogueInput(b => b
+            .WithTitle("Episode 6 Part 2")
+            .WithRelease(sharedRelease));
+        var discovered = _fixture.CreateSpotifyCatalogueEpisode(b => b
+            .WithSpotifyId(spotifyInput.SpotifyId)
+            .WithTitle("Episode 6 Part 2")
+            .WithSpotifyUrl(spotifyInput.SpotifyUrl)
+            .WithRelease(spotifyInput.Release)
+            .WithDuration(length));
+
+        // Act
+        var result = _merger.MergeEpisodes(podcast, [stored], [discovered]);
+
+        // Assert
+        result.MergedEpisodes.Should().BeEmpty();
+        result.AddedEpisodes.Should().ContainSingle();
+        stored.ShouldMatchExpectation(expected);
+    }
 }
