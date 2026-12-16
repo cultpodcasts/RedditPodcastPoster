@@ -23,12 +23,12 @@ A submit used to write to the catalogue immediately, which created unwanted podc
 ## Routes (Azure `api-infra`, `StagedSubmissionsController`)
 
 CQRS ([`Cloud/Api/architecture.md`](../Cloud/Api/architecture.md#cqrs)): queries return the read model, commands return an acknowledgement or a command outcome and never the document.
-After a command the client GETs the item. Every route answers **404 before any auth check** while the flag is off.
+After a command the client GETs the item. With the flag off the **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer **404 before any auth check**. **Commit and discard do not depend on the flag** (#1844), so a pending item can still be committed or discarded; the committer's `Commit` and supervised Add (`SubmitForSupervisorReview`) never return `Disabled`.
 
 | Route | Kind | Scopes | Notes |
 | --- | --- | --- | --- |
-| `GET StagedSubmissions/{id}` | Query | `curate`, `curate:supervised`, `submit` | `StagedSubmissionDto`. A submitter reads only their own item; another subject's item is 404 (never 403). Also sets the `ETag` response header. |
-| `GET StagedSubmissions?state=&mine=` | Query | as above | A submitter's list is always their own; a curator's defaults to every item (`mine=true` narrows). Unknown `state` is 400. |
+| `GET StagedSubmissions/{id}` | Query | `curate`, `curate:supervised`, `submit`, `supervise` | `StagedSubmissionDto`. A submitter reads only their own item; another subject's item is 404 (never 403). Also sets the `ETag` response header. |
+| `GET StagedSubmissions?state=&mine=` | Query | as above | A submitter's list is always their own; a curator's or a `supervise` caller's defaults to every item (`mine=true` narrows). Unknown `state` is 400. |
 | `POST StagedSubmissions/{id}/commit` | Command | `curate`, `curate:supervised` | Needs `If-Match` (428 without) and a body (`kind`, `parent` as `existing` + id or `new` + draft name, optional `edits`, `languageDecision`, `identityDecision`). `curate` commits; a caller with only `curate:supervised` moves the item to `AwaitingSupervisorReview`. |
 | `POST StagedSubmissions/{id}/discard` | Command | `curate`, `curate:supervised`, `submit` | Body `reason` required. A submitter discards only their own item. 202 empty. |
 | `POST StagedSubmissions/{id}/approve` | Command | `supervise`, `admin` | Needs `If-Match`. Runs the normal commit with the stored decision. |
@@ -86,12 +86,10 @@ service (#1828 / #1830): it cannot be stored on the item, so it is left alone. D
 
 | Flag | Behaviour |
 | --- | --- |
-| Off (default) | `IStagedSubmissionService.Stage` runs today's immediate submit unchanged. Every `StagedSubmissions` route answers 404 before auth. The committer also returns `Disabled`. Discovery curation uses its non-staged ingest. |
+| Off (default) | `IStagedSubmissionService.Stage` runs today's immediate submit unchanged. The **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404 before auth, and the committer's approve and return return `Disabled`. **Commit and discard still work** on pending items (#1844). Discovery curation uses its non-staged ingest. |
 | On | Stage-capable callers hold submits in `StagedSubmissions`; the routes above are live. |
 
-**Rollback is flag off** (through bicep, see [deployment.md](deployment.md#submit-staging-rollout-1687)). Pending items are **not deleted** and expire on their own (14 days), but **while the flag is off no route can commit,
-approve, return, discard or read them**: the controller 404s every route and the committer returns `Disabled`. They become usable again when the flag is turned back on, if they have not expired. (The ticket text
-"staged docs stay committable" holds only for that re-enable case; whether Jon intends a flag-off commit path is an open question on the PR.)
+**Rollback is flag off** (through bicep, see [deployment.md](deployment.md#submit-staging-rollout-1687)). Pending items are **not deleted** and expire on their own (14 days). **While the flag is off they can still be committed (full curator commit, or a supervised curator's Add) and discarded** (Jon, #1687 decisions, #1844), but cannot be read (GET and list 404) or approved, returned or bulk-approved by a supervisor. Reads and supervisor actions return when the flag is turned back on, if the items have not expired.
 
 Only the **Api host** reads the flag in production: `UrlSubmission` (`AddUrlSubmission`) is registered by `Cloud/Api` and the console `SubmitUrl`; the Discover and Indexer hosts do not register it.
 
