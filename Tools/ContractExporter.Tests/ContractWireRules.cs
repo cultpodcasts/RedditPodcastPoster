@@ -42,6 +42,8 @@ public class ContractWireRules
                 "EpisodeTvShowTrailerAttachRequest",
                 "EpisodeTvShowTrailerAttachResponse",
                 "EpisodeUpdateResponse",
+                "IndexPodcastBacklogAcceptedResponse",
+                "IndexPodcastBacklogJobStatusResponse",
                 "FilmTrailerChangeRequest",
                 "FilmTrailerDto",
                 "PersonDto",

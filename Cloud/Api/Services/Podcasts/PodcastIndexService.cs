@@ -34,29 +34,6 @@ public class PodcastIndexService(
         }
     }
 
-    public async Task<PodcastIndexResult> IndexBacklogAsync(
-        string podcastName,
-        CancellationToken c,
-        bool requirePreview = false)
-    {
-        try
-        {
-            logger.LogInformation(
-                "{method}: Index podcast '{podcastName}' (backlog, requirePreview={requirePreview}).",
-                nameof(IndexBacklogAsync),
-                podcastName,
-                requirePreview);
-            return await IndexPodcast(
-                c,
-                () => indexer.Index(podcastName, CuratorIndexingContext.CreateBacklog(requirePreview)));
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "{method}: Failed to index-podcast backlog.", nameof(IndexBacklogAsync));
-            return new PodcastIndexResult(PodcastIndexStatus.Failed);
-        }
-    }
-
     public async Task<PodcastIndexPreviewResult> PreviewBacklogAsync(string podcastName, CancellationToken c)
     {
         try

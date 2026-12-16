@@ -44,5 +44,15 @@ public class CosmosDbSettings
 
     public const string DefaultStagedSubmissionClaimsContainer = "StagedSubmissionClaims";
 
+    /// <summary>
+    /// Durable status of the podcast backlog-confirm job (#1668): one document per podcast with a per-item 7-day
+    /// <c>ttl</c>. Defaults like <see cref="StagedSubmissionsContainer"/> so the code can ship before the
+    /// <c>cosmosdb__BacklogConfirmJobsContainer</c> app setting exists. Kept out of backups, DatabasePublisher and
+    /// search. Created by Bicep, never by the application.
+    /// </summary>
+    public string BacklogConfirmJobsContainer { get; set; } = DefaultBacklogConfirmJobsContainer;
+
+    public const string DefaultBacklogConfirmJobsContainer = "BacklogConfirmJobs";
+
     public bool? UseGateway { get; set; }
 }

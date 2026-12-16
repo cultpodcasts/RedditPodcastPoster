@@ -177,6 +177,10 @@ public static class ServiceCollectionExtensions
                     new ParentKindTransferJobStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentKindTransferJobsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentKindTransferJobStore>>()))
+                .AddSingleton<IBacklogConfirmJobStore>(s =>
+                    new BacklogConfirmJobStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateBacklogConfirmJobsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BacklogConfirmJobStore>>()))
                 .AddSingleton<IFilmSearchPushWatermarkStore>(s =>
                     new FilmSearchPushWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
