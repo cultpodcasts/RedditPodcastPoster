@@ -1,0 +1,95 @@
+# Staged submissions (entry doc)
+
+Epic #1211 (option A, phase 1), rollout ticket #1687. Decision record: [ADR 0007](adr/0007-staged-submissions-container-and-lifecycle.md).
+Everything here sits behind the Function app setting `submitStaging__Enabled` (config key `submitStaging:Enabled`), **off by default**.
+This page describes what is on `main`; items still open are listed under [Pending](#pending-not-shipped-yet) and are not described as shipped.
+
+## What it is
+
+A submit used to write to the catalogue immediately, which created unwanted podcasts and episodes. With staging on, a submit is **held** in the
+`StagedSubmissions` Cosmos container until a curator confirms Add (kind and parent). Nothing touches the catalogue while an item is staged.
+
+- Model: `StagedSubmission` (`RedditPodcastPoster.Models/StagedSubmissions`). Sources: `Website`, `Discovery`.
+- States: `Staged`, `AwaitingSupervisorReview` (a SupervisedCurator's Add), `Committing` (a five-minute lease), `Committed`, `Discarded`.
+  A supervisor return sends the item back to `Staged` and is kept as a `returns[]` history entry (not a state).
+- Expiry is Cosmos per-item `ttl`, recomputed from the state on every write (`StagedSubmissionTtl`): pending (Staged, AwaitingSupervisorReview, Committing)
+  **14 days** from the last write, so Close keeps an item resumable for two weeks; Committed or Discarded **7 days** (idempotent retries and audit), then purged.
+  `expiresAt` on the read model is `updatedAt` plus that ttl.
+- Atomic staging (#1698): each normalised URL is claimed for 120 seconds in `StagedSubmissionClaims` (`IStagedSubmissionClaimStore`) while staging, then released.
+- Containers: `StagedSubmissions` (partition `/id`, `defaultTtl: -1`, opt-in per-item ttl) and `StagedSubmissionClaims`, both created by `Infrastructure/cosmos-db.bicep`.
+  Backups: `StagedSubmissions` is in CosmosDbDownloader backups; `StagedSubmissionClaims` is not (leases only). Neither is in `cultpodcasts-ds`, DatabasePublisher, PublishR2 or search.
+  See [deployment.md](deployment.md#provision-before-code-required-cosmos-settings).
+
+## Routes (Azure `api-infra`, `StagedSubmissionsController`)
+
+CQRS ([`Cloud/Api/architecture.md`](../Cloud/Api/architecture.md#cqrs)): queries return the read model, commands return an acknowledgement or a command outcome and never the document.
+After a command the client GETs the item. Every route answers **404 before any auth check** while the flag is off.
+
+| Route | Kind | Scopes | Notes |
+| --- | --- | --- | --- |
+| `GET StagedSubmissions/{id}` | Query | `curate`, `curate:supervised`, `submit` | `StagedSubmissionDto`. A submitter reads only their own item; another subject's item is 404 (never 403). Also sets the `ETag` response header. |
+| `GET StagedSubmissions?state=&mine=` | Query | as above | A submitter's list is always their own; a curator's defaults to every item (`mine=true` narrows). Unknown `state` is 400. |
+| `POST StagedSubmissions/{id}/commit` | Command | `curate`, `curate:supervised` | Needs `If-Match` (428 without) and a body (`kind`, `parent` as `existing` + id or `new` + draft name, optional `edits`, `languageDecision`, `identityDecision`). `curate` commits; a caller with only `curate:supervised` moves the item to `AwaitingSupervisorReview`. |
+| `POST StagedSubmissions/{id}/discard` | Command | `curate`, `curate:supervised`, `submit` | Body `reason` required. A submitter discards only their own item. 202 empty. |
+| `POST StagedSubmissions/{id}/approve` | Command | `supervise`, `admin` | Needs `If-Match`. Runs the normal commit with the stored decision. |
+| `POST StagedSubmissions/{id}/return` | Command | `supervise`, `admin` | Needs `If-Match` and a non-blank `reason`. Back to `Staged`, decision cleared. |
+| `POST StagedSubmissions/bulk-approve` | Command | `supervise`, `admin` | Up to 50 distinct items, each with its own ETag; 200 with one outcome per item. See [staged-submission-bulk-approve.md](staged-submission-bulk-approve.md). |
+| `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. 200 with one outcome per item. |
+
+Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`) Add goes to review;
+**Supervisor** is `supervise` or `admin` (admin implies supervise, Jon 12 Dec 2026), and a caller holding `curate:supervised` is never a supervisor, even with `supervise`.
+Known gap: the read scopes do not include `supervise`, so a supervisor who holds only `supervise` (no `curate*`) cannot GET or list items. Permissions: [Auth0 map](../../website/cultpodcasts/docs/auth0-roles-and-permissions.md).
+
+### Read model: `etag` (#1817 / #1829)
+
+`StagedSubmissionDto` carries the item's Cosmos ETag as `etag` (single GET and every list item; omitted when the stored item has none). The single GET also sets the same value as the
+`ETag` header. Send it back verbatim as `If-Match` on commit, approve and return, and as `items[].etag` on bulk-approve. A stale or wrong ETag is 412 (`Conflict`). The client never has to guess it.
+
+### Command outcomes
+
+A commit, approve or return answers `{ outcome, kind?, parentId?, childId?, parentCreated, message?, urls? }`. Status mapping: `Committed`, `AlreadyCommitted`, `AwaitingSupervisorReview`, `Returned` are 202;
+`Conflict` (ETag) 412; `InProgress` (a fresh Committing lease) 409; `NotPermitted` 403; `NotFound` and `Disabled` 404; `Rejected` 422; `AlreadyExists`, `NotStaged`, `Cancelled` 409; anything else (decision or parent problems) 400.
+
+### Per-URL outcomes (#1686 / #1828)
+
+Committing attaches **every** stored URL (`normalisedUrls`), not only `submittedUrl`, with one outcome per other URL in `urls`: `Attached`, `Conflict`, `NotMatched`, `Failed`.
+A conflicting or failed URL never aborts the others or the commit (Jon, 12 Dec 2026). `Conflict` also covers a URL that carries a **different service id** than the committed item already holds for that
+service (#1828 / #1830): it cannot be stored on the item, so it is left alone. Detail and flowchart: [staged-submission-commit-urls.md](staged-submission-commit-urls.md).
+
+## Jon's hard rules (recorded on #1687)
+
+- A parent created by steering never gets index-all-episodes: the server forces it off, with no include-title regex.
+- YouTube steering claims the channel only (no playlist).
+- BBC `/news/` links are rejected and pointed to BBC iPlayer or the BBC News YouTube channel (`BbcNewsSubmitRejection`).
+- Spotify or Apple links with an unknown owner preselect **podcast episode**.
+- New date-times are UTC ISO-8601 `Z`; a date-only release stays midnight UTC ([utc-datetime-contract.md](utc-datetime-contract.md)).
+
+## Flag behaviour and rollback
+
+| Flag | Behaviour |
+| --- | --- |
+| Off (default) | `IStagedSubmissionService.Stage` runs today's immediate submit unchanged. Every `StagedSubmissions` route answers 404 before auth. The committer also returns `Disabled`. Discovery curation uses its non-staged ingest. |
+| On | Stage-capable callers hold submits in `StagedSubmissions`; the routes above are live. |
+
+**Rollback is flag off** (through bicep, see [deployment.md](deployment.md#submit-staging-rollout-1687)). Pending items are **not deleted** and expire on their own (14 days), but **while the flag is off no route can commit,
+approve, return, discard or read them**: the controller 404s every route and the committer returns `Disabled`. They become usable again when the flag is turned back on, if they have not expired. (The ticket text
+"staged docs stay committable" holds only for that re-enable case; whether Jon intends a flag-off commit path is an open question on the PR.)
+
+Only the **Api host** reads the flag in production: `UrlSubmission` (`AddUrlSubmission`) is registered by `Cloud/Api` and the console `SubmitUrl`; the Discover and Indexer hosts do not register it.
+
+## Pending (not shipped yet)
+
+| Item | Ticket | Status |
+| --- | --- | --- |
+| `POST /submit` with the `X-Submit-Staging` header and a `staged` outcome (website submit goes through staging) | RPP #1813 | Open. On `main`, the staging callers are discovery curation (`DiscoveryCurationSubmitService`) and the SubmitUrl console. |
+| Worker routes for the staged endpoints | Api#351 | Merged on the Api side, **not deployed**. |
+| Worker passthrough for the submit header and outcome | Api#352 | Open. |
+| Website Add dialog and pending page | website #756, #757 | Open. |
+| Follow-ups that may gate the flip (Jon decides) | RPP #1803, #1805 | Open. |
+
+Cross-repo docs (`submit-url-flows.md`, the Auth0 map) are updated in the website repo, not here.
+
+## Smoke test
+
+Jon runs it, or names it explicitly; agents run none and flip nothing (#1687, option A). There is no preview Function app: the flip is a production change. Steps are in the flip PR and on #1211:
+stage and commit each kind, R2 steer, close and resume, discard, Submitter review, SupervisedCurator review, discovery staged, and a backup run that includes `StagedSubmissions` and excludes the claims container.
