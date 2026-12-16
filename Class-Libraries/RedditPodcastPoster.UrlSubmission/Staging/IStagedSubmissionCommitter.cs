@@ -5,8 +5,8 @@ namespace RedditPodcastPoster.UrlSubmission.Staging;
 
 /// <summary>
 /// Commits a staged submit (cultpodcasts/RedditPodcastPoster#1211 / S7, proposal §3.5). Every method returns a command
-/// outcome (<see cref="StagedCommitOutcome"/>), never the staged document. Nothing here runs unless
-/// <see cref="SubmitStagingOptions.Enabled"/> is on.
+/// outcome (<see cref="StagedCommitOutcome"/>), never the staged document. Commit and SubmitForSupervisorReview do not depend
+/// on <see cref="SubmitStagingOptions.Enabled"/> (#1844: pending items stay committable with the flag off); approve and return still need it on.
 /// </summary>
 public interface IStagedSubmissionCommitter
 {

@@ -774,6 +774,31 @@ public class StagedSubmissionServiceRules
             .Verify(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact(DisplayName =
+        "with submitStaging off a pending staged item can still be discarded and records the reason (#1844)")]
+    public async Task FlagOffStillDiscardsAPendingItem()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        var reason = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
+        item.ETag = "\"etag-1\"";
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.TryReplace(item, "\"etag-1\"", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("\"etag-2\"");
+        var sut = Sut(enabled: false);
+
+        // Act
+        var outcome = await sut.Discard(item.Id, reason, new StagedSubmissionActor(subject, false));
+
+        // Assert
+        outcome.Should().Be(DiscardOutcome.Discarded);
+        item.State.Should().Be(StagedSubmissionState.Discarded);
+        item.DiscardReason.Should().Be(reason);
+    }
+
     private StagedSubmissionService Sut(bool enabled = true)
     {
         _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = enabled }));
