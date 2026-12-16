@@ -1,3 +1,4 @@
+using Azure.Storage.Queues;
 using RedditPodcastPoster.PushSubscriptions.Extensions;
 using Api.Configuration;
 using Api.Services.YouTube;
@@ -118,7 +119,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPodcastBacklogConfirmStatusService, PodcastBacklogConfirmStatusService>()
             .AddScoped<IPodcastBacklogConfirmProcessor, PodcastBacklogConfirmProcessor>()
             .AddSingleton<IPodcastBacklogConfirmQueue>(sp => new PodcastBacklogConfirmQueue(
-                PodcastKindTransferQueueClientFactory.Create(PodcastBacklogConfirmQueueMessage.QueueName),
+                new Lazy<QueueClient>(() =>
+                    PodcastKindTransferQueueClientFactory.Create(PodcastBacklogConfirmQueueMessage.QueueName)),
                 sp.GetRequiredService<ILogger<PodcastBacklogConfirmQueue>>()))
             .AddScoped<IPodcastRenameService, PodcastRenameService>()
             .AddScoped<IGetPodcastHandler, GetPodcastHandler>()
