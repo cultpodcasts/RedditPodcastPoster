@@ -7,7 +7,8 @@ namespace Api.Dtos;
 
 /// <summary>
 /// Read model for a staged submit (#1685 / S8, read slice). GET and list return this shape only; the submitter's
-/// subject and the scraped and guess detail stay server-side until a later slice exposes them.
+/// subject, supervisor subjects, decision, commit and claims stay server-side. <c>guess</c>, <c>scraped</c>, <c>owner</c> and
+/// <c>proposedParent</c> are exposed for the curator's Add dialog and pending page (#1845).
 /// </summary>
 [ExportContract]
 public sealed class StagedSubmissionDto
@@ -53,6 +54,25 @@ public sealed class StagedSubmissionDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DiscardReason { get; init; }
 
+    /// <summary>Best-guess kind, confidence and reasons. Omitted when the item has no guess.</summary>
+    [JsonPropertyName("guess")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionGuessDto? Guess { get; init; }
+
+    /// <summary>The stored scrape summary (header, form fields, language and identity prompts).</summary>
+    [JsonPropertyName("scraped")]
+    public required StagedSubmissionScrapedDto Scraped { get; init; }
+
+    /// <summary>Server-derived owner of a platform link. Omitted when the URL has no platform owner.</summary>
+    [JsonPropertyName("owner")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionOwnerDto? Owner { get; init; }
+
+    /// <summary>Proposed parent for a parent-bearing kind. Omitted for a film or when none was proposed.</summary>
+    [JsonPropertyName("proposedParent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionProposedParentDto? ProposedParent { get; init; }
+
     /// <summary>Supervisor return history, oldest first. Who returned it is not exposed.</summary>
     [JsonPropertyName("returns")]
     public required StagedSubmissionReturnDto[] Returns { get; init; }
@@ -70,6 +90,12 @@ public sealed class StagedSubmissionDto
         UpdatedAt = UtcDateTimes.ToUtc(submission.UpdatedAt),
         ExpiresAt = UtcDateTimes.ToUtc(submission.ExpiresAt),
         DiscardReason = submission.DiscardReason,
+        Guess = submission.Guess is null ? null : StagedSubmissionGuessDto.From(submission.Guess),
+        Scraped = StagedSubmissionScrapedDto.From(submission.Scraped),
+        Owner = submission.Owner is null ? null : StagedSubmissionOwnerDto.From(submission.Owner),
+        ProposedParent = submission.ProposedParent is null
+            ? null
+            : StagedSubmissionProposedParentDto.From(submission.ProposedParent),
         Returns = submission.Returns
             .Select(r => new StagedSubmissionReturnDto
             {
