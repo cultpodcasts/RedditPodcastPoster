@@ -107,10 +107,11 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         }
 
         // The one definition of "same episode number" (#1675): numeric, case-insensitive, shared with the YouTube finders.
-        if (EpisodeNumbers.TryExtract(episodeMatchRegex, incomingEpisode.Title, out var incomingNumber) &&
-            EpisodeNumbers.TryExtract(episodeMatchRegex, existingEpisode.Title, out var existingNumber))
+        // Compare, not AreSame: an equal number with conflicting parts ("EP 6 Part 1" / "Part 2") is Different (#1837).
+        var numberVerdict = EpisodeNumbers.Compare(existingEpisode.Title, incomingEpisode.Title, episodeMatchRegex);
+        if (numberVerdict != EpisodeNumberVerdict.Unknown)
         {
-            return Certain(EpisodeNumbers.AreSame(incomingNumber, existingNumber));
+            return Certain(numberVerdict == EpisodeNumberVerdict.Same);
         }
 
         if (incomingMatch.Groups["title"].Success && existingMatch.Groups["title"].Success)
