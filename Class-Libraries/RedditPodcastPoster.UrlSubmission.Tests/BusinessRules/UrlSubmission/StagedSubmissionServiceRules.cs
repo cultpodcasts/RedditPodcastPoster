@@ -6,6 +6,7 @@ using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
@@ -1054,6 +1055,96 @@ public class StagedSubmissionServiceRules
 
         // Assert
         _mocker.GetMock<IStagedSubmissionClaimStore>().VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName =
+        "A staged outcome carries the stored guess (kind and confidence) so the submit response needs no second read, and an unrecognised Spotify owner is staged as Episode with Medium confidence (Jon's rule, #1813).")]
+    public async Task staged_outcome_carries_the_guess_for_an_unrecognised_platform_owner()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        outcome.Guess.Should().NotBeNull();
+        outcome.Guess!.Kind.Should().Be(ContentKind.Episode);
+        outcome.Guess.Confidence.Should().Be(StagedSubmissionConfidence.Medium);
+    }
+
+    [Fact(DisplayName =
+        "A link with no signals at all is staged as Episode with Low confidence, and the staged outcome says so (Jon's rule, #1813).")]
+    public async Task staged_outcome_carries_episode_low_when_there_are_no_signals()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(
+            new Uri($"https://example.com/{_fixture.Create<Guid>()}"),
+            Submitter(),
+            new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        outcome.Guess!.Kind.Should().Be(ContentKind.Episode);
+        outcome.Guess.Confidence.Should().Be(StagedSubmissionConfidence.Low);
+    }
+
+    [Fact(DisplayName =
+        "A repeat stage by the same submitter returns AlreadyStaged with the same id and the stored guess, and another submitter gets StagedByOther with the same id and guess (#1813).")]
+    public async Task duplicate_outcomes_carry_the_existing_items_guess()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
+        item.Guess = new StagedSubmissionGuess { Kind = ContentKind.NewsReport, Confidence = StagedSubmissionConfidence.High };
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetActiveByNormalisedUrl(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() => AsyncItems(item));
+        var sut = Sut();
+
+        // Act
+        var same = await sut.Stage(Url, new StagedSubmissionSubmitter { Subject = subject, Permission = "submit" },
+            new IndexingContext(), new SubmitOptions(null, true));
+        var other = await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        same.Kind.Should().Be(StageOutcomeKind.AlreadyStaged);
+        same.StagedSubmissionId.Should().Be(item.Id);
+        same.Guess.Should().BeSameAs(item.Guess);
+        other.Kind.Should().Be(StageOutcomeKind.StagedByOther);
+        other.StagedSubmissionId.Should().Be(item.Id);
+        other.Guess.Should().BeSameAs(item.Guess);
+    }
+
+    [Fact(DisplayName =
+        "A BBC News page is rejected on the stage path with kind NewsReport, the same disposition the flag-off submit gives (#1813).")]
+    public async Task bbc_news_rejection_carries_the_news_report_kind()
+    {
+        // Arrange
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(
+            new Uri($"https://www.bbc.co.uk/news/{_fixture.Create<Guid>()}"),
+            Submitter(),
+            new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(BbcNewsSubmitRejection.Message);
+        outcome.RejectionContentKind.Should().Be(SubmitClassification.NewsReport);
     }
 
     private SubmitResult PlannedResult(string title) => new(

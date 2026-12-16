@@ -35,10 +35,20 @@ public class SubmitUrlController(
     ) => HandleRequest(
             req,
             ["curate", "submit"],
-            submitUrlModel.ToModel(),
+            ToStagingAwareModel(req, submitUrlModel),
             Handle,
             Unauthorised,
             ct);
+
+    /// <summary>
+    /// The domain request, with staging requested only by the <c>X-Submit-Staging: 1</c> header (#1813), never by the body.
+    /// </summary>
+    private static Models.SubmitUrlRequest ToStagingAwareModel(HttpRequestData req, Dtos.SubmitUrlRequest body)
+    {
+        var model = body.ToModel();
+        model.StageRequested = SubmitStagingHeader.IsRequested(req);
+        return model;
+    }
 
     [Function("SubmitUrlLookup")]
     public Task<HttpResponseData> Get(
