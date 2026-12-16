@@ -18,10 +18,12 @@ namespace Api.Controllers;
 
 /// <summary>
 /// Staged submits (#1685 / S8, proposal §4.2): GET one item and list items (#1725), POST commit and POST discard.
-/// Every route is behind <c>submitStaging:Enabled</c>; with the flag off each answers 404 before any auth check.
+/// The read routes (GET, list) and the supervisor routes are behind <c>submitStaging:Enabled</c>; with the flag off each
+/// answers 404 before any auth check. Commit and discard do not depend on the flag (#1844), so pending items stay
+/// committable and discardable when it is off.
 /// Provisional rules until the proposal's open points are settled: another subject's item is 404 for a submitter
 /// (never 403); a curator's list defaults to every item (mine off), and a submitter's list is always their own.
-/// Curators (<c>curate</c>, <c>curate:supervised</c>) read any item. A supervised-only commit moves the item to
+/// Curators (<c>curate</c>, <c>curate:supervised</c>) and supervisors (<c>supervise</c>) read any item. A supervised-only commit moves the item to
 /// AwaitingSupervisorReview rather than committing it.
 /// </summary>
 public class StagedSubmissionsController(
@@ -40,8 +42,10 @@ public class StagedSubmissionsController(
     private const string SupervisedCuratorScope = "curate:supervised";
     private const string SubmitterScope = "submit";
 
-    private static readonly string[] ReadScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope];
-    private static readonly string[] SupervisorScopes = ["supervise", "admin"];
+    private const string SuperviseScope = "supervise";
+
+    private static readonly string[] ReadScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope, SuperviseScope];
+    private static readonly string[] SupervisorScopes = [SuperviseScope, "admin"];
     private static readonly string[] CommitScopes = [CuratorScope, SupervisedCuratorScope];
     private static readonly string[] DiscardScopes = [CuratorScope, SupervisedCuratorScope, SubmitterScope];
 
@@ -100,12 +104,7 @@ public class StagedSubmissionsController(
         CancellationToken ct
     )
     {
-        // The flag is checked before auth, so with submitStaging off every caller gets the same 404.
-        if (!submitStagingOptions.Value.Enabled)
-        {
-            return req.CreateResponse(HttpStatusCode.NotFound);
-        }
-
+        // Commit does not depend on submitStaging (#1844): a pending item stays committable with the flag off.
         var ifMatch = req.Headers.TryGetValues("If-Match", out var values) ? values.FirstOrDefault() : null;
         return await HandleRequest(
             req,
@@ -340,12 +339,7 @@ public class StagedSubmissionsController(
         CancellationToken ct
     )
     {
-        // The flag is checked before auth, so with submitStaging off every caller gets the same 404.
-        if (!submitStagingOptions.Value.Enabled)
-        {
-            return req.CreateResponse(HttpStatusCode.NotFound);
-        }
-
+        // Discard does not depend on submitStaging (#1844): a pending item stays discardable with the flag off.
         return await HandleRequest(
             req,
             DiscardScopes,
@@ -390,10 +384,10 @@ public class StagedSubmissionsController(
         }
 
         var mine = IsTrue(ctx.Query("mine"));
-        var curator = IsCurator(ctx);
+        var readsAny = CanReadAny(ctx);
 
         string? subjectFilter = null;
-        if (!curator || mine)
+        if (!readsAny || mine)
         {
             if (string.IsNullOrWhiteSpace(ctx.Subject))
             {
@@ -568,13 +562,17 @@ public class StagedSubmissionsController(
     }
 
     private static bool CanRead(IHandlerContext ctx, StagedSubmission submission) =>
-        IsCurator(ctx)
+        CanReadAny(ctx)
         || (!string.IsNullOrEmpty(ctx.Subject)
             && string.Equals(submission.Submitter.Subject, ctx.Subject, StringComparison.Ordinal));
 
     /// <summary>A supervisor (supervise or admin); a curate:supervised caller never is, even holding supervise.</summary>
     private static bool IsSupervisor(IHandlerContext ctx) =>
-        !ctx.HasScope(SupervisedCuratorScope) && (ctx.HasScope("supervise") || ctx.HasScope("admin"));
+        !ctx.HasScope(SupervisedCuratorScope) && (ctx.HasScope(SuperviseScope) || ctx.HasScope("admin"));
+
+    /// <summary>Reads any subject's item: a curator, or a supervisor (supervise, #1844) who reviews other people's Adds.</summary>
+    private static bool CanReadAny(IHandlerContext ctx) =>
+        IsCurator(ctx) || ctx.HasScope(SuperviseScope);
 
     private static bool IsCurator(IHandlerContext ctx) =>
         ctx.HasScope(CuratorScope) || ctx.HasScope(SupervisedCuratorScope);
