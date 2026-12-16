@@ -170,6 +170,7 @@ internal static class ConsoleAppCompositionSupport
         containerFactory.Setup(x => x.CreateStagedSubmissionsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateStagedSubmissionClaimsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateBacklogConfirmJobsContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateDiscoveryIdentityHoldsContainer()).Returns(container);
 
         services.AddSingleton(containerFactory.Object);
         services.AddSingleton(_ => new CosmosClient("https://localhost:8081", CosmosTestAuthKey));
