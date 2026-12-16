@@ -13,7 +13,7 @@ public class BacklogConfirmSyncShimOptions
     /// <summary>
     /// Default <see cref="MaxEpisodes"/>: half of <see cref="BacklogConfirmJobRules.InitialBatchSize"/>. One on-demand run
     /// of a whole batch can already hit the on-demand budget (the job halves and retries it), so the inline path stays
-    /// well inside it, and inside Cloudflare's ~100 s proxy timeout.
+    /// well inside it. The cap bounds work, not wall-clock time: the on-demand budget (150 s) can still outlast Cloudflare's ~100 s proxy timeout.
     /// </summary>
     public const int DefaultMaxEpisodes = 25;
 
@@ -32,7 +32,7 @@ public class BacklogConfirmSyncShimOptions
 /// <summary>Stable names of the TEMPORARY backlog-confirm sync shim (#1842). App Insights keys off <see cref="LogPrefix"/>.</summary>
 public static class BacklogConfirmSyncShimRules
 {
-    /// <summary>The ONE log prefix of every shim line. Query <c>message startswith "BacklogConfirmSyncShim:"</c> to see usage; zero hits means it can go.</summary>
+    /// <summary>The ONE log prefix of every shim line. Hits mean an old caller (no Prefer header) was considered; 'running inline' is one actually served. Callers that send Prefer: respond-async or a disabled shim never log under it, so zero 'running inline' hits means it can go.</summary>
     public const string LogPrefix = "BacklogConfirmSyncShim:";
 
     /// <summary>Removal ticket (delete the shim, its options, tests and docs section when the condition holds).</summary>
@@ -40,5 +40,5 @@ public static class BacklogConfirmSyncShimRules
 
     public const string RemovalCondition =
         "Remove when the Api Worker (cultpodcasts/Api#388) and the website (cultpodcasts/website#779) both send " +
-        "'Prefer: respond-async' and follow the 202 + poll flow, and " + LogPrefix + " has no hits in App Insights.";
+        "'Prefer: respond-async' and follow the 202 + poll flow, and App Insights shows no '" + LogPrefix + " running inline' lines.";
 }

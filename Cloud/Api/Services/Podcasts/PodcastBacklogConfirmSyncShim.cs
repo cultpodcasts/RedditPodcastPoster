@@ -13,12 +13,22 @@ namespace Api.Services.Podcasts;
 /// TEMPORARY (#1842, part of #1668): see <see cref="IPodcastBacklogConfirmSyncShim"/>. Removal condition:
 /// <see cref="BacklogConfirmSyncShimRules.RemovalCondition"/> (ticket <see cref="BacklogConfirmSyncShimRules.RemovalTicket"/>).
 /// <para>
-/// Design: the inline path is bounded by construction. It only runs for a live preview hand-off whose header says it holds
-/// at most <see cref="BacklogConfirmSyncShimOptions.MaxEpisodes"/> episodes, and it always requires that hand-off, so it
-/// never walks the catalogue. It creates no job document and takes no lease of its own (<c>Indexer.Index</c> holds the
-/// per-podcast lease only for the duration of the call and releases it on success, failure and timeout), so nothing can
-/// be orphaned. Every case it cannot answer exactly as before returns null, which sends the request down the unchanged
-/// durable-job path (202, or its 409 / 400 / 404), including an inline run cut off by the on-demand budget.
+/// Design: the inline run is bounded in WORK, not in wall-clock time. It only runs for a live preview hand-off whose
+/// header says it holds at most <see cref="BacklogConfirmSyncShimOptions.MaxEpisodes"/> episodes, and it requires that
+/// hand-off, so it normally never walks the catalogue (edge: a podcast that is no longer auto-indexed at confirm time makes
+/// <c>Indexer.Index</c> skip the hand-off and enrich the stored backlog instead). Its time limit is the on-demand
+/// budget (150 s default and maximum, plus 15 s abandon grace and 30 s drain), which can outlast Cloudflare's ~100 s proxy
+/// timeout, so a client may disconnect while the run continues: <c>Index(Guid, ...)</c> takes no cancellation token, so a
+/// disconnect does not cancel it (the lease is still released by <c>await using</c>). It creates no job document and
+/// takes no lease of its own, so nothing is orphaned.
+/// </para>
+/// <para>
+/// Check-then-act window: the job lookup and hand-off peek happen before <c>Indexer.Index</c> takes the lease, so a
+/// concurrent enqueue can create a job that later ends Failed (lease held or preview expired). The lease prevents two
+/// writers and the work is idempotent by episode id, so the failed job is resumable and nothing is duplicated.
+/// Every case the shim cannot answer exactly as before returns null, which sends the request down the unchanged
+/// durable-job path (202, or its 409 / 400 / 404), including an inline run cut off by the on-demand budget (that run may
+/// have saved a partial merge; the job fallback is idempotent).
 /// </para>
 /// </summary>
 public class PodcastBacklogConfirmSyncShim(
@@ -37,14 +47,19 @@ public class PodcastBacklogConfirmSyncShim(
         CancellationToken cancellationToken)
     {
         var settings = options.Value;
+        // These two asides are NOT logged under the shim prefix: prefix hits must mean "an old caller was considered",
+        // so that zero hits is the removal signal even once every caller sends Prefer: respond-async.
         if (!settings.Enabled)
         {
-            return Aside(request, "shim-disabled");
+            logger.LogDebug("BacklogConfirmAsyncPath shim disabled podcast-name='{PodcastName}'.", request.PodcastName);
+            return null;
         }
 
         if (request.PreferRespondAsync)
         {
-            return Aside(request, "prefer-respond-async");
+            logger.LogDebug(
+                "BacklogConfirmAsyncPath Prefer: respond-async podcast-name='{PodcastName}'.", request.PodcastName);
+            return null;
         }
 
         var target = await indexer.ResolveTarget(request.PodcastName);
@@ -106,7 +121,8 @@ public class PodcastBacklogConfirmSyncShim(
                     ? new PodcastIndexResult(PodcastIndexStatus.PreviewExpired, response)
                     : Aside(request, "handoff-lost");
             case IndexStatus.TimedOut:
-                // Nothing was saved and the hand-off is kept: the job path imports it in batches instead of a 504.
+                // The hand-off is kept and a partial merge may have been saved: the job path imports it in batches (idempotent by
+                // episode id) instead of a 504.
                 return Aside(request, "inline-timed-out");
             case IndexStatus.NotFound:
                 return new PodcastIndexResult(PodcastIndexStatus.NotFound, response);

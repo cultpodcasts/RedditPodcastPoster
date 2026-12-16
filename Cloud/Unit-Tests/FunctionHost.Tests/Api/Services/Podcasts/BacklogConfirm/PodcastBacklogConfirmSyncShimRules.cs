@@ -299,27 +299,40 @@ public class PodcastBacklogConfirmSyncShimRules
     }
 
     [Fact(DisplayName =
-        "Serving a request inline logs one Warning that starts with the stable prefix 'BacklogConfirmSyncShim:', and so " +
-        "does stepping aside, so App Insights can track the shim's usage until it is removed.")]
-    public async Task shim_lines_carry_the_stable_log_prefix()
+        "Serving a request inline logs a Warning that starts with the stable prefix 'BacklogConfirmSyncShim:', but a caller " +
+        "that sent Prefer: respond-async or a switched-off shim logs nothing under that prefix, so prefix hits mean an old " +
+        "caller was served and zero hits means the shim can be removed.")]
+    public async Task only_old_callers_hit_the_stable_log_prefix()
     {
         // Arrange
         await _h.Preview(_h.NewEpisodes(2));
 
         // Act
-        await _h.Inline();
         await _h.Inline(preferRespondAsync: true);
+        _h.ShimOptions.Enabled = false;
+        await _h.Inline();
+        _h.ShimOptions.Enabled = true;
+        await _h.Inline();
 
         // Assert
         BacklogConfirmSyncShimRules.LogPrefix.Should().Be("BacklogConfirmSyncShim:");
         _h.Mocker.GetMock<ILogger<PodcastBacklogConfirmSyncShim>>().Verify(
             x => x.Log(
-                LogLevel.Warning,
+                It.IsAny<LogLevel>(),
                 It.IsAny<EventId>(),
                 It.Is<It.IsAnyType>((state, _) => state!.ToString()!.StartsWith("BacklogConfirmSyncShim:")),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
-            Times.Exactly(2));
+            Times.Once);
+        _h.Mocker.GetMock<ILogger<PodcastBacklogConfirmSyncShim>>().Verify(
+            x => x.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) =>
+                    state!.ToString()!.StartsWith("BacklogConfirmSyncShim:") && state.ToString()!.Contains("running inline")),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
     }
 
     [Theory(DisplayName =
