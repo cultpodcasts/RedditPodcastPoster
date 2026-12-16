@@ -279,6 +279,32 @@ public class DiscoveryIdentityHoldRules
         (await _store.Get(_result.Id))!.State.Should().Be(DiscoveryIdentityHoldState.Open);
     }
 
+    [Theory(DisplayName =
+        "When the re-submit ends in a state that ingested nothing (different podcasts, no urls), the command fails, the hold stays open and the result is not stamped accepted, because only a created, enriched or already-existing outcome may clear a hold.")]
+    [InlineData(DiscoverySubmitResultState.DifferentPodcasts)]
+    [InlineData(DiscoverySubmitResultState.NoUrls)]
+    public async Task non_ingest_states_fail_the_resolve_and_keep_the_hold_open(DiscoverySubmitResultState state)
+    {
+        // Arrange
+        await Save();
+        _mocker.GetMock<IDiscoveryUrlSubmitter>()
+            .Setup(s => s.Submit(It.IsAny<DiscoveryResult>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(new DiscoverySubmitResult(state));
+
+        // Act
+        var result = await HoldService.ResolveAsync(_result.Id, _first.Id, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(DiscoveryIdentityHoldCommandStatus.Failed);
+        result.Error.Should().Contain(state.ToString());
+        (await _store.Get(_result.Id))!.State.Should().Be(DiscoveryIdentityHoldState.Open);
+        _mocker.GetMock<IDiscoveryResultsService>().Verify(s => s.UpdateResultStates(
+            It.IsAny<Guid[]>(),
+            It.Is<Guid[]>(x => x.Contains(_result.Id)),
+            It.IsAny<Guid[]>(),
+            It.IsAny<IReadOnlyList<DiscoverySubmitItemOutcome>>()), Times.Never);
+    }
+
     [Fact(DisplayName =
         "Dismissing an open hold closes it without ingesting, dismissing again is accepted, and a dismissed hold can no longer be resolved, because dismiss and resolve are exclusive curator decisions.")]
     public async Task dismiss_closes_without_ingesting_and_is_idempotent()

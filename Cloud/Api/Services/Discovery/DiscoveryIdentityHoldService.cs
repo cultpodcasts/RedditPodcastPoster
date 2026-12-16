@@ -2,6 +2,7 @@ using Api.Models;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.UrlSubmission.Models;
 
 namespace Api.Services.Discovery;
 
@@ -59,7 +60,7 @@ public class DiscoveryIdentityHoldService(
         var item = submitted.Status == DiscoveryCurationSubmitStatus.Ok
             ? submitted.Outcome?.Results.FirstOrDefault(x => x.DiscoveryItemId == hold.Id)
             : null;
-        if (item == null || item.Error != null || FailedMessages.Contains(item.Message))
+        if (item == null || item.Error != null || !IngestedMessages.Contains(item.Message))
         {
             logger.LogWarning(
                 "DiscoveryIdentityHoldResolveFailed: discovery-result '{DiscoveryResultId}' chosen podcast '{PodcastId}': {Reason}.",
@@ -105,12 +106,18 @@ public class DiscoveryIdentityHoldService(
         return new DiscoveryIdentityHoldCommandResult(DiscoveryIdentityHoldCommandStatus.Accepted);
     }
 
-    /// <summary>Item messages that mean the re-submit did not ingest the result (the hold must stay open).</summary>
-    private static readonly HashSet<string> FailedMessages =
+    /// <summary>
+    /// Allow-list of item messages that mean the result was ingested (created, enriched or already stored). Anything
+    /// else (an error, another hold, a language or identity decision, different podcasts, no urls) leaves the hold open.
+    /// </summary>
+    private static readonly HashSet<string> IngestedMessages =
     [
-        DiscoverySubmitItemOutcomeMessages.Error,
-        DiscoverySubmitItemOutcomeMessages.IdentityHoldOpen,
-        "LanguageDecisionRequired",
-        "IdentityDecisionRequired"
+        nameof(DiscoverySubmitResultState.CreatedPodcastAndEpisode),
+        nameof(DiscoverySubmitResultState.CreatedEpisode),
+        nameof(DiscoverySubmitResultState.EnrichedPodcastAndEpisode),
+        nameof(DiscoverySubmitResultState.EnrichedPodcastAndCreatedEpisode),
+        nameof(DiscoverySubmitResultState.EpisodeAlreadyExists),
+        nameof(DiscoverySubmitResultState.EnrichedPodcast),
+        nameof(DiscoverySubmitResultState.EnrichedEpisode)
     ];
 }

@@ -277,6 +277,17 @@ public class DiscoveryCurationSubmitService(
                     continue;
                 }
 
+                if (request.SelectedPodcastIds?.ContainsKey(discoveryResult.Id) == true &&
+                    result.State is DiscoverySubmitResultState.NoUrls or DiscoverySubmitResultState.DifferentPodcasts)
+                {
+                    // A hold resolve (#1703) that ingested nothing must not stamp the result accepted.
+                    erroredResults.Add(discoveryResult.Id);
+                    submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                        DiscoverySubmitItemOutcomeMessages.Error,
+                        $"The chosen podcast could not take the result: {result.State}."));
+                    continue;
+                }
+
                 submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id,
                     result.Episode?.Id ?? result.PlayableId,
                     result.Episode?.PodcastId ?? result.ParentId,
