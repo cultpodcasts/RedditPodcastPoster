@@ -54,5 +54,16 @@ public class CosmosDbSettings
 
     public const string DefaultBacklogConfirmJobsContainer = "BacklogConfirmJobs";
 
+    /// <summary>
+    /// Durable discovery identity holds (#1703): one document per held discovery result (an ambiguous shared-channel
+    /// YouTube video waiting for a curator to choose a podcast), with a per-item <c>ttl</c> (Open 30 days, finished
+    /// 7 days). Defaults like <see cref="BacklogConfirmJobsContainer"/> so the code can ship before the
+    /// <c>cosmosdb__DiscoveryIdentityHoldsContainer</c> app setting exists, but the container must be provisioned
+    /// (Bicep) before ingest can record a hold. Kept out of backups, DatabasePublisher, PublishR2 and search.
+    /// </summary>
+    public string DiscoveryIdentityHoldsContainer { get; set; } = DefaultDiscoveryIdentityHoldsContainer;
+
+    public const string DefaultDiscoveryIdentityHoldsContainer = "DiscoveryIdentityHolds";
+
     public bool? UseGateway { get; set; }
 }

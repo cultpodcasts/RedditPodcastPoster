@@ -27,4 +27,5 @@ public interface ICosmosDbContainerFactory
     Container CreateStagedSubmissionsContainer();
     Container CreateStagedSubmissionClaimsContainer();
     Container CreateBacklogConfirmJobsContainer();
+    Container CreateDiscoveryIdentityHoldsContainer();
 }

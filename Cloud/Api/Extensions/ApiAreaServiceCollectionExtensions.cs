@@ -267,6 +267,11 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostDiscoverySubmitOutcomeHandler, PostDiscoverySubmitOutcomeHandler>()
             .AddScoped<IDiscoveryChannelBanService, DiscoveryChannelBanService>()
             .AddScoped<IPostDiscoveryChannelBanHandler, PostDiscoveryChannelBanHandler>()
+            .AddScoped<IDiscoveryIdentityHoldRecorder, DiscoveryIdentityHoldRecorder>()
+            .AddScoped<IDiscoveryIdentityHoldService, DiscoveryIdentityHoldService>()
+            .AddScoped<IGetDiscoveryIdentityHoldsHandler, GetDiscoveryIdentityHoldsHandler>()
+            .AddScoped<IPostDiscoveryIdentityHoldResolveHandler, PostDiscoveryIdentityHoldResolveHandler>()
+            .AddScoped<IPostDiscoveryIdentityHoldDismissHandler, PostDiscoveryIdentityHoldDismissHandler>()
             .AddScoped<IDiscoverySubmissionReviewService, DiscoverySubmissionReviewService>()
             // Own QueueClients: the container's QueueClient singleton is the kind-transfer queue (#1415).
             // The poison client is this singleton, not a new credential on every enqueue.
@@ -282,7 +287,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostDiscoverySubmissionRetryHandler, PostDiscoverySubmissionRetryHandler>()
             .AddScoped<IPostDiscoverySubmissionReleaseHandler, PostDiscoverySubmissionReleaseHandler>()
             .AddScoped<IPostDiscoveryReportReleaseHandler, PostDiscoveryReportReleaseHandler>()
-            .AddScoped<IPostDiscoverySubmissionStateHandler, PostDiscoverySubmissionStateHandler>();
+            .AddScoped<IPostDiscoverySubmissionStateHandler, PostDiscoverySubmissionStateHandler>()
+            .AddTimeProviderIfMissing();
 
     public static IServiceCollection AddApiDiscoverySchedule(this IServiceCollection services) =>
         services
