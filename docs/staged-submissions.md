@@ -74,6 +74,29 @@ Committing attaches **every** stored URL (`normalisedUrls`), not only `submitted
 A conflicting or failed URL never aborts the others or the commit (Jon, 12 Dec 2026). `Conflict` also covers a URL that carries a **different service id** than the committed item already holds for that
 service (#1828 / #1830): it cannot be stored on the item, so it is left alone. Detail and flowchart: [staged-submission-commit-urls.md](staged-submission-commit-urls.md).
 
+### Submit lookup: `staged` and `owner` (#1813 PR B / #1851)
+
+`GET api/SubmitUrl?url=` (scopes `curate`, `submit`) gains two optional fields **only while the flag is on**. With the flag off the response is exactly the pre-staging one and neither the staged repository nor the owner router is called. The lookup stays a query: it reads and never writes. These DTOs are not `[ExportContract]` (like the other submit DTOs), so the wire shape is documented here.
+
+```json
+{
+  "known": false,
+  "kind": "podcast-service",
+  "staged": { "id": "5b0c0c1e-0d3f-4c7e-9a52-3c1f5f0f9b11", "kind": "Episode" },
+  "owner": {
+    "title": "Some Channel",
+    "ids": { "youTubeChannelId": "UCxxxxxxxxxxxxxxxxxxxxxx" }
+  }
+}
+```
+
+- `staged { id, kind }`: an active item (Staged, AwaitingSupervisorReview, Committing) exists for the normalised URL (`StagedSubmissionUrlNormaliser`). `kind` is the item's `guess.kind` (omitted when it has none). Visibility matches `GET StagedSubmissions/{id}`: a curator (`curate`, `curate:supervised`) or `supervise` caller sees any item (the lookup route itself admits only `curate` and `submit`), anyone else only their own (non-blank subject), and `staged` is omitted otherwise. A rejected link (BBC News) never has one.
+- `owner { title, ids }`: only when the link is **unknown** (`known: false`), not `ambiguous`, not `rejected`, a Spotify, Apple or YouTube podcast-platform link, and `IEpisodeUrlRouter.RouteByOwner` finds **no podcast and no news organisation / TV show**. `ids` has the `StagedSubmissionOwner` shape (`spotifyShowId`, `applePodcastId`, `youTubeChannelId`, each omitted when absent) and is derived server-side only, never from the client. `title` is the YouTube channel title; it is `null` for Spotify and Apple (Jon, 2026-12-16). `RouteByOwner` calls provider APIs, so a flag-on lookup of an unknown platform link costs those calls; if it throws, `owner` is omitted, the lookup still answers 200 and a Warning prefixed `SubmitLookupOwnerFailed:` is logged.
+
+`staged` is per caller: the Worker (Api#352) must not cache or share a flag-on lookup response across users (a shared cache would leak one submitter's staged id to another).
+
+Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRules.cs`.
+
 ## Jon's hard rules (recorded on #1687)
 
 - A parent created by steering never gets index-all-episodes: the server forces it off, with no include-title regex.

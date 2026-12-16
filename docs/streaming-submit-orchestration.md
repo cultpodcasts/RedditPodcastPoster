@@ -20,6 +20,7 @@ pwsh ./scripts/assert-streaming-submit-contract-copy.ps1
    - Returns `service` (ServiceKeys) for streaming URLs.
    - Does **not** scrape HTML. Unknown streaming returns `{ known: false, kind: streaming, service }` with `podcastName` null.
    - Prepare owns HTML fetch / show-name extract. Contract flag `membershipDoesNotScrape: true` is live.
+   - With `submitStaging:Enabled` on, membership may also carry `staged { id, kind }` (an active staged item for the URL, visible only to its own submitter or a curator) and `owner { title, ids }` (the server-derived channel / show of an unknown, non-ambiguous Spotify, Apple or YouTube link that no podcast or parent claims; `title` is a YouTube channel title only). Both are omitted with the flag off; an owner-lookup failure omits `owner` and the lookup stays 200. This is the one membership path that may call a provider API (the owner lookup), still with no HTML scrape. See [`docs/staged-submissions.md`](staged-submissions.md#submit-lookup-staged-and-owner-1813-pr-b--1851).
 3. **Prepare** (`POST api/SubmitUrl/prepare`) fetches HTML via adapter `ExtractMetaData(url)` and returns meta + `service`.
 4. **Extract** (`POST api/SubmitUrl/extract`) accepts trusted HTML or JSON (`ExtractMetaData(url, html)`) — Worker Browser Rendering / regional scrape Worker path, and BitChute video-API JSON prefetched by the Worker.
 

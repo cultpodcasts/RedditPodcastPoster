@@ -254,6 +254,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostSubmitUrlExtractHandler, PostSubmitUrlExtractHandler>()
             .AddScoped<ISubmitUrlService, SubmitUrlService>()
             .AddScoped<ISubmitUrlLookupService, SubmitUrlLookupService>()
+            .AddScoped<ISubmitUrlLookupAnnotator, SubmitUrlLookupAnnotator>()
             .AddScoped<ISubmitUrlPrepareService, SubmitUrlPrepareService>();
 
     public static IServiceCollection AddApiDiscovery(this IServiceCollection services) =>
