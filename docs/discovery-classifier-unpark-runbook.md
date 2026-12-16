@@ -41,7 +41,7 @@ The order matters. #1124 originally listed "upload blob, then deploy". #1123's o
 
 ### Phase 1 - Retrain and compare (JON/OPS ONLY, production data)
 
-4. JON/OPS: take a fresh Cosmos export with `CosmosDbDownloader` (at minimum the `discovery` container; the export root is the `--export-path` below).
+4. JON/OPS: take a fresh Cosmos export with `CosmosDbDownloader` (the export root is the `--export-path` below). `DiscoveryTrainingExport` needs BOTH an `episode` and a `discovery` folder under that root and throws `DirectoryNotFoundException` if either is missing, so export the episodes and discovery containers (`CosmosDbDownloader --only episodes,discovery`), not `discovery` alone.
 5. JON/OPS: build the console apps from the #1123 branch (or after merge, `main`). Pre-merge, the new options do not exist on `main`; either run from the branch or wait for merge.
 6. JON/OPS: `DiscoveryTrainingExport -e <export-root> -o <analysis-dir>` writes `discovery-results.csv` and `discovery-episode-joins.csv`.
 7. JON/OPS: `DiscoveryTrainingTrain -c <analysis-dir>\discovery-results.csv -o <model-dir>` (add `--target-recall`, `--threshold` or `--include-hidden-rejects` only deliberately; defaults are 0.97, chosen threshold, hidden rejects excluded). Model dir gets zip, manifest, `show-accept-rates.csv`, `training-metrics.txt`; MiniLM ONNX is downloaded unless `--skip-download`. The console prints the metrics file at the end.
@@ -55,8 +55,8 @@ The order matters. #1124 originally listed "upload blob, then deploy". #1123's o
 
 ### Phase 3 - Archive and upload (JON/OPS ONLY)
 
-12. JON/OPS: `.\scripts\upload-discovery-model.ps1 -ModelDirectory <model-dir> -WhatIf` first. [after #1123 merges] It reads the new manifest and reports the archive target; `-WhatIf` uploads nothing.
-13. JON/OPS: run it for real: `az login` then `.\scripts\upload-discovery-model.ps1 -ModelDirectory <model-dir>`. [after #1123 merges] It first copies the live `current/` bundle to `archive/<live ModelVersion>/` and waits for each copy; only then does it overwrite `current/`. Do not pass `-SkipArchive`. Confirm `archive/<old version>/` holds all five files before moving on. (The `main` script has no archive step: if for some reason the upload is run before #1123 is merged, copy `current/` aside by hand first, otherwise the June bundle is lost.)
+12. JON/OPS: `.\scripts\upload-discovery-model.ps1 -ModelDirectory <model-dir> -WhatIf` first. [after #1123 merges] `-WhatIf` uploads nothing, but it still needs `az login` and still downloads the live `current/` manifest (to name the archive folder); archive copies are only described, not made.
+13. JON/OPS: run it for real: `az login` then `.\scripts\upload-discovery-model.ps1 -ModelDirectory <model-dir>`. [after #1123 merges] It first copies the live `current/` bundle to `archive/<live ModelVersion>/` and waits for each copy; only then does it overwrite `current/`. Do not pass `-SkipArchive`. The script archives only the blobs that exist under `current/` (from its list: zip, manifest, `model.onnx`, `vocab.txt`, `show-accept-rates.csv`, `training-metrics.txt`), so what the June bundle held decides what lands in the archive; the June bundle probably has no `show-accept-rates.csv` or `training-metrics.txt` (unverified). Check `archive/<old version>/` against what `current/` held before moving on. (The `main` script has no archive step: if for some reason the upload is run before #1123 is merged, copy `current/` aside by hand first, otherwise the June bundle is lost.)
 14. JON/OPS: restart `discover-infra` so warm workers drop the cached model; Discover syncs the bundle once per process, so otherwise a new model waits for the next cold start. (From #1123's `interim-deployment.md`.)
 
 ### Phase 4 - Verify (see below), then close out
@@ -70,16 +70,14 @@ The order matters. #1124 originally listed "upload blob, then deploy". #1123's o
 
 [after #1123 merges] The file reports, in this order: model version and feature version; label date range; train/calibration/test rows (split by discovery run); train accept rate (show-rate prior); test accepted count and rate; AUC, PR-AUC, log-loss; the chosen hide threshold and how it was chosen (target recall on the calibration slice, or fixed); test shown/hidden/precision/recall at that threshold; the unseen-shows line (rows from shows with no prior history, with their recall and precision); a table of shown/hidden/precision/recall at thresholds 0.02, 0.05, 0.1, 0.2, 0.3, 0.5 and the chosen one. The manifest records the same precision/recall at threshold (`TestPrecisionAtThreshold`, `TestRecallAtThreshold`).
 
-What to compare with the June model:
+What can and cannot be compared with the June model:
 
-- The June model has no `training-metrics.txt`; its comparable numbers are `TestPrecisionAtThreshold` / `TestRecallAtThreshold` in the live `discovery-accept.manifest.json` (threshold 0.05) and the numbers logged at Discover start-up.
-- Recall at the shipped threshold should be about the target (default 0.97) on the test slice. A large drop from the calibration-slice target means the threshold does not hold up out of sample.
-- Hidden share (hidden / test rows) at that recall should be at least as high as June's: the point is to hide more without losing accepts. Precision should not be worse.
-- The unseen-shows recall: new shows have no history, so a low value here means new shows get hidden.
-- Log-loss, AUC and PR-AUC are only comparable between v2 runs: June's probabilities were not calibrated.
-- Check the row counts and `LabelsFrom/To` match the export just taken, and that the "no row has an episode description" warning did not print (it means the CSV predates the description columns).
+- The June bundle has no `training-metrics.txt`. Its manifest holds only `TestPrecisionAtThreshold` and `TestRecallAtThreshold` (threshold 0.05), measured on a different, non-run-split test set, so those two figures are the only June numbers on record and are not a like-for-like benchmark against the new model's test slice.
+- Not comparable (June has no such figure): hidden share, unseen-shows recall, AUC, PR-AUC, log-loss (and June's probabilities were not calibrated).
+- Checks on the new model alone: recall at the chosen threshold should be near the target (default 0.97) on the test slice (a large drop from the calibration-slice target means the threshold does not hold up out of sample); the unseen-shows line (a low recall means new shows get hidden); row counts and `LabelsFrom/To` match the export just taken; the "no row has an episode description" warning did not print (the CSV predates the description columns).
+- Judge June versus new only by the two manifest figures, read as indicative, and say so when reporting.
 
-Acceptance thresholds are Jon's call; none are defined in the repo.
+No pass/fail criteria exist in the repo (open question for Jon below).
 
 ### B. After the code deploy (step 11) and after the upload + restart (step 15)
 
@@ -94,10 +92,10 @@ Acceptance thresholds are Jon's call; none are defined in the repo.
 
 All JON/OPS ONLY.
 
-1. **Restore the archived bundle (the real rollback).** Copy every blob under `archive/<previous ModelVersion>/` back over `current/` in `discovery-models` (the five files: zip, manifest, `model.onnx`, `vocab.txt`, `show-accept-rates.csv`, plus `training-metrics.txt` if archived), then restart `discover-infra`. This is the method in #1123's `interim-deployment.md`. For the June bundle the folder is `archive/1.<trainedAt yyyyMMddTHHmmZ>/`. The new code reads a version-1 bundle correctly (settings threshold), so the code does not need rolling back.
+1. **Restore the archived bundle (the real rollback).** Copy every blob under `archive/<previous ModelVersion>/` back over `current/` in `discovery-models` (whatever the archive holds; for June, the files the June bundle had, see step 13). Blobs the new bundle added that the old one lacked (`show-accept-rates.csv`, `training-metrics.txt`) stay in `current/` unless removed; the version-1 path does not require them, then restart `discover-infra`. This is the method in #1123's `interim-deployment.md`. For the June bundle the folder is `archive/1.<trainedAt yyyyMMddTHHmmZ>/`. The new code reads a version-1 bundle correctly (settings threshold), so the code does not need rolling back.
 2. **Threshold only (partial, stopgap).** Set `discover__scorer__UseManifestThreshold=false` and restart. A feature-version-2 model then hides at `discover__scorer__AutoHideThreshold` (0.05 from bicep) instead of the manifest threshold. This does not restore June behaviour: the calibrated v2 probabilities are on a different scale, so 0.05 is not the same hide share. The setting is not in bicep or `apply-discover-scorer-settings.ps1`; if it is set by hand it will not survive a bicep deploy that rewrites settings, so remove or record it. (Setting name inferred from the other `discover__scorer__*` keys and the `DiscoveryScorerSettings` property; not tested.)
 3. **Switch the scorer off.** `discover__scorer__Enabled=false` (or `.\scripts\apply-discover-scorer-settings.ps1 -Enabled false`, which re-applies the five known settings) stops new results being scored and auto-hidden. bicep sets it `true`, so a provision will turn it back on.
-4. **Already-stored results are not rewritten** by any of the above. Items auto-hidden by the bad model stay `autoHidden=true` in Cosmos. `Console-Apps/DiscoveryScoreBackfill` exists to rescore stored results; whether it should be used after a bad model is a decision for Jon (check its options in `Console-Apps/README.md` first).
+4. **Already-stored results are not rewritten** by any of the above. Items auto-hidden by the bad model stay `autoHidden=true` in Cosmos. `Console-Apps/DiscoveryScoreBackfill` is not a general rescore: it takes `--all-unprocessed` (only unprocessed discovery documents) or `--document-ids`, and unless `--dry-run` is given it overwrites `AcceptProbability` and `AutoHidden` on every result in those documents and saves them. Whether to use it after a bad model is Jon's decision (production write).
 5. If a deploy is blocked by the provision latch, do not bypass it (see `AGENTS.md`).
 
 ## Open questions for Jon
@@ -105,4 +103,4 @@ All JON/OPS ONLY.
 - Order: this runbook uses code-first (per #1123's docs), reversing the "upload blob, then deploy" wording of #1124. Confirm.
 - Option B in #1124 (merge with the flag off) is not a clean flag-off: the flag only changes which threshold is used, and a v2 bundle still changes features and probabilities. Merging with the old bundle still live (step 10) is the real "code first" state.
 - Whether `UseManifestThreshold` should be added to bicep and `apply-discover-scorer-settings.ps1` so the rollback in step 2 is a documented setting.
-- Pass/fail criteria for the metrics comparison.
+- Pass/fail criteria for the metrics comparison (none exist in the repo; only the two June manifest figures are available to compare).
