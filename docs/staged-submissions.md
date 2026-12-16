@@ -133,7 +133,6 @@ The controller reads the header and sets a server-only `StageRequested` on the d
 
 | Item | Ticket | Status |
 | --- | --- | --- |
-| Lookup `staged` and `owner` fields on `GET api/SubmitUrl` | RPP #1813 (second PR) | Open. |
 | Worker routes for the staged endpoints | Api#351 | Merged on the Api side, **not deployed**. |
 | Worker passthrough for the submit header and outcome | Api#352 | Open. |
 | Website Add dialog and pending page | website #756, #757 | Open. |
