@@ -162,7 +162,15 @@ az functionapp restart -g AutomatedInfra -n discover-infra
 
 This is what `deploy-function-local.ps1` does in `FlexBlob` mode (default). Proven when OneDeploy paths fail from Windows (`az webapp deploy` / `az functionapp deploy --src-path` can return 502 on these Flex hosts).
 
-Provision of [`functions.bicep`](../Infrastructure/functions.bicep) creates the `discovery-submission-apply-poison` queue (`DiscoverySubmissionApplyQueueMessage.PoisonQueueName`); a package-only deploy does not.
+Provision of [`functions.bicep`](../Infrastructure/functions.bicep) creates every queue-trigger queue on the `AzureWebJobsStorage` account (#1854); a package-only deploy does not. The scale controller queries each trigger queue on every host start, so an undeclared queue logs `Error querying for queue scale status` until its first enqueue:
+
+| Queue | `-poison` queue | Constant |
+| --- | --- | --- |
+| `discovery-submission-apply` | `discovery-submission-apply-poison` (also a trigger) | `DiscoverySubmissionApplyQueueMessage` |
+| `podcast-backlog-confirm` | `podcast-backlog-confirm-poison` | `PodcastBacklogConfirmQueueMessage.QueueName` |
+| `podcast-kind-transfer` | `podcast-kind-transfer-poison` | `PodcastKindTransferQueueMessage.QueueName` |
+
+Provisioning (Actions `run_provision=true`) is the owner's call. Creating the missing queue manually in the storage account would stop the warning immediately (also the owner's call). A FunctionHost.Tests rule (`QueueTriggerDeclarationRules`) fails when a `[QueueTrigger]` queue is not declared in `functions.bicep`.
 
 ### Do not change app settings
 
