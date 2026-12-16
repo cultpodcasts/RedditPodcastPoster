@@ -72,23 +72,29 @@ public enum StageOutcomeKind
 /// <param name="StagedSubmissionId">The staged document's id for <see cref="StageOutcomeKind.Staged"/>, <see cref="StageOutcomeKind.AlreadyStaged"/> and <see cref="StageOutcomeKind.StagedByOther"/>. The submitter is not exposed. The caller GETs the document; a command returns the id only.</param>
 /// <param name="ImmediateResult">The persisting submit result for <see cref="StageOutcomeKind.Immediate"/>.</param>
 /// <param name="RejectionMessage">Shown to the submitter for <see cref="StageOutcomeKind.Rejected"/>.</param>
+/// <param name="Guess">The stored guess (kind and confidence) of the staged document for the three staged kinds, so a caller that acknowledges the stage needs no second read (#1813). Null otherwise.</param>
+/// <param name="RejectionContentKind">The content kind a rejection is about, when known (a BBC News page is a <c>NewsReport</c>), so the stage path rejects with the same body as the immediate submit (#1813).</param>
 public sealed record StageOutcome(
     StageOutcomeKind Kind,
     Guid? StagedSubmissionId = null,
     SubmitResult? ImmediateResult = null,
-    string? RejectionMessage = null)
+    string? RejectionMessage = null,
+    StagedSubmissionGuess? Guess = null,
+    string? RejectionContentKind = null)
 {
-    public static StageOutcome Staged(Guid stagedSubmissionId) => new(StageOutcomeKind.Staged, stagedSubmissionId);
+    public static StageOutcome Staged(Guid stagedSubmissionId, StagedSubmissionGuess? guess = null) =>
+        new(StageOutcomeKind.Staged, stagedSubmissionId, Guess: guess);
 
-    public static StageOutcome AlreadyStaged(Guid stagedSubmissionId) =>
-        new(StageOutcomeKind.AlreadyStaged, stagedSubmissionId);
+    public static StageOutcome AlreadyStaged(Guid stagedSubmissionId, StagedSubmissionGuess? guess = null) =>
+        new(StageOutcomeKind.AlreadyStaged, stagedSubmissionId, Guess: guess);
 
-    public static StageOutcome ByOther(Guid stagedSubmissionId) =>
-        new(StageOutcomeKind.StagedByOther, stagedSubmissionId);
+    public static StageOutcome ByOther(Guid stagedSubmissionId, StagedSubmissionGuess? guess = null) =>
+        new(StageOutcomeKind.StagedByOther, stagedSubmissionId, Guess: guess);
 
     public static StageOutcome Immediate(SubmitResult result) => new(StageOutcomeKind.Immediate, ImmediateResult: result);
 
-    public static StageOutcome Rejected(string? message) => new(StageOutcomeKind.Rejected, RejectionMessage: message);
+    public static StageOutcome Rejected(string? message, string? contentKind = null) =>
+        new(StageOutcomeKind.Rejected, RejectionMessage: message, RejectionContentKind: contentKind);
 }
 
 public enum DiscardOutcome
