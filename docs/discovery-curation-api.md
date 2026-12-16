@@ -491,6 +491,8 @@ plus report and item comments. No notifications are sent; UIs use `pendingCount`
 | **Default GET** | Omits `autoHidden: true` rows from `results` |
 | **Curator authority** | Scorer never writes `Accepted`/`Rejected`; only POST does |
 
+Retraining and shipping a new model blob: [discovery-classifier-unpark-runbook.md](discovery-classifier-unpark-runbook.md).
+
 Public **discovery-info** counts (site badge / notification) use **visible** results only (`!autoHidden`).
 
 ---
