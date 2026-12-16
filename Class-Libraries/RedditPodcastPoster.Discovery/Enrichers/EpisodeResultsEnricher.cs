@@ -120,7 +120,9 @@ public class EpisodeResultsEnricher(
                         result.IndexAllEpisodes,
                         result.Removed,
                         channelPlaylist ?? string.Empty,
-                        result.SuppressesUnrelatedShows)
+                        result.SuppressesUnrelatedShows,
+                        result.DescriptionRegex,
+                        result.PodcastName)
                     : result).ToArray();
             var combined = parents.Count == 0
                 ? podcastResults
@@ -212,7 +214,9 @@ public class EpisodeResultsEnricher(
                     false,
                     result.Removed,
                     result.YouTubePlaylistId,
-                    result.SuppressesUnrelatedShows);
+                    result.SuppressesUnrelatedShows,
+                    result.DescriptionRegex,
+                    result.PodcastName);
             }
             else
             {
