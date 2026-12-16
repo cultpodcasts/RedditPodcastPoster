@@ -11,6 +11,7 @@ public class GetSubmitUrlLookupHandler(
 {
     private const string CuratorScope = "curate";
     private const string SupervisedCuratorScope = "curate:supervised";
+    private const string SuperviseScope = "supervise";
 
     public async Task<HttpResponseData> Handle(
         IHandlerContext ctx,
@@ -18,10 +19,10 @@ public class GetSubmitUrlLookupHandler(
         CancellationToken cancellationToken)
     {
         var body = await submitUrlLookupService.LookupAsync(url, cancellationToken);
-        // Same curator rule as the staged routes (StagedSubmissionsController): curate or curate:supervised.
+        // Same read-any rule as GET staged (StagedSubmissionsController.CanReadAny, #1848): curate, curate:supervised or supervise.
         var caller = new SubmitUrlLookupCaller(
             ctx.Subject,
-            ctx.HasScope(CuratorScope) || ctx.HasScope(SupervisedCuratorScope));
+            ctx.HasScope(CuratorScope) || ctx.HasScope(SupervisedCuratorScope) || ctx.HasScope(SuperviseScope));
         var annotations = await annotator.Annotate(url, body, caller, cancellationToken);
         return await ctx.Ok(body.ToDto(annotations), cancellationToken);
     }

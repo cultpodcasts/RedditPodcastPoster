@@ -10,7 +10,7 @@ using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api.Services.SubmitUrl;
 
-/// <summary>The caller of a submit lookup: who they are and whether they hold a curator scope.</summary>
+/// <summary>The caller of a submit lookup: who they are and whether they may read any staged item (curate, curate:supervised or supervise).</summary>
 public sealed record SubmitUrlLookupCaller(string? Subject, bool IsCurator);
 
 /// <summary>The optional lookup fields behind <c>submitStaging:Enabled</c> (#1813 PR B); both null when off.</summary>
