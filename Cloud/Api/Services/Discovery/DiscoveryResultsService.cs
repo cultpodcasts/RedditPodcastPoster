@@ -53,11 +53,12 @@ public class DiscoveryResultsService(
     {
         var podcastIds = results.SelectMany(x => x.MatchingPodcastIds).Distinct().ToArray();
 
-        IReadOnlyList<(Guid id, string name, bool isVisible)> referencedPodcasts = podcastIds.Length == 0
+        IReadOnlyList<(Guid id, string name, bool isVisible, string? descriptionRegex)> referencedPodcasts = podcastIds.Length == 0
             ? []
             : await podcastRepository
                 .GetAllBy(x => Enumerable.Contains(podcastIds, x.Id))
-                .Select(podcast => (podcast.Id, podcast.Name, podcast.Removed != true))
+                .Select(podcast => (podcast.Id, podcast.Name, podcast.Removed != true,
+                    (string?)podcast.DescriptionRegex))
                 .ToListAsync(c);
 
         var visibleEpisodeCounts = new Dictionary<Guid, int>();
@@ -81,7 +82,8 @@ public class DiscoveryResultsService(
                 pd => new DiscoveryPodcastInfo(
                     pd.name,
                     pd.isVisible,
-                    visibleEpisodeCounts.TryGetValue(pd.id, out var count) ? count : 0));
+                    visibleEpisodeCounts.TryGetValue(pd.id, out var count) ? count : 0,
+                    DescriptionRegex: pd.descriptionRegex));
         var parentIds = podcastIds.Where(id => !info.ContainsKey(id)).ToArray();
         if (parentIds.Length > 0)
         {
