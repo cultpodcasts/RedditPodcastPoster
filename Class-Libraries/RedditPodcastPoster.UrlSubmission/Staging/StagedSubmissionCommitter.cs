@@ -14,8 +14,8 @@ using RedditPodcastPoster.UrlSubmission.Submitters;
 namespace RedditPodcastPoster.UrlSubmission.Staging;
 
 /// <summary>
-/// The staged commit state machine (cultpodcasts/RedditPodcastPoster#1211 / S7, proposal §3.5), behind
-/// <see cref="SubmitStagingOptions.Enabled"/>. Steps: an If-Match ETag and a Staged state; validate the kind for the
+/// The staged commit state machine (cultpodcasts/RedditPodcastPoster#1211 / S7, proposal §3.5). Commit and supervised Add ignore
+/// <see cref="SubmitStagingOptions.Enabled"/> (#1844); supervisor approve and return still need it on. Steps: an If-Match ETag and a Staged state; validate the kind for the
 /// URL, the parent (exists and is not removed) and the language and identity answers; pre-allocate the parent and
 /// child ids on the document as <c>Committing</c> (ETag-guarded); re-check the catalogue (an existing owner discards
 /// the item as <c>AlreadyExists</c>); write through <see cref="IStagedSubmissionCommitWriter"/>; then <c>Committed</c>.
@@ -63,11 +63,6 @@ public sealed class StagedSubmissionCommitter(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(decision);
-        if (!options.Value.Enabled)
-        {
-            return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Disabled);
-        }
-
         var current = await repository.GetById(id, cancellationToken);
         if (current is null)
         {
@@ -205,11 +200,6 @@ public sealed class StagedSubmissionCommitter(
         bool fromApproval,
         CancellationToken cancellationToken)
     {
-        if (!options.Value.Enabled)
-        {
-            return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Disabled);
-        }
-
         var current = await repository.GetById(id, cancellationToken);
         if (current is null)
         {
