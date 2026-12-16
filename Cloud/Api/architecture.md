@@ -316,3 +316,9 @@ Prefer mocking `IMemoryProbeOrchestrator.Start` → `IMemoryProbeScope` when exe
 | Response mapping | `Dtos/Extensions/PersonExtension.cs`, `Dtos/Mapping/EpisodeDtoMapper.cs` |
 | Errors | `Dtos/ApiErrorResponse.cs` |
 | HTTP JSON helper | `Extensions/ResponseExtensions.cs` |
+
+---
+
+## Podcast backlog confirm (background job, #1668)
+
+`POST podcast/index/{name}/backlog` **accepts** (HTTP 202, `IndexPodcastBacklogAcceptedResponse` with `jobId` and `statusPath`) and a queue-triggered function (`podcast-backlog-confirm`) works through the preview's episodes in batches, persisting progress to the `BacklogConfirmJobs` container (per-item 7-day `ttl`). `GET podcast/index/{name}/backlog/status` is the query (`IndexPodcastBacklogJobStatusResponse`). The 409 `previewExpired` / `indexingInProgress`, 404 and 400 answers are kept at accept time. This is a breaking POST contract: see [docs/backlog-confirm-job.md](../../docs/backlog-confirm-job.md) for the design, convergence rules and deploy order (RPP -> Api -> website).

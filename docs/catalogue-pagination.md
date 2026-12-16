@@ -803,3 +803,7 @@ Before changing pagination, order probes, flags, or `PlaylistOrder`:
 - [ ] Do not treat equal Apple release timestamps as “not newest-first”
 - [ ] If changing hourly gates, update `HourlyIndexingSchedule` / `HourlyIndexingScheduleRules` / cost-analysis notes
 - [ ] Run `dotnet test` on affected `*Tests` projects + `pwsh ./scripts/assert-unit-test-guardrails.ps1 -GitChanged`
+
+## Backlog confirm is a durable job (#1668)
+
+`POST podcast/index/{name}/backlog` no longer runs the confirm inside the request: it returns 202 and a queue worker imports the preview's episodes in batches (each batch is one on-demand `Indexer.Index` with `PreviewedEpisodes`, enrichment scoped to the batch's added and merged episodes), persisting its offset to `BacklogConfirmJobs`. The preview hand-off, its 10-minute life, `409 previewExpired` and the `IndexerPreviewHandoff*` log prefixes are unchanged. See [backlog-confirm-job.md](backlog-confirm-job.md).

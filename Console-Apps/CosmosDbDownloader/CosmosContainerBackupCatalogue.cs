@@ -42,6 +42,9 @@ public static class CosmosContainerBackupCatalogue
                 "EpisodeLookupMisses: index-miss cache (#1558); it is rebuilt by indexing.",
             ["ParentKindTransferJobsContainer"] =
                 "ParentKindTransferJobs: curator job status with a 7 day per-item ttl (#1665).",
+            ["BacklogConfirmJobsContainer"] =
+                "BacklogConfirmJobs: backlog-confirm job status with a 7 day per-item ttl (#1668); resumable " +
+                "operational state, the episodes it saves are backed up with the catalogue.",
             ["IndexPreviewHandoffsContainer"] =
                 "IndexPreviewHandoffs: ephemeral backlog-index preview hand-off with a 10 minute ttl (#1656).",
             ["StagedSubmissionClaimsContainer"] =

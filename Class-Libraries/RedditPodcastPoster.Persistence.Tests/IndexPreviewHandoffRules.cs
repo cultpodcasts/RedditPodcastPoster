@@ -650,4 +650,88 @@ public class IndexPreviewHandoffRules
         read.Episodes.Select(x => x.Title).Should().Equal(episodes.Select(x => x.Title));
         read.Episodes.Should().OnlyContain(x => x.PodcastId == podcastId);
     }
+
+    [Fact(DisplayName =
+        "Retain extends the hand-off of the named attempt (chunks first, header last) so a backlog-confirm job can " +
+        "still read every episode after the 10-minute preview lifetime, and returns the new expiry.")]
+    public async Task retain_extends_header_and_chunks_beyond_the_preview_lifetime()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = _fixture.Create<DateTime>().ToUniversalTime();
+        var episodes = CreateEpisodes(6);
+        var maxEpisodeBytes = JsonSerializer.SerializeToUtf8Bytes(episodes[0], _optionsProvider.GetJsonSerializerOptions()).Length;
+        var sut = CreateStore(maxChunkBytes: maxEpisodeBytes * 2);
+        await sut.Save(podcastId, episodes, 6, 0, now);
+        var attempt = (await sut.Peek(podcastId, now))!.AttemptId;
+        _writeOrder.Clear();
+
+        // Act
+        var expires = await sut.Retain(podcastId, attempt, now.AddMinutes(1), TimeSpan.FromHours(2));
+        var later = await sut.TryGet(podcastId, now.AddMinutes(30));
+
+        // Assert
+        expires.Should().Be(now.AddMinutes(1).AddHours(2));
+        later.Should().NotBeNull();
+        later!.Episodes.Should().HaveCount(6);
+        _writeOrder.Last().Should().Be(nameof(IndexPreviewHandoff), "the header is written last");
+        _writeOrder.Take(_writeOrder.Count - 1).Should().OnlyContain(x => x == nameof(IndexPreviewHandoffChunk));
+        ((IndexPreviewHandoff)_documents[IndexPreviewHandoff.IdFor(podcastId).ToString()])
+            .TimeToLiveSeconds.Should().Be(2 * 60 * 60);
+        ((IndexPreviewHandoffChunk)_documents[IndexPreviewHandoff.ChunkIdFor(podcastId, 0).ToString()])
+            .TimeToLiveSeconds.Should().Be(2 * 60 * 60);
+    }
+
+    [Fact(DisplayName =
+        "Retain answers null and changes nothing when the hand-off is missing, expired or belongs to another attempt, " +
+        "and never shortens a longer expiry, because a job must not resurrect or cut short a different preview.")]
+    public async Task retain_never_resurrects_or_shortens()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = _fixture.Create<DateTime>().ToUniversalTime();
+        var sut = CreateStore();
+        var missing = await sut.Retain(podcastId, _fixture.CreateGuid(), now, TimeSpan.FromHours(1));
+        var savedExpiry = await sut.Save(podcastId, CreateEpisodes(2), 2, 0, now);
+        var attempt = (await sut.Peek(podcastId, now))!.AttemptId;
+
+        // Act
+        var otherAttempt = await sut.Retain(podcastId, _fixture.CreateGuid(), now, TimeSpan.FromHours(1));
+        var shorter = await sut.Retain(podcastId, attempt, now, TimeSpan.FromSeconds(30));
+        var expired = await sut.Retain(podcastId, attempt, now.AddMinutes(11), TimeSpan.FromHours(1));
+
+        // Assert
+        missing.Should().BeNull();
+        otherAttempt.Should().BeNull();
+        shorter.Should().Be(savedExpiry);
+        expired.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Peek answers the live hand-off's attempt and episode count from the header alone (no chunk reads), and null " +
+        "when none exists or it has expired, because the confirm answers previewExpired from one point read.")]
+    public async Task peek_reads_only_the_header()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        var now = _fixture.Create<DateTime>().ToUniversalTime();
+        var sut = CreateStore();
+        var none = await sut.Peek(podcastId, now);
+        await sut.Save(podcastId, CreateEpisodes(3), 3, 1, now);
+        _container.Invocations.Clear();
+
+        // Act
+        var live = await sut.Peek(podcastId, now.AddMinutes(1));
+        var expired = await sut.Peek(podcastId, now.AddMinutes(11));
+
+        // Assert
+        none.Should().BeNull();
+        live.Should().NotBeNull();
+        live!.EpisodeCount.Should().Be(3);
+        live.NewEpisodeCount.Should().Be(3);
+        live.IgnoredEpisodeCount.Should().Be(1);
+        expired.Should().BeNull();
+        _container.Invocations.Should().OnlyContain(i => i.Method.Name == nameof(Container.ReadItemAsync));
+        _container.Invocations.Should().HaveCount(2, "one header read per Peek, no chunk reads");
+    }
 }

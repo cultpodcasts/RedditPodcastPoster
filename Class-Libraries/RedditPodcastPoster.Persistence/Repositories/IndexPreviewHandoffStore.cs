@@ -194,6 +194,101 @@ public sealed class IndexPreviewHandoffStore : IIndexPreviewHandoffStore
             headerResponse.ETag);
     }
 
+    public async Task<IndexPreviewHandoffHeader?> Peek(
+        Guid podcastId,
+        DateTime nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var headerResponse = await ReadHeaderResponse(podcastId, cancellationToken);
+        var header = headerResponse?.Resource;
+        if (header is null || header.PodcastId != podcastId || header.ExpiresUtc <= nowUtc)
+        {
+            return null;
+        }
+
+        return new IndexPreviewHandoffHeader(
+            podcastId,
+            header.AttemptId,
+            header.CreatedUtc,
+            header.ExpiresUtc,
+            header.NewEpisodeCount,
+            header.IgnoredEpisodeCount,
+            header.EpisodeCount);
+    }
+
+    public async Task<DateTime?> Retain(
+        Guid podcastId,
+        Guid expectedAttemptId,
+        DateTime nowUtc,
+        TimeSpan lifetime,
+        CancellationToken cancellationToken = default)
+    {
+        var headerResponse = await ReadHeaderResponse(podcastId, cancellationToken);
+        if (headerResponse is null)
+        {
+            return null;
+        }
+
+        var header = headerResponse.Resource;
+        var newExpiresUtc = nowUtc.Add(lifetime);
+        if (header.AttemptId != expectedAttemptId || header.ExpiresUtc <= nowUtc || header.PodcastId != podcastId)
+        {
+            return null;
+        }
+
+        if (newExpiresUtc <= header.ExpiresUtc)
+        {
+            return header.ExpiresUtc;
+        }
+
+        var ttlSeconds = (int)Math.Ceiling(lifetime.TotalSeconds);
+        // Chunks first and the header last, as Save does: a header that is retained describes chunks that outlive it.
+        for (var index = 0; index < header.ChunkCount; index++)
+        {
+            var chunkId = IndexPreviewHandoff.ChunkIdFor(podcastId, index).ToString();
+            try
+            {
+                var chunkResponse = await _container.ReadItemAsync<IndexPreviewHandoffChunk>(
+                    chunkId, new PartitionKey(chunkId), cancellationToken: cancellationToken);
+                if (chunkResponse.Resource.AttemptId != expectedAttemptId)
+                {
+                    return null;
+                }
+
+                chunkResponse.Resource.TimeToLiveSeconds = ttlSeconds;
+                await _container.UpsertItemAsync(
+                    chunkResponse.Resource,
+                    new PartitionKey(chunkId),
+                    new ItemRequestOptions { IfMatchEtag = chunkResponse.ETag },
+                    cancellationToken);
+            }
+            catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed)
+            {
+                return null;
+            }
+        }
+
+        header.ExpiresUtc = newExpiresUtc;
+        header.TimeToLiveSeconds = ttlSeconds;
+        try
+        {
+            await _container.UpsertItemAsync(
+                header,
+                new PartitionKey(header.Id.ToString()),
+                new ItemRequestOptions { IfMatchEtag = headerResponse.ETag },
+                cancellationToken);
+        }
+        catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed)
+        {
+            return null;
+        }
+
+        _logger.LogInformation(
+            "{method}: Retained the preview hand-off of podcast '{podcastId}' until {expiresUtc:O}.",
+            nameof(Retain), podcastId, newExpiresUtc);
+        return newExpiresUtc;
+    }
+
     public async Task Delete(
         Guid podcastId,
         Guid expectedAttemptId,
