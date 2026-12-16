@@ -301,8 +301,9 @@ public class StagedSubmissionCommitWriterRules
         // Arrange
         var childId = _fixture.Create<Guid>();
         var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, childId);
-        PlannedResult = new SubmitResult(SubmitResultState.EpisodeAlreadyExists, SubmitResultState.None,
-            Episode: NewEpisode(childId));
+        var held = NewEpisode(childId);
+        EpisodeServicePresence.SetYouTubeIdentity(held, "abc");
+        PlannedResult = new SubmitResult(SubmitResultState.EpisodeAlreadyExists, SubmitResultState.None, Episode: held);
         var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
 
         // Act
@@ -311,6 +312,54 @@ public class StagedSubmissionCommitWriterRules
         // Assert
         result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
         _mocker.GetMock<IEpisodeRepository>().Verify(x => x.Save(It.IsAny<Episode>()), Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "an extra stored URL that matches the committed item but carries a different Spotify, Apple or YouTube id than the one the item holds for that service is a Conflict with a reason naming the service, and nothing is saved (#1828)")]
+    [InlineData("https://open.spotify.com/episode/otherSpotifyId", "Spotify")]
+    [InlineData("https://podcasts.apple.com/gb/podcast/x/id1?i=222", "Apple")]
+    [InlineData("https://www.youtube.com/watch?v=otherVideo", "YouTube")]
+    public async Task ExtraUrlWithADifferentHeldServiceIdIsAConflict(string url, string service)
+    {
+        // Arrange
+        var childId = _fixture.Create<Guid>();
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, childId);
+        var held = NewEpisode(childId);
+        EpisodeServicePresence.SetSpotifyIdentity(held, "heldSpotifyId");
+        EpisodeServicePresence.SetAppleIdentity(held, 111);
+        EpisodeServicePresence.SetYouTubeIdentity(held, "heldVideo");
+        PlannedResult = new SubmitResult(SubmitResultState.EpisodeAlreadyExists, SubmitResultState.None, Episode: held);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.AttachUrl(request, new Uri(url));
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.Conflict);
+        result.Message.Should().Be($"The URL carries a different {service} id than this item holds.");
+        _mocker.GetMock<IEpisodeRepository>().Verify(x => x.Save(It.IsAny<Episode>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "an extra stored URL that matches the committed item and carries the SAME id the item holds for that service, or a service the item holds no id for yet, is still Attached (#1828)")]
+    public async Task ExtraUrlWithTheSameOrNoHeldServiceIdStaysAttached()
+    {
+        // Arrange
+        var childId = _fixture.Create<Guid>();
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, childId);
+        var held = NewEpisode(childId);
+        EpisodeServicePresence.SetSpotifyIdentity(held, "sameSpotifyId");
+        EpisodeServicePresence.SetAppleIdentity(held, null);
+        PlannedResult = new SubmitResult(SubmitResultState.EpisodeAlreadyExists, SubmitResultState.None, Episode: held);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var same = await sut.AttachUrl(request, new Uri("https://open.spotify.com/episode/sameSpotifyId"));
+        var noAppleHeld = await sut.AttachUrl(request, new Uri("https://podcasts.apple.com/gb/podcast/x/id1?i=222"));
+
+        // Assert
+        same.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
+        noAppleHeld.Outcome.Should().Be(StagedSubmissionUrlOutcome.Attached);
     }
 
     [Fact(DisplayName =

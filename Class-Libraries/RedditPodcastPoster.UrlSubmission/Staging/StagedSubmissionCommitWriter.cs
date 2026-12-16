@@ -1,4 +1,8 @@
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.YouTube;
+using RedditPodcastPoster.PodcastServices.Apple.Resolvers;
+using RedditPodcastPoster.PodcastServices.Spotify.Resolvers;
 using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
@@ -238,7 +242,13 @@ public sealed class StagedSubmissionCommitWriter(
 
         if (planned.EpisodeResult == SubmitResultState.EpisodeAlreadyExists)
         {
-            return UrlResult(url, StagedSubmissionUrlOutcome.Attached);
+            // The plan writes nothing, so the URL is stored on the item only when it is the one the item already holds.
+            // A matched item (for example found by a Spotify title search) that holds a different id for the URL's
+            // own service keeps that id, so the URL is not stored: report it rather than claim it was attached (#1828).
+            return DifferentHeldServiceId(url, planned.Episode) is { } service
+                ? UrlResult(url, StagedSubmissionUrlOutcome.Conflict,
+                    $"The URL carries a different {service} id than this item holds.")
+                : UrlResult(url, StagedSubmissionUrlOutcome.Attached);
         }
 
         if (planned.Plan is not { IsEmpty: false } plan || !WritesOnlyThisItem(plan, request))
@@ -250,6 +260,50 @@ public sealed class StagedSubmissionCommitWriter(
         await NewCommitter().Commit(plan);
         return UrlResult(url, StagedSubmissionUrlOutcome.Attached);
     }
+
+    /// <summary>
+    /// The service name when <paramref name="url"/> is a Spotify, Apple or YouTube episode URL whose id differs from the
+    /// id the matched episode already holds for that service; null when the ids are equal, the episode holds none for
+    /// that service yet, the URL carries no such id, or there is no matched episode to compare against.
+    /// </summary>
+    private static string? DifferentHeldServiceId(Uri url, Episode? stored)
+    {
+        if (stored is null)
+        {
+            return null;
+        }
+
+        // The id resolvers are pattern based and not host aware (an Apple URL can contain "episode/"), so each is only
+        // consulted for its own service's host.
+        var spotify = IsHost(url, "spotify.com") ? SpotifyIdResolver.GetEpisodeId(url) : null;
+        if (!string.IsNullOrEmpty(spotify)
+            && EpisodeServicePresence.SpotifyEpisodeId(stored) is { } heldSpotify
+            && !string.Equals(spotify, heldSpotify, StringComparison.Ordinal))
+        {
+            return "Spotify";
+        }
+
+        if (IsHost(url, "apple.com") && AppleIdResolver.GetEpisodeId(url) is { } apple
+            && EpisodeServicePresence.AppleEpisodeId(stored) is { } heldApple
+            && apple != heldApple)
+        {
+            return "Apple";
+        }
+
+        if ((IsHost(url, "youtube.com") || IsHost(url, "youtu.be"))
+            && YouTubeIdResolver.Extract(url) is { Length: > 0 } youTube
+            && EpisodeServicePresence.YouTubeEpisodeId(stored) is { } heldYouTube
+            && !string.Equals(youTube, heldYouTube, StringComparison.Ordinal))
+        {
+            return "YouTube";
+        }
+
+        return null;
+    }
+
+    private static bool IsHost(Uri url, string domain) =>
+        url.Host.Equals(domain, StringComparison.OrdinalIgnoreCase)
+        || url.Host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// True when every write of the plan is this item's own save (the child's episode or playable, plus the podcast
