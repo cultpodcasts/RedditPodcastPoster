@@ -9,6 +9,7 @@ using Api.Services.Episodes;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -1188,5 +1189,38 @@ public class EpisodeTvShowMoveServiceRules
         // Assert
         result.Status.Should().Be(EpisodeTvShowMoveStatus.Failed);
         GuardNeverAllocatedOrSaved(podcast.Id, episode.Id);
+    }
+
+    private (List<string> Upserted, List<string> Deleted) CaptureD1()
+    {
+        var upserted = new List<string>();
+        var deleted = new List<string>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => upserted.AddRange(docs.Select(d => d.Id)))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => deleted.AddRange(ids))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        return (upserted, deleted);
+    }
+
+    [Fact(DisplayName =
+        "Moving an episode into a TV show upserts the TV episode's D1 document, which has the episode's id and so replaces the episode's D1 row (#1875, #1885).")]
+    public async Task move_mirrors_tv_episode_upsert_to_d1()
+    {
+        // Arrange
+        var show = SeedShow();
+        var (podcast, episode) = SeedEpisode();
+        var (upserted, deleted) = CaptureD1();
+
+        // Act
+        var result = await MoveToShow(podcast.Id, episode.Id, show.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.Accepted);
+        upserted.Should().Equal(episode.Id.ToString());
+        deleted.Should().Equal();
     }
 }
