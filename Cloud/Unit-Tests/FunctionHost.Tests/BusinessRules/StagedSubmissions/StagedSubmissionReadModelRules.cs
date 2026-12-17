@@ -443,7 +443,7 @@ public class StagedSubmissionReadModelRules
     }
 
     [Fact(DisplayName =
-        "The read model leaks no internal fields: not the submitter subject, supervisor subjects, decision, commit, discardedBy, ttl, discoveryResultId, or guess alternatives, so internals stay server-side.")]
+        "The read model leaks no internal fields: not the raw submitter object, its supervised flag, supervisor subjects, decision, commit, discardedBy, ttl, discoveryResultId, or guess alternatives, so internals stay server-side.")]
     public async Task internal_fields_do_not_leak()
     {
         // Arrange
@@ -465,7 +465,7 @@ public class StagedSubmissionReadModelRules
         // Assert
         foreach (var forbidden in new[]
                  {
-                     "submitter", "subject", "sup|1", "supervisorSubjects", "decision", "commit", "discardedBy",
+                     "submitter", "supervised", "sup|1", "supervisorSubjects", "decision", "commit", "discardedBy",
                      "discoveryResultId", "ttl", "_etag", "alternatives", "modelType"
                  })
         {
