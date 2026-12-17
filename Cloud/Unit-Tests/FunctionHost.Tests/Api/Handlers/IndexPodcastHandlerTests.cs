@@ -287,6 +287,73 @@ public class IndexPodcastHandlerTests
         _ctx.Verify(x => x.Ok(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    private void Shim(PodcastIndexResult? result) =>
+        _mocker.GetMock<IPodcastBacklogConfirmSyncShim>()
+            .Setup(s => s.TryRunAsync(It.IsAny<PodcastBacklogIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(result);
+
+    [Fact(DisplayName =
+        "When the TEMPORARY sync shim ran the confirm inline, the backlog confirm answers the old 200 IndexPodcastResponse " +
+        "and never accepts a job, because an old caller without Prefer: respond-async still binds that body (#1842).")]
+    public async Task backlog_confirm_inline_answers_the_old_200_and_enqueues_nothing()
+    {
+        // Arrange
+        var episode = _fixture.CreateEpisode();
+        Shim(new PodcastIndexResult(
+            PodcastIndexStatus.Ok,
+            new IndexResponse(IndexStatus.Performed, [new IndexedEpisode(episode, true, false, false)])));
+
+        // Act
+        await _mocker.CreateInstance<IndexPodcastHandler>()
+            .HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest("name"), CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Ok(
+            It.Is<IndexPodcastResponse>(r =>
+                r.IndexStatus == IndexStatus.Performed && r.IndexedEpisodes!.Length == 1),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Accepted(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<IPodcastBacklogConfirmEnqueueService>().VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName =
+        "A lease held during the inline shim run is the unchanged 409 { reason: indexingInProgress }, because the shim " +
+        "must not change any rejection contract.")]
+    public async Task backlog_confirm_inline_lease_held_is_the_409()
+    {
+        // Arrange
+        Shim(new PodcastIndexResult(PodcastIndexStatus.AlreadyRunning));
+
+        // Act
+        await _mocker.CreateInstance<IndexPodcastHandler>()
+            .HandleBacklog(_ctx.Object, new PodcastBacklogIndexRequest("name"), CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(
+            It.Is<CatalogueIndexRejection>(r => r.Reason == CatalogueIndexRejection.IndexingInProgress),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the shim steps aside (header present, large backlog, switch off) the backlog confirm is the 202 job exactly " +
+        "as in #1668, and the request carries the Prefer flag to the shim.")]
+    public async Task backlog_confirm_shim_stepping_aside_is_the_202_job()
+    {
+        // Arrange
+        Shim(null);
+        Enqueue(PodcastBacklogConfirmEnqueueStatus.Queued, _fixture.CreateGuid());
+        var request = new PodcastBacklogIndexRequest("name", false, PreferRespondAsync: true);
+
+        // Act
+        await _mocker.CreateInstance<IndexPodcastHandler>().HandleBacklog(_ctx.Object, request, CancellationToken.None);
+
+        // Assert
+        _ctx.Verify(x => x.Accepted(It.IsAny<IndexPodcastBacklogAcceptedResponse>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mocker.GetMock<IPodcastBacklogConfirmSyncShim>().Verify(
+            s => s.TryRunAsync(request, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact(DisplayName =
         "A backlog confirm of an expired preview is still a 409 { reason: previewExpired } and a busy podcast a 409 " +
         "indexingInProgress, because the old rejection contract is preserved on the asynchronous path.")]
