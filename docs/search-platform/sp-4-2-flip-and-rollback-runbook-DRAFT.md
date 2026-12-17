@@ -34,8 +34,11 @@ queries on 17 Dec 2026. The Api and RPP clones were not touched.
      incident is closed. This effect is strongly implied, not tested (UNVERIFIED).
    - Whether every Api file change triggers a production deploy, or only `api` paths, depends on
      dashboard build-watch settings and is UNVERIFIED (docs-only Api#402 still produced a version).
-2. **The "swap `apihost`" wording is stale.** The epic, switchover plan and Api#231 body say "swap
-   `env.apihost`". Api PR #318 (SP-4.1, **open, draft, conflicting**) implements wrangler vars
+2. **The "swap `apihost`" wording is stale (Jon's Q1 option 1, 17 Dec 2026).** The D1 flip is the
+   production `api` Worker's **`searchPrimaryEngine`** setting changing `azure` -> `d1`, **not**
+   `apihost`. The epic, switchover plan and Api#231 body still say "swap `env.apihost`": read that
+   as `searchPrimaryEngine`. **Merging the flip PR deploys production `api` automatically**
+   (Workers Builds, section 0 item 1); there is no separate deploy command. Api PR #318 (SP-4.1, **open, draft, conflicting**) implements wrangler vars
    parsed in `src/searchEngine.ts`:
 
 | Var | Values | Production (today) | Preview (PR #318) |
@@ -161,7 +164,8 @@ guard `infra/terraform/scripts/check-infra-applied.sh`).
 
 **Phase D: re-soak**
 
-10. **Jon's decision: at least 3 consecutive green days on the NEW search Worker**, with the
+10. **Jon's decision (Q8 option 1): at least 3 consecutive green days on the NEW search Worker /
+    FINAL config** (i.e. after the sample-rate PR Api#408 is deployed and any hedge lands), with the
     clock **started after Api#318 is merged** (and the last of steps 6, 9 and any rate change are
     live) so the soak covers the final code. Shadow stays on (rate 0.1, or the raised rate per
     Q-B). The agent reads the soak dashboard / `search_shadow` daily and reports; a day over the
@@ -174,17 +178,29 @@ guard `infra/terraform/scripts/check-infra-applied.sh`).
     Dec and moves with every Api merge, so **re-record if any Api merge lands between recording
     and flipping**. Also (Jon, credentials) a `D1SearchReconcile --full` dry run: drift at most
     0.5%; compare D1 against Cosmos per kind (Film 72 in D1).
-12. (Jon) Approve and merge this runbook (docs-only) before the flip; set the window
-    (lowest-traffic UTC, Q7) and a rollback owner; announce on #1312 and Api#231 (Q-E).
+12. (Jon) Approve and merge this runbook (docs-only) before the flip. **Flip window = chosen by Jon
+    at the time (Q7 option 3); this runbook proposes no date.** The flip needs his **typed GO
+    naming the window**. When he picks, avoid the Sunday R2 sitemap publisher timer (07:37Z on 20
+    Dec and each Sunday) as a constraint. Also set a rollback owner; announce on #1312 and Api#231
+    (Q-E, still OPEN).
+12a. (Jon announces; agents never do) **Api merge freeze (Q-D option 3):** from the typed GO until
+    Jon declares the window closed (after the +24 h checkpoint is green, or on rollback completion
+    plus the revert PR merged) **no Api PR merges**, including docs-only ones (each production
+    `api` merge redeploys `main` and would overwrite a version rollback). Jon announces the freeze
+    start and its lift on #1312 / Api#231; agents hold their Api merges and ask before any
+    exception.
 
 **Phase E: the flip**
 
 13. (Jon) Merge the Api flip PR (SP-4.2 / Api#231) setting production `searchPrimaryEngine: d1`
     and `searchD1Index: production`. **Merge = production deploy** via Workers Builds within about
-    1-2 minutes. Needs in-conversation approval for that exact merge. An agent prepares the PR;
-    Jon merges.
-14. (agent read, then Jon) Verify (section 5), checkpoints +15 min, +1 h, +24 h, then daily for 7
-    days, using Api `docs/search-post-flip-monitoring.md` (Api#402).
+    1-2 minutes (merging the flip PR deploys production `api` automatically). Needs in-conversation
+    approval for that exact merge. An agent prepares the PR; Jon merges.
+13a. (agent, checklist item) **When the flip PR is opened, an agent opens its `git revert` PR the
+    same hour and leaves it UNMERGED** (it cannot exist before the flip PR does). Pre-prepared,
+    never merged unless Jon runs rollback step R3; the PR body says so and links the flip PR.
+14. (agent read, then Jon) Verify (section 5), checkpoints **+15 min, +1 h, +24 h, then daily for 7
+    days (Q8 option 1)**, using Api `docs/search-post-flip-monitoring.md` (Api#402).
 15. (Jon) Merge website #704 (D1-only description clamp / pull-down; needs a main merge with three
     conflicting config files, a fresh visible verdict and label, then undraft) **only after the
     flip is verified**.
@@ -214,20 +230,82 @@ way; use Api#402's post-flip queries.
 
 ## 6. Rollback
 
-**Standard path (Jon-only):** revert the Api flip PR (or set `searchPrimaryEngine: azure`) and
-merge; Workers Builds redeploys. **Fast path (preferred, Q-D):** redeploy the **recorded pre-flip
-`api` version** from step 11 (never the stale 83bd9822). The exact CLI (`cf workers deployments
-create` or `wrangler rollback`) and its speed are **UNVERIFIED** and must be rehearsed on
-`api-preview`. **Trap:** the next Api `main` merge redeploys `main` and overwrites a version
-rollback, so also revert `main` (or freeze Api merges) and merge nothing else to Api `main` until
-the incident is closed. Azure dual-write stays on until G5, so the Azure index is current. There is
-**no automatic Azure fallback** after the flip: a D1 outage is 502/504 to users until Jon rolls
-back.
+**Q-D DECIDED (Jon, option 3 = BOTH, relayed 17 Dec 2026).** Rollback of the D1 flip is, in order:
+
+1. **Redeploy the recorded previous production `api` Worker version immediately** (seconds; stops
+   the bleeding), **THEN**
+2. **merge the pre-prepared revert PR** so Api `main` matches (durable; without it the next Api
+   `main` merge redeploys the D1-primary code and undoes step 1).
+
+Also **freeze Api merges for the whole flip window** (step 12a). Nothing here has been run.
+
+**Pre-flip record (Jon-only to act; agent reads):** the live version moves with every Api merge
+(0d9a90cf at 16:56Z on 17 Dec; read-only re-read at about 18:25Z showed deployment 53a03503 at
+18:22:30Z serving version **595851ab** at 100%, and Api merges since). **RE-READ at flip time**,
+immediately before the typed GO is acted on, and write the id on Api#231 and #1317:
+
+```
+cf workers deployments list --worker api --per-page 3     # first item = live; read-only
+cf workers versions list --worker api --per-page 5        # read-only; ids, created_on, bindings
+npx wrangler deployments list --name api --json           # equivalent, last 10
+npx wrangler versions list --name api --json              # equivalent, last 10
+```
+
+If any Api merge lands between recording and flipping, re-record. Never use the stale 83bd9822.
+
+**Step 1 commands (Jon-only; UNVERIFIED by execution, help and docs only):**
+
+```
+npx wrangler rollback <previous-version-id> --name api -m "SP-4.2 D1 flip rollback" -y
+# dashboard: Workers & Pages > api > Deployments > three-dot menu on the version > Rollback
+```
+
+`wrangler rollback [version-id]` (flags `--name`, `-m/--message`, `-y/--yes`, `--durable-objects-code-update-mode`)
+creates a **new deployment at 100% of the chosen version**; from a split deployment it replaces both
+versions. A `cf` equivalent is `cf workers deployments create --worker api` with a body of
+`strategy: percentage` and `versions: [{version_id, percentage: 100}]` (flags `--strategy`,
+`--bypass-deployment-checks`; exact body syntax UNVERIFIED, check `cf schema workers deployments
+create`). `wrangler versions deploy <version-id>@100 --name api -y` is the other CLI route.
+Prefer `wrangler rollback`: it is the documented rollback path.
+
+**Facts and caveats:**
+
+- **Speed:** Cloudflare says the change takes time to reach every location; typical Worker
+  deployment propagation is seconds, but the actual time on `api` is UNVERIFIED (rehearse on
+  `api-preview`, which is a rollback of the preview Worker and so is itself a preview deploy:
+  Jon-only).
+- **Workers Builds interaction:** production `api` auto-deploys on every Api `main` merge, so
+  **the next merge overwrites the rollback**. That is why the freeze and the revert PR exist. The
+  overwrite is strongly implied, not tested (UNVERIFIED).
+- **Wrangler vars live in the version.** `searchPrimaryEngine` is a wrangler var, so a version
+  redeploy restores the previous var value with the previous code (inferred; UNVERIFIED that the
+  dashboard shows the old var after rollback). Resources (D1, KV, the `SEARCH` service binding)
+  are **not** reverted by a rollback.
+- **Blocks:** rollback is refused if a Durable Object class lifecycle changed, or a bound R2 / KV /
+  queue no longer exists; the deployment API also blocks a rollback to an older version when a
+  secret has changed (`--bypass-deployment-checks` overrides: ask Jon before using it). Only the
+  100 most recent versions are rollback targets, and versions older than 30 days may be deleted.
+  The `api` version number was 606 at 18:25Z, so a day-old target is well inside the limit.
+- **Gradual deployment:** none is used on `api`; deployments are single-version 100%. A split
+  deployment (two versions) is replaced by the rollback.
+- Rollback needs a Cloudflare API token with Workers edit rights: Jon-only (agents never use
+  tokens beyond the read-only listing already authorised).
+
+**Revert PR (step 2):** per step 13a it is opened by an agent the same hour as the flip PR and left
+unmerged; Jon merges it (an Api merge = production deploy, so it also lands the previous code in
+`main`'s next build). Standard fallback if the version redeploy is unavailable: merge the revert
+PR alone (Workers Builds redeploys, about 1-2 minutes). Azure dual-write stays on until G5, so the
+Azure index is current. There is **no automatic Azure fallback** after the flip: a D1 outage is
+502/504 to users until Jon rolls back.
 
 **Triggers (Jon decides; nothing auto-triggers):**
 
+0. **HARD TRIGGER (Q11/Q12 option 1, decided): more than 5% of searches unavailable for 15 minutes
+   in a row -> roll back immediately** (start R1/R2 at once; do not wait for the daily check). The
+   availability limit to investigate beyond is 0.1% unavailable over a rolling 7 days.
 1. V1, V2 or V3 fails on production (broken envelope, wrong engine, exact title/AKA not first).
-2. Error rate above the agreed limit (V4), or a sustained burst of 502/504.
+2. Error rate above the limit (V4: 0.1% unavailable over a rolling 7 days, investigate), or a
+   sustained burst of 502/504 (the 5% / 15 minute hard trigger above is the roll-back-now line).
 3. D1 p95 above the recorded Azure baseline for the agreed window (V5), if Jon enforces it.
 4. Drift above 0.5% that a reconcile cannot clear, or curator edits not reaching D1 (V9).
 5. A user-visible regression Jon judges material (empty results where Azure had hits,
@@ -238,9 +316,9 @@ deploy running within 15 (Q-D).
 
 | Step | Action (all Jon-only) |
 |------|--------|
-| R1 | Announce the rollback and trigger (channel: Q-E) |
-| R2 | Redeploy the recorded `api` version, or revert the flip PR and merge |
-| R3 | Revert or freeze Api `main` so the version rollback is not overwritten |
+| R1 | Announce the rollback and trigger (channel: Q-E, OPEN); the Api merge freeze is already on |
+| R2 | **First:** redeploy the recorded pre-flip `api` version (`wrangler rollback`, above) |
+| R3 | **Then:** merge the pre-prepared `git revert` PR so `main` matches; lift the freeze only after R4 and R3 are done |
 | R4 | Confirm `@search.engine` is `azure` and V1 passes |
 | R5 | Do **not** touch Azure indexers, the Azure index or FilmSearchPusher; no `D1SearchReconcile --rebuild` during an incident unless Jon decides it is the fix |
 | R6 | Record the incident on #231 and #1317; keep D1 dual-write running |
@@ -311,19 +389,37 @@ is merged.
   production deploy) or judge 0.1% over the 7-day window.
 - **Q-C (#1863 C):** hedge (second D1 read, no Azure) or an Azure fallback (needs reversal of the
   24 Nov rule), or neither, before the flip.
-- **Q-D:** rollback mechanism and speed target (standard revert versus recorded-version redeploy;
-  proposal 10 / 15 minutes; rehearse the CLI on api-preview).
-- **Q1:** confirm the flip is `searchPrimaryEngine: azure -> d1` on production `api` by merging the
-  Api PR, and reword the epic and Api#231 ("swap apihost").
-- **Q7 / Q8:** flip window and checkpoints (suggested +15 min, +1 h, +24 h, daily for 7 days);
-  preview soak length and pass rule for Api#230 (suggested 24 h, no 502/504 above 0.1%, ranking
-  proof green).
-- **Q11 / Q12:** post-flip availability limit and window (suggested 0.1% over a rolling hour and
-  24 h); who builds the post-flip view (Api#402 exists).
+Decided by Jon (relayed 17 Dec 2026):
+
+- **Q-D = option 3, BOTH:** rollback = (1) redeploy the recorded previous production `api`
+  version immediately, THEN (2) merge a revert PR so `main` matches; **plus a freeze on Api
+  merges during the flip window.** The revert PR is pre-prepared (opened the same hour as the flip
+  PR by an agent) but NOT merged. The 10 / 15 minute targets remain a proposal; the CLI is to be
+  rehearsed on `api-preview` (UNVERIFIED until then). See section 6.
+- **Q1 = option 1:** the flip is production `api`'s `searchPrimaryEngine` azure -> d1, not
+  `apihost`; merging the flip PR deploys `api` automatically.
+- **Q7 = option 3:** Jon picks the flip date/window himself once the re-soak finishes. No date is
+  proposed here. The flip needs his typed GO naming the window; avoid the Sunday R2 sitemap
+  publisher timer (07:37Z on 20 Dec and each Sunday).
+- **Q11 / Q12 = option 1:** post-flip availability limit is **0.1% of searches unavailable over a
+  rolling 7 days** (investigate beyond it). **HARD ROLLBACK TRIGGER = sustained outage: more than 5%
+  of searches unavailable for 15 minutes in a row -> roll back immediately** (section 6), without
+  waiting for the daily check.
+- **Q8 = option 1:** re-soak is at least 3 green days on the new Worker / FINAL config (after Api#408
+  is deployed and any hedge lands); post-flip checks +15 min, +1 h, +24 h, then daily for 7 days
+  ([search-post-flip-monitoring.md](https://github.com/cultpodcasts/Api/blob/main/docs/search-post-flip-monitoring.md)).
+
+**OPEN (pending from Jon; no answers assumed):**
+
+- Who builds the post-flip view (Api#402 exists; the monitoring-doc change is handled separately
+  in the Api repo).
+- **Q13:** typed-search sample caveat (P5).
 - **Q-E:** where flip and rollback are announced (minimum: notes on #1312 and Api#231 before and
   after).
-- **Q-F:** reject the waiting run and use the manual dispatch (this runbook assumes yes); whether
-  to merge Api#373 first.
+- **Q-F:** HCP token and the stale waiting run 50107167143 (reject it and use the manual
+  dispatch; this runbook assumes yes); whether to merge Api#373 first.
+- Preview soak length and pass rule for Api#230 (suggested 24 h, no 502/504 above 0.1%, ranking
+  proof green).
 - **Api#318 option** A / B / C (section 4 step 9).
 - **Api#369** HCP token-rotation A/B/C.
 
@@ -333,8 +429,11 @@ is merged.
   and runs the full chain (read from the scripts; no run observed).
 - Search Worker behaviour between the migration apply and the deploy.
 - Whether every Api merge or only `api` paths trigger a production deploy (dashboard build-watch).
-- The exact CLI and speed of a production `api` version rollback, and that the next Workers Builds
-  deploy overwrites it (implied, not tested).
+- The exact CLI and speed of a production `api` version rollback (command forms are from `--help`
+  and Cloudflare docs; none was executed), the `cf workers deployments create` body syntax, that
+  the next Workers Builds deploy overwrites a rollback (implied, not tested), that a rollback
+  restores the old wrangler var value, whether the rollback is blocked by a changed secret on
+  `api`, and the real propagation time.
 - Whether Api#401 / Api#403 work against schema 4 or need 0005-0007.
 - Cosmos film and per-kind counts versus D1; weekly reconcile outcomes and drift.
 - `d1SearchProductionEnabled` history; G1/G2 ticket comment history.
