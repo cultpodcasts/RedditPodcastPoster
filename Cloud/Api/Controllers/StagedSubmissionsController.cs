@@ -357,7 +357,7 @@ public class StagedSubmissionsController(
             return ctx.NotFound();
         }
 
-        var response = await ctx.Ok(StagedSubmissionDto.From(submission), ct);
+        var response = await ctx.Ok(StagedSubmissionDto.From(submission, includeSubmittedBy: CanReadAny(ctx)), ct);
         if (!string.IsNullOrWhiteSpace(submission.ETag))
         {
             // Same value as the body's etag (#1817): what approve, return and commit validate as If-Match.
@@ -398,7 +398,7 @@ public class StagedSubmissionsController(
         }
 
         var items = await stagedSubmissionService.List(state, subjectFilter, ct);
-        return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false)).ToArray(), ct);
+        return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false, includeSubmittedBy: readsAny)).ToArray(), ct);
     }
 
     private async Task<HttpResponseData> HandleCommit(

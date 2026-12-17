@@ -75,6 +75,7 @@ public class ContractWireRules
                 "StagedSubmissionProposedParentDto",
                 "StagedSubmissionReturnDto",
                 "StagedSubmissionScrapedDto",
+                "StagedSubmissionSubmittedByDto",
                 "SubjectMatchDto",
                 "SubjectMatchSourceDto",
                 "SubmitUrlResponseIdentityCandidateBody",
