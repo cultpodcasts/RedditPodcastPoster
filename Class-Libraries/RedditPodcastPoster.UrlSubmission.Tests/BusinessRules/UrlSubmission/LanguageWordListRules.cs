@@ -15,12 +15,6 @@ internal sealed record WordListViolation(string Key, string Message);
 /// </summary>
 internal static class LanguageWordListRules
 {
-    /// <summary>Existing lists with fewer than <see cref="MinimumUniqueWords"/> unique words. Tracked in #1815; remove when fixed.</summary>
-    internal static readonly string[] KnownFewUniqueWordLists = ["da", "no"];
-
-    /// <summary>Existing ordered pairs with too few distinctive words. Tracked in #1815; remove when fixed.</summary>
-    internal static readonly string[] KnownFewDistinctivePairs = ["da>no", "no>da"];
-
     /// <summary>Ticket #1797: each new list holds 10-13 function words.</summary>
     internal const int MinimumWords = 10;
 
