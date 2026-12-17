@@ -421,7 +421,9 @@ public class StagedSubmissionsController(
 
         if (!TryBuildDecision(body, out var decision, out var error))
         {
-            return await ctx.BadRequest(new { Message = error }, ct);
+            // The same outcome shape the committer answers with (a superset of the old { message } body).
+            return await ctx.Json(HttpStatusCode.BadRequest,
+                ToCommitOutcomeDto(StagedCommitOutcome.Of(StagedCommitOutcomeKind.InvalidDecision, error)), ct);
         }
 
         var indexingContext = CuratorIndexingContext.Create(indexerOptions.Value);
@@ -502,6 +504,8 @@ public class StagedSubmissionsController(
             ChildId = outcome.ChildId,
             ParentCreated = outcome.ParentCreated,
             Message = outcome.Message,
+            ClaimantId = outcome.ClaimantId,
+            ClaimantKind = outcome.ClaimantKind?.ToString(),
             Urls = outcome.Urls?
                 .Select(x => new StagedSubmissionCommitUrlDto { Url = x.Url, Outcome = x.Outcome.ToString(), Message = x.Message })
                 .ToArray()
@@ -527,6 +531,26 @@ public class StagedSubmissionsController(
         }
 
         var parent = body.Parent;
+        if (kind == ContentKind.Film)
+        {
+            // A film is a one-off with no parent (the committer refuses one too): refuse it here with a clear outcome.
+            if (parent is not null)
+            {
+                error = "A film has no parent.";
+                return false;
+            }
+
+            decision = new StagedSubmissionDecision
+            {
+                Kind = kind,
+                Language = body.LanguageDecision,
+                Identity = body.IdentityDecision,
+                Title = body.Edits?.Title,
+                Description = body.Edits?.Description
+            };
+            return true;
+        }
+
         if (parent is null)
         {
             error = "A parent is required: an existing id or a new draft name.";
@@ -551,6 +575,7 @@ public class StagedSubmissionsController(
         decision = new StagedSubmissionDecision
         {
             Kind = kind,
+            ParentKind = ParentKindOf(kind),
             ParentId = parentId,
             NewParentName = newParentName,
             Language = body.LanguageDecision,
@@ -560,6 +585,18 @@ public class StagedSubmissionsController(
         };
         return true;
     }
+
+    /// <summary>
+    /// The kind of parent a content kind files under (#1861): the commit body names only the kind and the parent, so the
+    /// parent kind is derived. A news report files under a news organisation; a news show parent is not chosen here.
+    /// </summary>
+    private static StagedSubmissionParentKind? ParentKindOf(ContentKind kind) => kind switch
+    {
+        ContentKind.Episode => StagedSubmissionParentKind.Podcast,
+        ContentKind.TvShowEpisode => StagedSubmissionParentKind.TvShow,
+        ContentKind.NewsReport => StagedSubmissionParentKind.NewsOrganisation,
+        _ => null
+    };
 
     private static bool CanRead(IHandlerContext ctx, StagedSubmission submission) =>
         CanReadAny(ctx)
