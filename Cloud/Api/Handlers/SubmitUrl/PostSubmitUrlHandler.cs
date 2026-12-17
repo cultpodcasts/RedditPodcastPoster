@@ -1,16 +1,19 @@
 using System.Net;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Api.Dtos;
 using Api.Models;
 using Api.Services.Discovery;
 using Api.Services.SubmitUrl;
 using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api.Handlers.SubmitUrl;
 
 public class PostSubmitUrlHandler(
     ISubmitUrlService submitUrlService,
+    IOptions<SubmitStagingOptions> submitStaging,
     ILogger<PostSubmitUrlHandler> logger) : IPostSubmitUrlHandler
 {
     /// <summary>The Auth0 permission of a caller who may submit but not curate (the website Submitter).</summary>
@@ -23,6 +26,13 @@ public class PostSubmitUrlHandler(
     {
         // #1416: only a curator resolves a service-link conflict; the flag never comes from the body.
         submitUrlModel.CanResolveServiceLinkConflict = ctx.HasScope(DiscoveryPermissions.Curate);
+        // #1864: with staging on, only a curator may skip it. A caller without the curate scope is staged whatever the
+        // X-Submit-Staging header says (absent, 0 or 1); a curator keeps the header opt-in. With the flag off nothing changes.
+        if (submitStaging.Value is { Enabled: true } && !ctx.HasScope(DiscoveryPermissions.Curate))
+        {
+            submitUrlModel.StageRequested = true;
+        }
+
         // #1813: a header-on submit is staged under the caller's own subject, with the permission the token grants. No
         // subject means no attribution, which the service refuses rather than submitting immediately.
         submitUrlModel.StagingSubmitter = submitUrlModel.StageRequested && !string.IsNullOrWhiteSpace(ctx.Subject)
