@@ -10,6 +10,7 @@ using Api.Services.Episodes;
 using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.Configuration.Options;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -305,6 +306,52 @@ public class EpisodeNewsMoveServiceRules
         document.ContentKind.Should().Be(SearchContentKind.NewsReport);
         (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().BeNull();
         (await _episodes.GetEpisode(podcast.Id, sibling.Id)).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "Moving an episode to a news organisation upserts the news report's D1 document (it has the episode's id, so it replaces the episode's D1 row) after the Azure swap (#1875).")]
+    public async Task move_upserts_the_news_report_d1_document()
+    {
+        // Arrange
+        var organisation = SeedOrganisation();
+        var podcast = SeedChannelScopedPodcast();
+        var episode = SeedEpisode(podcast);
+        var upserted = new List<D1SearchDocument>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => upserted.AddRange(docs))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+
+        // Act
+        var result = await MoveOne(podcast.Id, episode.Id,
+            new EpisodeNewsMoveRequest { NewsOrganisationId = organisation.Id });
+
+        // Assert
+        result.Status.Should().Be(EpisodeNewsMoveStatus.Accepted);
+        var document = upserted.Should().ContainSingle().Subject;
+        document.Id.Should().Be(episode.Id.ToString());
+        document.ContentKind.Should().Be(SearchContentKind.NewsReport);
+    }
+
+    [Fact(DisplayName =
+        "A D1 sync that throws does not fail an episode move to news: it stays Accepted and the episode row is still deleted (#1875).")]
+    public async Task d1_failure_does_not_fail_the_news_move()
+    {
+        // Arrange
+        var organisation = SeedOrganisation();
+        var podcast = SeedChannelScopedPodcast();
+        var episode = SeedEpisode(podcast);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("D1 unreachable"));
+
+        // Act
+        var result = await MoveOne(podcast.Id, episode.Id,
+            new EpisodeNewsMoveRequest { NewsOrganisationId = organisation.Id });
+
+        // Assert
+        result.Status.Should().Be(EpisodeNewsMoveStatus.Accepted);
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().BeNull();
     }
 
     [Fact(DisplayName =

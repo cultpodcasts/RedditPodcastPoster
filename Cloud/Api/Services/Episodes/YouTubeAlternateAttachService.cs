@@ -1,5 +1,7 @@
 using Api.Models;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -29,6 +31,7 @@ public class YouTubeAlternateAttachService(
     INewsReportRepository newsReportRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     IEpisodeServiceMaterialiser episodeServiceMaterialiser,
     IEpisodeFilmMoveService episodeFilmMoveService,
@@ -206,6 +209,7 @@ public class YouTubeAlternateAttachService(
         return await Finish(
             podcast, episode, source, report, report.Title,
             [CataloguePlayableSearchDocument.For(report)],
+            D1SearchDocuments.For(report),
             CatalogueShortId.PlayablePath(report.Title?.Trim() ?? "News", report.Id, CatalogueShortId.NewsReport),
             cancellationToken,
             current => ServiceLinkMerge.Plan(current.Services, source, current.AdditionalYouTube),
@@ -279,6 +283,7 @@ public class YouTubeAlternateAttachService(
         return await Finish(
             podcast, episode, source, latest, latest.Title,
             [CataloguePlayableSearchDocument.For(latest)],
+            D1SearchDocuments.For(latest),
             CatalogueShortId.PlayablePath(latest.Title?.Trim() ?? "Episode", latest.Id, CatalogueShortId.TvShowEpisode),
             cancellationToken,
             current => ServiceLinkMerge.Plan(current.Services, source, current.AdditionalYouTube),
@@ -360,6 +365,7 @@ public class YouTubeAlternateAttachService(
         return await Finish(
             sourcePodcast, sourceEpisode, source, latest, latest.Title,
             [new PodcastEpisode(targetPodcast, latest).ToEpisodeSearchRecord()],
+            D1SearchDocuments.For(targetPodcast, latest),
             CatalogueShortId.PlayablePath(latest.Title?.Trim() ?? "Episode", latest.Id, nameof(ContentKind.Episode)),
             cancellationToken,
             current => ServiceLinkMerge.Plan(current.Services, source, current.AdditionalYouTube),
@@ -451,6 +457,7 @@ public class YouTubeAlternateAttachService(
         TTarget target,
         string? name,
         IReadOnlyList<EpisodeSearchRecord> searchDocuments,
+        D1SearchDocument d1Document,
         string shortLinkPath,
         CancellationToken cancellationToken,
         Func<TTarget, ServiceLinkMergePlan> planOn,
@@ -486,6 +493,11 @@ public class YouTubeAlternateAttachService(
             return new EpisodeYouTubeAlternateAttachResult(
                 EpisodeYouTubeAlternateAttachStatus.Failed, targetId, name, FailureIndexing: true);
         }
+
+        // D1 mirror (#1875): the hard-deleted episode leaves no change-feed signal, so delete its D1 row here and
+        // upsert the target. Never fails the attach.
+        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(Finish), [d1Document]);
+        await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(Finish), [episode.Id]);
 
         await episodeRepository.Delete(podcast.Id, episode.Id);
         logger.LogInformation(

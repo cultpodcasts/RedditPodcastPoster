@@ -6,6 +6,7 @@ using Moq;
 using Moq.AutoMock;
 using Api.Models;
 using Api.Services.Episodes;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -291,6 +292,69 @@ public class YouTubeAlternateAttachServiceRules
         selfResult.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.BadRequest);
         selfResult.Error.Should().Contain("itself");
         _newsReplaces.Should().Be(0);
+    }
+
+    [Fact(DisplayName =
+        "Attaching an episode to a news report deletes the episode's D1 document and upserts the target's, because a hard-deleted episode leaves the change feed no signal and its D1 row would otherwise outlive it until the weekly reconcile (#1875).")]
+    public async Task attach_deletes_the_episode_d1_document_and_upserts_the_target()
+    {
+        // Arrange
+        var (podcast, episode) = SeedSource();
+        var news = SeedNews();
+        var upserted = new List<D1SearchDocument>();
+        var deleted = new List<string>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => upserted.AddRange(docs))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => deleted.AddRange(ids))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, ContentKind.NewsReport, news.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.Accepted);
+        deleted.Should().ContainSingle().Which.Should().Be(episode.Id.ToString());
+        upserted.Should().ContainSingle().Which.Id.Should().Be(news.Id.ToString());
+    }
+
+    [Theory(DisplayName =
+        "A D1 sync failure (a failed result or a thrown exception) does not fail an episode attach: it stays Accepted and the source row is still deleted (#1875).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task d1_failure_does_not_fail_the_attach(bool throws)
+    {
+        // Arrange
+        var (podcast, episode) = SeedSource();
+        var news = SeedNews();
+        var failed = new D1SearchSyncResult(0, 0,
+            [new D1SearchSyncFailure(episode.Id.ToString(), D1SearchSyncOperation.Delete, 1, "HTTP 503", DateTime.UtcNow)]);
+        var client = _mocker.GetMock<ID1SearchSyncClient>();
+        var upsert = client.Setup(c => c.UpsertDocuments(
+            It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()));
+        var delete = client.Setup(c => c.DeleteDocuments(
+            It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()));
+        if (throws)
+        {
+            upsert.ThrowsAsync(new HttpRequestException("D1 unreachable"));
+            delete.ThrowsAsync(new HttpRequestException("D1 unreachable"));
+        }
+        else
+        {
+            upsert.ReturnsAsync(failed);
+            delete.ReturnsAsync(failed);
+        }
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, ContentKind.NewsReport, news.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.Accepted);
+        var stored = () => _episodes.GetStored(episode.Id);
+        stored.Should().Throw<KeyNotFoundException>();
     }
 
     [Fact(DisplayName =
