@@ -567,6 +567,61 @@ public class DiscoveryKindClassificationRules
         result.PlayableId.Should().Be(film.Id);
     }
 
+    [Fact(DisplayName =
+        "A curator who selects an existing film for a discovered Spotify episode of a podcast show attaches the Spotify link to that film and creates no podcast episode and no second film, because a film that a show republishes is a copy of the film, not an episode (#1695).")]
+    public async Task selected_existing_film_takes_the_spotify_link_and_creates_nothing_else()
+    {
+        // Arrange
+        UseFlag(true);
+        var url = SpotifyUrl();
+        var existing = new Film(_fixture.CreateTitle())
+        {
+            Services = new Dictionary<string, ServiceLink>
+            {
+                [ServiceKeys.YouTube] = new() { Url = YouTubeUrl() }
+            }
+        };
+        _films.Add(existing);
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetFilmForUpdate(existing.Id))
+            .ReturnsAsync(new FilmVersion(existing, "etag-1"));
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.TryReplace(existing, "etag-1"))
+            .ReturnsAsync(true);
+        var spotifyEpisodeId = _fixture.CreateSpotifyId();
+        CategoriserReturns(url, new CategorisedItem(
+            null, null, null,
+            new CategorisedSpotifyItem(
+                _fixture.CreateSpotifyId(), spotifyEpisodeId, _fixture.CreateTitle(), _fixture.Create<string>(),
+                _fixture.Create<string>(), _fixture.CreateTitle(), _fixture.Create<string>(),
+                DomainTestFixture.UtcToday, _fixture.CreateDuration(), url, false, null),
+            null, null, null, Service.Spotify));
+        UseRealPipeline();
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+        var options = DiscoveryOptions() with
+        {
+            KindChoice = DiscoveryKindChoice.Select,
+            SelectedKindKey = DiscoveryKindKeys.Film(existing.Id),
+            ClassificationSignals = new SubmitClassificationSignals(url, MadeAsFilm: true),
+            TargetFilmId = existing.Id
+        };
+
+        // Act
+        var result = await sut.Submit(Result(spotify: url), new IndexingContext(), options);
+
+        // Assert
+        _films.Should().ContainSingle().Which.Should().BeSameAs(existing);
+        existing.Services.Should().ContainKey(ServiceKeys.Spotify);
+        existing.Services![ServiceKeys.Spotify].Url.Should().Be(url);
+        existing.Services.Should().ContainKey(ServiceKeys.YouTube);
+        result.Episode.Should().BeNull();
+        result.ContentKind.Should().Be(SubmitClassification.Film);
+        result.PlayableId.Should().Be(existing.Id);
+        result.FilmSearchSource.Should().BeSameAs(existing);
+        _mocker.GetMock<IFilmRepository>().Verify(x => x.Save(It.IsAny<Film>()), Times.Never);
+        _mocker.GetMock<IFilmRepository>().Verify(x => x.TryReplace(existing, "etag-1"), Times.Once);
+    }
+
     private static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)
     {
         foreach (var item in items)
