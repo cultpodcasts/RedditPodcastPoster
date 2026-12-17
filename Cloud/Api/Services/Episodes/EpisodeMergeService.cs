@@ -1,5 +1,7 @@
 using Api.Models;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.Curation;
@@ -26,6 +28,7 @@ public class EpisodeMergeService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     IEpisodeServiceMaterialiser episodeServiceMaterialiser,
     ILogger<EpisodeMergeService> logger) : IEpisodeMergeService
@@ -164,6 +167,12 @@ public class EpisodeMergeService(
                 return new EpisodeMergeResult(
                     EpisodeMergeStatus.Failed, target.Id, FailureIndexing: true);
             }
+
+            // D1 mirror (#1885): hard-deleted sources leave the change feed no signal, so delete their D1 rows and
+            // upsert the surviving target. Never throws; a D1 failure does not fail the merge.
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(MergeAsync),
+                [D1SearchDocuments.For(podcast, target)]);
+            await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(MergeAsync), sourceIds);
 
             foreach (var source in sources)
             {

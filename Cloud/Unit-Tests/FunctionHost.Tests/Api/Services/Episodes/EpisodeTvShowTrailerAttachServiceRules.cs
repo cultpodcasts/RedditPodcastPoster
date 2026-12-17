@@ -11,6 +11,7 @@ using Api.Services.TvShows;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -1256,5 +1257,38 @@ public class EpisodeTvShowTrailerAttachServiceRules
         _createdShows.Should().BeEmpty();
         _claims.Owner(episode.Id).Should().BeNull();
         (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+    }
+
+    private (List<string> Upserted, List<string> Deleted) CaptureD1()
+    {
+        var upserted = new List<string>();
+        var deleted = new List<string>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => upserted.AddRange(docs.Select(d => d.Id)))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => deleted.AddRange(ids))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        return (upserted, deleted);
+    }
+
+    [Fact(DisplayName =
+        "Attaching an episode as a TV show trailer deletes the episode's D1 document, because a hard-deleted episode leaves the change feed no signal and the trailer is not itself a search document (#1875, #1885).")]
+    public async Task attach_mirrors_episode_delete_to_d1()
+    {
+        // Arrange
+        var show = SeedShow();
+        var (podcast, episode) = SeedEpisode();
+        var (upserted, deleted) = CaptureD1();
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, show.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Accepted);
+        upserted.Should().Equal();
+        deleted.Should().Equal(episode.Id.ToString());
     }
 }
