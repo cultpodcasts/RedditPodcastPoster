@@ -4,6 +4,7 @@ using Api.Services.TvShows;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Cosmos;
@@ -56,6 +57,7 @@ public class EpisodeTvShowTrailerAttachService(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ICatalogueIdentityEnricher identityEnricher,
     IFileKeyAllocator fileKeyAllocator,
@@ -218,6 +220,9 @@ public class EpisodeTvShowTrailerAttachService(
                 // which adds the trailer again and puts the episode's removal from search back in step.
                 return Failed(show);
             }
+
+            // D1 mirror (#1875): a hard-deleted episode leaves no change-feed signal, so delete its D1 row here.
+            await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(AttachAsync), [episode.Id]);
 
             await episodeRepository.Delete(podcast.Id, episode.Id);
             logger.LogInformation(

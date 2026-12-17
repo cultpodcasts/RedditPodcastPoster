@@ -3,6 +3,7 @@ using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Cosmos;
@@ -48,6 +49,7 @@ public class EpisodeFilmMoveService(
     IEpisodeRepository episodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ICatalogueIdentityEnricher identityEnricher,
     IIdentityMetadataEnricher identityMetadata,
@@ -147,6 +149,9 @@ public class EpisodeFilmMoveService(
                     nameof(MoveAsync), film.Id);
                 return new EpisodeFilmMoveResult(EpisodeFilmMoveStatus.Failed, film.Id, film.Name, FailureIndexing: true);
             }
+
+            // D1 mirror (#1875): the film has the episode's id, so its upsert replaces the episode's D1 row.
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(MoveAsync), [D1SearchDocuments.For(film)]);
 
             await episodeRepository.Delete(podcast.Id, episode.Id);
             logger.LogInformation(
@@ -338,6 +343,10 @@ public class EpisodeFilmMoveService(
             await RestoreEpisodeSearchDocument(podcast, episode, cancellationToken);
             return new EpisodeFilmMoveResult(EpisodeFilmMoveStatus.Failed, film.Id, film.Name, FailureIndexing: true);
         }
+
+        // D1 mirror (#1875): upsert the film and delete the episode's D1 row (no change-feed signal for a hard delete).
+        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(MergeIntoFilmAsync), [D1SearchDocuments.For(film)]);
+        await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(MergeIntoFilmAsync), [episode.Id]);
 
         await episodeRepository.Delete(podcast.Id, episode.Id);
         logger.LogInformation(

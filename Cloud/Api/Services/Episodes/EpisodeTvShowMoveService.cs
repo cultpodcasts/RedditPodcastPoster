@@ -2,6 +2,7 @@ using Api.Models;
 using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Catalogue;
@@ -53,6 +54,7 @@ public class EpisodeTvShowMoveService(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ICatalogueIdentityEnricher identityEnricher,
     IEpisodeServiceMaterialiser episodeServiceMaterialiser,
@@ -169,6 +171,9 @@ public class EpisodeTvShowMoveService(
                     nameof(MoveAsync), tvEpisode.Id);
                 return TvShowMoveTarget.Failed(show!, tvEpisode, created);
             }
+
+            // D1 mirror (#1875): the TV episode has the episode's id, so its upsert replaces the episode's D1 row.
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(MoveAsync), [D1SearchDocuments.For(tvEpisode)]);
 
             // Last check before the only irreversible step: a concurrent delete of the show or the new TV episode
             // would leave the episode with nowhere to live once its row is gone.
