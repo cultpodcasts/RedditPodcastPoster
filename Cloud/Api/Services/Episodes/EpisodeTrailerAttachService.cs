@@ -4,6 +4,7 @@ using Api.Services.Films;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Episodes;
@@ -46,6 +47,7 @@ public class EpisodeTrailerAttachService(
     IEpisodeRepository episodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ICatalogueIdentityEnricher identityEnricher,
     IIdentityMetadataEnricher identityMetadata,
@@ -207,6 +209,10 @@ public class EpisodeTrailerAttachService(
                 // indexing failure: the client prompts a re-send, which puts both back in step.
                 return Failed(film);
             }
+
+            // D1 mirror (#1875): upsert the film and delete the episode's D1 row (no change-feed signal for a hard delete).
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(AttachAsync), [D1SearchDocuments.For(film)]);
+            await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(AttachAsync), [episode.Id]);
 
             await episodeRepository.Delete(podcast.Id, episode.Id);
             logger.LogInformation(
