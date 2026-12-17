@@ -178,6 +178,34 @@ guard `infra/terraform/scripts/check-infra-applied.sh`).
     Dec and moves with every Api merge, so **re-record if any Api merge lands between recording
     and flipping**. Also (Jon, credentials) a `D1SearchReconcile --full` dry run: drift at most
     0.5%; compare D1 against Cosmos per kind (Film 72 in D1).
+11a. **Typed-search replay (Q13 option 1, decided): PRE-FLIP step, before the typed GO.** Closes the
+    typed-search evidence gap with (a) the Api#403 replay of captured typed queries before the flip
+    and (b) the raised sample rate during the re-soak (Q-B, Api#408). Details:
+    - **Who runs it:** Jon, or an authenticated agent holding a **read-only D1 token**. Agents do
+      **NOT** run it against production unless Jon gives a **typed go naming the run**. Without
+      that go an agent only prepares the input and reads the report Jon produced.
+    - **Invocation (from Api `workers/search/README.md`, read via `gh api`, not executed):**
+      `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (read-only D1, from the environment, never
+      committed or pasted), `SEARCH_LIVE_D1_ID` (production `cultpodcasts-search`),
+      `SEARCH_LIVE_CONFIRM` (same value), `SEARCH_LIVE_WORKER_VERSION`
+      (`cf workers deployments list --worker search`), `SEARCH_REPLAY_INPUT=<path to the JSONL>`,
+      optional `SEARCH_REPLAY_K` (1..50, default 10) and `SEARCH_REPLAY_LIMIT` (quick first run),
+      then `npm run search:replay:live` from the Api clone. Whether it works against schema 4 or
+      needs 0005-0007 is UNVERIFIED (see P6); it runs read-only through the #401 adapter and
+      aborts on any refused write.
+    - **Input:** JSONL, one object per line `{"query", "filter"?, "expectedTopIds"?}` built from
+      the api Worker's `search shadow` log lines with `queryKind = "text"` (`queryText`, `filter`,
+      `azure.topIds`; skip lines where `azure.status` is not 200 or `azure.error` is set), via
+      Workers Observability. **The set is thin:** the sampler captures only a fraction of typed
+      searches (typed shadow samples so far were 5, 5, 2, 1, 1; about 1.5% of traffic is free
+      text). The raised sample rate (0.3) grows it during the re-soak. **If the set is thin, say
+      so in the report and on #1317**; a `no divergence` verdict speaks only for the captured
+      queries. How many queries were captured is UNVERIFIED until it is built.
+    - **Privacy:** the input and the report (`harness/out/replay-report.md` / `.json`) contain
+      **REAL TYPED TEXT**. They stay **out of git and public threads**; store only in the private
+      notes folder; never paste queries into PRs or issues (post only counts and the verdict).
+    - **Pass:** verdict `no divergence` only; `INCONCLUSIVE`, `DIVERGENCES PRESENT` or `PARTIAL`
+      is not a pass and goes to Jon.
 12. (Jon) Approve and merge this runbook (docs-only) before the flip. **Flip window = chosen by Jon
     at the time (Q7 option 3); this runbook proposes no date.** The flip needs his **typed GO
     naming the window**. When he picks, avoid the Sunday R2 sitemap publisher timer (07:37Z on 20
@@ -405,6 +433,8 @@ Decided by Jon (relayed 17 Dec 2026):
   rolling 7 days** (investigate beyond it). **HARD ROLLBACK TRIGGER = sustained outage: more than 5%
   of searches unavailable for 15 minutes in a row -> roll back immediately** (section 6), without
   waiting for the daily check.
+- **Q13 = option 1:** close the typed-search evidence gap with the Api#403 replay before the flip
+  (step 11a) plus the raised sample rate during the re-soak (Q-B, Api#408).
 - **Q8 = option 1:** re-soak is at least 3 green days on the new Worker / FINAL config (after Api#408
   is deployed and any hedge lands); post-flip checks +15 min, +1 h, +24 h, then daily for 7 days
   ([search-post-flip-monitoring.md](https://github.com/cultpodcasts/Api/blob/main/docs/search-post-flip-monitoring.md)).
@@ -413,7 +443,6 @@ Decided by Jon (relayed 17 Dec 2026):
 
 - Who builds the post-flip view (Api#402 exists; the monitoring-doc change is handled separately
   in the Api repo).
-- **Q13:** typed-search sample caveat (P5).
 - **Q-E:** where flip and rollback are announced (minimum: notes on #1312 and Api#231 before and
   after).
 - **Q-F:** HCP token and the stale waiting run 50107167143 (reject it and use the manual
