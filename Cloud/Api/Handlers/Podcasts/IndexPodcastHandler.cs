@@ -13,6 +13,7 @@ public class IndexPodcastHandler(
     IPodcastIndexService podcastIndexService,
     IPodcastBacklogConfirmEnqueueService backlogConfirmEnqueueService,
     IPodcastBacklogConfirmStatusService backlogConfirmStatusService,
+    IPodcastBacklogConfirmSyncShim backlogConfirmSyncShim,
     ILogger<IndexPodcastHandler> logger) : IIndexPodcastHandler
 {
     public Task<HttpResponseData> Handle(
@@ -23,13 +24,22 @@ public class IndexPodcastHandler(
 
     /// <summary>
     /// Command (#1668): accepts the backlog confirm and returns 202 with the job id; the work runs in a durable background
-    /// job and the client GETs the status route. Never a synchronous 200: that is a breaking change for the old clients.
+    /// job and the client GETs the status route. The only synchronous 200 left is the TEMPORARY compatibility shim
+    /// (#1842, removal ticket #1858): no <c>Prefer: respond-async</c> and a small kept preview.
     /// </summary>
     public async Task<HttpResponseData> HandleBacklog(
         IHandlerContext ctx,
         PodcastBacklogIndexRequest request,
         CancellationToken c)
     {
+        // TEMPORARY (#1842): the shim answers the old synchronous outcome for a small kept preview when the caller did not
+        // send Prefer: respond-async; null means the durable job path below answers exactly as in #1668.
+        var inline = await backlogConfirmSyncShim.TryRunAsync(request, c);
+        if (inline is not null)
+        {
+            return await Respond(ctx, () => Task.FromResult(inline), CatalogueIndexRejection.BacklogTimedOutMessage, c);
+        }
+
         var result = await backlogConfirmEnqueueService.EnqueueAsync(request, c);
         return result.Status switch
         {
