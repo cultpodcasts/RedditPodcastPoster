@@ -9,6 +9,7 @@ using Api.Services.Episodes;
 using Api.Services.Films;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -456,5 +457,38 @@ public class EpisodeFilmMergeIntoExistingRules
         result.Error.Should().Contain(other.Id.ToString());
         _filmSaves.Should().Be(0);
         _episodes.GetStored(episode.Id).Should().NotBeNull();
+    }
+
+    private (List<string> Upserted, List<string> Deleted) CaptureD1()
+    {
+        var upserted = new List<string>();
+        var deleted = new List<string>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => upserted.AddRange(docs.Select(d => d.Id)))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => deleted.AddRange(ids))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        return (upserted, deleted);
+    }
+
+    [Fact(DisplayName =
+        "Merging an episode into an existing film upserts the film's D1 document and deletes the episode's D1 document, because a hard-deleted episode leaves the change feed no signal (#1875, #1885).")]
+    public async Task merge_mirrors_film_upsert_and_episode_delete_to_d1()
+    {
+        // Arrange
+        var (podcast, episode) = SeedYouTubeEpisode();
+        var film = SeedFilm();
+        var (upserted, deleted) = CaptureD1();
+
+        // Act
+        var result = await Merge(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Accepted);
+        upserted.Should().Equal(film.Id.ToString());
+        deleted.Should().Equal(episode.Id.ToString());
     }
 }
