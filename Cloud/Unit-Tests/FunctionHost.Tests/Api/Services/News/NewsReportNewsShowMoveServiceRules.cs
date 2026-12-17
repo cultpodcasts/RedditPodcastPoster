@@ -5,6 +5,7 @@ using Moq;
 using Moq.AutoMock;
 using Api.Models;
 using Api.Services.News;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -162,6 +163,90 @@ public class NewsReportNewsShowMoveServiceRules
         _mocker.CreateInstance<NewsReportNewsShowMoveService>().MoveAsync(
             new NewsReportNewsShowMoveCommand(targetShowId, reportIds.ToList()),
             CancellationToken.None);
+
+    private List<D1SearchDocument> CaptureD1Upserts()
+    {
+        var upserted = new List<D1SearchDocument>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((documents, _) => upserted.AddRange(documents))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        return upserted;
+    }
+
+    [Fact(DisplayName =
+        "A show-only report move (same organisation, same search terms, so no Azure push) upserts the report's D1 document with newsShowId and newsShowName, so D1 does not wait for the hourly change feed (#1875).")]
+    public async Task show_only_move_upserts_d1_document_with_show_fields()
+    {
+        // Arrange
+        var organisation = CreateOrganisation();
+        var show = SeedShow(organisation);
+        var report = SeedReport(organisation);
+        var upserted = CaptureD1Upserts();
+
+        // Act
+        var result = await Move(show.Id, [report.Id]);
+
+        // Assert
+        result.Status.Should().Be(NewsReportNewsShowMoveStatus.Accepted);
+        var document = upserted.Should().ContainSingle().Subject;
+        document.Id.Should().Be(report.Id.ToString());
+        document.NewsShowId.Should().Be(show.Id.ToString());
+        document.NewsShowName.Should().Be(show.Name);
+    }
+
+    [Fact(DisplayName =
+        "Clearing a report's show upserts its D1 document with null newsShowId and newsShowName (#1875).")]
+    public async Task clearing_show_upserts_d1_document_with_nulls()
+    {
+        // Arrange
+        var organisation = CreateOrganisation();
+        var show = SeedShow(organisation);
+        var report = SeedReport(organisation, item => item.SetNewsShowProperties(show));
+        var upserted = CaptureD1Upserts();
+
+        // Act
+        var result = await Move(null, [report.Id]);
+
+        // Assert
+        result.Status.Should().Be(NewsReportNewsShowMoveStatus.Accepted);
+        var document = upserted.Should().ContainSingle().Subject;
+        document.Id.Should().Be(report.Id.ToString());
+        document.NewsShowId.Should().BeNull();
+        document.NewsShowName.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "A D1 sync failure (a failed result or a thrown exception) does not fail a report show move: it stays Accepted with the reports saved (#1875).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task d1_failure_does_not_fail_the_move(bool throws)
+    {
+        // Arrange
+        var organisation = CreateOrganisation();
+        var show = SeedShow(organisation);
+        var report = SeedReport(organisation);
+        var client = _mocker.GetMock<ID1SearchSyncClient>();
+        var setup = client.Setup(c => c.UpsertDocuments(
+            It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()));
+        if (throws)
+        {
+            setup.ThrowsAsync(new HttpRequestException("D1 unreachable"));
+        }
+        else
+        {
+            setup.ReturnsAsync(new D1SearchSyncResult(0, 0,
+                [new D1SearchSyncFailure(report.Id.ToString(), D1SearchSyncOperation.Upsert, 1, "HTTP 503", DateTime.UtcNow)]));
+        }
+
+        // Act
+        var result = await Move(show.Id, [report.Id]);
+
+        // Assert
+        result.Status.Should().Be(NewsReportNewsShowMoveStatus.Accepted);
+        result.MovedReportIds.Should().BeEquivalentTo([report.Id]);
+        _savedReports.Should().ContainSingle();
+    }
 
     [Fact(DisplayName =
         "Moving reports of the show's own organisation onto the show patches their newsShowId and newsShowName in place, keeps ids, raises latestReleased for a newer report, and never calls the organisation move.")]

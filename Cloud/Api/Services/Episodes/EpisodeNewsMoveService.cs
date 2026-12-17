@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.EntitySearchIndexer;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Catalogue;
@@ -64,6 +65,7 @@ public class EpisodeNewsMoveService(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IFileKeyAllocator fileKeyAllocator,
     ICatalogueNameRedirectGuard nameRedirectGuard,
     IShortnerService shortnerService,
@@ -476,6 +478,15 @@ public class EpisodeNewsMoveService(
             .ToList();
         var uploaded = documents.Count == 0 || await searchSwap.UploadAsync(documents, cancellationToken);
         var deleted = excluded.Count == 0 || await searchSwap.DeleteAsync(excluded, cancellationToken);
+        if (uploaded && deleted)
+        {
+            // D1 mirror (#1875), after Azure succeeded as in EpisodePodcastMoveService. The report has the episode's
+            // id, so its upsert replaces the episode row; an excluded (removed) report is deleted.
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(SwapSearch),
+                reports.Where(report => !excluded.Contains(report.Id)).Select(D1SearchDocuments.For).ToList());
+            await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(SwapSearch), excluded);
+        }
+
         return uploaded && deleted;
     }
 
