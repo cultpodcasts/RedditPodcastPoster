@@ -31,7 +31,7 @@ public class StagedSubmissionSubmitterReadRules
     private const string Submitter = "auth0|submitter-1";
     private readonly AutoMocker _mocker = new();
 
-    private StagedSubmissionsController Build(string permission, string subject)
+    private StagedSubmissionsController Build(string? permission, string subject, string? oauthScope = null)
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(
             NullLogger<StagedSubmissionsController>.Instance);
@@ -40,9 +40,17 @@ public class StagedSubmissionSubmitterReadRules
         _mocker.Use(Options.Create(new IndexerOptions { ReleasedDaysAgo = 7 }));
         var claims = new List<ClientPrincipalClaim>
         {
-            new() { Type = "permissions", Value = permission },
             new() { Type = ClaimTypes.NameIdentifier, Value = subject }
         };
+        foreach (var granted in (permission ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            claims.Add(new ClientPrincipalClaim { Type = "permissions", Value = granted });
+        }
+
+        if (oauthScope is not null)
+        {
+            claims.Add(new ClientPrincipalClaim { Type = "scope", Value = oauthScope });
+        }
         _mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(new ClientPrincipal { Claims = claims });
@@ -194,9 +202,57 @@ public class StagedSubmissionSubmitterReadRules
         var result = await sut.Discard(req.Object, item.Id, new StagedSubmissionDiscardRequest { Reason = "no" }, req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
-        result.StatusCode.Should().BeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized);
+        result.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized);
         _mocker.GetMock<IStagedSubmissionService>().Verify(
             s => s.Discard(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<StagedSubmissionActor>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "Scope combinations decide the staged read: submit+supervise and curate:supervised+supervise read any subject's item and see submittedBy (supervise is a read scope whatever else is held), and a caller with no read scope at all is refused without any submitter data.")]
+    [InlineData("submit supervise", HttpStatusCode.OK, true)]
+    [InlineData("curate:supervised supervise", HttpStatusCode.OK, true)]
+    [InlineData("admin", HttpStatusCode.Unauthorized, false)]
+    [InlineData("", HttpStatusCode.Unauthorized, false)]
+    public async Task scope_combinations_for_get(string scopes, HttpStatusCode expected, bool seesSubmittedBy)
+    {
+        // Arrange
+        var item = Item();
+        var sut = Build(scopes, "reader|1");
+
+        // Act
+        var got = await Get(sut, item.Id);
+        var listed = await List(sut);
+
+        // Assert
+        got.StatusCode.Should().Be(expected);
+        listed.StatusCode.Should().Be(expected);
+        using var single = await Body(got);
+        single.RootElement.GetRawText().Contains("submittedBy").Should().Be(seesSubmittedBy);
+        if (!seesSubmittedBy)
+        {
+            single.RootElement.GetRawText().Should().NotContain(Submitter);
+        }
+    }
+
+    [Theory(DisplayName =
+        "A scope granted only in the space-delimited OAuth scope claim counts: supervise or curate there reads any item with submittedBy, while submit there reads only the caller's own item with no submittedBy.")]
+    [InlineData("openid supervise", "reader|1", HttpStatusCode.OK, true)]
+    [InlineData("openid curate", "reader|1", HttpStatusCode.OK, true)]
+    [InlineData("openid submit", Submitter, HttpStatusCode.OK, false)]
+    [InlineData("openid submit", "someone|else", HttpStatusCode.NotFound, false)]
+    public async Task oauth_scope_claim_is_honoured(string oauthScope, string subject, HttpStatusCode expected, bool seesSubmittedBy)
+    {
+        // Arrange
+        var item = Item();
+        var sut = Build(null, subject, oauthScope);
+
+        // Act
+        var got = await Get(sut, item.Id);
+
+        // Assert
+        got.StatusCode.Should().Be(expected);
+        using var single = await Body(got);
+        single.RootElement.TryGetProperty("submittedBy", out _).Should().Be(seesSubmittedBy);
     }
 }

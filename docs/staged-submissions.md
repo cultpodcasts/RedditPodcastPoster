@@ -38,7 +38,7 @@ After a command the client GETs the item. With the flag off the **read** routes 
 
 Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`) Add goes to review;
 **Supervisor** is `supervise` or `admin` (admin implies supervise, Jon 12 Dec 2026), and a caller holding `curate:supervised` is never a supervisor, even with `supervise`.
-Known gap: the read scopes do not include `supervise`, so a supervisor who holds only `supervise` (no `curate*`) cannot GET or list items. Permissions: [Auth0 map](../../website/cultpodcasts/docs/auth0-roles-and-permissions.md).
+`supervise` is a read scope (#1867): a supervisor holding only `supervise` can GET and list any item (and receives `submittedBy`); it widens no write. Scopes are read from the `permissions` claim or the space-delimited OAuth `scope` claim. Permissions: [Auth0 map](../../website/cultpodcasts/docs/auth0-roles-and-permissions.md).
 
 ### Read model: `etag` (#1817 / #1829)
 
@@ -104,7 +104,7 @@ service (#1828 / #1830): it cannot be stored on the item, so it is left alone. D
 
 Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRules.cs`.
 
-**Submitter privacy choice (#1867).** The stored submitter holds only the Auth0 subject (an opaque id such as `auth0|...`, no name or email) and the permission. `submittedBy` exposes exactly those two: the least that lets a curator tell submitters apart and look one up in Auth0. It is sent only when the caller reads any subject's items (`curate`, `curate:supervised`, `supervise`); a `submit`-only caller sees just their own items and receives no `submittedBy`, so no other user's submitter data reaches a Submitter. `supervise` already reads the list and GET; write and approve scopes are unchanged. Bulk-approve for supervisors is out of scope.
+**Submitter privacy choice (#1867).** The stored submitter holds only the Auth0 subject (an opaque id such as `auth0|...`, no name or email) and the permission. `submittedBy` exposes exactly those two: the least that lets a curator tell submitters apart and look one up in Auth0. It is sent only when the caller reads any subject's items (`curate`, `curate:supervised`, `supervise`); `submittedBy.permission` is exactly one of `curate` (submit URL by a curator, or a discovery hold), `curate:supervised` (a supervised curator's review item) or `submit` (any other token on submit URL); it is never `admin` or `supervise`. A `submit`-only caller sees just their own items and receives no `submittedBy`, so no other user's submitter data reaches a Submitter. `supervise` already reads the list and GET; write and approve scopes are unchanged. Bulk-approve for supervisors is out of scope.
 
 ## Flag-flip monitoring
 
