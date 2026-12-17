@@ -77,8 +77,11 @@ public class SubmitUrlForcedStagingRules
         "Flag on: a supervised curator (curate:supervised, not curate) is staged too, because only the curate scope may skip staging (#1864).")]
     public async Task only_curate_may_skip_staging()
     {
+        // Arrange
+        var subject = _fixture.CreateTitle();
+
         // Act
-        await Handle(Principal(_fixture.CreateTitle(), "curate:supervised"), header: false, flagOn: true);
+        await Handle(Principal(subject, "curate:supervised"), header: false, flagOn: true);
 
         // Assert
         _seen!.StageRequested.Should().BeTrue();
@@ -89,8 +92,11 @@ public class SubmitUrlForcedStagingRules
         "Flag on: a curate caller without the header keeps the existing immediate submit (no staging requested, no submitter) (#1864).")]
     public async Task curate_without_header_is_unchanged()
     {
+        // Arrange
+        var subject = _fixture.CreateTitle();
+
         // Act
-        await Handle(Principal(_fixture.CreateTitle(), "curate"), header: false, flagOn: true);
+        await Handle(Principal(subject, "curate"), header: false, flagOn: true);
 
         // Assert
         _seen!.StageRequested.Should().BeFalse();
@@ -101,8 +107,11 @@ public class SubmitUrlForcedStagingRules
         "Flag on: a curate caller with the header is staged, attributed Permission curate (#1864).")]
     public async Task curate_with_header_is_staged()
     {
+        // Arrange
+        var subject = _fixture.CreateTitle();
+
         // Act
-        await Handle(Principal(_fixture.CreateTitle(), "curate"), header: true, flagOn: true);
+        await Handle(Principal(subject, "curate"), header: true, flagOn: true);
 
         // Assert
         _seen!.StageRequested.Should().BeTrue();
@@ -113,8 +122,11 @@ public class SubmitUrlForcedStagingRules
         "Flag on: a non-curate token with no subject is still marked for staging with no submitter, so the service refuses instead of submitting immediately (#1864).")]
     public async Task non_curate_without_subject_fails_closed()
     {
+        // Arrange
+        var principal = Principal(null, "submit");
+
         // Act
-        await Handle(Principal(null, "submit"), header: false, flagOn: true);
+        await Handle(principal, header: false, flagOn: true);
 
         // Assert
         _seen!.StageRequested.Should().BeTrue();
@@ -129,8 +141,11 @@ public class SubmitUrlForcedStagingRules
     [InlineData("curate", true)]
     public async Task flag_off_changes_nothing(string scope, bool header)
     {
+        // Arrange
+        var subject = _fixture.CreateTitle();
+
         // Act
-        await Handle(Principal(_fixture.CreateTitle(), scope), header, flagOn: false);
+        await Handle(Principal(subject, scope), header, flagOn: false);
 
         // Assert
         _seen!.StageRequested.Should().Be(header);
