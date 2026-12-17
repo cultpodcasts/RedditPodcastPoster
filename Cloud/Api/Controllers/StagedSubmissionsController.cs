@@ -20,7 +20,7 @@ namespace Api.Controllers;
 /// Staged submits (#1685 / S8, proposal §4.2): GET one item and list items (#1725), POST commit and POST discard.
 /// The read routes (GET, list) and the supervisor routes are behind <c>submitStaging:Enabled</c>; with the flag off each
 /// answers 404 before any auth check. Commit and discard do not depend on the flag (#1844), so pending items stay
-/// committable and discardable when it is off.
+/// committable and discardable when it is off. A supervised Add is rejected with the flag off (committer <c>Disabled</c>, 404, #1849).
 /// Provisional rules until the proposal's open points are settled: another subject's item is 404 for a submitter
 /// (never 403); a curator's list defaults to every item (mine off), and a submitter's list is always their own.
 /// Curators (<c>curate</c>, <c>curate:supervised</c>) and supervisors (<c>supervise</c>) read any item. A supervised-only commit moves the item to

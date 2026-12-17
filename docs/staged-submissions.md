@@ -1,7 +1,7 @@
 # Staged submissions (entry doc)
 
 Epic #1211 (option A, phase 1), rollout ticket #1687. Decision record: [ADR 0007](adr/0007-staged-submissions-container-and-lifecycle.md).
-Everything here sits behind the Function app setting `submitStaging__Enabled` (config key `submitStaging:Enabled`), **off by default**.
+Staging sits behind the Function app setting `submitStaging__Enabled` (config key `submitStaging:Enabled`), **off by default**. With it off, staging itself does not run and the read routes (GET, list) and supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404, as does a supervised curator's Add (#1849). A full curator's **commit** and **discard** of an already-pending item are flag-independent (#1844). Nothing else, including reads of one's own items, works with the flag off.
 This page describes what is on `main`; items still open are listed under [Pending](#pending-not-shipped-yet) and are not described as shipped.
 
 ## What it is
@@ -23,7 +23,7 @@ A submit used to write to the catalogue immediately, which created unwanted podc
 ## Routes (Azure `api-infra`, `StagedSubmissionsController`)
 
 CQRS ([`Cloud/Api/architecture.md`](../Cloud/Api/architecture.md#cqrs)): queries return the read model, commands return an acknowledgement or a command outcome and never the document.
-After a command the client GETs the item. With the flag off the **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer **404 before any auth check**. **Commit and discard do not depend on the flag** (#1844), so a pending item can still be committed or discarded; the committer's `Commit` and supervised Add (`SubmitForSupervisorReview`) never return `Disabled`.
+After a command the client GETs the item. With the flag off the **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer **404 before any auth check**. **A full curator's commit and discard do not depend on the flag** (#1844), so a pending item can still be committed or discarded; the committer's `Commit` never returns `Disabled`. A **supervised curator's Add** (`curate:supervised` on `commit`, `SubmitForSupervisorReview`) is **rejected with the flag off** (#1849): the committer returns `Disabled` with a message and the route answers **404** with the `Disabled` outcome body, the same status as flag-off approve and return. Nothing is saved, so no `AwaitingSupervisorReview` item that nobody can read, approve or return is created. **Flag-off commit needs `If-Match`** (428 without), and the ETag normally comes from the GET (or list) that 404s with the flag off, so a flag-off commit only works for clients already holding an ETag from an earlier read or list.
 
 | Route | Kind | Scopes | Notes |
 | --- | --- | --- | --- |
@@ -109,10 +109,10 @@ Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRul
 
 | Flag | Behaviour |
 | --- | --- |
-| Off (default) | `IStagedSubmissionService.Stage` runs today's immediate submit unchanged. The **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404 before auth, and the committer's approve and return return `Disabled`. **Commit and discard still work** on pending items (#1844). Discovery curation uses its non-staged ingest. |
+| Off (default) | `IStagedSubmissionService.Stage` runs today's immediate submit unchanged. The **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404 before auth, and the committer's approve and return return `Disabled`. **A full curator's commit and discard still work** on pending items (#1844); a supervised Add is rejected (404, `Disabled`, #1849). Discovery curation uses its non-staged ingest. |
 | On | Stage-capable callers hold submits in `StagedSubmissions`; the routes above are live. |
 
-**Rollback is flag off** (through bicep, see [deployment.md](deployment.md#submit-staging-rollout-1687)). Pending items are **not deleted** and expire on their own (14 days). **While the flag is off they can still be committed (full curator commit, or a supervised curator's Add) and discarded** (Jon, #1687 decisions, #1844), but cannot be read (GET and list 404) or approved, returned or bulk-approved by a supervisor. Reads and supervisor actions return when the flag is turned back on, if the items have not expired.
+**Rollback is flag off** (through bicep, see [deployment.md](deployment.md#submit-staging-rollout-1687)). Pending items are **not deleted** and expire on their own (14 days). **While the flag is off they can still be committed (full curator commit only; a supervised Add is rejected, #1849) and discarded** (Jon, #1687 decisions, #1844), but cannot be read (GET and list 404) or approved, returned or bulk-approved by a supervisor. Reads and supervisor actions return when the flag is turned back on, if the items have not expired.
 
 Only the **Api host** reads the flag in production: `UrlSubmission` (`AddUrlSubmission`) is registered by `Cloud/Api` and the console `SubmitUrl`; the Discover and Indexer hosts do not register it.
 

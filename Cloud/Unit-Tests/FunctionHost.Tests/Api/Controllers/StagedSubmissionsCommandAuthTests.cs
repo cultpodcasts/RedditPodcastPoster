@@ -57,15 +57,15 @@ public class StagedSubmissionsCommandAuthTests
     }
 
     [Fact(DisplayName =
-        "With submitStaging off a supervised curator's commit still goes to supervisor review, so the commit route does not depend on the flag for either curator kind (#1844).")]
-    public async Task flag_off_supervised_commit_still_goes_to_review()
+        "With submitStaging off a supervised curator's commit is rejected with 404 and the Disabled outcome and a message, the same status as flag-off approve and return, so no unreachable review item is created (#1849).")]
+    public async Task flag_off_supervised_commit_is_rejected_as_disabled()
     {
         // Arrange
         var id = Guid.NewGuid();
         _mocker.GetMock<IStagedSubmissionCommitter>()
             .Setup(c => c.SubmitForSupervisorReview(id, ETag, Curator, It.IsAny<StagedSubmissionDecision>(),
                 It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new StagedCommitOutcome(StagedCommitOutcomeKind.AwaitingSupervisorReview, ContentKind.Episode));
+            .ReturnsAsync(StagedCommitOutcome.Of(StagedCommitOutcomeKind.Disabled, "Supervised submissions are unavailable."));
         var sut = Build(enabled: false, scopes: ["curate:supervised"], subject: Curator, principalPresent: true);
         var (req, _) = RequestWithIfMatch();
 
@@ -74,11 +74,15 @@ public class StagedSubmissionsCommandAuthTests
             CancellationToken.None);
 
         // Assert
-        result.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
         _mocker.GetMock<IStagedSubmissionCommitter>().Verify(
             c => c.SubmitForSupervisorReview(id, ETag, Curator, It.IsAny<StagedSubmissionDecision>(),
                 It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()),
             Times.Once);
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(
+            c => c.Commit(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<StagedSubmissionDecision?>(),
+                It.IsAny<string>(), It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Theory(DisplayName =

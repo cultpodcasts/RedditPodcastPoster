@@ -55,7 +55,7 @@ public enum StagedCommitOutcomeKind
     /// <summary>A return needs a non-blank reason.</summary>
     ReasonRequired,
 
-    /// <summary>submitStaging is off, so a supervisor approve or return does nothing (commit and discard ignore the flag, #1844).</summary>
+    /// <summary>submitStaging is off, so a supervised Add (#1849) and a supervisor approve or return do nothing (a full curator's commit and discard ignore the flag, #1844).</summary>
     Disabled,
 
     /// <summary>A bulk approve spent its time budget before reaching this item. Nothing was done to it: resend the same ETag.</summary>
