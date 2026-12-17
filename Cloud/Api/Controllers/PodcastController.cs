@@ -11,6 +11,7 @@ using Api.Handlers.Episodes;
 using Api.Handlers.Podcasts;
 using Api.Middleware;
 using Api.Models;
+using Api.Services.Podcasts;
 using Azure.Diagnostics;
 
 namespace Api.Controllers;
@@ -94,7 +95,9 @@ public class PodcastController(
                     ctx,
                     new PodcastBacklogIndexRequest(
                         PodcastRouteNameNormalizer.Normalize(podcastName),
-                        body.Request.RequirePreview),
+                        body.Request.RequirePreview,
+                        PreferRespondAsync: req.Headers.TryGetValues(PreferHeader.HeaderName, out var prefer) &&
+                                            PreferHeader.WantsRespondAsync(prefer)),
                     token);
             },
             Unauthorised,

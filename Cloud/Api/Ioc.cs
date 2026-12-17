@@ -6,6 +6,7 @@ using Api.Extensions;
 using Api.Factories;
 using Api.Services;
 using Api.Services.Catalogue;
+using Api.Services.Podcasts;
 using Api.Services.Discovery;
 using Api.Services.SubmitUrl;
 using Azure.Diagnostics;
@@ -105,6 +106,7 @@ public static class Ioc
             .BindConfiguration<HostingOptions>("hosting")
             .AddApiDiscoveryReviewNotifications()
             .BindConfiguration<IndexerOptions>("indexer")
+            .BindConfiguration<BacklogConfirmSyncShimOptions>(BacklogConfirmSyncShimOptions.Section)
             .BindConfiguration<MemoryProbeOptions>("memoryProbe")
             .AddSingleton<IValidateOptions<HostingOptions>, HostingOptionsValidator>()
             .AddSingleton<IMemoryProbeOrchestrator, MemoryProbeOrchestrator>()
