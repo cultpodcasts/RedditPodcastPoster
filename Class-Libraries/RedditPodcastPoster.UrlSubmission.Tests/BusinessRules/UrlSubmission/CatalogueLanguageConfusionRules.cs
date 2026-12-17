@@ -62,14 +62,14 @@ public class CatalogueLanguageConfusionRules
     }
 
     [Fact(DisplayName =
-        "Text made of a language's own unique words, each twice, names that language, for every language with 2 or more unique words except English, because no sibling scores a hit; English returns no language by design.")]
+        "Text made of a language's own unique words, each twice, names that language, for every language except English, because no sibling scores a hit; English returns no language by design.")]
     public void unique_words_name_their_language()
     {
         // Arrange
         var wrong = new List<string>();
 
         // Act
-        foreach (var code in LanguageWordListAnalysis.Codes.Where(code => !LanguageWordListRules.KnownFewUniqueWordLists.Contains(code)))
+        foreach (var code in LanguageWordListAnalysis.Codes)
         {
             var unique = LanguageWordListAnalysis.UniqueToLanguage(code);
             var expected = code == LanguageWordListAnalysis.EnglishCode ? null : code;
@@ -82,20 +82,5 @@ public class CatalogueLanguageConfusionRules
 
         // Assert
         wrong.Should().BeEmpty(string.Join(Environment.NewLine, wrong));
-    }
-
-    [Fact(DisplayName =
-        "The Danish and Norwegian lists cannot name their language from all of their own words, because they share ten of eleven words; this pins the measured state of that existing overlap.")]
-    public void danish_and_norwegian_lists_remain_ambiguous()
-    {
-        // Arrange
-        // KNOWN defect, see #1815; not changed by the harness.
-        var norwegian = string.Join(' ', LanguageWordListAnalysis.Registry["no"]);
-
-        // Act
-        var code = Detect(norwegian);
-
-        // Assert
-        code.Should().BeNull();
     }
 }
