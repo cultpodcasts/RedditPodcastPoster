@@ -272,7 +272,7 @@ way; use Api#402's post-flip queries.
 
 ## 6. Rollback
 
-**Q-D DECIDED (Jon, option 3 = BOTH, relayed 17 Dec 2026).** Rollback of the D1 flip is, in order:
+**Q-D DECIDED by Jon, 17 Dec 2026 (option 3 = BOTH).** Rollback of the D1 flip is, in order:
 
 1. **Redeploy the recorded previous production `api` Worker version immediately** (seconds; stops
    the bleeding), **THEN**
@@ -380,10 +380,9 @@ not use `scripts/deploy-*.ps1` or touch `PROVISION_LATCH` (AGENTS.md).
 - **RPP:** weekly `D1SearchReconcile` (Sun 04:30 UTC) `D1 search reconcile:` lines; the console dry
   run `D1SearchReconcile --full` is the measurement until a timer run is seen to complete.
 - **Availability basis (#1863):** timeouts are not SQL (1-row id lookups about 1 ms); they are lost
-  between Worker and D1 in bursts. Q-B (SLO basis, sample rate) and Q-C (hedge) are Jon's. A hedge
-  would be a second D1 read on a fresh session after about 1.5 s, first answer wins, **no Azure
-  call**; an Azure fallback would reverse Jon's 24 Nov "no fallback" rule and needs his explicit
-  reversal.
+  between Worker and D1 in bursts. Q-B (SLO basis, sample rate: option 3, decided) and Q-C (hedge: option 1, decided) are Jon's
+  decisions of 17 Dec 2026. The hedge is a second D1 read on a fresh session after about 1.5 s,
+  first answer wins, **no Azure call** (the 24 Nov "no fallback" rule stands).
 
 ## 8. Data and consistency concerns
 
@@ -427,12 +426,15 @@ not use `scripts/deploy-*.ps1` or touch `PROVISION_LATCH` (AGENTS.md).
 Decided: **re-soak at least 3 consecutive green days on the new Worker**, started after Api#318
 is merged.
 
-- **Q-B (#1863 B):** availability SLO basis: raise `searchShadowSampleRate` (about 0.3, a merge =
-  production deploy) or judge 0.1% over the 7-day window.
-- **Q-C (#1863 C):** hedge (second D1 read, no Azure) or an Azure fallback (needs reversal of the
-  24 Nov rule), or neither, before the flip.
-Decided by Jon (relayed 17 Dec 2026):
+DECIDED by Jon, 17 Dec 2026 (confirmed; no longer pending):
 
+- **Q-B = option 3, BOTH:** availability is judged as the D1 unavailable rate over a rolling 7
+  days, AND `searchShadowSampleRate` is raised 0.1 -> 0.3 (Api#408; merge = production deploy,
+  Jon merges, before the re-soak clock starts).
+- **Q-C = option 1, hedged D1 read only:** a second parallel D1 read when the first is slow, first
+  answer wins; NO Azure fallback (Jon's 24 Nov rule stands). **The hedge PR is not started**: it
+  builds on Api#318's `d1-read-retry.ts`, so it follows the Api#318 refresh and must land before
+  the re-soak clock starts (merge = deploy, Jon merges).
 - **Q-D = option 3, BOTH:** rollback = (1) redeploy the recorded previous production `api`
   version immediately, THEN (2) merge a revert PR so `main` matches; **plus a freeze on Api
   merges during the flip window.** The revert PR is pre-prepared (opened the same hour as the flip
