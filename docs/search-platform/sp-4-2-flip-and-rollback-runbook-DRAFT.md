@@ -1,239 +1,343 @@
 # SP-4.2 production flip and rollback runbook (DRAFT)
 
 > **DRAFT. NOT APPROVED. NOTHING HAS BEEN EXECUTED.**
-> This is planning text for Jon's review, drafted 17 Dec 2026 for
-> [Api#231](https://github.com/cultpodcasts/Api/issues/231) (SP-4.2, still Blocked by SP-4.1 /
-> [Api#230](https://github.com/cultpodcasts/Api/issues/230)). It authorises no Worker deploy, no
-> production engine switch, no Azure Search change and no production write. Every production step
-> below is **Jon-only**: no agent performs or approves any of them. Where the existing docs are
-> silent the text says `UNKNOWN: needs Jon/doc source` with a question; no mechanism has been
-> invented.
+> Planning text for Jon's review, rewritten 17 Dec 2026 from the D1 cutover-readiness findings
+> (read-only groom, about 17:05 UTC) for [Api#231](https://github.com/cultpodcasts/Api/issues/231)
+> (SP-4.2, Blocked by SP-4.1 / [Api#230](https://github.com/cultpodcasts/Api/issues/230)). It
+> authorises no Worker deploy, no migration, no production engine switch, no Azure Search change,
+> no flag change and no production write. Every production step is **Jon-only**: no agent performs
+> or approves one. Anything not verified is marked **UNVERIFIED**; no mechanism has been invented.
+> Open decisions are listed in section 10 and are not assumed.
 
 Sources read: [README.md](./README.md), [agent-handoff.md](./agent-handoff.md),
 [switchover-plan.md](./switchover-plan.md), [sync-and-replication.md](./sync-and-replication.md),
 [known-bugs.md](./known-bugs.md), [../search-platform-epic.md](../search-platform-epic.md), RPP
-#1316 / #1317 / #1323, Api#230 / #231, Api PR #318 (body), and Api `docs/search-shadow-soak.md`
-(read from Api `main`; the Api clone was not touched).
+#1316 / #1317 / #1863, Api#230 / #231 / #318 / #369 / #401 / #402 / #403, Api
+`docs/workers-builds-deploy.md` and `docs/search-shadow-soak.md`, and read-only `gh` / `cf`
+queries on 17 Dec 2026. The Api and RPP clones were not touched.
 
-## 0. The switch mechanism has moved on from "swap apihost"
+## 0. How a production `api` change reaches production (read this first)
 
-The epic, the switchover plan and the Api#231 body all describe the flip as "swap `env.apihost`",
-with rollback "flip back to the Azure URL". The SP-4.1 PR (Api PR #318, **open, draft, unmerged**)
-implements something different: wrangler **vars** on the api Worker, parsed in `src/searchEngine.ts`.
+1. **Production `api` auto-deploys on every merge to Api `main`** (Workers Builds; Api
+   `docs/workers-builds-deploy.md`, Api#372 / #374). `cf workers deployments list --worker api`
+   shows five production versions on 17 Dec (c5bb361e 15:23, aba2a0af 15:24, 83a26a00 16:50,
+   0d5408a3 16:52, **0d9a90cf 16:56Z, live at read time, 100%**), each about one minute after an
+   Api merge. The older wording ("api is not deployed by merge", "manual `npm run deploy`") is
+   stale.
+   - The flip is therefore: **merge the Api PR that sets production `searchPrimaryEngine: d1`**
+     (and `searchD1Index: production`). The deploy follows within minutes with no separate
+     command, so **the merge is the deploy approval** and needs Jon's explicit in-conversation
+     approval for that exact merge (Api#231).
+   - Merging Api#318 or any other Api PR also changes production `api` code.
+   - **A version rollback is overwritten by the next Api `main` merge** (Workers Builds redeploys
+     `main`). After redeploying an old version, also revert `main` or freeze Api merges until the
+     incident is closed. This effect is strongly implied, not tested (UNVERIFIED).
+   - Whether every Api file change triggers a production deploy, or only `api` paths, depends on
+     dashboard build-watch settings and is UNVERIFIED (docs-only Api#402 still produced a version).
+2. **The "swap `apihost`" wording is stale.** The epic, switchover plan and Api#231 body say "swap
+   `env.apihost`". Api PR #318 (SP-4.1, **open, draft, conflicting**) implements wrangler vars
+   parsed in `src/searchEngine.ts`:
 
 | Var | Values | Production (today) | Preview (PR #318) |
 |-----|--------|--------------------|-------------------|
-| `searchPrimaryEngine` | `azure` / `d1` | `azure` | `d1` |
+| `searchPrimaryEngine` | `azure` / `d1` | `azure` (var absent today, behaves as azure) | `d1` |
 | `searchD1Index` | `production` / `preview` | `production` | `production` |
 
-Per the PR body: when primary is `d1`, Azure is **not called** and there is **no Azure fallback**;
-each D1 attempt has a 3000 ms in-code timeout (`SEARCH_PRIMARY_TIMEOUT_MS`, not an env var), one
-retry on timeout / thrown binding call / 5xx, then 504 (timeout) or 502 (other) as
-`UpstreamSearchError` stamped `@search.engine: d1`. The `SEARCH` service binding to the production
-`cultpodcasts-search` Worker is required on every env. The PR's own rollback for preview is "set
-`searchPrimaryEngine` back to `azure` on `env.preview` and push or merge so Workers Builds
-republishes api-preview (or redeploy `--env preview`)". The PR states "Azure `apihost` is unchanged".
-
-This runbook therefore assumes the flip is `searchPrimaryEngine: azure -> d1` on the production
-`api` Worker, and rollback is the reverse. **That is an inference from PR #318, which is unmerged
-and could still change.** See open question Q1.
+   Per the PR: when primary is `d1`, Azure is **not called** and there is **no Azure fallback**;
+   each D1 attempt has a 3000 ms in-code timeout (`SEARCH_PRIMARY_TIMEOUT_MS`), one retry on
+   timeout / thrown binding call / 5xx, then 504 (timeout) or 502 `UpstreamSearchError` stamped
+   `@search.engine: d1`. The shadow sampler is skipped when primary is D1. The `SEARCH` service
+   binding to the production `search` Worker is required. Whether to reword the epic and Api#231:
+   Q1.
+3. **Production search D1 is still at migration 0004** (re-read 17 Dec: `d1_migrations` ids 1-4,
+   `schema_version` 4) and the production `search` Worker is still **1c9c9f28 (3 Dec 10:52)**.
+   Nothing from migrations 0005-0007, the #346 retry work, SP-3.3 read reliability or Api#393
+   tracing is in production. The soak Jon accepted measured the 3 Dec Worker, hence the re-soak
+   (section 4).
 
 ## 1. Preconditions checklist
 
-Nothing below is ticked on Jon's behalf; "Status" is what the linked evidence says on 17 Dec 2026.
+Nothing below is ticked on Jon's behalf; "Status" is the evidence on 17 Dec 2026.
 
 | # | Precondition | Status | Evidence / what is unmet |
 |---|--------------|--------|---------------------------|
-| P1 | **G0 parity baseline** | Met (historical) | [parity-evidence.md](./parity-evidence.md): analyzer 0.01% residual miss; week of 13,070 real shapes, 0 in-corpus misses (8 Nov 2026 baseline) |
-| P2 | **G1 production engine** (dedicated D1, Sessions API, service binding, admin upsert/delete, shape nits, proxy error forwarding) | UNKNOWN: needs Jon/doc source | The G1 gate ticket status was not read for this draft. Q2 |
-| P3 | **G2 sync** (dual-write, weekly reconcile, shadow rebuild) | Code shipped; production switch UNKNOWN | `d1SearchProductionEnabled` is "default false until Jon's OK" ([sync-and-replication.md](./sync-and-replication.md)); soak prerequisite requires it on. Whether it is on in production is not stated in the docs read. Q3 |
-| P4 | **G3 soak (#1316)** | **Accepted by Jon, option A, 16 Dec 2026** | #1316 comment 2026-12-16T23:58Z: dashboard "Soak passed: 8 green days in a row" (updated 23:57Z 16 Dec); 10-15 Dec all Pass; 10 and 11 Dec "Pass, close" on single 0.09% errors. Rule in Api `search-shadow-soak.md` is 7 consecutive days, so 8 meets it. Children SP-3.1 Api#228, SP-3.2 #1323, SP-3.3 Api#229, SP-3.4 Api#334 all closed. The issue itself still reads OPEN in the text fetched; the Done move is not verified here |
-| P5 | **Thin typed-search sample caveat** | **Unmet as evidence; recorded by Jon** | Typed-search shadow samples were 5, 5, 2, 1 (and 1 on the last day). Api `search-shadow-soak.md` expects about 7 text lines a day at the 10% rate, and says Api#348 stays open until that rate is seen. The soak therefore proves browse/filter equivalence (about 93.7% of traffic is subject filters, 1.5% free text) and says little about free-text coverage. See section 6 for a mitigation to decide |
-| P6 | **G4 phrase-first ranking in the production engine (#1317 / SP-1.8 Api#225)** | **UNMET as proof** | Api#225 is CLOSED, but its comments (read) contain only the 16 Nov requirement, not evidence. Jon's 16 Dec note says G4 "still requires exact-title/alias phrase-first ranking proven in the production engine". Required proof: unquoted exact title and exact `alternativeTitles` (AKA) query returns that document **first**, run against the **production** search Worker/index (not the demo, not a harness-only run); quoted searches still behave as phrases (e.g. `"hannah w."`). Harness cases were to be added on SP-1.8 ([parity-evidence.md](./parity-evidence.md) line 100). Q4 |
-| P7 | **SP-4.1 (Api#230)** merged and preview soaked | **UNMET** | Api PR #318 open, draft, review-gate stale for the new head per its own body; merge order "this PR first, then #336". SP-4.1 asks to "Soak" preview; no preview-soak result exists yet. SP-4.2 is formally Blocked by it |
-| P8 | **SP-4.3 (Api#232)** stale-client `podcastName` | Closed | Resolution text not read; confirm the production engine's field map is what shipped. Q5 |
-| P9 | **Explicit production deploy approval in-conversation** | UNMET (by design) | Api#231: "Explicit user deploy approval required in-conversation." Agents never flip; Jon does |
-| P10 | **FilmSearchPusher / films in D1** | See section 7 | Films must be in D1 before the flip, or film search regresses |
-| P11 | **Provision latch clear** | UNKNOWN: needs Jon | AGENTS.md: a failed provision sets `PROVISION_LATCH`, which blocks package-only deploys. Not read for this draft. Does not apply to Worker deploys per the docs read, but confirm for any Functions change in the flip window. Q6 |
+| P1 | **G0 parity baseline** | Met (historical) | [parity-evidence.md](./parity-evidence.md): 0.01% residual miss; 13,070 real shapes, 0 in-corpus misses (8 Nov 2026) |
+| P2 | **G1 production engine / G2 sync content** | Met on read-only evidence | Production D1 (read-only SELECTs, 17 Dec): Episode 79,507; NewsReport 10,064; TvShowEpisode 633; Film 72 (34 with `alternative_titles`); guests on 1,522 rows; descriptions over 200 characters on 64,409 episodes (full descriptions stored); columns include `imdb_id`, `tmdb_id`, `tvdb_id`, `series_*_id`, `alternative_titles`, `alternative_titles_norm`, `title_norm`, `youtube_alternates`. Total 90,276. G1/G2 ticket comment history not read (UNVERIFIED). Cosmos per-kind and film counts versus D1 are UNVERIFIED |
+| P3 | **`d1SearchProductionEnabled`** | On | `d1Search__Enabled = True` on `api-infra` and `indexer-infra` (one key read, 17 Dec); `true` in `Infrastructure/functions.bicepparam`. History since November UNVERIFIED. Weekly `D1SearchReconcile` outcomes and current drift UNVERIFIED (the App Insights query returned nothing) |
+| P4 | **G3 soak (#1316)** | **Closed** (17 Dec 16:56) | Jon accepted option A on 16 Dec: dashboard "Soak passed: 8 green days in a row". That soak ran on the **3 Dec Worker**; a re-soak on the new Worker is required (section 4) |
+| P5 | **Typed-search sample caveat** | Unmet as evidence; open decision | Typed shadow samples were 5, 5, 2, 1, 1; the soak proves browse/filter equivalence (about 93.7% of traffic is subject filters, 1.5% free text) and little about free text. Mitigation: replay of captured typed queries (Api#403, merged) and/or a raised sample rate (Q-B) |
+| P6 | **G4 phrase-first ranking in the production engine (#1317 / Api#225)** | **UNMET as proof** | Api#225 is closed with no evidence comment. Required: unquoted exact title and exact `alternativeTitles` return that document **first**; quoted phrases still phrases (e.g. `"hannah w."`). Tooling is now merged: Api#401 (live ranking proof) and Api#403 (typed replay). Whether they work against schema 4 or need the 0005-0007 columns is UNVERIFIED. The `search` Worker has no public ingress (service binding only) |
+| P7 | **SP-4.1 (Api#230 / PR #318)** refreshed and merged | **UNMET** | Draft, `CONFLICTING / DIRTY`, 12 ahead / 24 behind main, 46 files, version 2.25.13 vs main 2.31.1, 21 overlapping files. Jon's option A/B/C is unanswered. Do not push `feat/230-preview-d1-primary` without Jon's direct approval (a push redeploys api-preview as D1-primary) |
+| P8 | **SP-4.3 (Api#232)** stale-client `podcastName` | Closed | Resolution: no alias needed, the D1 field map tolerates it. Re-verify with one smoke request after the flip (V1) |
+| P9 | **Production `search` Worker on schema 7** | **UNMET** | Needs the approval-gated search-stack apply (section 3) |
+| P10 | **Provision latch clear** | Unset on 17 Dec (re-check before any RPP merge that triggers a provision) | `PROVISION_LATCH` absent from repo variables. Never `bypass_provision_latch`, never delete it, never `scripts/deploy-*.ps1` as a workaround without Jon's in-conversation break-glass. Not needed for the search flip (a Worker var is not Functions infra) |
+| P11 | **Explicit approval in-conversation for the flip merge** | UNMET (by design) | Api#231. Agents never flip |
+| P12 | **FilmSearchPusher / films in D1** | See section 8 | Films are in D1 (72) |
 
 ## 2. Roles and gates
 
-Every production step is **Jon-only**. Agents may prepare evidence, read dashboards that Jon
-exposes, and draft text; they must not run `npm run deploy`, edit production wrangler vars, run
-`D1SearchReconcile --write`, or merge Api PR #318.
+Every production step is **Jon-only**. Agents prepare evidence, read dashboards and `gh` / `cf`
+output, draft text and do local, unpushed refreshes. Agents must not merge any Api PR, approve a
+`cloudflare-production` deployment, dispatch the production search-stack workflow, edit production
+wrangler vars, run `D1SearchReconcile --write`, rotate tokens or change a flag.
 
-Gate order (from [switchover-plan.md](./switchover-plan.md)): G3 accepted (done) -> SP-4.1 merged and
-preview soaked -> P6 proof -> Jon's explicit go for each step below.
+Gate order (from [switchover-plan.md](./switchover-plan.md)): G3 closed (done) -> SP-4.1 merged ->
+production Worker on schema 7 -> re-soak green -> P6 proof -> Jon's explicit go for the flip merge.
 
-## 3. Ordered flip steps (all Jon-only)
+## 3. Production search-stack apply (migrations 0005-0007 and Worker deploy)
 
-| Step | Who / where | Action | Source status |
-|------|-------------|--------|---------------|
-| F0 | Jon | Choose a flip window (low traffic) and a rollback owner. Time-of-day guidance: UNKNOWN: needs Jon/doc source. Q7 | n/a |
-| F1 | Jon | Merge Api PR #318 (SP-4.1) so `searchPrimaryEngine` / `searchD1Index` exist. Merge to `main` publishes **api-preview** via Workers Builds; **production `api` is not deployed by merge** (`docs/workers-builds-deploy.md`, per `search-shadow-soak.md`) | Documented |
-| F2 | Jon | Preview soak on api-preview with `searchPrimaryEngine=d1`. Duration and pass rule for this preview phase: UNKNOWN: needs Jon/doc source (Api#230 says only "Soak"). Q8 | Gap |
-| F3 | Jon | **P6 proof**: run exact-title and exact-AKA unquoted queries and quoted-phrase queries against the production engine; record results on #1317 | Required by Jon, 16 Nov and 16 Dec |
-| F4 | Jon | Pre-flight snapshot (no writes): run `D1SearchReconcile --full` as a **dry run** and read `drift x.xx%` (pass <= 0.5%); note the Azure vs D1 document counts and per-kind counts (episode, TV episode, news, film). Record on #1316/#1317 | Documented (`search-shadow-soak.md` section 5) |
-| F5 | Jon | Record the current production `searchPrimaryEngine` value and the exact commit/version of the production `api` Worker (so rollback has a known-good target). How to read the deployed version/vars in production: UNKNOWN: needs Jon/doc source. Q9 | Gap |
-| F6 | Jon | In Api, set production `searchPrimaryEngine` to `d1` (production `searchD1Index` stays `production`) and deploy production `api` with `npm run deploy` (the documented manual deploy path; merging alone does not deploy `api`) | Inferred from PR #318 + soak doc; Q1 |
-| F7 | Jon | Decide the fate of the shadow sampler: with primary `d1` the PR skips shadow sampling. Keep `searchShadowEnabled` as is (PR behaviour), so no Azure-vs-D1 comparison runs after the flip. Whether to keep any Azure comparison: UNKNOWN. Q10 | PR body |
-| F8 | Jon | Run verification (section 4) immediately, then at the checkpoints given there | Section 4 |
-| F9 | Jon | If any rollback trigger fires, execute section 5 | Section 5 |
-| F10 | Jon | If verification holds for the agreed observation period, record the result on #1317 and #231. Azure dual-write stays **on** until G5 | switchover-plan.md "Keep Azure dual-write until G5" |
+Workflow "Search stack (Terraform, then deploy)" in Api (`.github/workflows/search-stack.yml`;
+guard `infra/terraform/scripts/check-infra-applied.sh`).
 
-Do **not** start G5 work (retire Azure index / hourly indexer, SP-5.1 #1324) in this runbook.
+- **Waiting run 50107167143** (push to main, head `9f0f4cf7`, 16:55:56Z): job "production: apply ->
+  migrations -> deploy" is `waiting` on environment `cloudflare-production`. **Jon is to REJECT
+  it.** By reading the guard script, approving it would pass the approval and then be refused: the
+  last Terraform-counting commit is `56fb6aa2` (13 Dec, workflow-only) and the last successful
+  production apply is run 47068489757 (3 Dec). **UNVERIFIED** until a run is observed. Never
+  approve a stale-SHA run. Earlier queued runs 49250769583 (now `completed/failure`) and
+  49676792834 (`cancelled`) are no longer live.
+- Every later Api merge that touches `workers/search/**` queues another waiting run; a waiting run
+  holds concurrency group `search-stack-production` (`cancel-in-progress: false`) and blocks the
+  manual run. Reject each one, as the last cleanup immediately before the manual dispatch.
+- **Instead: Jon runs a manual `workflow_dispatch` of the workflow on `main`, without
+  `allow_d1_create`** (that input permits creating a D1 database), then approves environment
+  `cloudflare-production`. Chain: plan + guard, apply, `wrangler d1 migrations apply
+  cultpodcasts-search --remote` (0005, 0006, 0007), `wrangler deploy` of the search Worker (schema
+  7). A manual dispatch always counts as "Terraform changed", so it runs the full chain.
+  **UNVERIFIED** until observed.
+- Pre-checks (Jon): HCP Terraform operational (Api#369 shows operational on 17 Dec 12:50Z); Jon's
+  token-rotation decision on Api#369 (options A/B/C) is open and is on the critical path of the
+  manual apply (UNVERIFIED whether it must precede it). Agents never rotate or create credentials.
+- **Optional, before the dispatch:** Jon merges Api#373 (MCP auth0 module). It edits
+  `search-stack.yml` and the guard scripts, so it raises the last "Terraform" commit; merging it
+  **before** the single manual run lets that run satisfy the guard for everything after, whereas
+  merging it after the apply makes the guard block the next package-only Api push until another
+  production apply succeeds. It needs a fresh visible verdict on its live head first. Not required
+  for D1.
+- **Agent, read-only verify afterwards:** `d1_migrations` has 7 rows and `schema_version = '7'`
+  (`cf d1 query` SELECT); `cf workers deployments list --worker search` shows a version newer than
+  1c9c9f28; `/health` ok. Behaviour of the Worker between the migration apply and the deploy is
+  UNVERIFIED (only a `/health` 503 is documented).
+- RPP #1712 (podcast ids) **must not merge** until 0007 is applied and the new Worker is live
+  (Jon, 16 Dec). Its own sequence is in section 4 step 8; it does not gate the flip.
 
-## 4. Verification (pass/fail)
+## 4. Ordered cutover sequence (RPP -> Api -> website)
+
+"(Jon)" needs Jon's hands or explicit in-conversation approval; "(agent)" has no production effect.
+
+**Phase A: decisions and hygiene (no production change)**
+
+1. (Jon) Answer the open items in section 10.
+2. (agent) Refresh held PRs locally without pushing; close duplicate Api#397 only on Jon's OK
+   (superseded by merged Api#399); draft the hedge note.
+3. (Jon) Reject waiting run 50107167143 (section 3), as the last cleanup immediately before step 6.
+
+**Phase B: RPP side**
+
+4. RPP has **no** code that must merge before the apply. D1 dual-write is already on in production.
+   Do not touch #1834 (submitStaging flag) in the D1 window. Re-check `PROVISION_LATCH` before any
+   RPP merge that triggers a provision.
+
+**Phase C: Api merges, then the Worker apply**
+
+5. (Jon, optional) Merge Api#373 (see section 3).
+6. (Jon) Manual production search-stack dispatch and `cloudflare-production` approval (section 3).
+7. (agent, read-only) Verify schema 7 and the new Worker, then **run the live phrase-first proof
+   (Api#401) and the typed replay (Api#403)** against production D1 data; post results on #1317 and
+   Api#225. If the harness needs the 0005-0007 columns it only works after step 6 (UNVERIFIED).
+8. (agent, then Jon; parallel, independent of the flip) RPP #1706 / #1712: fresh visible verdict
+   and `review-acceptable` label on the live head (the conflict-fix rule: new head needs verdict
+   and label in the same step); **Jon merges #1712** (a full bicep provision; watch the latch);
+   a later bicepparam PR sets `d1SearchSendPodcastIds = true` (another provision); then
+   `HydrateEpisodePodcastProjections` (dry run, then apply) and an incremental reconcile.
+9. (Jon) **Before the soak clock starts:** merge Api#318 (per Jon's option, see below) and any
+   hedge PR (Q-C) to Api `main`, and any sample-rate change (Q-B, about 0.3, a one-line wrangler
+   var edit, merge = production deploy). Each Api merge deploys production `api` and queues a
+   waiting search-stack run to reject. They land first so the soak covers the **final production
+   code**. Api#318 options: A (merge main, resolve, push as is: api-preview becomes D1-primary),
+   B (same merge, preview default `searchPrimaryEngine=azure`, inert; the groom's recommendation),
+   C (leave held: defers the same work, the PR keeps rotting). The merge of Api#318 to main deploys
+   production `api` but is behaviour-neutral while the production var is azure. Jon decides A/B/C.
+
+**Phase D: re-soak**
+
+10. **Jon's decision: at least 3 consecutive green days on the NEW search Worker**, with the
+    clock **started after Api#318 is merged** (and the last of steps 6, 9 and any rate change are
+    live) so the soak covers the final code. Shadow stays on (rate 0.1, or the raised rate per
+    Q-B). The agent reads the soak dashboard / `search_shadow` daily and reports; a day over the
+    line is judged on the Q-B basis. Keep other Api merges to a minimum during the window (each
+    redeploys production `api`).
+11. (agent) Immediately before the flip, **record the live production `api` version** as the
+    rollback target: `cf workers versions list --worker api` (version id and `searchShadow*`
+    vars) and `cf workers deployments list --worker api`. **The earlier target 83bd9822 (17 Dec
+    10:34) is stale**: it pre-dates Api#399 and later merges. Live was 0d9a90cf at 16:56Z on 17
+    Dec and moves with every Api merge, so **re-record if any Api merge lands between recording
+    and flipping**. Also (Jon, credentials) a `D1SearchReconcile --full` dry run: drift at most
+    0.5%; compare D1 against Cosmos per kind (Film 72 in D1).
+12. (Jon) Approve and merge this runbook (docs-only) before the flip; set the window
+    (lowest-traffic UTC, Q7) and a rollback owner; announce on #1312 and Api#231 (Q-E).
+
+**Phase E: the flip**
+
+13. (Jon) Merge the Api flip PR (SP-4.2 / Api#231) setting production `searchPrimaryEngine: d1`
+    and `searchD1Index: production`. **Merge = production deploy** via Workers Builds within about
+    1-2 minutes. Needs in-conversation approval for that exact merge. An agent prepares the PR;
+    Jon merges.
+14. (agent read, then Jon) Verify (section 5), checkpoints +15 min, +1 h, +24 h, then daily for 7
+    days, using Api `docs/search-post-flip-monitoring.md` (Api#402).
+15. (Jon) Merge website #704 (D1-only description clamp / pull-down; needs a main merge with three
+    conflicting config files, a fresh visible verdict and label, then undraft) **only after the
+    flip is verified**.
+
+**Phase F: rollback, only if triggers fire** (section 6)
+
+16. Close-out (Jon): record results on #1317 and Api#231, close SP-4.1/4.2/4.3 and G4. G5 (#1318,
+    #1324, #1325, Api#233-235) stays parked until G4 is Done.
+
+## 5. Verification (pass/fail)
 
 Thresholds are the soak SLOs from Api `docs/search-shadow-soak.md` unless stated. After the flip
-the shadow sampler no longer compares D1 against Azure, so SLO 1, 3 and 4 (which need both
-engines) **cannot be measured the same way**; see Q10/Q11. Thresholds that remain measurable are
-marked "post-flip".
+the shadow sampler no longer compares D1 with Azure, so SLO 1, 3 and 4 cannot be measured the same
+way; use Api#402's post-flip queries.
 
 | # | Check | Pass | Fail / trigger | Source |
 |---|-------|------|----------------|--------|
-| V1 | Smoke: a browse (subject filter), a short-link `id eq` lookup, a typed search, a facet request return 200 with the Azure-shaped envelope (`@odata.count`, `@search.facets`, `value[]`) | All 200 and shape-valid | Any non-200 or shape change | parity-evidence.md; PR #318 stamp `@search.engine: d1` |
-| V2 | Responses carry `@search.engine: d1` | Present on production responses | Absent (flip did not take) or `azure` | PR #318 |
-| V3 | **Phrase-first ranking (P6)** on production: unquoted exact title and exact AKA rank first; quoted phrase searches still phrases | Exact title/AKA is result #1 for each tested query | Any exact title/AKA not first | #1317, Api#225 |
-| V4 | Availability, post-flip | Upstream error rate (502 / 504 `UpstreamSearchError`) at most 0.1% of searches (the soak SLO 2 limit, `slo.d1Unavailable` <= 0.001). Whether the same number is the right post-flip limit, and over what window: Q12 | Above 0.1% over the agreed window | search-shadow-soak.md SLO 2 |
-| V5 | Latency, post-flip | D1 p95 <= the pre-flip Azure p95 recorded from the soak dashboard (SLO 1 intent: D1 p95 <= Azure p95). Record the Azure p95 baseline before F6 | D1 p95 above that baseline | SLO 1; Q11 for how to measure |
-| V6 | Result counts / drift | `D1SearchReconcile --full` dry run drift <= 0.5% (weekly); counts within max(2, 0.1%) of Azure while Azure is still dual-written (SLO 3 is >= 99% of samples) | Drift > 0.5% | SLO 3, 5 |
-| V7 | Browse overlap with Azure | >= 95% of browse samples have >= 9 of top-10 ids equal (SLO 4). Not measurable once shadow is skipped; one-off manual comparison of a browse set is the substitute | Below 95% | SLO 4; Q10 |
-| V8 | Typed-search coverage (P5 mitigation) | A hand-built list of real typed queries (taken from production `searchLog` `query.mode = "search"` lines) returns sensible results and 0 empty-where-Azure-hit regressions | Any systematic miss | P5 caveat; Q13 |
-| V9 | Index freshness | A document edited by a curator appears in D1 within the drip window (writes are immediate via the push mirror; drip lookback is 180 minutes, retry queue hourly) | Edit not visible after one hourly Publisher run | sync-and-replication.md |
+| V1 | Smoke: a browse (subject filter), a short-link `id eq` lookup, a typed search, a facet request and a stale-client `podcastName` request return 200 with the Azure-shaped envelope (`@odata.count`, `@search.facets`, `value[]`) | All 200, shape-valid | Any non-200 or shape change | parity-evidence.md; Api#232 |
+| V2 | Responses carry `@search.engine: d1` | Present | Absent or `azure` | PR #318 |
+| V3 | **Phrase-first ranking (P6)** on production: exact title, exact AKA and quoted-phrase spot checks | Exact title/AKA is result #1; quoted phrases still phrases | Any exact title/AKA not first | #1317, Api#225, Api#401 |
+| V4 | Availability, post-flip | 502/504 `UpstreamSearchError` at most 0.1% (soak SLO 2). Limit and window: Q11/Q12 | Above the agreed limit | search-shadow-soak.md |
+| V5 | Latency, post-flip | D1 p95 at most the pre-flip Azure p95 baseline from the soak dashboard | Above baseline | SLO 1 |
+| V6 | Drift / counts | `D1SearchReconcile --full` dry run drift at most 0.5% | Above 0.5% | SLO 3, 5 |
+| V7 | Browse overlap with Azure | One-off manual comparison at +1 h (SLO 4 no longer measurable) | Systematic mismatch | SLO 4 |
+| V8 | Typed coverage (P5) | Api#403 replay shows no empty-where-Azure-hit regressions | Systematic miss | P5 |
+| V9 | Index freshness | A curator edit appears in D1 within the drip window | Not visible after one hourly Publisher run | sync-and-replication.md |
 
-Checkpoints: immediately after F6 (V1-V3), then at time points UNKNOWN: needs Jon/doc source
-(suggest +15 min, +1 h, +24 h; Q7). The 7-day-soak convention suggests judging V4-V6 daily for
-the first week; this is a suggestion, not a documented rule.
+## 6. Rollback
 
-## 5. Rollback
+**Standard path (Jon-only):** revert the Api flip PR (or set `searchPrimaryEngine: azure`) and
+merge; Workers Builds redeploys. **Fast path (preferred, Q-D):** redeploy the **recorded pre-flip
+`api` version** from step 11 (never the stale 83bd9822). The exact CLI (`cf workers deployments
+create` or `wrangler rollback`) and its speed are **UNVERIFIED** and must be rehearsed on
+`api-preview`. **Trap:** the next Api `main` merge redeploys `main` and overwrites a version
+rollback, so also revert `main` (or freeze Api merges) and merge nothing else to Api `main` until
+the incident is closed. Azure dual-write stays on until G5, so the Azure index is current. There is
+**no automatic Azure fallback** after the flip: a D1 outage is 502/504 to users until Jon rolls
+back.
 
-**Mechanism (inferred, Q1):** set production `searchPrimaryEngine` back to `azure` and deploy
-production `api` (`npm run deploy`). This is the same shape as PR #318's documented preview
-rollback. Azure dual-write stays on until G5, so the Azure index is current and need not be
-rebuilt. There is **no automatic Azure fallback** after the flip: a D1 outage becomes 502/504 to
-users until Jon rolls back.
+**Triggers (Jon decides; nothing auto-triggers):**
 
-**Triggers (Jon decides; nothing here auto-triggers).** Roll back if any of these holds, measured
-after the flip:
-
-1. V1, V2 or V3 fails on production (broken envelope, wrong engine, or exact title/AKA not first).
-2. Upstream error rate above 0.1% over the agreed window (V4), or any sustained burst of 502/504
-   `UpstreamSearchError`.
-3. D1 p95 above the recorded Azure baseline for the agreed window (V5), if Jon chooses to enforce
-   SLO 1 post-flip.
-4. Drift above 0.5% that a reconcile cannot clear (V6), or evidence that curator edits are not
-   reaching D1 (V9).
-5. A user-visible regression Jon judges material (empty results where Azure had hits, stale-client
+1. V1, V2 or V3 fails on production (broken envelope, wrong engine, exact title/AKA not first).
+2. Error rate above the agreed limit (V4), or a sustained burst of 502/504.
+3. D1 p95 above the recorded Azure baseline for the agreed window (V5), if Jon enforces it.
+4. Drift above 0.5% that a reconcile cannot clear, or curator edits not reaching D1 (V9).
+5. A user-visible regression Jon judges material (empty results where Azure had hits,
    `podcastName` failures per [known-bugs.md](./known-bugs.md) section 3, broken film search).
 
-**Time-to-rollback target:** UNKNOWN: needs Jon/doc source. No document states one. Proposal for
-Jon to accept or change: decide within 10 minutes of a trigger being observed and have the rollback
-deploy running within 15 minutes, with the deploy itself bounded by the duration of `npm run deploy`
-(not documented here). Q14.
+**Time-to-rollback target:** proposal for Jon: decide within 10 minutes of a trigger, rollback
+deploy running within 15 (Q-D).
 
-**Rollback steps (all Jon-only):**
-
-| Step | Action |
+| Step | Action (all Jon-only) |
 |------|--------|
-| R1 | Announce rollback decision (channel UNKNOWN, Q15) and note the trigger and time |
-| R2 | Set production `searchPrimaryEngine=azure`; deploy production `api` |
-| R3 | Confirm `@search.engine` is `azure` and V1 passes |
-| R4 | Re-enable shadow sampling if it was changed in F7 (`searchShadowEnabled` per the soak doc; changes need the same manual deploy) |
-| R5 | Do **not** touch Azure indexers, the Azure index or FilmSearchPusher. Do not run `D1SearchReconcile --rebuild` during an incident unless Jon decides it is the fix (a rebuild has its own swap-back, sync-and-replication.md) |
-| R6 | Record the incident on #231 and #1317; keep D1 dual-write running so the next attempt starts fresh |
+| R1 | Announce the rollback and trigger (channel: Q-E) |
+| R2 | Redeploy the recorded `api` version, or revert the flip PR and merge |
+| R3 | Revert or freeze Api `main` so the version rollback is not overwritten |
+| R4 | Confirm `@search.engine` is `azure` and V1 passes |
+| R5 | Do **not** touch Azure indexers, the Azure index or FilmSearchPusher; no `D1SearchReconcile --rebuild` during an incident unless Jon decides it is the fix |
+| R6 | Record the incident on #231 and #1317; keep D1 dual-write running |
 
-Rollback does not require the provision-latch break-glass: it is a Worker var change, not Functions
-infrastructure. Do not use `scripts/deploy-*.ps1` or touch `PROVISION_LATCH` (AGENTS.md).
+Rollback does not need the provision-latch break-glass (a Worker var is not Functions infra). Do
+not use `scripts/deploy-*.ps1` or touch `PROVISION_LATCH` (AGENTS.md).
 
-## 6. Monitoring queries and dashboards (named in the docs)
+## 7. Monitoring
 
-From Api `docs/search-shadow-soak.md`:
+- **Post-flip:** Api `docs/search-post-flip-monitoring.md` (Api#402, merged) is the monitor. The
+  shadow sampler is skipped when primary is D1, so the soak dashboard and SLO 1/3/4 go blind; the
+  `search` Worker lines (`search: d1 read`, `search: D1 failure`, with `attempts`, `retryCount`,
+  `requestId`) and the `api` primary give-up lines are the signal.
+- **Soak (re-soak phase):** dashboard `/docs/search-shadow-soak` on the api Worker (Auth0 docs
+  session, `admin`); Analytics Engine dataset `search_shadow`; Observability saved queries `soak 1
+  latency p95`, `soak 2 availability`, `soak 3 counts`, `soak 4 browse overlap`.
+- **RPP:** weekly `D1SearchReconcile` (Sun 04:30 UTC) `D1 search reconcile:` lines; the console dry
+  run `D1SearchReconcile --full` is the measurement until a timer run is seen to complete.
+- **Availability basis (#1863):** timeouts are not SQL (1-row id lookups about 1 ms); they are lost
+  between Worker and D1 in bursts. Q-B (SLO basis, sample rate) and Q-C (hedge) are Jon's. A hedge
+  would be a second D1 read on a fresh session after about 1.5 s, first answer wins, **no Azure
+  call**; an Azure fallback would reverse Jon's 24 Nov "no fallback" rule and needs his explicit
+  reversal.
 
-- **Dashboard page:** `/docs/search-shadow-soak` on the api Worker (Auth0 docs session, token must
-  carry `admin`). Shows SLO values, samples, streak. Reads Workers Analytics Engine dataset
-  `search_shadow` on `api` (`search_shadow_preview` on api-preview). Needs the Analytics API token
-  setup in that doc; until set, it answers 503 "Not configured". Post-flip the sampler is skipped
-  when primary is D1, so this page will **stop receiving samples**: Q11.
-- **Workers Observability saved queries (api Worker, `message = "search shadow"`):**
-  `soak 1 latency p95`, `soak 2 availability`, `soak 3 counts`, `soak 4 browse overlap`.
-- **Application Insights (RPP):** the weekly timer `D1SearchReconcile` (Sundays 04:30 UTC) logs
-  `D1 search reconcile:` lines; the doc's Kusto query reads `Outcome`, `Drift`, `Missing`, `Stale`,
-  `Orphans`. The doc notes a full pass may not finish within the 4.5-minute budget; the console
-  dry run `D1SearchReconcile --full` is the measurement until a timer run is seen to complete.
-- **Search Worker lines:** `search: d1 read`, `search: D1 failure` carry `attempts` and
-  `retryCount` (note: Workers Observability indexes only their names, per the doc's Known limits).
-- **Post-flip lines:** PR #318 logs primary D1 give-ups with `requestId` and `attempts`. The
-  Observability query for these is not defined in the docs read: Q12.
-- **P5 mitigation to decide:** typed searches reach the handler at about 70 a day against about
-  1,000 browse/short-link lookups. Options for Jon: (a) accept the caveat; (b) before the flip,
-  replay a captured set of production typed queries through preview D1 vs Azure (the 8 Nov replay
-  method in parity-evidence.md) and report overlap; (c) temporarily raise `searchShadowSampleRate`
-  on production (a manual deploy) to get text samples before flipping. Each is a Jon decision (Q13).
+## 8. Data and consistency concerns
 
-## 7. Data and consistency concerns
+- **Freshness:** D1 is written beside Azure by the hourly Publisher drip (`_ts` lookback 180 min),
+  the push mirror for curator edits (immediate) and an hourly failed-push retry queue. Weekly
+  reconcile (Sun 04:30 UTC) repairs missed events and hard-deleted documents. Drift threshold for
+  writing is 5%; the soak limit is 0.5%. Seconds of read-replica lag are accepted.
+- **No production rebuild or `--write` reconcile in the flip window** without a separate Jon OK. A
+  rebuild's swap timing must be proven on a production-sized preview index first; no such proof is
+  known (UNVERIFIED), so the default is no rebuild in the window. The FTS tokenizer must not change
+  during the window.
+- **Films (HARD, AGENTS.md):** do **not** retire or clean up `FilmSearchPusher`, the
+  `FilmSearchPush` library, `IFilmSearchPushWatermarkStore` / `FilmSearchPushWatermark` or
+  `ModelType.FilmSearchPushWatermark` until search is on D1 **and films are indexed there**. The
+  flip does not retire them. Films reach Azure only through that push, so any Azure index rebuild
+  during the rollback window still needs the film push. Films are in D1 (72, 34 with
+  `alternative_titles`); compare with Cosmos eligible films at step 11 (Cosmos count UNVERIFIED).
+- **Azure kept warm:** dual-write and indexers stay on through the flip and rollback window.
+  Retiring them is G5 (SP-5.1 #1324), out of scope.
+- **Staging flag is separate:** #1834 (submitStaging) is not part of the D1 flip; keep it out of
+  the window. Once that flag is on, watch App Insights Warning-level logs and 400 responses on
+  `POST submit` for a non-curate token with no subject and record what fails (RPP #1866; Jon: "we
+  can 400 for now, and see what fails"; to be added to `docs/staged-submissions.md` with the next
+  docs touch).
 
-- **Freshness:** D1 is written next to Azure by the hourly Publisher drip (`_ts` lookback 180
-  min), the push mirror for curator edits (immediate), and an hourly failed-push retry queue.
-  Weekly reconcile (Sun 04:30 UTC) repairs missed events and hard-deleted documents. Drift
-  threshold for writing is 5% (`d1Search:Reconcile:DriftThreshold`); the soak limit is 0.5%.
-  Seconds of read-replica lag are accepted (read replication `auto`, Sessions API).
-- **Do not run a production rebuild or `--write` reconcile as part of the flip** without a
-  separate Jon OK. A rebuild's swap timing "must be proven on a production-sized preview index
-  before the first production rebuild" (sync-and-replication.md); whether that proof exists is
-  UNKNOWN (Q16). A rebuild is the tokenizer-change path; the FTS tokenizer must not change during
-  the flip window.
-- **Films (HARD, AGENTS.md):** `FilmSearchPusher`, the `FilmSearchPush` library,
-  `IFilmSearchPushWatermarkStore` / `FilmSearchPushWatermark` and `ModelType.FilmSearchPushWatermark`
-  must **not** be retired, deleted or cleaned up until search is on D1 **and films are indexed
-  there**. The flip does not retire them. Films reach Azure only through that push (Azure Free has
-  no spare data source), so after a flip Azure's film documents stop being the served index, and
-  any Azure index rebuild during the rollback window still needs the film push. Before the flip,
-  Jon should confirm films are present in production D1 (the drip covers films, per the
-  sync-and-replication.md drip row) and compare the D1 film count to Cosmos eligible films (F4).
-  #1408 (schedule the film push) is CLOSED. Film `alternativeTitles` (e.g. "Father's House" ->
-  Faderhuset, RPP #1431) must be in the D1 schema/projection and covered by P6 proof.
-- **Post-epic gaps** that must be in the production engine, not only the 8 Nov demo
-  ([README.md](./README.md)): guests and full descriptions, `alternativeTitles`, identity ids
-  (`imdbId`, `tmdbId`, `tvdbId`). Q2 asks Jon to confirm G1/G2 coverage.
-- **Azure kept warm:** Azure dual-write and indexers stay on through the flip and rollback window
-  so rollback has a current index. Retiring them is G5 (SP-5.1 #1324), out of scope here.
-- **Stale clients:** a client sending `podcastName` that the D1 engine's field map does not
-  accept could receive a 400 where Azure tolerated it ([known-bugs.md](./known-bugs.md) 3, SP-4.3
-  closed): verify in V1.
-
-## 8. Comms and approval gates
+## 9. Approval gates
 
 | Gate | Approver |
 |------|----------|
-| Merge Api PR #318 | Jon-only |
-| Production `searchPrimaryEngine` change and `api` deploy | Jon-only, explicit in-conversation approval for that exact deploy (Api#231, README hard rule 2) |
+| Reject waiting run 50107167143; manual search-stack dispatch; approve `cloudflare-production` | Jon-only |
+| Merge Api#318, Api#373, any hedge or sample-rate PR (each is a production `api` deploy) | Jon-only |
+| Api#369 token rotation | Jon-only (agents never rotate or create credentials) |
+| Merge the Api flip PR (= production deploy) | Jon-only, explicit in-conversation approval for that exact merge (Api#231) |
 | Any production D1 write beyond the existing drip (`--write`, `--rebuild`) | Jon-only |
-| Rollback decision | Jon-only |
-| Moving cards, closing #231 / #1317 | Per Jon's instruction at the time |
-| Stakeholder / user comms | UNKNOWN: needs Jon/doc source (Q15) |
+| Rollback decision and redeploy | Jon-only |
+| Merge RPP #1712; website #704 | Jon-only |
+| Closing #231 / #1317 / SP-4.x | Jon's instruction at the time |
 
-## 9. Open questions for Jon
+## 10. Open decisions (Jon-only; not assumed)
 
-1. **Q1 Mechanism.** Is the production flip `searchPrimaryEngine: azure -> d1` on the production `api` Worker (per Api PR #318), and rollback the reverse with `npm run deploy`? The epic and Api#231 still say "apihost" / "Azure URL"; should they be reworded?
-2. **Q2 G1/G2 coverage.** Are guests, full descriptions, `alternativeTitles` and identity ids confirmed in the production D1 index, and are G1/G2 gate tickets Done?
-3. **Q3** Is `d1SearchProductionEnabled` currently on in production (the soak prerequisite)?
-4. **Q4 Phrase-first proof (P6).** Api#225 is closed with no evidence in its comments. What counts as proof (which queries, which environment, who runs them), and where is it recorded?
-5. **Q5** Which SP-4.3 resolution shipped (engine field map or alias)?
-6. **Q6** Is `PROVISION_LATCH` clear, and does the flip involve any Functions/bicep change at all?
-7. **Q7** Preferred flip window and post-flip checkpoints (suggested: +15 min, +1 h, +24 h)?
-8. **Q8** Preview soak length and pass rule for SP-4.1 (the ticket says only "Soak").
-9. **Q9** How do you read the currently deployed production `api` version and vars, so rollback has a recorded known-good target?
-10. **Q10** After the flip the PR skips shadow sampling. Do you want any continuing Azure comparison (for example a short post-flip shadow of Azure against D1), or accept that SLO 3 and 4 stop being measured?
-11. **Q11** The soak dashboard stops receiving samples once primary is D1. Do you want a post-flip dashboard or saved query (the Observability query for 502/504 `UpstreamSearchError` and p95 is not defined in the docs read)?
-12. **Q12** Post-flip availability limit and window: reuse the 0.1% soak SLO, and over what window (minutes, hours)?
-13. **Q13** Typed-search caveat (P5): accept, replay captured typed queries on preview, or raise the production shadow rate before flipping?
-14. **Q14** Time-to-rollback target (proposal in section 5: decide within 10 min, deploy running within 15 min).
-15. **Q15** Where are flip and rollback announced, and to whom?
-16. **Q16** Has a rebuild swap been proven on a production-sized preview index? (Only matters if a rebuild is needed in the window.)
+Decided: **re-soak at least 3 consecutive green days on the new Worker**, started after Api#318
+is merged.
 
-## 10. UNKNOWN list (summary)
+- **Q-B (#1863 B):** availability SLO basis: raise `searchShadowSampleRate` (about 0.3, a merge =
+  production deploy) or judge 0.1% over the 7-day window.
+- **Q-C (#1863 C):** hedge (second D1 read, no Azure) or an Azure fallback (needs reversal of the
+  24 Nov rule), or neither, before the flip.
+- **Q-D:** rollback mechanism and speed target (standard revert versus recorded-version redeploy;
+  proposal 10 / 15 minutes; rehearse the CLI on api-preview).
+- **Q1:** confirm the flip is `searchPrimaryEngine: azure -> d1` on production `api` by merging the
+  Api PR, and reword the epic and Api#231 ("swap apihost").
+- **Q7 / Q8:** flip window and checkpoints (suggested +15 min, +1 h, +24 h, daily for 7 days);
+  preview soak length and pass rule for Api#230 (suggested 24 h, no 502/504 above 0.1%, ranking
+  proof green).
+- **Q11 / Q12:** post-flip availability limit and window (suggested 0.1% over a rolling hour and
+  24 h); who builds the post-flip view (Api#402 exists).
+- **Q-E:** where flip and rollback are announced (minimum: notes on #1312 and Api#231 before and
+  after).
+- **Q-F:** reject the waiting run and use the manual dispatch (this runbook assumes yes); whether
+  to merge Api#373 first.
+- **Api#318 option** A / B / C (section 4 step 9).
+- **Api#369** HCP token-rotation A/B/C.
 
-Mechanism confirmation (Q1), G1/G2 status (Q2/Q3), phrase-first proof definition (Q4), preview soak
-rule (Q8), how to read the deployed production version (Q9), post-flip monitoring queries
-(Q11/Q12), time-to-rollback target (Q14), comms channel (Q15), checkpoint times (Q7).
+## 11. UNVERIFIED summary
+
+- That approving run 50107167143 would be refused by the guard and that a manual dispatch passes
+  and runs the full chain (read from the scripts; no run observed).
+- Search Worker behaviour between the migration apply and the deploy.
+- Whether every Api merge or only `api` paths trigger a production deploy (dashboard build-watch).
+- The exact CLI and speed of a production `api` version rollback, and that the next Workers Builds
+  deploy overwrites it (implied, not tested).
+- Whether Api#401 / Api#403 work against schema 4 or need 0005-0007.
+- Cosmos film and per-kind counts versus D1; weekly reconcile outcomes and drift.
+- `d1SearchProductionEnabled` history; G1/G2 ticket comment history.
+- Whether Jon's local unpushed 14 Dec merge of main in the Api clone still exists.
+- Why the review gate did not carry acceptance on merge-from-main tips (#1712, Api#373).
+- Whether Api#369's token rotation must precede the manual apply.
