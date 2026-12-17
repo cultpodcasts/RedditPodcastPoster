@@ -54,9 +54,10 @@ Known gap: the read scopes do not include `supervise`, so a supervisor who holds
 | `guess` | `{ kind, confidence, reasons? }` (`kind`: `Episode`, `TvShowEpisode`, `Film`, `NewsReport`; `confidence`: `Low`, `Medium`, `High`) | no guess stored; `reasons` omitted when empty. `alternatives` stay server-side |
 | `scraped` | the stored scrape summary: `title?`, `description?`, `showName?`, `publisher?`, `release?` (UTC `Z`), `duration?` (`hh:mm:ss`), `explicit?`, `madeAsFilm?`, `image?`, `services` (always an object), `language? { detected?, hold? { code?, name?, signals[] } }`, `identity? { target?, query?, candidates[] }` | always present; unset members omitted |
 | `owner` | `{ title?, spotifyShowId?, applePodcastId?, youTubeChannelId? }` | the URL has no platform owner; unset ids omitted |
+| `submittedBy` | `{ subject, permission }`: the opaque Auth0 subject of the submitter and the permission it submitted under (#1867) | a Submitter-only caller (scope `submit`, no curate or supervise): never sent, not even for their own item. Curators, supervised curators and supervisors always get it |
 | `proposedParent` | `{ mode, kind, id?, name?, draft? { name, publisher?, language? }, candidateIds? }` (`mode`: `Existing`, `New`, `Ambiguous`; `kind`: `Podcast`, `TvShow`, `NewsOrganisation`, `NewsShow`) | none proposed (a film) |
 
-Names are camelCase, enums are strings, null members are omitted (WhenWritingNull). **Not exposed:** `submitter` (subject, permission, supervisor subjects), `decision`, `commit`, `discoveryResultId`, `discardedBy`, `ttl`, claims and `guess.alternatives`.
+Names are camelCase, enums are strings, null members are omitted (WhenWritingNull). **Not exposed:** the rest of `submitter` (supervised flag and supervisor subjects), `decision`, `commit`, `discoveryResultId`, `discardedBy`, `ttl`, claims and `guess.alternatives`.
 **List items omit `scraped.description`** (the full text is several KB and the list is unpaged); the single GET keeps it. Identity candidates also carry an optional `description`.
 `scraped` is the stored summary, never a raw scrape payload. It exposes the whole summary because the Add dialog header, the kind forms and the inline language and identity prompts are built from every part of it; the cost is limited by the list omission above.
 
@@ -102,6 +103,12 @@ service (#1828 / #1830): it cannot be stored on the item, so it is left alone. D
 `staged` is per caller: the Worker (Api#352) must not cache or share a flag-on lookup response across users (a shared cache would leak one submitter's staged id to another).
 
 Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRules.cs`.
+
+**Submitter privacy choice (#1867).** The stored submitter holds only the Auth0 subject (an opaque id such as `auth0|...`, no name or email) and the permission. `submittedBy` exposes exactly those two: the least that lets a curator tell submitters apart and look one up in Auth0. It is sent only when the caller reads any subject's items (`curate`, `curate:supervised`, `supervise`); a `submit`-only caller sees just their own items and receives no `submittedBy`, so no other user's submitter data reaches a Submitter. `supervise` already reads the list and GET; write and approve scopes are unchanged. Bulk-approve for supervisors is out of scope.
+
+## Flag-flip monitoring
+
+Jon decided (#1864/#1866) to keep the fail-closed 400 for a non-`curate` token with no subject when `submitStaging:Enabled` is on, and to "see what fails". After the flag is turned on, watch App Insights Warning-level logs and 400 responses on `POST submit` and record what fails (which callers, which tokens), then decide whether the fail-closed rule needs changing.
 
 ## Jon's hard rules (recorded on #1687)
 
