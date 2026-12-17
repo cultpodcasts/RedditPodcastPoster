@@ -37,6 +37,17 @@ public sealed class EpisodeLookupOptions
     /// </summary>
     public TimeSpan FullShowReadBudget { get; set; } = TimeSpan.FromSeconds(20);
 
+    /// <summary>
+    /// Hard deadline for ONE service lookup (<see cref="ICatalogueLookupExecutor.FindMatch{TItem}"/>: show probe, page
+    /// reads, classification, title search; default 30 s, #1865). It is cooperative (a cancellation token passed to the
+    /// source), sits above <see cref="FullShowReadBudget"/> (20 s, soft) and <see cref="RequestTimeout"/> (10 s per call),
+    /// and when spent the lookup returns no match for that service (stage
+    /// <see cref="CatalogueLookupExecutor.StageDeadlineExceeded"/>, Warning log) so a submit never stalls on one provider.
+    /// A deadline never records Index miss memory. Tune from the <c>Submit step slow:</c> and
+    /// <c>Catalogue episode lookup deadline exceeded:</c> logs.
+    /// </summary>
+    public TimeSpan LookupDeadline { get; set; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Safety cap for the Index flow's newest-pages read, otherwise bounded only by date (default 20).</summary>
     public int IndexMaxPages { get; set; } = 20;
 
@@ -66,6 +77,7 @@ public sealed class EpisodeLookupOptions
         options.AppleBoundedWalkPages is >= 1 and <= 20 &&
         options.RequestTimeout >= TimeSpan.FromSeconds(1) && options.RequestTimeout <= TimeSpan.FromSeconds(120) &&
         options.FullShowReadBudget >= TimeSpan.FromSeconds(1) && options.FullShowReadBudget <= TimeSpan.FromSeconds(300) &&
+        options.LookupDeadline >= TimeSpan.FromSeconds(1) && options.LookupDeadline <= TimeSpan.FromSeconds(300) &&
         LookupEpisodeMissOptions.IsValid(options.MissMemory);
 
     /// <summary>Bounded-walk cap for <paramref name="platform"/> (<see cref="CataloguePlatforms"/>); 1 for an unknown platform.</summary>
