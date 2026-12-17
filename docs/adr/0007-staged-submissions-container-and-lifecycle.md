@@ -18,13 +18,13 @@ Option A: hold a submit in a dedicated `StagedSubmissions` Cosmos container unti
 2. **Claims.** `StagedSubmissionClaims` holds a 120-second lease per normalised URL so concurrent submits of one link stage once (#1698). It is kept out of backups, DatabasePublisher and search.
 3. **Roles.** A SupervisedCurator's Add creates a supervisor review (AwaitingSupervisorReview) rather than committing; a supervisor (`supervise` or `admin`) approves or returns it.
 4. **Commit.** ETag-guarded (`If-Match`), with a `Committing` lease and pre-allocated ids (`StagedSubmissionPlanIds`) so a retry of a committed item writes nothing new (`AlreadyCommitted`). Every stored URL is attached with one outcome per URL (#1686).
-5. **Flag.** Staging sits behind `submitStaging:Enabled` (default off); off, behaviour is unchanged and the staged read and supervisor routes are 404, but commit and discard still work on pending items (#1844). The flip is an IaC change that Jon merges (#1687).
+5. **Flag.** Staging sits behind `submitStaging:Enabled` (default off); off, behaviour is unchanged and the staged read and supervisor routes are 404, but a full curator's commit and discard still work on pending items (#1844) and a supervised Add is rejected (#1849). The flip is an IaC change that Jon merges (#1687).
 6. **Rules.** Steering never turns on index-all-episodes; YouTube steering claims the channel only; BBC `/news/` links are rejected; unknown Spotify or Apple owner preselects podcast episode; UTC `Z` date-times.
 
 ## Consequences
 
 - Two extra containers. `StagedSubmissions` is backed up by CosmosDbDownloader; `StagedSubmissionClaims` is not. A new container must be in `CosmosContainerBackupCatalogue` (a business-rules test enforces it).
-- With the flag off nothing staged can be read, but pending items can still be committed or discarded (#1844); items otherwise wait out their ttl. Rollback is flag off, not deletion.
+- With the flag off nothing staged can be read, but pending items can still be committed (full curator) or discarded (#1844); items otherwise wait out their ttl. Rollback is flag off, not deletion.
 - A staged item is a read model plus commands (CQRS): commands answer an acknowledgement or outcome, clients GET the item.
 - The cost is a second write path (stage then commit) and a ttl-based clean-up that must be understood before anyone purges the container by hand.
 

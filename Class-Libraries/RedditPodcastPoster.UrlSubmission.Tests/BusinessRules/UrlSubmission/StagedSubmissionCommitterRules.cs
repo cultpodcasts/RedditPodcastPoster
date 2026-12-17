@@ -106,8 +106,8 @@ public class StagedSubmissionCommitterRules
     }
 
     [Fact(DisplayName =
-        "with submitStaging off a supervised curator's Add still moves the item to AwaitingSupervisorReview (#1844)")]
-    public async Task FlagOffStillSubmitsForSupervisorReview()
+        "with submitStaging off a supervised curator's Add is rejected as Disabled and nothing is saved or changed, so no AwaitingSupervisorReview item that nobody can read, approve or return is created (#1849)")]
+    public async Task FlagOffRejectsSupervisedAdd()
     {
         // Arrange
         _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = false }));
@@ -118,8 +118,12 @@ public class StagedSubmissionCommitterRules
         var outcome = await sut.SubmitForSupervisorReview(_document.Id, _etag, _subject, PodcastEpisode(), null);
 
         // Assert
-        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.AwaitingSupervisorReview);
-        _document.State.Should().Be(StagedSubmissionState.AwaitingSupervisorReview);
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Disabled);
+        outcome.Message.Should().NotBeNullOrWhiteSpace();
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+        _document.Decision.Should().BeNull();
+        _writes.Should().BeEmpty();
+        _writeCalls.Should().Be(0);
     }
 
     [Fact(DisplayName =
