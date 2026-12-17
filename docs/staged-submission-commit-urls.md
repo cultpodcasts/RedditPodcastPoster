@@ -67,8 +67,7 @@ remaining one is reported `Failed` ("not attempted", add later). A URL already i
 gains an optional `urls` array of `{ url, outcome, message? }`, one per stored URL other than the submitted one. It is
 absent for a single-URL item. The response never carries the staged document; the client GETs the item afterwards.
 If the Api Worker re-shapes this body, it must pass `urls` through (cultpodcasts/Api#351; this repo does not touch the Api).
-`StagedSubmissionCommitOutcomeDto` is not an `[ExportContract]` type yet, so the
-TypeScript contracts do not change.
+`StagedSubmissionCommitOutcomeDto` is an `[ExportContract]` type since #1861 (`urls` is optional in the generated contract).
 
 ## Submit options are aligned with the immediate submit (#1701)
 

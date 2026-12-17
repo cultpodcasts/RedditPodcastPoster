@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Api.Contracts;
 using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api.Dtos;
@@ -7,6 +8,7 @@ namespace Api.Dtos;
 /// The acknowledgement of a staged submit (<c>X-Submit-Staging</c>, #1813): <c>{ staged: { id, kind, confidence } }</c>
 /// only. A command returns no resource (CQRS): the client GETs <c>StagedSubmissions/{id}</c>.
 /// </summary>
+[ExportContract]
 public sealed class SubmitUrlStagedResponse(SubmitUrlStagedBody staged)
 {
     [JsonPropertyName("staged")]

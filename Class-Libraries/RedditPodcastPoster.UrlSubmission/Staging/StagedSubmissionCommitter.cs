@@ -357,7 +357,8 @@ public sealed class StagedSubmissionCommitter(
                 return new StagedCommitOutcome(StagedCommitOutcomeKind.Rejected, allocation!.Kind, allocation.ParentId, allocation.ChildId,
                     ParentCreated: true, Message: result.Message);
             case StagedCommitWriteOutcome.Rejected:
-                return await Revert(current, etagAfterAllocation, result.Message, fromApproval, cancellationToken);
+                return await Revert(current, etagAfterAllocation, result.Message, fromApproval, cancellationToken,
+                    result.ClaimantId, result.ClaimantKind);
         }
 
         allocation!.ParentCreated = result.ParentCreated;
@@ -669,7 +670,9 @@ public sealed class StagedSubmissionCommitter(
         string? etag,
         string? message,
         bool fromApproval,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? claimantId = null,
+        StagedSubmissionClaimantKind? claimantKind = null)
     {
         // Nothing was written, so the commit's ids are dropped. A supervised approval that is refused keeps the
         // supervisor gate: the item returns to AwaitingSupervisorReview with its decision, never to Staged.
@@ -684,7 +687,8 @@ public sealed class StagedSubmissionCommitter(
         var written = await repository.TryReplace(current, etag!, cancellationToken);
         return written is null
             ? StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict)
-            : StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, message);
+            : new StagedCommitOutcome(StagedCommitOutcomeKind.Rejected, Message: message,
+                ClaimantId: claimantId, ClaimantKind: claimantKind);
     }
 
     /// <summary>

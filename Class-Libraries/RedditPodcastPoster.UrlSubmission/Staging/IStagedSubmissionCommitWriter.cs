@@ -61,13 +61,19 @@ public sealed record StagedCommitWriteResult(
     StagedCommitWriteOutcome Outcome,
     bool ParentCreated = false,
     Guid? ExistingId = null,
-    string? Message = null)
+    string? Message = null,
+    Guid? ClaimantId = null,
+    StagedSubmissionClaimantKind? ClaimantKind = null)
 {
     public static StagedCommitWriteResult Written(bool parentCreated) =>
         new(StagedCommitWriteOutcome.Written, parentCreated);
 
     public static StagedCommitWriteResult Rejected(string? message, bool parentCreated = false) =>
         new(StagedCommitWriteOutcome.Rejected, parentCreated, Message: message);
+
+    /// <summary>A claimed-owner refusal (#1861): the one podcast or parent that already holds the owner, so the client can link to it.</summary>
+    public static StagedCommitWriteResult RejectedClaimedOwner(string? message, Guid claimantId, StagedSubmissionClaimantKind claimantKind) =>
+        new(StagedCommitWriteOutcome.Rejected, false, Message: message, ClaimantId: claimantId, ClaimantKind: claimantKind);
 
     public static StagedCommitWriteResult Exists(Guid existingId, bool parentCreated = false) =>
         new(StagedCommitWriteOutcome.AlreadyExists, parentCreated, existingId);
