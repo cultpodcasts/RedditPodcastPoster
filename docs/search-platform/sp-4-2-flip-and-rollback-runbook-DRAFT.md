@@ -210,7 +210,7 @@ guard `infra/terraform/scripts/check-infra-applied.sh`).
     at the time (Q7 option 3); this runbook proposes no date.** The flip needs his **typed GO
     naming the window**. When he picks, avoid the Sunday R2 sitemap publisher timer (07:37Z on 20
     Dec and each Sunday) as a constraint. Also set a rollback owner; announce on #1312 and Api#231
-    (Q-E, still OPEN).
+    (Q-E decided, see the checkpoint table in step 14).
 12a. (Jon announces; agents never do) **Api merge freeze (Q-D option 3):** from the typed GO until
     Jon declares the window closed (after the +24 h checkpoint is green, or on rollback completion
     plus the revert PR merged) **no Api PR merges**, including docs-only ones (each production
@@ -229,6 +229,20 @@ guard `infra/terraform/scripts/check-infra-applied.sh`).
     never merged unless Jon runs rollback step R3; the PR body says so and links the flip PR.
 14. (agent read, then Jon) Verify (section 5), checkpoints **+15 min, +1 h, +24 h, then daily for 7
     days (Q8 option 1)**, using Api `docs/search-post-flip-monitoring.md` (Api#402).
+**Announcement and checkpoint table (Q-E option 2, decided).** Each step gets a GitHub comment on
+the epic #1312 **and** on #1863; "notify Jon" is a push notification sent by the **Orchestrator
+session, never by agents**. No public notice unless Jon asks later.
+
+| Checkpoint | GitHub comment on #1312 and #1863 | notify Jon (Orchestrator) |
+|------------|-----------------------------------|---------------------------|
+| Typed GO (window named) | Yes | Yes |
+| Flip merged and deployed | Yes | Yes |
+| +15 min | Yes (V1-V9 result) | Yes |
+| +1 h | Yes | Yes |
+| +24 h | Yes | Yes |
+| Daily x7 | Yes (one comment per day) | Yes (each day) |
+| Any rollback (R1, R2, R3, R4) | Yes at each step | Yes at each step |
+
 15. (Jon) Merge website #704 (D1-only description clamp / pull-down; needs a main merge with three
     conflicting config files, a fresh visible verdict and label, then undraft) **only after the
     flip is verified**.
@@ -344,7 +358,7 @@ deploy running within 15 (Q-D).
 
 | Step | Action (all Jon-only) |
 |------|--------|
-| R1 | Announce the rollback and trigger (channel: Q-E, OPEN); the Api merge freeze is already on |
+| R1 | Announce the rollback and trigger (comments on #1312 and #1863 + notify Jon via the Orchestrator, Q-E); the Api merge freeze is already on |
 | R2 | **First:** redeploy the recorded pre-flip `api` version (`wrangler rollback`, above) |
 | R3 | **Then:** merge the pre-prepared `git revert` PR so `main` matches; lift the freeze only after R4 and R3 are done |
 | R4 | Confirm `@search.engine` is `azure` and V1 passes |
@@ -435,6 +449,10 @@ Decided by Jon (relayed 17 Dec 2026):
   waiting for the daily check.
 - **Q13 = option 1:** close the typed-search evidence gap with the Api#403 replay before the flip
   (step 11a) plus the raised sample rate during the re-soak (Q-B, Api#408).
+- **Q-E = option 2:** announcements are GitHub comments on #1312 and #1863 at each step (typed GO,
+  flip, +15 min, +1 h, +24 h, daily x7, any rollback) plus a push notification to Jon from the
+  Orchestrator session (not agents) at each checkpoint; no public notice unless Jon asks. See the
+  checkpoint table after step 14.
 - **Q8 = option 1:** re-soak is at least 3 green days on the new Worker / FINAL config (after Api#408
   is deployed and any hedge lands); post-flip checks +15 min, +1 h, +24 h, then daily for 7 days
   ([search-post-flip-monitoring.md](https://github.com/cultpodcasts/Api/blob/main/docs/search-post-flip-monitoring.md)).
@@ -443,8 +461,6 @@ Decided by Jon (relayed 17 Dec 2026):
 
 - Who builds the post-flip view (Api#402 exists; the monitoring-doc change is handled separately
   in the Api repo).
-- **Q-E:** where flip and rollback are announced (minimum: notes on #1312 and Api#231 before and
-  after).
 - **Q-F:** HCP token and the stale waiting run 50107167143 (reject it and use the manual
   dispatch; this runbook assumes yes); whether to merge Api#373 first.
 - Preview soak length and pass rule for Api#230 (suggested 24 h, no 502/504 above 0.1%, ranking
