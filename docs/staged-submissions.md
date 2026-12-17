@@ -65,8 +65,14 @@ Regenerated TypeScript contracts need a `contracts/package.json` release-line bu
 
 ### Command outcomes
 
-A commit, approve or return answers `{ outcome, kind?, parentId?, childId?, parentCreated, message?, urls? }`. Status mapping: `Committed`, `AlreadyCommitted`, `AwaitingSupervisorReview`, `Returned` are 202;
+A commit, approve or return answers `{ outcome, kind?, parentId?, childId?, claimantId?, claimantKind?, parentCreated, message?, urls? }`. Status mapping: `Committed`, `AlreadyCommitted`, `AwaitingSupervisorReview`, `Returned` are 202;
 `Conflict` (ETag) 412; `InProgress` (a fresh Committing lease) 409; `NotPermitted` 403; `NotFound` and `Disabled` 404; `Rejected` 422; `AlreadyExists`, `NotStaged`, `Cancelled` 409; anything else (decision or parent problems) 400.
+
+**Commit body and parent kind (#1861).** The body carries `kind` and `parent` only; the server derives the parent kind from `kind`: `Episode` files under a podcast, `TvShowEpisode` under a TV show, `NewsReport` under a news organisation (a news show is not chosen by this body). `parent` is required for those three kinds (`existing` + `id`, or `new` + `draft.name`). A `Film` takes **no** `parent`: sending one is refused with 400 and the `InvalidDecision` outcome (`A film has no parent.`) before the committer runs. A body error (unknown kind, missing or malformed parent) is answered in the same outcome shape (`{ outcome: "InvalidDecision", message }`), a superset of the old `{ message }` body.
+
+**Claimed owner (#1861).** When a new TV show or news organisation is refused because its Spotify, Apple or YouTube owner already belongs to a podcast or another parent, the 422 `Rejected` outcome also carries optional `claimantId` (that holder's id) and `claimantKind` (`Podcast`, `TvShow`, `NewsOrganisation`, `NewsShow`) so the client can link to it. Both are omitted for every other outcome, and when several podcasts hold the owner (no single claimant to link to). Nothing is written on this refusal.
+
+**Contracts (#1861).** `StagedSubmissionCommitRequest` (with its parent, draft and edits), `StagedSubmissionCommitOutcomeDto` (with the per-URL DTO) and the submit acknowledgement `SubmitUrlStagedResponse` are `[ExportContract]` types in `@cultpodcasts/contracts`. Every request key is optional on the wire. The identity candidate key (`selectedIdentityKey`) is **not** accepted on commit yet: it is a deferred decision (the website offers only "Continue as submitted").
 
 ### Per-URL outcomes (#1686 / #1828)
 
@@ -76,7 +82,7 @@ service (#1828 / #1830): it cannot be stored on the item, so it is left alone. D
 
 ### Submit lookup: `staged` and `owner` (#1813 PR B / #1851)
 
-`GET api/SubmitUrl?url=` (scopes `curate`, `submit`) gains two optional fields **only while the flag is on**. With the flag off the response is exactly the pre-staging one and neither the staged repository nor the owner router is called. The lookup stays a query: it reads and never writes. These DTOs are not `[ExportContract]` (like the other submit DTOs), so the wire shape is documented here.
+`GET api/SubmitUrl?url=` (scopes `curate`, `submit`) gains two optional fields **only while the flag is on**. With the flag off the response is exactly the pre-staging one and neither the staged repository nor the owner router is called. The lookup stays a query: it reads and never writes. The lookup DTOs are not `[ExportContract]`, so their wire shape is documented here (the staged-submit acknowledgement below is exported, #1861).
 
 ```json
 {

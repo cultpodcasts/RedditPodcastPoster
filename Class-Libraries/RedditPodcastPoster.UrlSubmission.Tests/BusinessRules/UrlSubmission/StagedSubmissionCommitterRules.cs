@@ -395,6 +395,26 @@ public class StagedSubmissionCommitterRules
         _document.Commit.Should().BeNull();
     }
 
+    [Fact(DisplayName = "a claimed-owner refusal passes the claimant id and kind through the committer's Rejected outcome (#1861)")]
+    public async Task ClaimedOwnerRefusalCarriesTheClaimant()
+    {
+        // Arrange
+        var claimant = Guid.NewGuid();
+        _document = Staged();
+        _writeResult = StagedCommitWriteResult.RejectedClaimedOwner(
+            "The new TvShow could not be created: PodcastOwnsOwner.", claimant, StagedSubmissionClaimantKind.Podcast);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);
+        outcome.ClaimantId.Should().Be(claimant);
+        outcome.ClaimantKind.Should().Be(StagedSubmissionClaimantKind.Podcast);
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+    }
+
     [Fact(DisplayName = "a refusal after a new parent was written keeps the Committing lease so a retry resumes under the same parent id, and the outcome reports that parent id as created")]
     public async Task RefusalAfterParentWriteKeepsLease()
     {
