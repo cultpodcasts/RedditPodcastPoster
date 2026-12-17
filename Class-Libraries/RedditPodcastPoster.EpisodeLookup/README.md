@@ -33,7 +33,7 @@ They contain no strategy logic.
 4. The executor runs the steps (pages read once and reused, ids tried once, each read bounded by date and/or cap)
    and logs one line per lookup:
    `Catalogue episode lookup: platform=… flow=… plan=… stage=… show-episodes=… pages-read=… candidates=… classified=… classify-ms=…`
-   (`stage` is the strategy that found the episode, `miss`, `skipped-no-show`, `skipped-unchanged`, or `deadline-exceeded`; `candidates` is what the executor handed
+   (`stage` is the strategy that found the episode, `miss`, `skipped-no-show`, or `skipped-unchanged`; `candidates` is what the executor handed
    the subject classifier, summed over steps; `classified` is how many were handed to subject/guest classification — all of
    them when enriching a YouTube-discovered episode, none otherwise; the classifier may serve some from its per-scope memo;
    `classify-ms` is the time spent inside `ClassifyAsync`, measured with the injected `TimeProvider`, and includes the
@@ -43,19 +43,12 @@ They contain no strategy logic.
    via scoped `ICatalogueLookupMisses` (fingerprint = newest page-0 id + show total; retry window
    `missMemory.missRetryAfter`, default 24 h). `PodcastUpdater` upserts or deletes that document separately from
    the podcast save.
-5. **Lookup deadline (#1865).** Each `FindMatch` (one service lookup: probe, pages, classification, title search) runs
-   under `episodeLookup:lookupDeadline` (default 30 s, valid 1-300 s), a cooperative cancellation token passed to the
-   source. When it is spent the lookup returns no match for that service with `stage='deadline-exceeded'` (never an
-   exception, never Index miss memory) and logs a Warning `Catalogue episode lookup deadline exceeded: platform=… flow=…
-   deadline-seconds=… elapsed-ms=…`; the submit carries on with the other services. A caller's own cancellation is not a
-   deadline and still propagates. Inside the budget nothing changes. The default is a ceiling above `FullShowReadBudget`
-   (soft 20 s) and `RequestTimeout` (10 s per call); lower it using the `Submit step slow:` data below.
-6. **Submit step timing (#1865).** `SlowStepTimer` (`PodcastServices.Abstractions`) wraps each awaited submit step
+5. **Submit step timing (#1865).** `SlowStepTimer` (`PodcastServices.Abstractions`) wraps each awaited submit step
    (`catalogue-owner-check`, `categorise`, `episodes-load`, `youtube-resolve-url`, `youtube-video-details`,
    `youtube-channel`, `youtube-load-match-candidates`, `youtube-find-matching-video`, `spotify-match-other-service`,
    `apple-match-other-service`, `process-categorised-item`, …) and logs a Warning only when a step takes at least 2 s:
    `Submit step slow: step='…' elapsed-ms=… threshold-ms=…`. Fast steps log nothing.
-7. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
+6. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
    `Catalogue request timeout guard fired:` and the lookup moves on (clean miss, never an exception).
 
 ## Spotify non-playable (free-episode) filtering (#1795)
@@ -97,7 +90,7 @@ matcher and the enrichers are unchanged. Rule, guards, audit and limits: [docs/l
 | A new platform | `CataloguePlatforms`, a walk cap in options, an `ICatalogueCandidateSource` adapter | contract tests for the new platform |
 
 Options (`episodeLookup`): `FullShowReadMaxEpisodes` 200, `FullShowReadMaxPages` 20, `RecentWindow` 14 d, `IndexMaxPages` 20,
-`SpotifyBoundedWalkPages` 4, `AppleBoundedWalkPages` 5, `RequestTimeout` 10 s, `LookupDeadline` 30 s, `FullShowReadBudget` 20 s (all flows,
+`SpotifyBoundedWalkPages` 4, `AppleBoundedWalkPages` 5, `RequestTimeout` 10 s, `FullShowReadBudget` 20 s (all flows,
 including Index enrich — without it, Index walks of ~135–179 episode shows hit the hourly podcast 60 s backstop),
 `missMemory.missMemoryEnabled` true, `missMemory.missRetryAfter` 24 h.
 Show pages, candidate subjects and Index miss mutations are scoped, so one apply/submit batch reads and classifies a show once

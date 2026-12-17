@@ -46,48 +46,15 @@ public sealed class CatalogueLookupExecutor(
     public const string StageSkippedUnchanged = "skipped-unchanged";
     public const string PlanNone = "none";
     public const string LogMessagePrefix = "Catalogue episode lookup:";
-    /// <summary>
-    /// <see cref="EpisodeLookupOptions.LookupDeadline"/> spent (#1865): the lookup degrades to no match from this
-    /// service. Not <see cref="StageMiss"/>, so Index miss memory never records it.
-    /// </summary>
-    public const string StageDeadlineExceeded = "deadline-exceeded";
-    public const string DeadlineLogMessagePrefix = "Catalogue episode lookup deadline exceeded:";
     public const string BudgetLogMessagePrefix = "Catalogue episode lookup budget spent:";
 
     private readonly LookupEpisodeMissOptions _missMemory = options.Value.MissMemory;
-    private readonly TimeSpan _deadline = options.Value.LookupDeadline;
 
     public async Task<CatalogueLookupResult<TItem>> FindMatch<TItem>(
         CatalogueLookup lookup,
         ICatalogueCandidateSource<TItem> source,
         Func<TItem, bool>? reducer = null,
         CancellationToken cancellationToken = default)
-        where TItem : class
-    {
-        using var deadline = new CancellationTokenSource(_deadline, timeProvider);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        var started = timeProvider.GetTimestamp();
-        try
-        {
-            return await FindMatchWithinDeadline(lookup, source, reducer, linked.Token);
-        }
-        catch (OperationCanceledException) when (deadline.IsCancellationRequested &&
-                                                 !cancellationToken.IsCancellationRequested)
-        {
-            logger.LogWarning(
-                DeadlineLogMessagePrefix +
-                " platform='{Platform}' flow='{Flow}' podcast='{PodcastName}' episode='{EpisodeTitle}' deadline-seconds={DeadlineSeconds} elapsed-ms={ElapsedMs}; no match from this service.",
-                source.Platform, lookup.Flow, lookup.PodcastName, lookup.Title, _deadline.TotalSeconds,
-                (long)timeProvider.GetElapsedTime(started).TotalMilliseconds);
-            return new CatalogueLookupResult<TItem>(null, StageDeadlineExceeded);
-        }
-    }
-
-    private async Task<CatalogueLookupResult<TItem>> FindMatchWithinDeadline<TItem>(
-        CatalogueLookup lookup,
-        ICatalogueCandidateSource<TItem> source,
-        Func<TItem, bool>? reducer,
-        CancellationToken cancellationToken)
         where TItem : class
     {
         var hasShow = !string.IsNullOrWhiteSpace(source.ShowId);
