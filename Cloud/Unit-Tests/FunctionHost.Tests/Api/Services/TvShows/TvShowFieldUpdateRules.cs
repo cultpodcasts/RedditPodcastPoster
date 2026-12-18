@@ -75,7 +75,7 @@ public class TvShowFieldUpdateRules
         // Assert
         result.Status.Should().Be(TvShowUpdateStatus.Accepted);
         _saved!.TwitterHandle.Should().Be("@keep");
-        _saved.BlueskyHandle.Should().Be("synthetic.bsky.social");
+        _saved.BlueskyHandle.Should().Be("@synthetic.bsky.social");
         _saved.HashTag.Should().BeNull();
         _saved.EnrichmentHashTags.Should().Equal("#A");
         _saved.KnownTerms.Should().BeNull();

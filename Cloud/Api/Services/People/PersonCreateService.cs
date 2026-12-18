@@ -1,6 +1,7 @@
 using Api.Models;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.ContentPublisher.Publishers;
+using RedditPodcastPoster.Models.Social;
 using RedditPodcastPoster.People.Factories;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.People.Services;
@@ -23,6 +24,11 @@ public class PersonCreateService(
                 return new PersonCreateResult(
                     PersonCreateStatus.BadRequest,
                     Message: "Missing person name");
+            }
+
+            if (SocialHandle.ValidateHandles(person.TwitterHandle, person.BlueskyHandle) is { } handleError)
+            {
+                return new PersonCreateResult(PersonCreateStatus.BadRequest, Message: handleError);
             }
 
             var entity = personFactory.Create(

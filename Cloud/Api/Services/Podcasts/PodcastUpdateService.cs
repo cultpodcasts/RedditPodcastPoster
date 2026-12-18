@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Api.Models;
+using RedditPodcastPoster.Models.Social;
 using Azure.Search.Documents;
 using Microsoft.Extensions.Logging;
 using DomainPodcast = RedditPodcastPoster.Models.Podcasts.Podcast;
@@ -62,6 +63,18 @@ public class PodcastUpdateService(
                     PodcastUpdateStatus.BadRequest,
                     podcastChangeRequestWrapper.PodcastId,
                     Error: $"Invalid episode-match-regex: {episodeMatchRegexError}");
+            }
+
+            if (SocialHandle.ValidateHandles(
+                    podcastChangeRequestWrapper.Podcast.TwitterHandle,
+                    podcastChangeRequestWrapper.Podcast.BlueskyHandle) is { } handleError)
+            {
+                logger.LogWarning("{method}: Invalid social handle for podcast-id '{podcastId}': {error}",
+                    nameof(UpdateAsync), podcastChangeRequestWrapper.PodcastId, handleError);
+                return new PodcastUpdateResult(
+                    PodcastUpdateStatus.BadRequest,
+                    podcastChangeRequestWrapper.PodcastId,
+                    Error: handleError);
             }
 
             var podcast = await podcastRepository.GetBy(x => x.Id == podcastChangeRequestWrapper.PodcastId);
