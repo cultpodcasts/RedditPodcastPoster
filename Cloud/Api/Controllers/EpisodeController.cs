@@ -25,6 +25,7 @@ public class EpisodeController(
     IPostEpisodeTrailerAttachHandler postEpisodeTrailerAttachHandler,
     IPostEpisodeTvShowTrailerAttachHandler postEpisodeTvShowTrailerAttachHandler,
     IPostEpisodeYouTubeAlternateAttachHandler postEpisodeYouTubeAlternateAttachHandler,
+    IPostEpisodeAttachRestoreHandler postEpisodeAttachRestoreHandler,
     IPostEpisodeTvShowMoveHandler postEpisodeTvShowMoveHandler,
     IPostEpisodeNewsMoveHandler postEpisodeNewsMoveHandler,
     IClientPrincipalFactory clientPrincipalFactory,
@@ -45,6 +46,7 @@ public class EpisodeController(
     private const string? TrailerAttachRoute = "episode/{podcastId:guid}/{episodeId:guid}/trailer";
     private const string? TvShowTrailerAttachRoute = "episode/{podcastId:guid}/{episodeId:guid}/tvshow-trailer";
     private const string? YouTubeAlternateAttachRoute = "episode/{podcastId:guid}/{episodeId:guid}/youtube-alternate";
+    private const string? AttachRestoreRoute = "episode/{podcastId:guid}/{episodeId:guid}/undo-attach";
     private const string? TvShowMoveRoute = "episode/{podcastId:guid}/{episodeId:guid}/tvshow";
     private const string? NewsMoveRoute = "episode/{podcastId:guid}/{episodeId:guid}/news";
 
@@ -432,6 +434,46 @@ public class EpisodeController(
             ["curate"],
             new EpisodeYouTubeAlternateAttachCommand(podcastId, episodeId, model),
             postEpisodeYouTubeAlternateAttachHandler.Handle,
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
+    /// Undoes an episode-to-catalogue attach (RPP #1876): saves the supplied dump row back and removes only that
+    /// episode's alternate or trailer from the target. Admin only: it writes a client-supplied row. Returns a 202
+    /// command outcome, never the episode or target.
+    /// </summary>
+    [Function("PodcastEpisodeUndoAttach")]
+    public Task<HttpResponseData> UndoAttach(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = AttachRestoreRoute)]
+        HttpRequestData req,
+        Guid podcastId,
+        Guid episodeId,
+        FunctionContext _,
+        [FromBody]
+        Dtos.EpisodeAttachRestoreRequest? request,
+        CancellationToken ct
+    )
+    {
+        const string invalid =
+            "Body must include attachKind (YouTubeAlternate, FilmTrailer or TvShowTrailer), a matching targetKind, targetId and the episode row";
+        var model = request.ToModel();
+        if (model is null)
+        {
+            return HandleRequest(
+                req,
+                ["admin"],
+                new { error = invalid },
+                async (ctx, _, token) => await ctx.BadRequest(Api.Dtos.ApiErrorResponse.Failure(invalid), token),
+                Unauthorised,
+                ct);
+        }
+
+        return HandleRequest(
+            req,
+            ["admin"],
+            new EpisodeAttachRestoreCommand(podcastId, episodeId, model),
+            postEpisodeAttachRestoreHandler.Handle,
             Unauthorised,
             ct);
     }
