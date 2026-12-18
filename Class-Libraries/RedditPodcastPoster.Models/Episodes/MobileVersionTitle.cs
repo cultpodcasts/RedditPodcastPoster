@@ -17,4 +17,30 @@ public static class MobileVersionTitle
     /// </summary>
     public static bool IsMobileVersion(string? title) =>
         !string.IsNullOrEmpty(title) && title.Contains(Indicator, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The title with the 📱 indicator, emoji variation selectors and zero-width joiners removed and whitespace
+    /// collapsed, so a 📱 upload and its plain-titled twin compare equal (ordinal, ignoring case).
+    /// </summary>
+    public static string PlainTitle(string? title)
+    {
+        if (string.IsNullOrEmpty(title))
+        {
+            return string.Empty;
+        }
+
+        var stripped = title
+            .Replace(Indicator, " ", StringComparison.Ordinal)
+            .Replace("\uFE0F", string.Empty, StringComparison.Ordinal)
+            .Replace("\uFE0E", string.Empty, StringComparison.Ordinal)
+            .Replace("\u200D", string.Empty, StringComparison.Ordinal);
+        return string.Join(' ', stripped.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    }
+
+    /// <summary>True when both titles are the same once the 📱 indicator is ignored.</summary>
+    public static bool IsPlainTwinTitle(string? mobileTitle, string? candidateTitle) =>
+        IsMobileVersion(mobileTitle)
+        && !IsMobileVersion(candidateTitle)
+        && PlainTitle(mobileTitle).Length > 0
+        && string.Equals(PlainTitle(mobileTitle), PlainTitle(candidateTitle), StringComparison.OrdinalIgnoreCase);
 }

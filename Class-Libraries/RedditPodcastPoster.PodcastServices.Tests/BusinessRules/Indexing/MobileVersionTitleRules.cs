@@ -22,6 +22,7 @@ public class MobileVersionTitleRules
         "even when no plain-titled twin exists.")]
     public async Task mobile_version_title_is_not_indexed_without_a_plain_twin()
     {
+        // Arrange
         var harness = new EpisodeProviderTestHarness();
         var sut = harness.CreateSut();
         var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
@@ -31,8 +32,10 @@ public class MobileVersionTitleRules
             .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), context))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([mobile], Handled: true));
 
+        // Act
         var discovered = await sut.GetEpisodes(podcast, [], context);
 
+        // Assert
         discovered.Should().BeEmpty();
     }
 
@@ -41,6 +44,7 @@ public class MobileVersionTitleRules
         "is treated as a mobile version and is not indexed.")]
     public async Task mobile_version_title_with_variation_selector_is_not_indexed()
     {
+        // Arrange
         var harness = new EpisodeProviderTestHarness();
         var sut = harness.CreateSut();
         var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
@@ -50,8 +54,10 @@ public class MobileVersionTitleRules
             .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), context))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([mobile], Handled: true));
 
+        // Act
         var discovered = await sut.GetEpisodes(podcast, [], context);
 
+        // Assert
         discovered.Should().BeEmpty();
     }
 
@@ -59,6 +65,7 @@ public class MobileVersionTitleRules
         "A 📱 mobile-version upload and its plain twin of the same release: only the plain upload is indexed.")]
     public async Task only_the_plain_twin_of_a_mobile_version_upload_is_indexed()
     {
+        // Arrange
         var harness = new EpisodeProviderTestHarness();
         var sut = harness.CreateSut();
         var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
@@ -69,8 +76,10 @@ public class MobileVersionTitleRules
             .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), context))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([plain, mobile], Handled: true));
 
+        // Act
         var discovered = await sut.GetEpisodes(podcast, [], context);
 
+        // Assert
         discovered.Should().ContainSingle().Which.Should().BeSameAs(plain);
     }
 
@@ -78,6 +87,7 @@ public class MobileVersionTitleRules
         "A 📱 mobile-version title discovered through Spotify is not indexed.")]
     public async Task mobile_version_title_from_spotify_is_not_indexed()
     {
+        // Arrange
         var harness = new EpisodeProviderTestHarness();
         var sut = harness.CreateSut();
         var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
@@ -88,8 +98,10 @@ public class MobileVersionTitleRules
             .Setup(x => x.GetEpisodes(podcast, context))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([mobile, plain], Handled: true));
 
+        // Act
         var discovered = await sut.GetEpisodes(podcast, [], context);
 
+        // Assert
         discovered.Should().ContainSingle().Which.Should().BeSameAs(plain);
     }
 
@@ -97,6 +109,7 @@ public class MobileVersionTitleRules
         "A 📱 mobile-version title discovered through Apple is not indexed.")]
     public async Task mobile_version_title_from_apple_is_not_indexed()
     {
+        // Arrange
         var harness = new EpisodeProviderTestHarness();
         var sut = harness.CreateSut();
         var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
@@ -109,8 +122,10 @@ public class MobileVersionTitleRules
             .Setup(x => x.GetEpisodes(podcast, context))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([mobile, plain], Handled: true));
 
+        // Act
         var discovered = await sut.GetEpisodes(podcast, [], context);
 
+        // Assert
         discovered.Should().ContainSingle().Which.Should().BeSameAs(plain);
     }
 
@@ -118,6 +133,7 @@ public class MobileVersionTitleRules
         "A title with no 📱 indicator, or with an unrelated emoji such as 🎬, is still indexed.")]
     public async Task titles_without_the_mobile_indicator_are_still_indexed()
     {
+        // Arrange
         var harness = new EpisodeProviderTestHarness();
         var sut = harness.CreateSut();
         var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
@@ -128,8 +144,10 @@ public class MobileVersionTitleRules
             .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), context))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([plain, film], Handled: true));
 
+        // Act
         var discovered = await sut.GetEpisodes(podcast, [], context);
 
+        // Assert
         discovered.Should().HaveCount(2);
     }
 

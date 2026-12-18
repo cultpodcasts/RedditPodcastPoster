@@ -13,16 +13,27 @@ joiners and whitespace do not matter because the code point itself is matched. O
 
 ## Where it applies
 
-- `EpisodeProvider.GetEpisodes` drops every discovered episode whose title is a mobile version, after the
-  `FoundEpisodeFilter` step. Every index and discovery path for an existing parent goes through it (YouTube
-  playlist/channel including additional channels, Spotify, Apple, and catalogue parents), so a 📱 item is not added even
-  when no plain twin exists. Each drop logs a Warning with the stable prefix `Mobile-version title excluded:`.
-- `YouTubeEpisodeProvider` is deliberately not changed: its per-video skip would also affect enrichment of existing episodes
-  and the thumbnail saving is small.
-- `YouTubeCandidatePreference` is unchanged ([doc](youtube-candidate-preference.md)): enrichment still prefers the plain upload.
+| Path | Rule | Outcome |
+| --- | --- | --- |
+| Index and discovery of an existing parent (`EpisodeProvider.GetEpisodes`, after `FoundEpisodeFilter`) | A discovered episode whose title is a mobile version is dropped, even when no plain twin exists. Covers YouTube (playlist, channel, additional channels), Spotify, Apple and catalogue parents. | Warning with the stable prefix `Mobile-version title excluded:`; nothing is stored. |
+| Curator discovery list (`DiscoveryResultsService.Get`) | A discovery result whose `episodeName` is a mobile version is hidden, with or without `includeHidden`. Filtered before the deduplicator, so a plain twin of the same release survives. | Not listed, not counted as auto-hidden, nothing written. |
+| Submit URL, staged commit and discovery submit: **create path only** (`PodcastProcessor.AddEpisodeToExistingPodcast` when no stored episode matches; `CategorisedItemProcessor` when the item would create a new podcast) | The authority item's title (the one `EpisodeFactory` would store) is a mobile version. | `SubmitResult.Rejected` with a message. Submit URL answers **400** `{ rejected, message }`; a staged commit's plan-only submit is refused, so the commit outcome is `Rejected` (422) and the item returns to Staged; a discovery submit reports the message as its item refusal. Nothing is planned, saved or applied. Warning prefix `Mobile-version title refused:`. |
 
-## Not covered (follow-up, needs Jon's decision)
+When the podcast already stores the plain-titled twin (same title once 📱, variation selectors and whitespace are removed,
+case-insensitive), the refusal message names its title and episode id. `YouTubeCandidatePreference` still prefers the
+plain upload when enriching ([doc](youtube-candidate-preference.md)).
 
-Submit URL, staged commit and discovery-result building (`UrlSubmission` `PodcastProcessor` / `EpisodeFactory`,
-`EnrichedEpisodeResultAdapter`, `EpisodeResultsEnricher`) do not go through `EpisodeProvider`. Existing 📱 items already in
-the catalogue stay until the data cleanup (#1890).
+A submit that **matches a stored episode** is not refused, so re-submitting a stored 📱 episode (for example JOREM)
+still enriches it. The rule never edits or removes a stored episode.
+
+## What is NOT done (Jon, 18 Dec 2026: title rule only)
+
+- No exception list, curator override, config or `LookUps` item. A landscape episode with a decorative 📱 in its title
+  is excluded on new indexing like any other; already-indexed ones stay.
+- No aspect-ratio detection, probe, retry, cache or watch-page scraping (scraping was rejected).
+- Already-indexed episodes are untouched: JOREM (`c5b96477-956d-42cb-977b-fe7c7df7cb35`, YouTube `7TCbzvEoTp8`) stays.
+  The D1 search store holds about 23 existing 📱 `Episode` rows that this change does **not** remove; that cleanup is #1890.
+- Catalogue kinds filed through `CatalogueKindSubmitter` / `CatalogueParentSubmitter` (TV episode, news report, film) are not
+  gated by this rule; it covers podcast episodes.
+- `YouTubeEpisodeProvider` is deliberately not changed: its per-video skip would also affect enrichment of existing episodes.
+- The discovery info summary (`PublishUnprocessedSummaryAsync`) counts are not adjusted for hidden 📱 results.

@@ -67,6 +67,17 @@ public class PodcastProcessor(
             matchingEpisode = matchingEpisodes.SingleOrDefault();
         }
 
+        if (matchingEpisode == null && MobileVersionSubmitRefusal.Applies(categorisedItem))
+        {
+            // #1892: the create path never adds a 📱 mobile-version title. Nothing has been applied to the podcast yet.
+            var refusal = MobileVersionSubmitRefusal.Refuse(categorisedItem);
+            logger.LogWarning(
+                "{prefix} podcast '{podcastName}' ({podcastId}), title '{episodeTitle}'.",
+                MobileVersionSubmitRefusal.LogPrefix, categorisedItem.MatchingPodcast!.Name,
+                categorisedItem.MatchingPodcast.Id, MobileVersionSubmitRefusal.TitleOf(categorisedItem));
+            return refusal;
+        }
+
         logger.LogInformation(
             "Modifying podcast with name '{matchingPodcastName}' and id '{matchingPodcastId}'.",
             categorisedItem.MatchingPodcast!.Name, categorisedItem.MatchingPodcast.Id);
