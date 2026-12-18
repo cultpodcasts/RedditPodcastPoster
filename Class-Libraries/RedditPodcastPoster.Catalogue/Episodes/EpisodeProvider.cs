@@ -78,7 +78,50 @@ public class EpisodeProvider(
             newEpisodes = foundEpisodeFilter.ReduceEpisodes(podcast, newEpisodes);
         }
 
+        if (newEpisodes != null && newEpisodes.Any(e => MobileVersionTitle.IsMobileVersion(e.Title)))
+        {
+            newEpisodes = RemoveMobileVersions(podcast, newEpisodes, episodes);
+        }
+
         return newEpisodes ?? new List<Episode>();
+    }
+
+    // Policy (Jon, 18 Dec 2026): a title carrying the 📱 mobile-version indicator is never indexed. See docs/mobile-version-titles.md.
+    // A re-seen 📱 episode that a STORED episode already holds (same service id, or same title) is kept: the caller merges
+    // it into the stored one (platform-id fill-in) and it is not added. Nothing stored is ever removed here.
+    private IList<Episode> RemoveMobileVersions(Podcast podcast, IList<Episode> discovered,
+        IEnumerable<Episode> stored)
+    {
+        var storedEpisodes = stored.ToList();
+        var kept = new List<Episode>(discovered.Count);
+        foreach (var episode in discovered)
+        {
+            if (MobileVersionTitle.IsMobileVersion(episode.Title) && !HeldByStoredEpisode(episode, storedEpisodes))
+            {
+                // Information, not Warning: a dropped 📱 video is never stored, so it is rediscovered and logged every
+                // run for as long as it stays in the discovery window. It is an expected, permanent skip, not a fault.
+                logger.LogInformation(
+                    "Mobile-version title excluded: podcast '{podcastName}' ({podcastId}), episode title '{episodeTitle}', episode-id {episodeId}.",
+                    podcast.Name, podcast.Id, episode.Title, episode.Id);
+                continue;
+            }
+
+            kept.Add(episode);
+        }
+
+        return kept;
+    }
+
+    private static bool HeldByStoredEpisode(Episode discovered, IReadOnlyList<Episode> stored)
+    {
+        var youTubeId = EpisodeServicePresence.YouTubeEpisodeId(discovered);
+        var spotifyId = EpisodeServicePresence.SpotifyEpisodeId(discovered);
+        var appleId = EpisodeServicePresence.AppleEpisodeId(discovered);
+        return stored.Any(existing =>
+            (youTubeId != null && youTubeId == EpisodeServicePresence.YouTubeEpisodeId(existing)) ||
+            (spotifyId != null && spotifyId == EpisodeServicePresence.SpotifyEpisodeId(existing)) ||
+            (appleId != null && appleId == EpisodeServicePresence.AppleEpisodeId(existing)) ||
+            string.Equals(existing.Title, discovered.Title, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<(IList<Episode>? NewEpisodes, bool Handled)> RetrieveYouTubeEpisodes(
