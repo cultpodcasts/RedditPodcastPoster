@@ -1,0 +1,750 @@
+using System.Linq.Expressions;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Moq.AutoMock;
+using Api.Models;
+using Api.Services.Episodes;
+using Api.Services.Films;
+using Api.Services.TvShows;
+using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
+using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Episodes.TestSupport.Fakes;
+using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.Films;
+using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Models.Services;
+using RedditPodcastPoster.Models.TvShows;
+using RedditPodcastPoster.Models.YouTube;
+using RedditPodcastPoster.Persistence.Abstractions.Providers;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Persistence.Providers;
+using RedditPodcastPoster.PodcastServices.Updaters;
+using RedditPodcastPoster.Search.Models;
+using RedditPodcastPoster.UrlShortening.Services;
+using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Services;
+using Xunit;
+
+namespace FunctionHost.Tests.BusinessRules.EpisodeAttachRestore;
+
+public class EpisodeAttachRestoreServiceRules
+{
+    private readonly DomainTestFixture _fixture = new();
+    private readonly AutoMocker _mocker = new();
+    private readonly InMemoryPodcastRepository _podcasts = new();
+    private readonly InMemoryEpisodeRepository _episodes = new();
+    private readonly IJsonSerializerOptionsProvider _jsonOptions = new JsonSerializerOptionsProvider();
+    private readonly List<IReadOnlyList<EpisodeSearchRecord>> _uploads = [];
+    private readonly List<D1SearchDocument> _d1Upserts = [];
+    private readonly List<PodcastEpisode> _shortLinkRestores = [];
+    private bool _searchUploadSucceeds = true;
+    private NewsReport? _news;
+    private int _newsReplaces;
+    private int _newsReplaceFailures;
+    private TvShowEpisode? _tv;
+    private Film? _film;
+    private TvShow? _show;
+    private Film? _otherFilm;
+
+    public EpisodeAttachRestoreServiceRules()
+    {
+        _mocker.Use<IPodcastRepository>(_podcasts);
+        _mocker.Use<IEpisodeRepository>(_episodes);
+        _mocker.Use(_jsonOptions);
+        _mocker.Use(NullLogger<EpisodeAttachRestoreService>.Instance);
+        _mocker.GetMock<IPlayableSearchDocumentSwap>()
+            .Setup(s => s.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyList<EpisodeSearchRecord>, CancellationToken>((docs, _) => _uploads.Add(docs.ToList()))
+            .ReturnsAsync(() => _searchUploadSucceeds);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => _d1Upserts.AddRange(docs))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        _mocker.GetMock<IShortnerService>()
+            .Setup(s => s.Restore(It.IsAny<PodcastEpisode>()))
+            .Callback<PodcastEpisode>(pe => _shortLinkRestores.Add(pe))
+            .ReturnsAsync(new WriteResult(true));
+
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.GetBy(It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .ReturnsAsync((Expression<Func<NewsReport, bool>> predicate) =>
+                _news is not null && predicate.Compile()(_news) ? _news : null);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.GetNewsReportWithETag(It.IsAny<Guid>(), It.IsAny<Guid>()))
+            .ReturnsAsync((Guid organisationId, Guid id) =>
+                _news is { } report && report.Id == id && report.NewsOrganisationId == organisationId
+                    ? new ETagged<NewsReport>(Clone(report), "1")
+                    : null);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.TryReplace(It.IsAny<NewsReport>(), It.IsAny<string>()))
+            .ReturnsAsync((NewsReport report, string _) =>
+            {
+                _newsReplaces++;
+                if (_newsReplaceFailures > 0)
+                {
+                    _newsReplaceFailures--;
+                    return false;
+                }
+
+                _news = Clone(report);
+                return true;
+            });
+
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(r => r.GetBy(It.IsAny<Expression<Func<TvShowEpisode, bool>>>()))
+            .ReturnsAsync((Expression<Func<TvShowEpisode, bool>> predicate) =>
+                _tv is not null && predicate.Compile()(_tv) ? _tv : null);
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(r => r.GetTvShowEpisodeWithETag(It.IsAny<Guid>(), It.IsAny<Guid>()))
+            .ReturnsAsync((Guid showId, Guid id) =>
+                _tv is { } tv && tv.Id == id && tv.TvShowId == showId
+                    ? new ETagged<TvShowEpisode>(Clone(tv), "1")
+                    : null);
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(r => r.TryReplace(It.IsAny<TvShowEpisode>(), It.IsAny<string>()))
+            .ReturnsAsync((TvShowEpisode tv, string _) =>
+            {
+                _tv = Clone(tv);
+                return true;
+            });
+
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(r => r.GetFilm(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _film is not null && _film.Id == id ? Clone(_film) : null);
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(r => r.Update(It.IsAny<Guid>(), It.IsAny<Func<Film, bool>>()))
+            .ReturnsAsync((Guid id, Func<Film, bool> mutate) =>
+            {
+                if (_film is null || _film.Id != id)
+                {
+                    return null;
+                }
+
+                var copy = Clone(_film);
+                if (mutate(copy))
+                {
+                    _film = copy;
+                }
+
+                return copy;
+            });
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShowForUpdate(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) =>
+                _show is not null && _show.Id == id ? new TvShowVersion(Clone(_show), "1") : null);
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.Update(It.IsAny<Guid>(), It.IsAny<Func<TvShow, bool>>()))
+            .ReturnsAsync((Guid id, Func<TvShow, bool> mutate) =>
+            {
+                if (_show is null || _show.Id != id)
+                {
+                    return null;
+                }
+
+                var copy = Clone(_show);
+                if (mutate(copy))
+                {
+                    _show = copy;
+                }
+
+                return copy;
+            });
+    }
+
+    private static T Clone<T>(T value) =>
+        JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value))!;
+
+    private sealed record Scenario(Podcast Podcast, Episode Row, JsonElement Dump, Guid TargetId, Guid DecoyAlternateSource);
+
+    /// <summary>
+    /// A podcast episode that was attached: the target holds the proof (an alternate stamped with the episode id,
+    /// or a trailer whose id is the episode id) next to an unrelated entry, service link and subject; the episode
+    /// row is gone unless asked for (only the dump remains).
+    /// </summary>
+    private Scenario Attached(
+        EpisodeAttachKind kind,
+        EpisodeAttachTargetKind targetKind,
+        bool rowStillExists = false,
+        bool withProof = true)
+    {
+        var podcast = _fixture.CreatePodcast();
+        var row = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        row.Posted = true;
+        _podcasts.Seed(podcast);
+        if (rowStillExists)
+        {
+            _episodes.Seed(row);
+        }
+
+        var dump = JsonSerializer.SerializeToElement(row, _jsonOptions.GetJsonSerializerOptions());
+        var decoySource = _fixture.CreateGuid();
+        var decoy = new YouTubeAlternate
+        {
+            YouTubeId = _fixture.CreateYouTubeId(),
+            Url = new Uri("https://www.youtube.com/watch?v=VCRf_qazO9s"),
+            SourceEpisodeId = decoySource,
+            AddedAt = DateTime.UtcNow
+        };
+        var alternates = withProof
+            ? new List<YouTubeAlternate>
+            {
+                decoy,
+                YouTubeAlternates.FromEpisode(row, DateTime.UtcNow, podcast.YouTubeChannelId, podcast.Name)!
+            }
+            : new List<YouTubeAlternate> { decoy };
+        var services = new Dictionary<string, ServiceLink>
+        {
+            [ServiceKeys.YouTube] = new() { Url = new Uri("https://www.youtube.com/watch?v=VCRf_qazO9s") },
+            [ServiceKeys.Spotify] = new() { Url = new Uri("https://open.spotify.com/episode/decoy") }
+        };
+        var subject = _fixture.CreateShortTitle();
+        Guid targetId;
+        switch (kind, targetKind)
+        {
+            case (EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport):
+                _news = new NewsReport(_fixture.CreateTitle())
+                {
+                    Id = _fixture.CreateGuid(),
+                    NewsOrganisationId = _fixture.CreateGuid(),
+                    NewsOrganisationName = _fixture.CreateTitle(),
+                    Services = services,
+                    AdditionalYouTube = alternates,
+                    Subjects = [subject]
+                };
+                _news.YouTubeId = "VCRf_qazO9s";
+                targetId = _news.Id;
+                break;
+            case (EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.TvShowEpisode):
+                _tv = new TvShowEpisode(_fixture.CreateTitle())
+                {
+                    Id = _fixture.CreateGuid(),
+                    TvShowId = _fixture.CreateGuid(),
+                    TvShowName = _fixture.CreateTitle(),
+                    Services = services,
+                    AdditionalYouTube = alternates,
+                    Subjects = [subject]
+                };
+                _tv.YouTubeId = "VCRf_qazO9s";
+                targetId = _tv.Id;
+                break;
+            case (EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.Episode):
+                var targetPodcast = _fixture.CreatePodcast();
+                var target = _fixture.CreateStoredEpisodeWithYouTubeOnly(targetPodcast);
+                target.AdditionalYouTube = alternates;
+                target.Subjects = [subject];
+                _podcasts.Seed(targetPodcast);
+                _episodes.Seed(target);
+                targetId = target.Id;
+                break;
+            case (EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.Film):
+                _film = NewFilm(f =>
+                {
+                    f.Services = services;
+                    f.AdditionalYouTube = alternates;
+                    f.Subjects = [subject];
+                });
+                targetId = _film.Id;
+                break;
+            case (EpisodeAttachKind.FilmTrailer, _):
+                var filmTrailers = new List<FilmTrailer>
+                {
+                    new()
+                    {
+                        Id = _fixture.CreateGuid(), Title = _fixture.CreateTitle(),
+                        Url = new Uri("https://www.youtube.com/watch?v=VCRf_qazO9s")
+                    }
+                };
+                if (withProof)
+                {
+                    filmTrailers.Add(FilmTrailerFactory.From(row, null)!);
+                }
+
+                _film = NewFilm(f => f.Trailers = filmTrailers);
+                _otherFilm = NewFilm(f => f.Trailers =
+                [
+                    new FilmTrailer
+                    {
+                        Id = _fixture.CreateGuid(), Title = _fixture.CreateTitle(),
+                        Url = new Uri("https://www.youtube.com/watch?v=abcdefghijk")
+                    }
+                ]);
+                targetId = _film.Id;
+                break;
+            default:
+                var showTrailers = new List<TvShowTrailer>
+                {
+                    new()
+                    {
+                        Id = _fixture.CreateGuid(), Title = _fixture.CreateTitle(),
+                        Url = new Uri("https://www.youtube.com/watch?v=VCRf_qazO9s")
+                    }
+                };
+                if (withProof)
+                {
+                    showTrailers.Add(TvShowTrailerFactory.From(row, null)!);
+                }
+
+                _show = new TvShow { Id = _fixture.CreateGuid(), Name = _fixture.CreateTitle(), Trailers = showTrailers };
+                targetId = _show.Id;
+                break;
+        }
+
+        return new Scenario(podcast, row, dump, targetId, decoySource);
+    }
+
+    private Film NewFilm(Action<Film> configure)
+    {
+        var film = new Film { Id = _fixture.CreateGuid(), Name = _fixture.CreateTitle() };
+        configure(film);
+        return film;
+    }
+
+    private Task<EpisodeAttachRestoreResult> Restore(
+        Scenario s,
+        EpisodeAttachKind kind,
+        EpisodeAttachTargetKind targetKind,
+        Guid? podcastId = null,
+        Guid? episodeId = null,
+        Guid? targetId = null,
+        JsonElement? dump = null) =>
+        _mocker.CreateInstance<EpisodeAttachRestoreService>().RestoreAsync(
+            new EpisodeAttachRestoreCommand(
+                podcastId ?? s.Podcast.Id,
+                episodeId ?? s.Row.Id,
+                new EpisodeAttachRestoreRequest(kind, targetKind, targetId ?? s.TargetId, dump ?? s.Dump)),
+            CancellationToken.None);
+
+    private void AssertNothingWritten()
+    {
+        _episodes.SavedEpisodes.Should().BeEmpty();
+        _episodes.Replaces.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+        _d1Upserts.Should().BeEmpty();
+        _shortLinkRestores.Should().BeEmpty();
+        _newsReplaces.Should().Be(0);
+        _mocker.GetMock<IFilmRepository>().Verify(
+            r => r.Update(It.IsAny<Guid>(), It.IsAny<Func<Film, bool>>()), Times.Never);
+        _mocker.GetMock<ITvShowRepository>().Verify(
+            r => r.Update(It.IsAny<Guid>(), It.IsAny<Func<TvShow, bool>>()), Times.Never);
+    }
+
+    private IReadOnlyList<YouTubeAlternate>? AlternatesOn(EpisodeAttachTargetKind kind, Guid id) => kind switch
+    {
+        EpisodeAttachTargetKind.NewsReport => _news!.AdditionalYouTube,
+        EpisodeAttachTargetKind.TvShowEpisode => _tv!.AdditionalYouTube,
+        EpisodeAttachTargetKind.Film => _film!.AdditionalYouTube,
+        _ => _episodes.GetStored(id).AdditionalYouTube
+    };
+
+    [Theory(DisplayName =
+        "Undoing a YouTube-alternate attach saves the episode row from the supplied dump and removes only that episode's alternate from a news report, TV episode, film or podcast episode (RPP #1876).")]
+    [InlineData(EpisodeAttachTargetKind.NewsReport)]
+    [InlineData(EpisodeAttachTargetKind.TvShowEpisode)]
+    [InlineData(EpisodeAttachTargetKind.Film)]
+    [InlineData(EpisodeAttachTargetKind.Episode)]
+    public async Task undoing_an_alternate_attach_restores_the_row_and_removes_only_that_alternate(
+        EpisodeAttachTargetKind targetKind)
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, targetKind);
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.YouTubeAlternate, targetKind);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        result.TargetReverted.Should().BeTrue();
+        result.EpisodeId.Should().Be(s.Row.Id);
+        result.TargetId.Should().Be(s.TargetId);
+        _episodes.GetStored(s.Row.Id).Title.Should().Be(s.Row.Title);
+        var remaining = AlternatesOn(targetKind, s.TargetId);
+        remaining.Should().ContainSingle().Which.SourceEpisodeId.Should().Be(s.DecoyAlternateSource);
+    }
+
+    [Fact(DisplayName =
+        "Undoing an attach leaves every other additionalYouTube entry, service link and subject on the target untouched, and reports the merged service links instead of reverting them (RPP #1876).")]
+    public async Task undoing_leaves_the_rest_of_the_target_untouched_and_reports_merged_links()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        s.Row.Services![ServiceKeys.Spotify] = new ServiceLink { Url = new Uri("https://open.spotify.com/episode/decoy") };
+        var dump = JsonSerializer.SerializeToElement(s.Row, _jsonOptions.GetJsonSerializerOptions());
+        var before = Clone(_news!);
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport, dump: dump);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        _news!.Services.Should().BeEquivalentTo(before.Services);
+        _news.Subjects.Should().BeEquivalentTo(before.Subjects);
+        _news.AdditionalYouTube.Should().ContainSingle(a => a.SourceEpisodeId == s.DecoyAlternateSource);
+        result.UnrevertedTargetLinks.Should().Contain(ServiceKeys.Spotify);
+        result.UnrevertedTargetLinks.Should().NotContain(ServiceKeys.YouTube);
+    }
+
+    [Fact(DisplayName =
+        "Undoing a film-trailer attach removes only the trailer whose id is the episode id, leaves the film's other trailers, and never touches another film (RPP #1876).")]
+    public async Task undoing_a_film_trailer_removes_only_that_trailer()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film);
+        var otherBefore = Clone(_otherFilm!);
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        _film!.Trailers.Should().ContainSingle().Which.Id.Should().NotBe(s.Row.Id);
+        _otherFilm.Should().BeEquivalentTo(otherBefore);
+        _mocker.GetMock<IFilmRepository>().Verify(
+            r => r.Update(It.Is<Guid>(id => id != s.TargetId), It.IsAny<Func<Film, bool>>()), Times.Never);
+        _episodes.GetStored(s.Row.Id).Should().NotBeNull();
+        result.UnrevertedTargetLinks.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Undoing a TV show trailer attach removes only that trailer and never deletes the show, even a show the attach created (RPP #1876).")]
+    public async Task undoing_a_tv_show_trailer_never_deletes_the_show()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.TvShowTrailer, EpisodeAttachTargetKind.TvShow);
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.TvShowTrailer, EpisodeAttachTargetKind.TvShow);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        _show!.Trailers.Should().ContainSingle().Which.Id.Should().NotBe(s.Row.Id);
+        _mocker.GetMock<ITvShowRepository>().Verify(r => r.Delete(It.IsAny<Guid>()), Times.Never);
+        _uploads.Should().ContainSingle().Which.Should().ContainSingle(
+            "a TV show has no search document, only the restored episode is uploaded");
+    }
+
+    [Fact(DisplayName =
+        "A restored episode is uploaded to Azure search and mirrored to D1, and the target's search document is re-uploaded without the alternate (RPP #1876).")]
+    public async Task restored_episode_and_target_are_pushed_to_search_and_d1()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Act
+        await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        var docs = _uploads.Should().ContainSingle().Subject;
+        docs.Select(d => d.Id).Should().BeEquivalentTo([s.Row.Id.ToString(), s.TargetId.ToString()]);
+        _d1Upserts.Select(d => d.Id).Should().BeEquivalentTo([s.Row.Id.ToString(), s.TargetId.ToString()]);
+    }
+
+    [Fact(DisplayName =
+        "The restored episode's short link is written with the unconditional restore, never the create-if-absent write or a redirect (RPP #1876).")]
+    public async Task short_link_is_restored_unconditionally()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Act
+        await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        _shortLinkRestores.Should().ContainSingle().Which.Episode.Id.Should().Be(s.Row.Id);
+        _mocker.GetMock<IShortnerService>().Verify(
+            x => x.Write(It.IsAny<PodcastEpisode>(), It.IsAny<bool>()), Times.Never);
+        _mocker.GetMock<IShortnerService>().Verify(
+            x => x.Redirect(It.IsAny<PodcastEpisode>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "The row is saved with Save, not TryReplace, so homepage counters and the podcast's latest release are re-applied; posted state in the dump comes back with it (RPP #1876 / #1898).")]
+    public async Task row_is_saved_with_save_and_keeps_posted_state()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Act
+        await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        _episodes.SavedEpisodes.Should().ContainSingle().Which.Posted.Should().BeTrue();
+        _episodes.Replaces.Should().BeEmpty();
+        _episodes.GetStored(s.Row.Id).ReleaseUtc.Should().Be(s.Row.ReleaseUtc);
+        _episodes.GetStored(s.Row.Id).ReleaseUtc.Kind.Should().Be(DateTimeKind.Utc);
+    }
+
+    [Fact(DisplayName =
+        "A second undo of the same attach is refused with 409 AlreadyRestored and writes nothing: the episode exists and the target holds no proof (RPP #1876).")]
+    public async Task second_undo_is_already_restored_and_writes_nothing()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport,
+            rowStillExists: true, withProof: false);
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Conflict);
+        result.Reason.Should().Be(EpisodeAttachRestoreReason.AlreadyRestored);
+        AssertNothingWritten();
+    }
+
+    [Fact(DisplayName =
+        "An interrupted undo resumes: with the episode row saved and the target still holding the proof, a re-send removes the proof and completes without saving the row again (RPP #1876).")]
+    public async Task interrupted_undo_resumes_without_duplicating_the_row()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport, rowStillExists: true);
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        _episodes.SavedEpisodes.Should().BeEmpty();
+        _news!.AdditionalYouTube.Should().ContainSingle();
+        _uploads.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName =
+        "Undoing is refused with 409 and writes nothing when the episode id is already a TV episode, film or news report: that is a move, not an attach (RPP #1876).")]
+    [InlineData("tv")]
+    [InlineData("film")]
+    [InlineData("news")]
+    public async Task same_id_move_is_refused(string kind)
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.Episode);
+        switch (kind)
+        {
+            case "tv":
+                _tv = new TvShowEpisode(_fixture.CreateTitle()) { Id = s.Row.Id, TvShowId = _fixture.CreateGuid() };
+                break;
+            case "film":
+                _film = NewFilm(f => f.Id = s.Row.Id);
+                break;
+            default:
+                _news = new NewsReport(_fixture.CreateTitle())
+                    { Id = s.Row.Id, NewsOrganisationId = _fixture.CreateGuid() };
+                break;
+        }
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.Episode);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Conflict);
+        result.Reason.Should().Be(EpisodeAttachRestoreReason.IdentityInUse);
+        AssertNothingWritten();
+    }
+
+    [Theory(DisplayName =
+        "Undoing is refused with 409 NotAttached and writes nothing when the target holds no alternate or trailer for the episode (RPP #1876).")]
+    [InlineData(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport)]
+    [InlineData(EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film)]
+    [InlineData(EpisodeAttachKind.TvShowTrailer, EpisodeAttachTargetKind.TvShow)]
+    public async Task not_attached_is_refused(EpisodeAttachKind kind, EpisodeAttachTargetKind targetKind)
+    {
+        // Arrange
+        var s = Attached(kind, targetKind, withProof: false);
+
+        // Act
+        var result = await Restore(s, kind, targetKind);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Conflict);
+        result.Reason.Should().Be(EpisodeAttachRestoreReason.NotAttached);
+        AssertNothingWritten();
+    }
+
+    [Theory(DisplayName =
+        "Undoing is refused with 409 Mismatch and writes nothing when the dump row's YouTube id or trailer url differs from the target's alternate or trailer (RPP #1876).")]
+    [InlineData(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport)]
+    [InlineData(EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film)]
+    public async Task mismatched_dump_is_refused(EpisodeAttachKind kind, EpisodeAttachTargetKind targetKind)
+    {
+        // Arrange
+        var s = Attached(kind, targetKind);
+        var other = _fixture.CreateStoredEpisodeWithYouTubeOnly(s.Podcast);
+        other.Id = s.Row.Id;
+        var dump = JsonSerializer.SerializeToElement(other, _jsonOptions.GetJsonSerializerOptions());
+
+        // Act
+        var result = await Restore(s, kind, targetKind, dump: dump);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Conflict);
+        result.Reason.Should().Be(EpisodeAttachRestoreReason.Mismatch);
+        AssertNothingWritten();
+    }
+
+    [Fact(DisplayName =
+        "Undoing is refused with 409 naming the holder when a YouTube id of the row is held by another catalogue item, and writes nothing (RPP #1876).")]
+    public async Task youtube_id_held_by_another_item_is_refused()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        var holderId = _fixture.CreateGuid();
+        var youTubeId = EpisodeServicePresence.YouTubeEpisodeId(s.Row)!;
+        _mocker.GetMock<IUrlMembershipLookup>()
+            .Setup(lookup => lookup.FindYouTubeHolderExcluding(
+                youTubeId, It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CatalogueServiceUrlOwner("Film", null, holderId));
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Conflict);
+        result.Reason.Should().Be(EpisodeAttachRestoreReason.HeldByAnother);
+        result.Error.Should().Contain(holderId.ToString());
+        AssertNothingWritten();
+    }
+
+    [Fact(DisplayName =
+        "Undoing is a 400 when the route ids differ from the row, the row is removed, the row is not an episode, or the target is removed; it is a 404 when the podcast or the target is missing; none writes (RPP #1876).")]
+    public async Task invalid_requests_are_refused_without_writes()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        var removedRow = Clone(s.Row);
+        removedRow.Removed = true;
+        var removedDump = JsonSerializer.SerializeToElement(removedRow, _jsonOptions.GetJsonSerializerOptions());
+        var unknownPodcast = Clone(s.Row);
+        unknownPodcast.PodcastId = _fixture.CreateGuid();
+        var unknownPodcastDump =
+            JsonSerializer.SerializeToElement(unknownPodcast, _jsonOptions.GetJsonSerializerOptions());
+
+        // Act
+        var differentEpisode = await Restore(s, EpisodeAttachKind.YouTubeAlternate,
+            EpisodeAttachTargetKind.NewsReport, episodeId: _fixture.CreateGuid());
+        var differentPodcast = await Restore(s, EpisodeAttachKind.YouTubeAlternate,
+            EpisodeAttachTargetKind.NewsReport, podcastId: _fixture.CreateGuid());
+        var removedRowResult = await Restore(s, EpisodeAttachKind.YouTubeAlternate,
+            EpisodeAttachTargetKind.NewsReport, dump: removedDump);
+        var missingPodcast = await Restore(s, EpisodeAttachKind.YouTubeAlternate,
+            EpisodeAttachTargetKind.NewsReport, podcastId: unknownPodcast.PodcastId, dump: unknownPodcastDump);
+        var missingTarget = await Restore(s, EpisodeAttachKind.YouTubeAlternate,
+            EpisodeAttachTargetKind.NewsReport, targetId: _fixture.CreateGuid());
+        var notAnEpisode = await Restore(s, EpisodeAttachKind.YouTubeAlternate,
+            EpisodeAttachTargetKind.NewsReport, dump: JsonSerializer.SerializeToElement("not an episode"));
+        _news!.Removed = true;
+        var removedTarget = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        differentEpisode.Status.Should().Be(EpisodeAttachRestoreStatus.BadRequest);
+        differentPodcast.Status.Should().Be(EpisodeAttachRestoreStatus.BadRequest);
+        removedRowResult.Status.Should().Be(EpisodeAttachRestoreStatus.BadRequest);
+        notAnEpisode.Status.Should().Be(EpisodeAttachRestoreStatus.BadRequest);
+        removedTarget.Status.Should().Be(EpisodeAttachRestoreStatus.BadRequest);
+        missingPodcast.Status.Should().Be(EpisodeAttachRestoreStatus.NotFound);
+        missingTarget.Status.Should().Be(EpisodeAttachRestoreStatus.NotFound);
+        AssertNothingWritten();
+    }
+
+    [Fact(DisplayName =
+        "A concurrent write on the target is retried on an ETag mismatch, and the undo gives up with a failure after three attempts with the episode row kept (RPP #1876).")]
+    public async Task etag_conflicts_are_retried_then_give_up_keeping_the_row()
+    {
+        // Arrange
+        var retried = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        _newsReplaceFailures = 1;
+
+        // Act
+        var accepted = await Restore(retried, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        accepted.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        _newsReplaces.Should().Be(2);
+
+        // Arrange
+        var gaveUp = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        _newsReplaces = 0;
+        _uploads.Clear();
+        _newsReplaceFailures = 10;
+
+        // Act
+        var failed = await Restore(gaveUp, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        failed.Status.Should().Be(EpisodeAttachRestoreStatus.Failed);
+        _newsReplaces.Should().Be(3);
+        _news!.AdditionalYouTube.Should().HaveCount(2, "the proof stays on the target so a re-send resumes");
+        _episodes.GetStored(gaveUp.Row.Id).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "An Azure search failure returns a failure with failureIndexing and keeps the row, and a re-send completes the undo (RPP #1876).")]
+    public async Task search_failure_keeps_the_row_and_a_resend_completes()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        _searchUploadSucceeds = false;
+
+        // Act
+        var failed = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        _searchUploadSucceeds = true;
+        var resumed = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        failed.Status.Should().Be(EpisodeAttachRestoreStatus.Failed);
+        failed.FailureIndexing.Should().BeTrue();
+        _newsReplaces.Should().Be(1, "the proof was removed once, by the resend, not by the failed push");
+        resumed.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        _episodes.SavedEpisodes.Should().ContainSingle("the resend does not save the row again");
+        _shortLinkRestores.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName =
+        "A D1 failure or a short-link failure never fails the undo: it stays Accepted (RPP #1876).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task d1_and_short_link_failures_do_not_fail_the_undo(bool d1)
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        if (d1)
+        {
+            _mocker.GetMock<ID1SearchSyncClient>()
+                .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(),
+                    It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("D1 unreachable"));
+        }
+        else
+        {
+            _mocker.GetMock<IShortnerService>()
+                .Setup(x => x.Restore(It.IsAny<PodcastEpisode>()))
+                .ThrowsAsync(new HttpRequestException("KV unreachable"));
+        }
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+    }
+
+    [Fact(DisplayName =
+        "An undone trailer attach does not block a later attach to the same film: the undo takes no claim and a repeat undo is a no-op refusal, so the claim's TTL is the only thing left to expire (RPP #1876).")]
+    public async Task undo_takes_no_trailer_claim_and_repeating_it_is_a_noop()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film);
+
+        // Act
+        var first = await Restore(s, EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film);
+        var second = await Restore(s, EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film);
+
+        // Assert
+        first.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        second.Status.Should().Be(EpisodeAttachRestoreStatus.Conflict);
+        second.Reason.Should().Be(EpisodeAttachRestoreReason.AlreadyRestored);
+        _film!.Trailers.Should().ContainSingle();
+    }
+}
