@@ -36,22 +36,22 @@ public class PersonFactory : IPersonFactory
             SortName = PersonSortNameResolver.ResolveForPersist(name.Trim(), sortName, isOrganization),
             Aliases = NormalizeAliases(aliases),
             TwitterHandle = NormalizeHandle(twitterHandle, SocialNetwork.Twitter),
-            BlueskyHandle = NormalizeHandle(blueskyHandle)
+            BlueskyHandle = NormalizeHandle(blueskyHandle, SocialNetwork.Bluesky)
         };
         // nameKey is always derived from Name — never from sortName.
         person.EnsureNameKey();
         return person;
     }
 
-    /// <summary>With no network the handle only gets its @ (legacy callers). Delegates to <see cref="SocialHandle.Normalise"/> so every writer shares one rule (#1897).</summary>
-    public static string? NormalizeHandle(string? handle, SocialNetwork? network = null)
+    /// <summary>Normalises one handle field with the rules of its <paramref name="network"/> (required, no default, so a Bluesky value can never be normalised with Twitter rules). Delegates to <see cref="SocialHandle.Normalise"/>; blank gives null (#1897).</summary>
+    public static string? NormalizeHandle(string? handle, SocialNetwork network)
     {
         if (string.IsNullOrWhiteSpace(handle))
         {
             return null;
         }
 
-        var normalised = SocialHandle.Normalise(handle, network ?? SocialNetwork.Twitter);
+        var normalised = SocialHandle.Normalise(handle, network);
         return string.IsNullOrEmpty(normalised) ? null : normalised;
     }
 

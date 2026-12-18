@@ -226,4 +226,74 @@ public class SocialHandleRules
         person.TwitterHandle.Should().Be("@janedoe");
         person.BlueskyHandle.Should().Be("@Jane.example.com");
     }
+
+    [Theory(DisplayName = "A bsky.app URL or a trailing dot on a Bluesky handle is normalised when a person is created")]
+    [InlineData("https://bsky.app/profile/jane.bsky.social", "@jane.bsky.social")]
+    [InlineData("jane.bsky.social.", "@jane.bsky.social")]
+    public void person_create_normalises_bluesky_with_bluesky_rules(string input, string expected)
+    {
+        // Arrange
+        var factory = new PersonFactory();
+
+        // Act
+        var person = factory.Create("Jane Doe", null, null, input);
+
+        // Assert
+        person.BlueskyHandle.Should().Be(expected);
+    }
+
+    [Theory(DisplayName = "A twitter.com or x.com URL that is not a profile (intent, home, search, i, hashtag and so on) is rejected, never turned into a handle")]
+    [InlineData("https://twitter.com/intent/user?screen_name=x")]
+    [InlineData("https://x.com/home")]
+    [InlineData("https://x.com/search?q=a")]
+    [InlineData("https://x.com/i/flow/login")]
+    [InlineData("https://x.com/hashtag/cult")]
+    [InlineData("https://x.com/share")]
+    [InlineData("https://x.com/explore")]
+    [InlineData("https://x.com/settings")]
+    [InlineData("https://x.com/notifications")]
+    [InlineData("https://x.com/messages")]
+    [InlineData("https://x.com/login")]
+    public void reserved_twitter_url_segment_is_rejected(string input)
+    {
+        // Arrange
+
+        // Act
+        var error = SocialHandle.Validate(input, SocialNetwork.Twitter);
+
+        // Assert
+        error.Should().Contain("twitterHandle");
+    }
+
+    [Theory(DisplayName = "A Bluesky handle must be a domain of dot-separated labels, so a URL, a slash, a colon or an empty label is rejected")]
+    [InlineData("https://x.com/foo")]
+    [InlineData("a/b.example.com")]
+    [InlineData("a:b.example.com")]
+    [InlineData("foo..bar.com")]
+    [InlineData("-a.example.com")]
+    public void non_domain_bluesky_handle_is_rejected(string input)
+    {
+        // Arrange
+
+        // Act
+        var error = SocialHandle.Validate(input, SocialNetwork.Bluesky);
+
+        // Assert
+        error.Should().Contain("blueskyHandle");
+    }
+
+    [Theory(DisplayName = "A dotted Bluesky domain handle, including dashes and many labels, is accepted")]
+    [InlineData("name.bsky.social")]
+    [InlineData("a-b.example.co.uk")]
+    [InlineData("@a-b.example.com")]
+    public void domain_bluesky_handle_is_accepted(string input)
+    {
+        // Arrange
+
+        // Act
+        var error = SocialHandle.Validate(input, SocialNetwork.Bluesky);
+
+        // Assert
+        error.Should().BeNull();
+    }
 }

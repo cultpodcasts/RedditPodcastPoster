@@ -27,6 +27,17 @@ public static partial class SocialHandle
     [GeneratedRegex(@"^[A-Za-z0-9_]{1,15}$")]
     private static partial Regex TwitterName();
 
+    // Dot-separated labels (letters, digits, inner dashes), at least two labels.
+    [GeneratedRegex(@"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")]
+    private static partial Regex BlueskyDomain();
+
+    /// <summary>First path segments of twitter.com / x.com URLs that are pages, not profiles (shared with the website mirror).</summary>
+    public static readonly IReadOnlySet<string> ReservedTwitterSegments = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "intent", "home", "search", "i", "hashtag", "share", "explore", "settings", "notifications", "messages",
+        "login", "signup", "compose", "tos", "privacy", "about", "download", "lists", "topics"
+    };
+
     /// <summary>
     /// Idempotent. null stays null; blank or only-<c>@</c> input gives "". Never throws (an invalid Twitter name is
     /// kept, prefixed): use <see cref="Validate"/> to reject it.
@@ -41,7 +52,7 @@ public static partial class SocialHandle
         return string.Join(' ', Names(value, network).Select(name => $"@{name}"));
     }
 
-    /// <summary>The error for a Twitter name that is not 1-15 letters, digits or underscores, or a Bluesky name with no dot; otherwise null.</summary>
+    /// <summary>The error for a Twitter name that is not 1-15 letters, digits or underscores, or a Bluesky name that is not a dotted domain (no slash, colon, space or empty label); otherwise null.</summary>
     public static string? Validate(string? value, SocialNetwork network)
     {
         if (value == null)
@@ -51,10 +62,10 @@ public static partial class SocialHandle
 
         if (network == SocialNetwork.Bluesky)
         {
-            var bare = Names(value, network).FirstOrDefault(name => !name.Contains('.'));
-            return bare == null
+            var bad = Names(value, network).FirstOrDefault(name => !BlueskyDomain().IsMatch(name));
+            return bad == null
                 ? null
-                : $"Invalid blueskyHandle '{bare}': a Bluesky handle is a domain such as name.bsky.social.";
+                : $"Invalid blueskyHandle '{bad}': a Bluesky handle is a domain of dot-separated labels such as name.bsky.social.";
         }
 
         var invalid = Names(value, network).FirstOrDefault(name => !TwitterName().IsMatch(name));
@@ -74,7 +85,7 @@ public static partial class SocialHandle
         {
             var name = token.Trim();
             var url = (network == SocialNetwork.Twitter ? TwitterUrl() : BlueskyUrl()).Match(name);
-            if (url.Success)
+            if (url.Success && !(network == SocialNetwork.Twitter && ReservedTwitterSegments.Contains(url.Groups["name"].Value)))
             {
                 name = url.Groups["name"].Value;
             }
