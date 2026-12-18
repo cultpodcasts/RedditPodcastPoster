@@ -78,7 +78,32 @@ public class EpisodeProvider(
             newEpisodes = foundEpisodeFilter.ReduceEpisodes(podcast, newEpisodes);
         }
 
+        if (newEpisodes != null && newEpisodes.Any(e => MobileVersionTitle.IsMobileVersion(e.Title)))
+        {
+            newEpisodes = RemoveMobileVersions(podcast, newEpisodes);
+        }
+
         return newEpisodes ?? new List<Episode>();
+    }
+
+    // Policy (Jon, 18 Dec 2026): a title carrying the 📱 mobile-version indicator is never indexed. See docs/mobile-version-titles.md.
+    private IList<Episode> RemoveMobileVersions(Podcast podcast, IList<Episode> discovered)
+    {
+        var kept = new List<Episode>(discovered.Count);
+        foreach (var episode in discovered)
+        {
+            if (MobileVersionTitle.IsMobileVersion(episode.Title))
+            {
+                logger.LogWarning(
+                    "Mobile-version title excluded: podcast '{podcastName}' ({podcastId}), episode title '{episodeTitle}', episode-id {episodeId}.",
+                    podcast.Name, podcast.Id, episode.Title, episode.Id);
+                continue;
+            }
+
+            kept.Add(episode);
+        }
+
+        return kept;
     }
 
     private async Task<(IList<Episode>? NewEpisodes, bool Handled)> RetrieveYouTubeEpisodes(
