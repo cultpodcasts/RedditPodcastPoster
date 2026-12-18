@@ -23,7 +23,7 @@ Covered (validate -> 400, then normalise on save): podcast PATCH (`PodcastUpdate
 
 Not covered, with the reason:
 - **Podcast create:** this repository has no podcast create route. `RequestModelExtensions` line 73-74 is the PATCH mapping (`PodcastChangeRequest.ToModel`). Podcasts are created by `PodcastFactory` (URL submit, indexing, discovery), which never sets a handle; handles reach a podcast only through the PATCH route above. If a create route that accepts handles is added, it must call `SocialHandle.ValidateHandles` and `Normalise`.
-- **News organisation, news show, TV show and film create:** `NewsShowCreateRequest` and `FilmCreateRequest` carry no handle fields, and the news organisation and TV show create paths do not set handles; handles are set only by PATCH.
+- **News organisation, news show, TV show and film create:** `NewsShowCreateRequest` and `FilmCreateRequest` carry no handle fields, and no news organisation or TV show create route exists in the Api; handles are set only by PATCH.
 - **`CatalogueParentKindMapper.CopyPublisher`, `Podcast` clone, `CatalogueIndexingSource` projection:** copy an already-stored value between entities (kind transfer, projection); no user input, so no re-validation. Legacy bad values are carried along until #1896 repairs them.
 - **Tools, Uploader, seed and backup files:** no writer of these fields found (`grep` of every `TwitterHandle` / `BlueskyHandle` use); backups and snapshots are read-only.
 - **Posters (`TweetBuilder`, `BlueskyEmbedCardPostFactory`):** read only, see Posting.
