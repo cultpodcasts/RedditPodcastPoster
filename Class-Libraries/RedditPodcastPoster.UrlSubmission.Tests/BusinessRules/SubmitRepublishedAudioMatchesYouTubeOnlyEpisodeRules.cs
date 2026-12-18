@@ -3,6 +3,7 @@ using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Matching;
 using RedditPodcastPoster.UrlSubmission.Models;
@@ -141,15 +142,103 @@ public class SubmitRepublishedAudioMatchesYouTubeOnlyEpisodeRules
         result.Should().BeFalse();
     }
 
+    [Fact(DisplayName =
+        "An Apple submit attaches to a stored YouTube-only episode with the same stem apart from a leading episode " +
+        "number and case and a duration within the cross-platform band, as a Spotify submit does, because the rule " +
+        "covers both audio platforms.")]
+    public void apple_submit_matches_youtube_only_episode_with_numbered_title_and_late_release()
+    {
+        // Arrange
+        var stored = Stored(StoredTitle, StoredLength);
+        var item = AppleSubmit(SpotifyTitle, SpotifyLength);
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        result.Should().BeTrue();
+    }
+
+    [Theory(DisplayName =
+        "A Spotify submit does not match a stored YouTube-only episode when either duration is zero (unknown), " +
+        "because without both lengths there is no evidence to stand in for the release window.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void spotify_submit_with_an_unknown_duration_does_not_match(bool storedLengthUnknown)
+    {
+        // Arrange
+        var stored = Stored(StoredTitle, storedLengthUnknown ? TimeSpan.Zero : StoredLength);
+        var item = SpotifySubmit(SpotifyTitle, storedLengthUnknown ? SpotifyLength : TimeSpan.Zero);
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        result.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A Spotify submit does not match a stored YouTube-only episode that already holds a Spotify URL, " +
+        "because that episode already has its audio even when it has no Spotify id.")]
+    public void spotify_submit_does_not_match_an_episode_already_holding_a_spotify_url()
+    {
+        // Arrange
+        var stored = Stored(StoredTitle, StoredLength);
+        stored.Services ??= new Dictionary<string, ServiceLink>();
+        stored.Services[ServiceKeys.Spotify] = new ServiceLink
+            { Url = _fixture.DefaultSpotifyUrl(_fixture.CreateSpotifyId()) };
+        var item = SpotifySubmit(SpotifyTitle, SpotifyLength);
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        result.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A Spotify submit does not match a stored YouTube-only episode when the podcast's episode-match regex says " +
+        "the episode numbers differ, because a regex verdict of Different wins over an equal title stem, as for " +
+        "a late YouTube upload.")]
+    public void spotify_submit_respects_an_episode_match_regex_verdict_of_different()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p =>
+        {
+            p.Name = PodcastName;
+            p.EpisodeMatchRegex = @"(?i)\bpt(?'episodematch'\d+)\b";
+        });
+        var stored = _fixture.CreateStoredEpisodeWithYouTubeOnly(
+            podcast, _videoRelease, StoredLength, "The brainwashing cult of Joe Dispenza pt6");
+        var item = SpotifySubmit(podcast, "The brainwashing cult of Joe Dispenza pt7", SpotifyLength);
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        result.Should().BeFalse();
+    }
+
     private Episode Stored(string title, TimeSpan length) =>
         _fixture.CreateStoredEpisodeWithYouTubeOnly(_podcast, _videoRelease, length, title);
 
-    private CategorisedItem SpotifySubmit(string title, TimeSpan length)
+    private CategorisedItem SpotifySubmit(string title, TimeSpan length) => SpotifySubmit(_podcast, title, length);
+
+    private CategorisedItem SpotifySubmit(Podcast podcast, string title, TimeSpan length)
     {
         var spotifyId = _fixture.CreateSpotifyId();
         var spotify = new CategorisedSpotifyItem(
-            _fixture.CreateSpotifyId(), spotifyId, _podcast.Name, string.Empty, string.Empty,
+            _fixture.CreateSpotifyId(), spotifyId, podcast.Name, string.Empty, string.Empty,
             title, string.Empty, _spotifyRelease, length, _fixture.DefaultSpotifyUrl(spotifyId), false, null);
-        return new CategorisedItem(_podcast, [], null, spotify, null, null, null, Service.Spotify);
+        return new CategorisedItem(podcast, [], null, spotify, null, null, null, Service.Spotify);
+    }
+
+    private CategorisedItem AppleSubmit(string title, TimeSpan length)
+    {
+        var appleId = _fixture.CreateAppleId();
+        var apple = new CategorisedAppleItem(_fixture.CreateAppleId(), appleId, _podcast.Name, string.Empty,
+            string.Empty, title, string.Empty, _spotifyRelease, length, _fixture.DefaultAppleUrl(appleId), false,
+            null);
+        return new CategorisedItem(_podcast, [], null, null, apple, null, null, Service.Apple);
     }
 }

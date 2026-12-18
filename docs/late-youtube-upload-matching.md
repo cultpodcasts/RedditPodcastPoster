@@ -80,7 +80,7 @@ episode `The brainwashing cult of Joe Dispenza` (0:25:06, December 2026); URL su
 
 Evidence (no release window, so the bar is exact): the title stems are equal (case-insensitive; podcast name, `Episode N`
 marker and a leading `N.` ordinal removed; punctuation collapsed), the stem has at least 3 words, no part / episode /
-ordinal number differs (an unnumbered side is fine), and both durations are known and within the tight cross-platform
+ordinal number differs (an unnumbered side is fine: a one-sided leading ordinal such as `2024 - Year in Review` vs `Year in Review` is accepted by design), a podcast `EpisodeMatchRegex` verdict of `Different` vetoes it,, and both durations are known and within the tight cross-platform
 band (greater of 2 minutes or 3%, not the 5 min / 12% title-supported band). Stored episode must hold YouTube and lack
 the incoming audio platform. Used by `EpisodeHelper.IsMatchingEpisode` only (submit, discovery accept, staged commit; Spotify
 or Apple authority), where a curator submitted the URL. **Not** used by the indexer (`EpisodePlatformMatcher`): its
@@ -88,3 +88,4 @@ or Apple authority), where a curator submitted the URL. **Not** used by the inde
 titles, Ágora class), and an unattended index run has no curator intent. Not used by the Spotify/Apple catalogue
 enrichers (`CatalogueEpisodeMatcher`). Follow-up for the indexer: #1889.
 
+The stored side must be a single match: when several stored episodes qualify, the existing fuzzy pick in `PodcastProcessor` chooses.
