@@ -42,7 +42,7 @@ public static class PublisherChangeApplier
 
         if (change.TwitterHandle != null)
         {
-            publisher.TwitterHandle = SocialHandle.Normalise(change.TwitterHandle, SocialNetwork.Twitter);
+            publisher.TwitterHandle = SocialHandle.Normalise(change.TwitterHandle, SocialNetwork.Twitter) ?? string.Empty;
         }
 
         if (change.BlueskyHandle != null)

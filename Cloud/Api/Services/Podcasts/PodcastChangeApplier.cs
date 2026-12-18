@@ -159,7 +159,7 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
 
         if (podcastChangeRequest.TwitterHandle != null)
         {
-            podcast.TwitterHandle = SocialHandle.Normalise(podcastChangeRequest.TwitterHandle, SocialNetwork.Twitter);
+            podcast.TwitterHandle = SocialHandle.Normalise(podcastChangeRequest.TwitterHandle, SocialNetwork.Twitter) ?? string.Empty;
         }
 
         if (podcastChangeRequest.BlueskyHandle != null)
