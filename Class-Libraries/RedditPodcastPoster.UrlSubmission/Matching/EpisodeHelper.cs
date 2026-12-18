@@ -155,7 +155,8 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
         }
 
         return IsCrossPlatformMatch(episode, authority, categorisedItem.MatchingPodcast) ||
-               IsLateYouTubeUploadMatch(episode, authority, categorisedItem.MatchingPodcast);
+               IsLateYouTubeUploadMatch(episode, authority, categorisedItem.MatchingPodcast) ||
+               IsRepublishedAudioMatch(episode, authority, categorisedItem.MatchingPodcast);
     }
 
     public IReadOnlyList<string> ConflictingServiceKeys(Episode episode, CategorisedItem categorisedItem)
@@ -298,6 +299,19 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
         return LateYouTubeUploadMatch.IsSameEpisode(
             episodeTitle, episode.Length, authority.Title, authority.Duration, podcast?.Name);
     }
+
+    /// <summary>
+    /// #1888: a submitted Spotify or Apple item published long after the stored YouTube-only episode of the same
+    /// recording. The reverse of <see cref="IsLateYouTubeUploadMatch"/>; the release windows cannot hold, so an equal
+    /// title stem (leading ordinal and case ignored) and a tight duration decide (<see cref="RepublishedAudioMatch"/>,
+    /// the indexer's rule). Only an audio authority against a stored episode that holds YouTube and lacks that
+    /// platform qualifies (<see cref="IsYouTubeAudioPair"/>).
+    /// </summary>
+    private static bool IsRepublishedAudioMatch(Episode episode, ResolvedAuthority authority, Podcast? podcast) =>
+        authority.Service is Service.Spotify or Service.Apple &&
+        IsYouTubeAudioPair(episode, authority.Service) &&
+        RepublishedAudioMatch.IsSameEpisode(
+            NormaliseTitle(episode.Title), episode.Length, authority.Title, authority.Duration, podcast?.Name);
 
     /// <summary>
     /// A secondary-id hit needs title evidence: equal, contained, or fuzzy at the cross-platform bar,

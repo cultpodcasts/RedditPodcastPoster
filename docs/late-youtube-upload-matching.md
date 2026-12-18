@@ -70,3 +70,21 @@ rule only stops new duplicates.
 
 Log prefixes are unchanged: `Episode merge single heuristic match rejected:` and `Episode merge tie-broken:` in
 `EpisodeMerger`, and `Service-link conflict candidate` in `EpisodeHelper`. App Insights keys off them.
+
+## Reverse direction: republished audio on a YouTube-only episode (#1888)
+
+Audio (Spotify or Apple) arriving long after a stored **YouTube-only** episode of the same recording is the reverse of
+the rule above and has its own, stricter definition: `RepublishedAudioMatch.IsSameEpisode` (same folder). Incident:
+Scott Carney Investigates, the video `48. The Brainwashing Cult of Joe Dispenza` (0:25:33, July 2024) and the Spotify
+episode `The brainwashing cult of Joe Dispenza` (0:25:06, December 2026); URL submit created a second episode.
+
+Evidence (no release window, so the bar is exact): the title stems are equal (case-insensitive; podcast name, `Episode N`
+marker and a leading `N.` ordinal removed; punctuation collapsed), the stem has at least 3 words, no part / episode /
+ordinal number differs (an unnumbered side is fine), and both durations are known and within the tight cross-platform
+band (greater of 2 minutes or 3%, not the 5 min / 12% title-supported band). Stored episode must hold YouTube and lack
+the incoming audio platform. Used by `EpisodeHelper.IsMatchingEpisode` only (submit, discovery accept, staged commit; Spotify
+or Apple authority), where a curator submitted the URL. **Not** used by the indexer (`EpisodePlatformMatcher`): its
+`MatchKindRules` pin that a case-variant title with matching duration and no release alignment is `None` (recycled
+titles, Ágora class), and an unattended index run has no curator intent. Not used by the Spotify/Apple catalogue
+enrichers (`CatalogueEpisodeMatcher`). Follow-up for the indexer: #1889.
+
