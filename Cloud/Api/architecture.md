@@ -108,7 +108,7 @@ Standing HTTP standard for every client of this API: Azure Functions (`api-infra
 | **Command outcome** | 200 or 202 | What the command did. Not the saved entity as a `*Dto`. |
 | **Query** | `ctx.Ok(entity.ToDto())` | The resource read model. The handler changes nothing. |
 
-Example command outcome: `POST episode/{podcastId}/{episodeId}/undo-attach` (#1876, [docs/episode-attach-restore.md](../../docs/episode-attach-restore.md)) returns 202 with `{ episodeId, targetId, name, failureIndexing, targetReverted, unrevertedTargetLinks }`, never the restored episode or the target.
+Example command outcome: `POST episode/{podcastId}/{episodeId}/undo-attach` (#1876, [docs/episode-attach-restore.md](../../docs/episode-attach-restore.md)) returns 202 with `{ episodeId, targetId, name, failureIndexing, targetReverted, unrevertedTargetLinks, unrevertedTargetSubjects }`, never the restored episode or the target.
 
 A write that returns the resource read model is a CQRS breach. A query that changes state is a CQRS breach. Do not add a resource `*Dto` to a command to save a round trip.
 

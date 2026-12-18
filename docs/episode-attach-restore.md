@@ -40,9 +40,11 @@ All refusals happen before any write.
 
 1. Validate and refuse.
 2. `IEpisodeRepository.Save` the row (not `TryReplace`, so homepage counters and the podcast's latest release are re-applied). Skipped when the row exists (resume).
-3. Upload the restored episode and the target (as it will be without the proof) to Azure search. A failure is a 500 with the proof still on the target, so a re-send resumes.
-4. Remove **only** that episode's alternate (stamped `sourceEpisodeId`) or trailer (id = episode id) from the target, ETag-guarded (3 attempts for the repository-with-ETag targets; `Update` for films and TV shows); then mirror the episode and target to D1 (best effort).
-5. Overwrite the short link back to `{podcast}/{id}` with `IShortnerService.Restore` (best effort; `Write` is create-if-absent and would not undo a redirect).
+3. Upload the restored episode (the stored row on a resume, otherwise the dump row) and the target as it will be without the proof to Azure search. A failure is a 500 with the proof still on the target.
+4. Mirror both to D1 and overwrite the short link back to `{podcast}/{id}` with `IShortnerService.Restore` (best effort; `Write` is create-if-absent and would not undo a redirect).
+5. Remove **only** that episode's alternate (stamped `sourceEpisodeId`; an alternate with the same YouTube id but another or no source is never touched) or trailer (id = episode id) from the target, ETag-guarded (3 attempts for the repository-with-ETag targets; `Update` for films and TV shows). This is the commit point and is last.
+
+Because removing the proof is last, any failure or crash before it leaves the proof on the target and a re-send re-runs steps 3-5, including D1 and the short link. Once the proof is gone the undo is complete: `409 AlreadyRestored` means "the row exists and the target holds nothing to undo". The only thing the route cannot re-run after that is a D1 or short-link write that failed (it is best effort and logged with `D1 search sync failed` / `Short-link restore failed`): D1 is reconciled by its weekly reconcile, and a short link that still redirects is fixed by writing the KV record `{podcast}/{episodeId}` by hand.
 
 ## Not reverted (reported)
 
@@ -62,4 +64,4 @@ POST episode/{podcastId}/{episodeId}/undo-attach
 { "attachKind": "YouTubeAlternate", "targetKind": "NewsReport", "targetId": "<target>", "episode": <contents of episode/<id>.json> }
 ```
 
-then `GET episode/{podcastId}/{episodeId}`, and check `unrevertedTargetLinks`. A 409 `AlreadyRestored` means nothing more to do.
+then `GET episode/{podcastId}/{episodeId}`, and check `unrevertedTargetLinks`. A 409 `AlreadyRestored` means the row and the target are fine (see above for D1 / short-link best-effort failures); a 409 `NotAttached` can also mean the original attach was a no-op (the alternate was already held) and left no mark: restore the row with the Uploader instead.

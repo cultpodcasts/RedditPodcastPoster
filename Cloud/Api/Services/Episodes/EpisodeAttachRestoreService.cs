@@ -28,12 +28,12 @@ namespace Api.Services.Episodes;
 /// <item>Validate and refuse before any write (see <see cref="EpisodeAttachRestoreReason"/>).</item>
 /// <item>Save the episode row with <see cref="IRepository{TEntity}.Save"/> (not TryReplace, so homepage counters and the
 /// podcast's latest release are re-applied). Skipped when the row already exists (resume).</item>
-/// <item>Push the restored episode and the target (as it will be without the proof) to Azure search. Search goes
-/// before the removal so a failed push leaves the proof on the target and a re-send resumes.</item>
+/// <item>Push the restored episode (the stored row on a resume, else the dump row) and the target as it will be
+/// without the proof to Azure search; failure is a 500 with the proof still on the target.</item>
+/// <item>Mirror both to D1 and overwrite the short link back to <c>{podcast}/{id}</c> (both best effort).</item>
 /// <item>Remove only that episode's alternate (stamped <c>sourceEpisodeId</c>) or trailer (id = episode id) from the
-/// target, ETag-guarded, three attempts.</item>
-/// <item>Mirror both to D1 (best effort).</item>
-/// <item>Overwrite the episode's short link back to <c>{podcast}/{id}</c> (best effort).</item>
+/// target, ETag-guarded, three attempts. This is the commit point and comes last: until it succeeds a re-send
+/// re-runs every step above, so a crash never leaves D1 or the short link un-restored behind an AlreadyRestored.</item>
 /// </list>
 /// Service links and subjects an attach merged into the target are reported, never reverted: they are not recorded, and
 /// a link the target already held cannot be told from one the merge added.
@@ -69,8 +69,7 @@ public class EpisodeAttachRestoreService(
         IReadOnlyList<string> ServiceKeys,
         IReadOnlyList<string> Subjects,
         Func<Task<Loaded?>> RemoveProof,
-        Func<Podcast?, (IReadOnlyList<EpisodeSearchRecord> Search, D1SearchDocument? D1)> Documents,
-        Func<Podcast?, IReadOnlyList<EpisodeSearchRecord>> ProjectedSearch);
+        Func<Podcast?, (IReadOnlyList<EpisodeSearchRecord> Search, D1SearchDocument? D1)> Projected);
 
     public async Task<EpisodeAttachRestoreResult> RestoreAsync(
         EpisodeAttachRestoreCommand command,
@@ -175,12 +174,14 @@ public class EpisodeAttachRestoreService(
             await episodeRepository.Save(row);
         }
 
-        // Search first, from the target as it will be once the proof is gone: a failed push leaves the proof on the
-        // target, so a re-send still sees it and resumes (with the proof removed first, a re-send would read as done).
-        var restored = row;
+        // Everything idempotent first, from the target as it will be once the proof is gone; removing the proof is the
+        // commit point and comes last. A failure or crash before it leaves the proof on the target, so a re-send still
+        // sees it and re-runs the whole tail (search, D1, short link). On a resume the stored row is used, not the dump.
+        var restored = existing ?? row;
         var targetPodcast = await TargetPodcast(request, loaded, podcast);
+        var (projectedSearch, projectedD1) = loaded.Projected(targetPodcast);
         var searchDocs = new List<EpisodeSearchRecord> { new PodcastEpisode(podcast, restored).ToEpisodeSearchRecord() };
-        searchDocs.AddRange(loaded.ProjectedSearch(targetPodcast));
+        searchDocs.AddRange(projectedSearch);
         if (!await searchSwap.UploadAsync(searchDocs, cancellationToken))
         {
             logger.LogError(
@@ -189,22 +190,20 @@ public class EpisodeAttachRestoreService(
             return Failed(row, loaded, null, failureIndexing: true);
         }
 
+        var d1Documents = new List<D1SearchDocument> { D1SearchDocuments.For(podcast, restored) };
+        if (projectedD1 is not null)
+        {
+            d1Documents.Add(projectedD1);
+        }
+
+        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(RestoreCore), d1Documents);
+        await RestoreShortLink(podcast, restored);
+
         var reverted = await loaded.RemoveProof();
         if (reverted is null)
         {
             return Failed(row, loaded, "The target kept changing; send again");
         }
-
-        var (_, d1) = reverted.Documents(targetPodcast);
-
-        var d1Documents = new List<D1SearchDocument> { D1SearchDocuments.For(podcast, restored) };
-        if (d1 is not null)
-        {
-            d1Documents.Add(d1);
-        }
-
-        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(RestoreCore), d1Documents);
-        await RestoreShortLink(podcast, restored);
 
         logger.LogInformation(
             "Undid the {attachKind} attach of episode '{episodeId}' of podcast '{podcastId}' from '{targetId}'.",
@@ -353,13 +352,12 @@ public class EpisodeAttachRestoreService(
             ServiceKeysOf(item.Services),
             item.Subjects.ToList(),
             Remove,
-            podcast => documents(item, podcast),
             podcast =>
             {
                 var projected = System.Text.Json.JsonSerializer.Deserialize<T>(
                     System.Text.Json.JsonSerializer.Serialize(item))!;
                 projected.AdditionalYouTube = RemoveAlternates(projected.AdditionalYouTube, row.Id, rowYouTubeId);
-                return documents(projected, podcast).Item1;
+                return documents(projected, podcast);
             });
 
         async Task<Loaded?> Remove()
@@ -418,13 +416,12 @@ public class EpisodeAttachRestoreService(
             ServiceKeysOf(item.Services),
             item.Subjects.ToList(),
             Remove,
-            _ => ([CataloguePlayableSearchDocument.For(item)], D1SearchDocuments.For(item)),
             _ =>
             {
                 var projected = System.Text.Json.JsonSerializer.Deserialize<RedditPodcastPoster.Models.Films.Film>(
                     System.Text.Json.JsonSerializer.Serialize(item))!;
                 StripProof(projected);
-                return [CataloguePlayableSearchDocument.For(projected)];
+                return ([CataloguePlayableSearchDocument.For(projected)], D1SearchDocuments.For(projected));
             });
 
         void StripProof(RedditPodcastPoster.Models.Films.Film item)
@@ -480,8 +477,7 @@ public class EpisodeAttachRestoreService(
             [],
             [],
             Remove,
-            _ => ([], null),
-            _ => []);
+            _ => ([], null));
 
         async Task<Loaded?> Remove()
         {
@@ -512,17 +508,18 @@ public class EpisodeAttachRestoreService(
         return rowUrl is not null && heldUrl is not null && heldUrl == rowUrl ? ProofState.Held : ProofState.Mismatch;
     }
 
-    private static YouTubeAlternate? FindAlternate(
-        IEnumerable<YouTubeAlternate>? alternates, Guid episodeId, string? rowYouTubeId) =>
-        alternates?.FirstOrDefault(a => a.SourceEpisodeId == episodeId) ??
-        (string.IsNullOrWhiteSpace(rowYouTubeId)
-            ? null
-            : alternates?.FirstOrDefault(a => string.Equals(a.YouTubeId, rowYouTubeId, StringComparison.Ordinal)));
+    /// <summary>
+    /// The alternate this episode's attach added: stamped with this episode's id. An alternate with the same YouTube id
+    /// but another or no source (episode B sharing episode A's video, a curator-added alternate) is not this attach's
+    /// and is never matched, so it is never removed (a no-op attach leaves no mark: NotAttached).
+    /// </summary>
+    private static YouTubeAlternate? FindAlternate(IEnumerable<YouTubeAlternate>? alternates, Guid episodeId) =>
+        alternates?.FirstOrDefault(a => a.SourceEpisodeId == episodeId);
 
     private static ProofState AlternateProof(
         IEnumerable<YouTubeAlternate>? alternates, Guid episodeId, string? rowYouTubeId)
     {
-        var entry = FindAlternate(alternates, episodeId, rowYouTubeId);
+        var entry = FindAlternate(alternates, episodeId);
         if (entry is null)
         {
             return ProofState.None;
@@ -537,7 +534,7 @@ public class EpisodeAttachRestoreService(
     private static List<YouTubeAlternate>? RemoveAlternates(
         List<YouTubeAlternate>? alternates, Guid episodeId, string? rowYouTubeId)
     {
-        var entry = FindAlternate(alternates, episodeId, rowYouTubeId);
+        var entry = FindAlternate(alternates, episodeId);
         return YouTubeAlternates.OrNull(alternates?.Where(a => !ReferenceEquals(a, entry)).ToList());
     }
 
