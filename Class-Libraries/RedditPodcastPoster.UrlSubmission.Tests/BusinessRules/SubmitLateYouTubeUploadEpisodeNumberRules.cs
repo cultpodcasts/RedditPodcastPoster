@@ -148,9 +148,11 @@ public class SubmitLateYouTubeUploadEpisodeNumberRules
         var stored = _fixture.CreateStoredEpisodeWithYouTubeOnly(
             _podcast, YouTubeRelease, YouTubeLength, YouTubeTitle);
         var spotifyId = _fixture.CreateSpotifyId();
+        // 3m38s apart: inside the late-upload band (5 min) but outside the tight republished-audio band (#1888, 2 min / 3%).
+        var spotifyLength = YouTubeLength - new TimeSpan(0, 3, 38);
         var spotify = new CategorisedSpotifyItem(
             _fixture.CreateSpotifyId(), spotifyId, _podcast.Name, string.Empty, string.Empty,
-            AudioTitle, string.Empty, AudioRelease, AudioLength, _fixture.DefaultSpotifyUrl(spotifyId), false, null);
+            AudioTitle, string.Empty, AudioRelease, spotifyLength, _fixture.DefaultSpotifyUrl(spotifyId), false, null);
         var item = new CategorisedItem(_podcast, [stored], null, spotify, null, null, null, Service.Spotify);
 
         // Act
