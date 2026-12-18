@@ -1,4 +1,5 @@
 using RedditPodcastPoster.Models.People;
+using RedditPodcastPoster.Models.Social;
 using RedditPodcastPoster.People.Resolvers;
 
 namespace RedditPodcastPoster.People.Factories;
@@ -34,7 +35,7 @@ public class PersonFactory : IPersonFactory
             IsOrganization = isOrganization,
             SortName = PersonSortNameResolver.ResolveForPersist(name.Trim(), sortName, isOrganization),
             Aliases = NormalizeAliases(aliases),
-            TwitterHandle = NormalizeHandle(twitterHandle),
+            TwitterHandle = NormalizeHandle(twitterHandle, SocialNetwork.Twitter),
             BlueskyHandle = NormalizeHandle(blueskyHandle)
         };
         // nameKey is always derived from Name — never from sortName.
@@ -42,20 +43,16 @@ public class PersonFactory : IPersonFactory
         return person;
     }
 
-    public static string? NormalizeHandle(string? handle)
+    /// <summary>With no network the handle only gets its @ (legacy callers). Delegates to <see cref="SocialHandle.Normalise"/> so every writer shares one rule (#1897).</summary>
+    public static string? NormalizeHandle(string? handle, SocialNetwork? network = null)
     {
         if (string.IsNullOrWhiteSpace(handle))
         {
             return null;
         }
 
-        var parts = handle
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(part => part.StartsWith('@') ? part : $"@{part}")
-            .Where(part => part.Length > 1)
-            .ToArray();
-
-        return parts.Length == 0 ? null : string.Join(' ', parts);
+        var normalised = SocialHandle.Normalise(handle, network ?? SocialNetwork.Twitter);
+        return string.IsNullOrEmpty(normalised) ? null : normalised;
     }
 
     private static string[]? NormalizeAliases(string[]? aliases)

@@ -4,6 +4,7 @@ using Api.Models;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using RedditPodcastPoster.PodcastServices.YouTube.Playlist;
+using RedditPodcastPoster.Models.Social;
 using RedditPodcastPoster.Text.HashTags;
 
 namespace Api.Services.Podcasts;
@@ -158,14 +159,13 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
 
         if (podcastChangeRequest.TwitterHandle != null)
         {
-            podcast.TwitterHandle = podcastChangeRequest.TwitterHandle;
+            podcast.TwitterHandle = SocialHandle.Normalise(podcastChangeRequest.TwitterHandle, SocialNetwork.Twitter);
         }
 
         if (podcastChangeRequest.BlueskyHandle != null)
         {
-            podcast.BlueskyHandle = string.IsNullOrWhiteSpace(podcastChangeRequest.BlueskyHandle)
-                ? null
-                : podcastChangeRequest.BlueskyHandle;
+            var bluesky = SocialHandle.Normalise(podcastChangeRequest.BlueskyHandle, SocialNetwork.Bluesky);
+            podcast.BlueskyHandle = string.IsNullOrEmpty(bluesky) ? null : bluesky;
         }
 
         if (podcastChangeRequest.EnrichmentHashTags != null)

@@ -1,6 +1,7 @@
 using Api.Models;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Social;
 using RedditPodcastPoster.Text.HashTags;
 
 namespace Api.Services.Catalogue;
@@ -41,14 +42,13 @@ public static class PublisherChangeApplier
 
         if (change.TwitterHandle != null)
         {
-            publisher.TwitterHandle = change.TwitterHandle.Trim();
+            publisher.TwitterHandle = SocialHandle.Normalise(change.TwitterHandle, SocialNetwork.Twitter);
         }
 
         if (change.BlueskyHandle != null)
         {
-            publisher.BlueskyHandle = string.IsNullOrWhiteSpace(change.BlueskyHandle)
-                ? null
-                : change.BlueskyHandle.Trim();
+            var bluesky = SocialHandle.Normalise(change.BlueskyHandle, SocialNetwork.Bluesky);
+            publisher.BlueskyHandle = string.IsNullOrEmpty(bluesky) ? null : bluesky;
         }
 
         if (change.HashTag != null)
