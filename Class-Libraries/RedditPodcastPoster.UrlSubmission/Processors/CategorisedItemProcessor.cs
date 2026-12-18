@@ -86,6 +86,15 @@ public class CategorisedItemProcessor(
         SubmitResult submitResult;
         if (categorisedItem.MatchingPodcast != null)
         {
+            // #1892: refuse first, before any language or service-link question, and in probe mode too.
+            if (podcastProcessor.RefuseMobileVersionCreate(categorisedItem) is { } mobileRefusal)
+            {
+                logger.LogWarning("{Prefix} podcast '{PodcastName}', title '{EpisodeTitle}'.",
+                    MobileVersionSubmitRefusal.LogPrefix, categorisedItem.MatchingPodcast.Name,
+                    MobileVersionSubmitRefusal.TitleOf(categorisedItem));
+                return mobileRefusal;
+            }
+
             var admission = CatalogueLanguageAdmission.Proceed();
             if (submitOptions.EnforceLanguageGate)
             {

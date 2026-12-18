@@ -5,6 +5,7 @@ using Moq.AutoMock;
 using RedditPodcastPoster.Discovery.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using Xunit;
 
@@ -30,7 +31,12 @@ public class DiscoveryMobileVersionTitleRules
             .Returns(Items(Array.Empty<DiscoveryResultsDocument>()));
         _mocker.GetMock<IDiscoveryResultDeduplicator>()
             .Setup(d => d.Deduplicate(It.IsAny<IEnumerable<DiscoveryResult>>()))
-            .Returns((IEnumerable<DiscoveryResult> r) => r.ToList());
+            // Order-sensitive stand-in for the real deduplicator: of results that are the same release (same title once
+            // the 📱 is ignored) the first one seen wins. Moving the 📱 filter after it would drop the plain twin.
+            .Returns((IEnumerable<DiscoveryResult> r) => r
+                .GroupBy(x => MobileVersionTitle.PlainTitle(x.EpisodeName), StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .ToList());
         var sut = _mocker.CreateInstance<DiscoveryResultsService>();
 
         var data = await sut.Get(includeHidden, CancellationToken.None);
@@ -62,7 +68,7 @@ public class DiscoveryMobileVersionTitleRules
         // Arrange
 
         // Act
-        var listed = await ListedTitles(false, "The Right Wing War on Christmas", $"The Right Wing War on Christmas {Phone}");
+        var listed = await ListedTitles(false, $"The Right Wing War on Christmas {Phone}", "The Right Wing War on Christmas");
 
         // Assert
         listed.Should().Equal("The Right Wing War on Christmas");

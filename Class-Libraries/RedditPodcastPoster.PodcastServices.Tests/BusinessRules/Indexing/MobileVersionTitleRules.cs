@@ -49,7 +49,7 @@ public class MobileVersionTitleRules
         var sut = harness.CreateSut();
         var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
         var context = new IndexingContext { SkipSpotifyUrlResolving = true };
-        var mobile = _fixture.CreateYouTubeCatalogueEpisode(b => b.WithTitle($"Some episode {Phone}️"));
+        var mobile = _fixture.CreateYouTubeCatalogueEpisode(b => b.WithTitle($"Some episode {Phone}\uFE0F"));
         harness.YouTubeHandler
             .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), context))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([mobile], Handled: true));
@@ -151,14 +151,38 @@ public class MobileVersionTitleRules
         discovered.Should().HaveCount(2);
     }
 
+    [Fact(DisplayName =
+        "A re-seen 📱 episode that a stored episode already holds (same YouTube id) is still returned to the merge, so the stored episode keeps receiving platform-id fill-in; it is never removed.")]
+    public async Task rediscovered_mobile_version_of_a_stored_episode_is_kept_for_the_merge()
+    {
+        // Arrange
+        var harness = new EpisodeProviderTestHarness();
+        var sut = harness.CreateSut();
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+        var context = new IndexingContext { SkipSpotifyUrlResolving = true };
+        var youTubeId = _fixture.CreateYouTubeId();
+        var stored = _fixture.CreateYouTubeCatalogueEpisode(b => b.WithYouTubeId(youTubeId).WithTitle($"Live stream {Phone}"));
+        var reseen = _fixture.CreateYouTubeCatalogueEpisode(b => b.WithYouTubeId(youTubeId).WithTitle($"Live stream {Phone}"));
+        var strangerMobile = _fixture.CreateYouTubeCatalogueEpisode(b => b.WithTitle($"Another {Phone}"));
+        harness.YouTubeHandler
+            .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), context))
+            .ReturnsAsync(new EpisodeRetrievalHandlerResponse([reseen, strangerMobile], Handled: true));
+
+        // Act
+        var discovered = await sut.GetEpisodes(podcast, [stored], context);
+
+        // Assert
+        discovered.Should().ContainSingle().Which.Should().BeSameAs(reseen);
+    }
+
     [Theory(DisplayName =
         "MobileVersionTitle.IsMobileVersion is true when the 📱 code point appears anywhere in the title, " +
         "regardless of variation selector, joiner or whitespace, and false otherwise.")]
     [InlineData("Title \U0001F4F1", true)]
     [InlineData("\U0001F4F1 Title", true)]
     [InlineData("Ti \U0001F4F1 tle", true)]
-    [InlineData("Title\U0001F4F1️", true)]
-    [InlineData("Title ‍\U0001F4F1‍ ", true)]
+    [InlineData("Title\U0001F4F1\uFE0F", true)]
+    [InlineData("Title \u200D\U0001F4F1\u200D ", true)]
     [InlineData("Title \U0001F3AC", false)]
     [InlineData("Title", false)]
     [InlineData("", false)]

@@ -14,6 +14,7 @@ using RedditPodcastPoster.Subjects.Models;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Enrichers;
 using RedditPodcastPoster.UrlSubmission.Factories;
+using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Processors;
@@ -172,8 +173,8 @@ public class MobileVersionSubmitRefusalRules
     }
 
     [Fact(DisplayName =
-        "A rejected create on an existing podcast (a 📱 title) saves neither the podcast nor an episode.")]
-    public async Task rejected_create_saves_nothing()
+        "A rejected create on an existing podcast saves neither the podcast nor an episode even when the rejected result still carries an episode and an enriched podcast, because the processor must not plan or commit a rejected result.")]
+    public async Task rejected_result_is_never_planned_or_committed()
     {
         // Arrange
         var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
@@ -183,7 +184,13 @@ public class MobileVersionSubmitRefusalRules
             .Returns(ServiceLinkConflictOutcome.Proceed);
         _mocker.GetMock<IPodcastProcessor>()
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
-            .ReturnsAsync(MobileVersionSubmitRefusal.Refuse(item));
+            .ReturnsAsync(MobileVersionSubmitRefusal.Refuse(item) with
+            {
+                Episode = _fixture.CreateYouTubeCatalogueEpisode(),
+                Podcast = podcast,
+                PodcastResult = SubmitResultState.Enriched,
+                EpisodeResult = SubmitResultState.Created
+            });
         var sut = _mocker.CreateInstance<CategorisedItemProcessor>();
 
         // Act
@@ -193,6 +200,50 @@ public class MobileVersionSubmitRefusalRules
         result.Rejected.Should().BeTrue();
         _mocker.GetMock<IPodcastRepository>().Verify(x => x.Save(It.IsAny<Podcast>()), Times.Never);
         _mocker.GetMock<IEpisodeRepository>().Verify(x => x.Save(It.IsAny<Episode>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A 📱 title to an existing podcast is refused before the language gate and the service-link-conflict gate run, so the curator is asked nothing about an item that is refused.")]
+    public async Task refusal_comes_before_the_language_and_conflict_gates()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+        _mocker.Use<IPodcastProcessor>(_mocker.CreateInstance<PodcastProcessor>());
+        var sut = _mocker.CreateInstance<CategorisedItemProcessor>();
+
+        // Act
+        var result = await sut.ProcessCategorisedItem(
+            YouTubeItem($"Episode {Phone}", podcast),
+            new SubmitOptions(null, MatchOtherServices: true, EnforceLanguageGate: true, PersistToDatabase: true));
+
+        // Assert
+        result.Rejected.Should().BeTrue();
+        _mocker.GetMock<ICatalogueLanguageGate>().Verify(
+            x => x.Evaluate(It.IsAny<CatalogueLanguageTexts>(), It.IsAny<bool>(), It.IsAny<SubmitOptions>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mocker.GetMock<IServiceLinkConflictGate>().Verify(
+            x => x.Evaluate(It.IsAny<CategorisedItem>(), It.IsAny<SubmitOptions>()), Times.Never);
+        _mocker.GetMock<IPodcastRepository>().Verify(x => x.Save(It.IsAny<Podcast>()), Times.Never);
+        _mocker.GetMock<IEpisodeRepository>().Verify(x => x.Save(It.IsAny<Episode>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A language probe of a 📱 title to an existing podcast reports the refusal instead of a probe result.")]
+    public async Task language_probe_reports_the_refusal()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+        _mocker.Use<IPodcastProcessor>(_mocker.CreateInstance<PodcastProcessor>());
+        var sut = _mocker.CreateInstance<CategorisedItemProcessor>();
+
+        // Act
+        var result = await sut.ProcessCategorisedItem(
+            YouTubeItem($"Episode {Phone}", podcast),
+            new SubmitOptions(null, MatchOtherServices: true, LanguageProbe: true, PersistToDatabase: true));
+
+        // Assert
+        result.Rejected.Should().BeTrue();
+        result.RejectionMessage.Should().Contain(Phone);
     }
 
     [Fact(DisplayName =
