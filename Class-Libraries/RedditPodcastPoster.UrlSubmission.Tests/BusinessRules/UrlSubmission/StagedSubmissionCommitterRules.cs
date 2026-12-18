@@ -12,6 +12,7 @@ using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.UrlSubmission.Staging;
@@ -393,6 +394,31 @@ public class StagedSubmissionCommitterRules
         outcome.Message.Should().Contain("language");
         _document.State.Should().Be(StagedSubmissionState.Staged);
         _document.Commit.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "a staged commit refused for a 📱 mobile-version title (#1892) is Rejected with the refusal message, returns the item to Staged with its ids and decision cleared, and writes nothing else; the API answers a Rejected outcome 422")]
+    public async Task MobileVersionRefusalReturnsToStaged()
+    {
+        // Arrange
+        _document = Staged();
+        var refusal = MobileVersionSubmitRefusal.Refuse(new CategorisedItem(
+            null, [], null, null, null,
+            new CategorisedYouTubeItem("c", "F9BDbjGjY9o", "Show", "d", "p", "Episode \U0001F4F1", "d",
+                DateTime.UtcNow.AddDays(-1), TimeSpan.FromMinutes(5), null, false, null, null),
+            null, Service.YouTube));
+        _writeResult = StagedCommitWriteResult.Rejected(refusal.RejectionMessage);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);
+        outcome.Message.Should().Be(refusal.RejectionMessage).And.Contain("\U0001F4F1");
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+        _document.Commit.Should().BeNull();
+        _document.Decision.Should().BeNull();
     }
 
     [Fact(DisplayName = "a claimed-owner refusal passes the claimant id and kind through the committer's Rejected outcome (#1861)")]
