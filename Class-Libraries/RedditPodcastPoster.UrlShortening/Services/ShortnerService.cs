@@ -117,6 +117,15 @@ public class ShortnerService(
         return result.Success ? result with { Url = new Uri($"{_shortnerOptions.ShortnerUrl}{record.Key}") } : result;
     }
 
+    public async Task<WriteResult> Restore(PodcastEpisode podcastEpisode)
+    {
+        var record = CreateRecord(podcastEpisode);
+        logger.LogInformation(
+            "{Method}. Restoring shortner key '{Key}' to '{Value}'.", nameof(Restore), record.Key, record.Value);
+        var result = await kvClient.Write(record, _shortnerOptions.KVShortnerNamespaceId);
+        return result.Success ? result with { Url = new Uri($"{_shortnerOptions.ShortnerUrl}{record.Key}") } : result;
+    }
+
     private static KVRecord CreateRecord(PodcastEpisode podcastEpisode)
     {
         var item = new ShortUrlRecord(
