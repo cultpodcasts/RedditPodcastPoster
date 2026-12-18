@@ -86,6 +86,15 @@ public class CategorisedItemProcessor(
         SubmitResult submitResult;
         if (categorisedItem.MatchingPodcast != null)
         {
+            // #1892: refuse first, before any language or service-link question, and in probe mode too.
+            if (podcastProcessor.RefuseMobileVersionCreate(categorisedItem) is { } mobileRefusal)
+            {
+                logger.LogWarning("{Prefix} podcast '{PodcastName}', title '{EpisodeTitle}'.",
+                    MobileVersionSubmitRefusal.LogPrefix, categorisedItem.MatchingPodcast.Name,
+                    MobileVersionSubmitRefusal.TitleOf(categorisedItem));
+                return mobileRefusal;
+            }
+
             var admission = CatalogueLanguageAdmission.Proceed();
             if (submitOptions.EnforceLanguageGate)
             {
@@ -129,6 +138,12 @@ public class CategorisedItemProcessor(
             }
 
             submitResult = await podcastProcessor.AddEpisodeToExistingPodcast(categorisedItem);
+            if (submitResult.Rejected)
+            {
+                // #1892: refused before any write; nothing is planned or saved.
+                return submitResult;
+            }
+
             if (splitOffEpisode != null)
             {
                 // The stored episode has lost its old links to the split-off, so it is saved even if the submitted
@@ -163,6 +178,14 @@ public class CategorisedItemProcessor(
         }
         else
         {
+            if (MobileVersionSubmitRefusal.Applies(categorisedItem))
+            {
+                // #1892: a 📱 mobile-version title never creates a podcast or episode.
+                logger.LogWarning("{Prefix} no podcast matches; title '{EpisodeTitle}'.",
+                    MobileVersionSubmitRefusal.LogPrefix, MobileVersionSubmitRefusal.TitleOf(categorisedItem));
+                return MobileVersionSubmitRefusal.Refuse(categorisedItem);
+            }
+
             var admission = CatalogueLanguageAdmission.Proceed();
             if (submitOptions.EnforceLanguageGate)
             {
