@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Services;
 
@@ -57,4 +58,14 @@ public sealed class FilmTrailer
     [JsonPropertyOrder(8)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, ServiceLink>? Services { get; set; }
+
+    /// <summary>
+    /// The social-post state (posted / tweeted / Bluesky) the source episode had when it was attached as this trailer
+    /// (#1898), so the state and the post ids go with the item. Omitted when the episode had none. Not read by the
+    /// posting jobs: a trailer is never a post candidate.
+    /// </summary>
+    [JsonPropertyName("postState")]
+    [JsonPropertyOrder(9)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SocialPostState? PostState { get; set; }
 }

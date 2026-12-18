@@ -112,6 +112,10 @@ Move to TV show's `createShow` works:
 Old trailer short links keep working: the Shortner KV record for the episode key now holds the film path. After a
 film rename the record still holds the old name in the path; the short id still resolves to the film.
 
+### Social-post state (#1898)
+
+The trailer stores the attached episode's `posted` / `tweeted` / `tweetPost` / `tweetSkipReason` / `bluesky` / `blueskyPost` as `postState` (omitted when none), written in the same save as the trailer (existing film and `createFilm`). The film itself is not flagged and the posters never read a trailer. A TV show trailer has the same field. See the carry rule in [youtube-alternates.md](youtube-alternates.md#social-post-state-goes-with-the-item-1898).
+
 ## Film edit (PATCH film/{id})
 
 | Field | Rule |

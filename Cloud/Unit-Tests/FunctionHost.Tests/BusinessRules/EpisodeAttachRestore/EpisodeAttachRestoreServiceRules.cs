@@ -13,6 +13,7 @@ using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
@@ -175,6 +176,8 @@ public class EpisodeAttachRestoreServiceRules
         var podcast = _fixture.CreatePodcast();
         var row = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
         row.Posted = true;
+        row.TweetPost = _fixture.CreateTitle();
+        row.BlueskyPost = _fixture.CreateTitle();
         _podcasts.Seed(podcast);
         if (rowStillExists)
         {
@@ -939,5 +942,58 @@ public class EpisodeAttachRestoreServiceRules
         second.Status.Should().Be(EpisodeAttachRestoreStatus.Conflict);
         second.Reason.Should().Be(EpisodeAttachRestoreReason.AlreadyRestored);
         _film!.Trailers.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "Undoing an attach puts the dump row's tweet id and Bluesky post back on the restored episode, so a restored already-posted episode is neither tweet-ready nor Bluesky-ready (#1898).")]
+    public async Task restored_row_keeps_its_tweet_and_bluesky_ids()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Act
+        await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        var restored = _episodes.GetStored(s.Row.Id);
+        restored.TweetPost.Should().Be(s.Row.TweetPost);
+        restored.BlueskyPost.Should().Be(s.Row.BlueskyPost);
+        restored.Tweeted.Should().BeTrue();
+        restored.BlueskyPosted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Undoing a film-trailer attach removes the trailer with the post state recorded on it, restores the row with its own state, and leaves the film unflagged, so nothing is double-flagged (#1898).")]
+    public async Task trailer_undo_restores_the_row_state_and_leaves_the_film_unflagged()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film);
+        _film!.Trailers!.Should().Contain(t => t.Id == s.Row.Id && t.PostState != null);
+
+        // Act
+        await Restore(s, EpisodeAttachKind.FilmTrailer, EpisodeAttachTargetKind.Film);
+
+        // Assert
+        _film!.Trailers!.Should().NotContain(t => t.Id == s.Row.Id);
+        _film.Tweeted.Should().BeFalse();
+        _film.BlueskyPosted.Should().BeFalse();
+        _episodes.GetStored(s.Row.Id).TweetPost.Should().Be(s.Row.TweetPost);
+    }
+
+    [Fact(DisplayName =
+        "Undoing an alternate attach whose target took the episode's state keeps that state on the target and restores the row's own state, so the same video can never be posted from either item (#1898).")]
+    public async Task alternate_undo_keeps_the_carried_state_on_the_target()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        PostStateCarry.Carry(s.Row, _news!);
+
+        // Act
+        await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        _news!.TweetPost.Should().Be(s.Row.TweetPost);
+        _news.BlueskyPost.Should().Be(s.Row.BlueskyPost);
+        _episodes.GetStored(s.Row.Id).Tweeted.Should().BeTrue();
     }
 }

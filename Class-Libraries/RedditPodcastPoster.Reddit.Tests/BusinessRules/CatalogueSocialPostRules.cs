@@ -1760,4 +1760,93 @@ public class CatalogueSocialPostRules
         post.UrlService.Should().Be(Service.Other);
         Lines(post.Text).Should().Contain(siteLink.AbsoluteUri);
     }
+
+    // ---- #1898: state carried by an attach keeps the hourly jobs off the target ------------------------
+
+    private Episode CreatePostedSourceEpisode()
+    {
+        var podcast = _fixture.CreatePodcast();
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        source.Posted = true;
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        return source;
+    }
+
+    [Fact(DisplayName =
+        "When a TV episode takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task tv_episode_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var (show, tvEpisode) = CreateTvEpisode();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), tvEpisode);
+        SetupTvOnlyCatalogue(show, tvEpisode);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a news report takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task news_report_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), report);
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a film takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task film_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var film = CreateFilm();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), film);
+        SetupFilmOnlyCatalogue(film);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a film takes the state of an episode that was never posted (#1898), then it is still a tweet and Bluesky candidate inside the window, because nothing is carried when nothing was posted.")]
+    public async Task film_taking_an_unposted_episode_stays_a_candidate()
+    {
+        // Arrange
+        var film = CreateFilm();
+        var unposted = _fixture.CreateStoredEpisodeWithYouTubeOnly(_fixture.CreatePodcast());
+        PostStateCarry.Carry(unposted, film);
+        SetupFilmOnlyCatalogue(film);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
+    }
 }

@@ -428,7 +428,10 @@ public class YouTubeAlternateAttachService(
             .Where(subject => !target.Subjects.Contains(subject, StringComparer.OrdinalIgnoreCase) &&
                               !target.RemovedSubjects.Contains(subject, StringComparer.OrdinalIgnoreCase))
             .ToList();
-        if (!plan.HasWork && addedSubjects.Count == 0)
+        // #1898: the episode's posted / tweeted / Bluesky state goes with the item, in this same write.
+        var carried = target is RedditPodcastPoster.Models.Catalogue.IPromotable promotable &&
+                      RedditPodcastPoster.Models.Catalogue.PostStateCarry.Carry(episode, promotable);
+        if (!plan.HasWork && addedSubjects.Count == 0 && !carried)
         {
             return null;
         }

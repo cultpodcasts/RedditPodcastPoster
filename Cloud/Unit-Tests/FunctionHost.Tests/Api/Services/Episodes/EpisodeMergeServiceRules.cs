@@ -435,4 +435,61 @@ public class EpisodeMergeServiceRules
         (await _episodes.GetEpisode(podcast.Id, appleSource.Id)).Should().BeNull();
         _deletedShortLinks.Should().BeEquivalentTo([youTubeSource.Id, appleSource.Id]);
     }
+
+    [Fact(DisplayName =
+        "Merging a tweeted and Bluesky-posted source into an unposted target gives the surviving target the posted flag, tweet id and Bluesky post in its one write, so the merged episode is not posted again (#1898).")]
+    public async Task merge_carries_the_sources_post_state_onto_the_target()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        source.Posted = true;
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(target, source);
+
+        // Act
+        var result = await Merge(podcast.Id, target.Id, source.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeMergeStatus.Accepted);
+        var stored = _episodes.GetStored(target.Id);
+        stored.Posted.Should().BeTrue();
+        stored.TweetPost.Should().Be(source.TweetPost);
+        stored.BlueskyPost.Should().Be(source.BlueskyPost);
+        stored.Tweeted.Should().BeTrue();
+        stored.BlueskyPosted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Merging never overwrites the target's own tweet id and Bluesky post, and an unposted source carries nothing onto an unposted target (#1898).")]
+    public async Task merge_keeps_the_targets_own_state_and_carries_nothing_when_unposted()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        target.TweetPost = _fixture.CreateTitle();
+        target.BlueskyPost = _fixture.CreateTitle();
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        var plainTarget = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        var plainSource = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(target, source, plainTarget, plainSource);
+
+        // Act
+        await Merge(podcast.Id, target.Id, source.Id);
+        await Merge(podcast.Id, plainTarget.Id, plainSource.Id);
+
+        // Assert
+        _episodes.GetStored(target.Id).TweetPost.Should().Be(target.TweetPost);
+        _episodes.GetStored(target.Id).BlueskyPost.Should().Be(target.BlueskyPost);
+        var plain = _episodes.GetStored(plainTarget.Id);
+        plain.Posted.Should().BeFalse();
+        plain.Tweeted.Should().BeFalse();
+        plain.BlueskyPosted.Should().BeFalse();
+    }
 }
