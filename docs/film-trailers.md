@@ -126,3 +126,7 @@ film rename the record still holds the old name in the path; the short id still 
 ## Public database
 
 `PublicFilm.trailers`: `[{ title, url, release (yyyy-MM-dd), duration }]`, omitted when empty.
+
+## Undo
+
+A trailer attach can be undone per episode with `POST episode/{podcastId}/{episodeId}/undo-attach` (admin; #1876). See [episode-attach-restore.md](episode-attach-restore.md).

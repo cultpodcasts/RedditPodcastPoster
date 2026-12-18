@@ -97,3 +97,7 @@ films, TV episodes, news reports and podcast episodes.
 
 The twelve #1409 re-upload rows waiting on this are **not** attached automatically. Each is one attach call,
 and production writes need Jon's OK.
+
+## Undo
+
+An attach can be undone per episode with `POST episode/{podcastId}/{episodeId}/undo-attach` (admin; #1876). See [episode-attach-restore.md](episode-attach-restore.md).
