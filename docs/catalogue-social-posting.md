@@ -21,6 +21,10 @@ The catalogue path uses `IPodcastEpisodeFilter.GetMostRecentUntweetedCataloguePl
 - YouTube publishing delay (`IsDelayedYouTubePublishing`).
 - Podcast episodes go first; catalogue items only use the budget the podcasts left.
 
+## Posted state survives an attach (#1898)
+
+Posting eligibility reads the target's own flags (`Tweeted`, `BlueskyPosted`), so a route that deletes a source episode and keeps the item elsewhere must carry the flags with it, or the target looks new inside the 2-day window. `PostStateCarry.Carry` does this in the attach's own write; see [youtube-alternates.md](youtube-alternates.md#social-post-state-goes-with-the-item-1898). Tests: `CatalogueSocialPostRules` (carried TV episode, news report and film are not selected by `GetUntweeted` / `GetBlueskyReady`) and `PodcastEpisodeFilterRules` (podcast episode).
+
 ## Cost
 
 Each URL post costs about $0.20 on X. Widening eligibility does not change the shared max-posts budget; see #1203 for the X cost work.

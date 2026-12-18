@@ -172,6 +172,16 @@ public class EpisodeAttachRestoreService(
         if (existing is null)
         {
             await episodeRepository.Save(row);
+            if (SocialPostState.From(row) is not null)
+            {
+                // #1898: the dump row carries its own posted / tweeted / Bluesky state, so the restored episode is not
+                // posted again. The attach copied that state onto the target (a target takes only what it lacked), and
+                // without a marker it cannot be told apart from the target's own, so the target keeps it: it can
+                // never be posted twice. A curator can clear the target's state with the status PATCH if wanted.
+                logger.LogWarning(
+                    "UndoAttachPostState: Restored episode '{episodeId}' carries social-post state; target '{targetId}' keeps any state the attach carried onto it.",
+                    row.Id, request.TargetId);
+            }
         }
 
         // Everything idempotent first, from the target as it will be once the proof is gone; removing the proof is the

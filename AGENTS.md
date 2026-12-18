@@ -81,6 +81,7 @@ Every behaviour change in those areas **MUST** ship with a `BusinessRules/**` te
 
 ## Domain conventions
 
+- Moving or attaching an episode never deletes its social-post state: the posted / tweeted / Bluesky flags and post ids go with the item, in the same write (`PostStateCarry.Carry`; trailers store `postState`). A new attach/merge route that deletes an episode row must call it (Jon, 18 Dec 2026; #1898); see [docs/youtube-alternates.md](docs/youtube-alternates.md#social-post-state-goes-with-the-item-1898).
 - A TV show is never parented by a news organisation; a show that belongs to one is a NewsShow (Jon, 12 Dec 2026).
 - A parent's title regex (podcast `TitleRegex`, or a news organisation's / TV show's `indexing.titleRegex` on a post projection) is only compiled via `Podcast.CreateTitleRegex` (`Podcast.TitleFlags`, case-insensitive) — display DTOs, homepage and social posts alike (#1378).
 - Social posting eligibility: a podcast episode is postable to X/Bluesky only with a YouTube or Spotify URL (YouTube only for a YouTube release-authority podcast); a catalogue playable (TV episode, news report, film) is postable with **any** watch/listen URL (YouTube only when its parent is YouTube release-authority, same as podcasts), so a streaming-only item is posted (#1674). The two use different `IPodcastEpisodeFilter` methods (`...CataloguePlayables`), so do not route one through the other. See [docs/catalogue-social-posting.md](docs/catalogue-social-posting.md).
