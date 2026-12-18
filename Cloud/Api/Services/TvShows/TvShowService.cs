@@ -1,5 +1,6 @@
 using Api.Services.YouTube;
 using Api.Models;
+using RedditPodcastPoster.Models.Social;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
@@ -66,6 +67,11 @@ public class TvShowService(
             if (show is null)
             {
                 return new TvShowUpdateResult(TvShowUpdateStatus.NotFound);
+            }
+
+            if (SocialHandle.ValidateHandles(request.Change.TwitterHandle, request.Change.BlueskyHandle) is { } handleError)
+            {
+                return new TvShowUpdateResult(TvShowUpdateStatus.BadRequest, handleError);
             }
 
             if (!CanonicalIdChangeApplier.TryValidate(

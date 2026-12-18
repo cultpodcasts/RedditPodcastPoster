@@ -1,4 +1,5 @@
 using Api.Models;
+using RedditPodcastPoster.Models.Social;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
@@ -63,6 +64,11 @@ public class FilmService(
             if (film is null)
             {
                 return new FilmUpdateResult(FilmUpdateStatus.NotFound);
+            }
+
+            if (SocialHandle.ValidateHandles(request.Change.TwitterHandle, request.Change.BlueskyHandle) is { } handleError)
+            {
+                return new FilmUpdateResult(FilmUpdateStatus.BadRequest, handleError);
             }
 
             // Projected before the PATCH, so the match uses the release, length and AT URI the post was made with.
