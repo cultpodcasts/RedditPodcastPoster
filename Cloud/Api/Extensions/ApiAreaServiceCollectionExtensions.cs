@@ -86,6 +86,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostEpisodeTvShowTrailerAttachHandler, PostEpisodeTvShowTrailerAttachHandler>()
             .AddScoped<IYouTubeAlternateAttachService, YouTubeAlternateAttachService>()
             .AddScoped<IPostEpisodeYouTubeAlternateAttachHandler, PostEpisodeYouTubeAlternateAttachHandler>()
+            .AddScoped<IEpisodeAttachRestoreService, EpisodeAttachRestoreService>()
+            .AddScoped<IPostEpisodeAttachRestoreHandler, PostEpisodeAttachRestoreHandler>()
             .AddScoped<IEpisodeTvShowMoveService, EpisodeTvShowMoveService>()
             .AddScoped<IPostEpisodeTvShowMoveHandler, PostEpisodeTvShowMoveHandler>()
             .AddScoped<IEpisodeNewsMoveService, EpisodeNewsMoveService>()
