@@ -16,7 +16,8 @@ namespace RedditPodcastPoster.UrlSubmission.Services;
 
 /// <summary>
 /// Option B for #1200: suggest a kind at discovery accept, never auto-apply. Known-channel auto-routing
-/// is left alone (a mapped news organisation or TV show returns no hint).
+/// is left alone (a mapped news organisation or TV show gets no TV/news/TMDB hint; since #1873 it still gets an
+/// existing film on an exact title, see <c>MatchFilmsOnMappedShow</c>).
 /// TMDB film hints require both a title agreement and a runtime inside
 /// <see cref="CatalogueMatchScorer.GetDurationBand"/>. Catalogue matches use the same title predicate;
 /// films and news reports also use the duration band when both sides have a length.
@@ -41,10 +42,7 @@ public sealed class DiscoveryKindSuggester(
     {
         ArgumentNullException.ThrowIfNull(discoveryResult);
 
-        if (await IsMappedToParent(discoveryResult, cancellationToken).ConfigureAwait(false))
-        {
-            return null;
-        }
+        var mapped = await IsMappedToParent(discoveryResult, cancellationToken).ConfigureAwait(false);
 
         var query = TitleQuery(discoveryResult.EpisodeName) ?? TitleQuery(discoveryResult.ShowName);
         if (query is null)
@@ -54,6 +52,13 @@ public sealed class DiscoveryKindSuggester(
 
         var cache = await LoadCache(cancellationToken).ConfigureAwait(false);
         var candidates = new List<CatalogueAuthorityCandidate>();
+        if (mapped)
+        {
+            // #1873: a mapped show keeps its routing; only an existing film with an exact title is offered.
+            candidates.AddRange(MatchFilmsOnMappedShow(discoveryResult, cache.Films));
+            return candidates.Count == 0 ? null : Hold(discoveryResult, query, candidates);
+        }
+
         candidates.AddRange(MatchFilms(query, discoveryResult.Length, cache.Films));
         candidates.AddRange(MatchTvShows(query, discoveryResult.ShowName, cache.TvShows));
         candidates.AddRange(MatchNewsReports(query, discoveryResult.Length, cache.NewsReports));
@@ -64,11 +69,14 @@ public sealed class DiscoveryKindSuggester(
                 await MatchTmdbFilms(query, duration, cancellationToken).ConfigureAwait(false));
         }
 
-        if (candidates.Count == 0)
-        {
-            return null;
-        }
+        return candidates.Count == 0 ? null : Hold(discoveryResult, query, candidates);
+    }
 
+    private DiscoveryKindHold Hold(
+        DiscoveryResult discoveryResult,
+        string query,
+        List<CatalogueAuthorityCandidate> candidates)
+    {
         var distinct = candidates
             .GroupBy(c => c.Key, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
@@ -186,6 +194,71 @@ public sealed class DiscoveryKindSuggester(
                 film.TmdbId,
                 null);
         }
+    }
+
+    /// <summary>
+    /// #1873: the stricter film rule for a result whose show is already mapped to a catalogue parent. A review,
+    /// commentary or reaction episode often shares a film's title, so the title must equal the film's name or an
+    /// alternative title once folded (no word-bounded run, so "Faith" never matches "Fe" and a short AKA cannot
+    /// pad a longer title), the runtime must sit inside the duration band when both are known, a year written
+    /// after the title must equal the film's release year, and the result must not predate the film. The
+    /// candidate carries the film's release year so the curator sees it. Residual risk: a same-title,
+    /// film-length, no-year episode is still offered; it is only a candidate and is never pre-selected.
+    /// </summary>
+    private static IEnumerable<CatalogueAuthorityCandidate> MatchFilmsOnMappedShow(
+        DiscoveryResult discoveryResult,
+        IReadOnlyList<Film> catalogue)
+    {
+        var normalised = EpisodeTitleMatch.Normalise(discoveryResult.EpisodeName);
+        var titleYear = TrailingYear(normalised);
+        var folded = FoldTitle(TitleQuery(discoveryResult.EpisodeName));
+        if (folded.Length == 0)
+        {
+            yield break;
+        }
+
+        var resultYear = discoveryResult.Released == default ? (int?)null : discoveryResult.Released.Year;
+        foreach (var film in catalogue)
+        {
+            var exact = FoldTitle(TitleQuery(film.Name)) == folded ||
+                        (film.AlternativeTitles?.Exists(t => FoldTitle(TitleQuery(t)) == folded) ?? false);
+            if (!exact || !DurationAgrees(discoveryResult.Length, film.Length))
+            {
+                continue;
+            }
+
+            var filmYear = YearOf(film.Release);
+            if (filmYear is { } year &&
+                ((titleYear is { } written && written != year) || (resultYear is { } released && released < year)))
+            {
+                continue;
+            }
+
+            yield return new CatalogueAuthorityCandidate(
+                DiscoveryKindKeys.Film(film.Id),
+                film.Name,
+                filmYear,
+                CatalogueAuthorityCandidate.FilmKind,
+                DiscoveryKindKeys.CatalogueSource,
+                film.TmdbId,
+                null);
+        }
+    }
+
+    internal static int? TrailingYear(string title)
+    {
+        if (title.Length < 7 || title[^1] != ')')
+        {
+            return null;
+        }
+
+        var open = title.LastIndexOf(" (", StringComparison.Ordinal);
+        if (open < 0 || title.Length - open != 7)
+        {
+            return null;
+        }
+
+        return int.TryParse(title.AsSpan(open + 2, 4), out var year) && year > 0 ? year : null;
     }
 
     private static IEnumerable<CatalogueAuthorityCandidate> MatchTvShows(

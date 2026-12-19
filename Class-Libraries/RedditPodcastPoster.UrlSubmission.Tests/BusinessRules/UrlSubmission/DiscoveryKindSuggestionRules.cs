@@ -109,7 +109,7 @@ public class SubmitContentClassifierFromDiscoveryRules
 public class DiscoveryKindSuggesterRules
 {
     [Fact(DisplayName =
-        "SuggestAsync returns null when a news organisation already owns the YouTube channel, because known-channel auto-routing must not be prompted.")]
+        "SuggestAsync returns null when a news organisation already owns the YouTube channel and no catalogue film has that title, because known-channel auto-routing must not be prompted (#1873 only adds an exact-title film).")]
     public async Task mapped_channel_is_not_suggested()
     {
         // Arrange
@@ -118,6 +118,9 @@ public class DiscoveryKindSuggesterRules
         mocker.GetMock<ICatalogueParentLookup>()
             .Setup(x => x.FindByOwner(It.IsAny<EpisodeUrlOwnerIds>()))
             .ReturnsAsync(CatalogueParentMatch.For(org));
+        mocker.GetMock<IFilmRepository>().Setup(x => x.GetAll()).Returns(AsyncEmpty<Film>());
+        mocker.GetMock<ITvShowRepository>().Setup(x => x.GetAll()).Returns(AsyncEmpty<TvShow>());
+        mocker.GetMock<INewsOrganisationRepository>().Setup(x => x.GetAll()).Returns(AsyncEmpty<NewsOrganisation>());
         var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
         var result = UnmappedResult("A film title", TimeSpan.FromMinutes(95));
         result.YouTubeChannelId = "UCmapped";
