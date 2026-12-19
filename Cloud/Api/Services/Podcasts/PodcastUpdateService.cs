@@ -1,9 +1,11 @@
 using System.Text.Json;
 using Api.Models;
+using Api.Services.Catalogue;
 using RedditPodcastPoster.Models.Social;
 using Azure.Search.Documents;
 using Microsoft.Extensions.Logging;
 using DomainPodcast = RedditPodcastPoster.Models.Podcasts.Podcast;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Episodes;
@@ -21,6 +23,7 @@ public class PodcastUpdateService(
     IEpisodeRepository episodeRepository,
     IEpisodeSearchIndexerService searchIndexerService,
     SearchClient searchClient,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     PodcastChangeApplier podcastChangeApplier,
     PodcastEpisodeProjectionHelper episodeProjectionHelper,
@@ -375,6 +378,10 @@ public class PodcastUpdateService(
                 string.Join(",", episodeIds.Select(x => $"'{x}'")));
             failure = true;
         }
+
+        // D1 mirror: whatever the Azure outcome, best-effort, idempotent, never fails the removal (#1894).
+        await CatalogueD1Mirror.DeleteRemovedAsync(d1SearchSync, logger, nameof(DeleteEpisodesFromSearchIndex),
+            episodeIds.Select(Guid.Parse).ToArray());
 
         return !failure;
     }
