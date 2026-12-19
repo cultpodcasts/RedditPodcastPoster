@@ -44,6 +44,7 @@ public class EpisodeYouTubeAlternateUpdateRules
         _mocker.Use(new EpisodeChangeApplier(NullLogger<EpisodeChangeApplier>.Instance));
         _mocker.Use(new EpisodeSearchIndexCleanup(
             CreateUninitializedSearchClient(),
+            _mocker.GetMock<RedditPodcastPoster.EntitySearchIndexer.D1Search.ID1SearchSyncClient>().Object,
             NullLogger<EpisodeSearchIndexCleanup>.Instance));
         _mocker.Use(NullLogger<EpisodeUpdateService>.Instance);
         _mocker.GetMock<IPodcastEpisodeResolver>()
