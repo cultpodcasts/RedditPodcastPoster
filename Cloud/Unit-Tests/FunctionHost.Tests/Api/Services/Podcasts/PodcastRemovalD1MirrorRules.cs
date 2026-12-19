@@ -6,10 +6,13 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
+using RedditPodcastPoster.EntitySearchIndexer.Models;
+using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Search.Models;
 using Xunit;
 
 namespace FunctionHost.Tests.Api.Services.Podcasts;
@@ -70,6 +73,46 @@ public class PodcastRemovalD1MirrorRules
         _d1Deletes.Should().BeEmpty();
     }
 
+    [Fact(DisplayName =
+        "Restoring a removed podcast (removed true to false) re-indexes its episodes straight away, which also upserts them to D1, because the D1 delete on removal would otherwise leave them out of D1 until the next drip (#1894).")]
+    public async Task restoring_a_removed_podcast_reindexes_its_episodes()
+    {
+        // Arrange
+        var (podcast, episodes) = Seed(removed: true);
+        var indexed = new List<Guid>();
+        _mocker.GetMock<IEpisodeSearchIndexerService>()
+            .Setup(i => i.IndexEpisodes(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<Guid>, CancellationToken>((ids, _) => indexed.AddRange(ids))
+            .ReturnsAsync(new EntitySearchIndexerResponse { IndexerState = IndexerState.Executed });
+
+        // Act
+        var result = await Update(podcast.Id, new PodcastChangeRequest { Removed = false });
+
+        // Assert
+        result.Status.Should().Be(PodcastUpdateStatus.Accepted);
+        indexed.Should().BeEquivalentTo(episodes.Select(e => e.Id));
+        _d1Deletes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "A podcast edit that is not a restore (removed unchanged, set true, or cleared on a podcast that was not removed) does not re-index its episodes (#1894).")]
+    [InlineData(true, null)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task a_non_restore_edit_does_not_reindex(bool wasRemoved, bool? removed)
+    {
+        // Arrange
+        var (podcast, _) = Seed(wasRemoved);
+
+        // Act
+        var result = await Update(podcast.Id, new PodcastChangeRequest { Removed = removed });
+
+        // Assert
+        result.Status.Should().Be(PodcastUpdateStatus.Accepted);
+        _mocker.GetMock<IEpisodeSearchIndexerService>().Verify(
+            i => i.IndexEpisodes(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Theory(DisplayName =
         "A D1 sync failure (a failed result or a thrown exception) does not fail a podcast removal and is logged at Warning with the stable 'D1 search sync failed' prefix (#1894).")]
     [InlineData(false)]
@@ -104,9 +147,9 @@ public class PodcastRemovalD1MirrorRules
             It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
 
-    private (RedditPodcastPoster.Models.Podcasts.Podcast Podcast, List<Episode> Episodes) Seed()
+    private (RedditPodcastPoster.Models.Podcasts.Podcast Podcast, List<Episode> Episodes) Seed(bool removed = false)
     {
-        var podcast = _fixture.CreatePodcast();
+        var podcast = _fixture.CreatePodcast(p => p.Removed = removed);
         _podcasts.Seed(podcast);
         var episodes = new List<Episode>
         {
@@ -120,8 +163,11 @@ public class PodcastRemovalD1MirrorRules
     }
 
     private Task<PodcastUpdateResult> Remove(Guid podcastId) =>
+        Update(podcastId, new PodcastChangeRequest { Removed = true });
+
+    private Task<PodcastUpdateResult> Update(Guid podcastId, PodcastChangeRequest request) =>
         _mocker.CreateInstance<PodcastUpdateService>().UpdateAsync(
-            new PodcastChangeRequestWrapper(podcastId, new PodcastChangeRequest { Removed = true }),
+            new PodcastChangeRequestWrapper(podcastId, request),
             CancellationToken.None);
 
     private static bool IsD1SyncFailure(object? state) =>
