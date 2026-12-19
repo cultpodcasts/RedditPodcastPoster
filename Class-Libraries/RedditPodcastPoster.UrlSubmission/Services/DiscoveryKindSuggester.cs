@@ -33,8 +33,7 @@ public sealed class DiscoveryKindSuggester(
 {
     public const int TmdbCandidateLimit = 8;
 
-    private CatalogueCache? _cache;
-    private readonly SemaphoreSlim _cacheGate = new(1, 1);
+        private readonly SemaphoreSlim _cacheGate = new(1, 1);
 
     public async Task<DiscoveryKindHold?> SuggestAsync(
         DiscoveryResult discoveryResult,
@@ -50,18 +49,28 @@ public sealed class DiscoveryKindSuggester(
             return null;
         }
 
-        var cache = await LoadCache(cancellationToken).ConfigureAwait(false);
         var candidates = new List<CatalogueAuthorityCandidate>();
         if (mapped)
         {
             // #1873: a mapped show keeps its routing; only an existing film with an exact title is offered.
-            candidates.AddRange(MatchFilmsOnMappedShow(discoveryResult, cache.Films));
+            candidates.AddRange(MatchFilmsOnMappedShow(
+                discoveryResult,
+                await LoadFilms(cancellationToken).ConfigureAwait(false)));
             return candidates.Count == 0 ? null : Hold(discoveryResult, query, candidates);
         }
 
-        candidates.AddRange(MatchFilms(query, discoveryResult.Length, cache.Films));
-        candidates.AddRange(MatchTvShows(query, discoveryResult.ShowName, cache.TvShows));
-        candidates.AddRange(MatchNewsReports(query, discoveryResult.Length, cache.NewsReports));
+        candidates.AddRange(MatchFilms(
+            query,
+            discoveryResult.Length,
+            await LoadFilms(cancellationToken).ConfigureAwait(false)));
+        candidates.AddRange(MatchTvShows(
+            query,
+            discoveryResult.ShowName,
+            await LoadTvShows(cancellationToken).ConfigureAwait(false)));
+        candidates.AddRange(MatchNewsReports(
+            query,
+            discoveryResult.Length,
+            await LoadNewsReports(cancellationToken).ConfigureAwait(false)));
 
         if (discoveryResult.Length is { } duration && duration > TimeSpan.Zero)
         {
@@ -106,19 +115,24 @@ public sealed class DiscoveryKindSuggester(
         return parent != null && !parent.Parent.IsRemoved();
     }
 
-    private async Task<CatalogueCache> LoadCache(CancellationToken cancellationToken)
+    private IReadOnlyList<Film>? _films;
+    private IReadOnlyList<TvShow>? _tvShows;
+    private IReadOnlyList<(NewsOrganisation Org, NewsReport Report)>? _newsReports;
+
+    /// <summary>Each collection loads on first use, so a mapped result (#1873) reads only the films.</summary>
+    private async Task<IReadOnlyList<Film>> LoadFilms(CancellationToken cancellationToken)
     {
-        if (_cache != null)
+        if (_films != null)
         {
-            return _cache;
+            return _films;
         }
 
         await _cacheGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_cache != null)
+            if (_films != null)
             {
-                return _cache;
+                return _films;
             }
 
             var filmList = new List<Film>();
@@ -130,6 +144,30 @@ public sealed class DiscoveryKindSuggester(
                 }
             }
 
+            _films = filmList;
+            return _films;
+        }
+        finally
+        {
+            _cacheGate.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<TvShow>> LoadTvShows(CancellationToken cancellationToken)
+    {
+        if (_tvShows != null)
+        {
+            return _tvShows;
+        }
+
+        await _cacheGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_tvShows != null)
+            {
+                return _tvShows;
+            }
+
             var showList = new List<TvShow>();
             await foreach (var show in tvShows.GetAll().WithCancellation(cancellationToken).ConfigureAwait(false))
             {
@@ -137,6 +175,31 @@ public sealed class DiscoveryKindSuggester(
                 {
                     showList.Add(show);
                 }
+            }
+
+            _tvShows = showList;
+            return _tvShows;
+        }
+        finally
+        {
+            _cacheGate.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<(NewsOrganisation Org, NewsReport Report)>> LoadNewsReports(
+        CancellationToken cancellationToken)
+    {
+        if (_newsReports != null)
+        {
+            return _newsReports;
+        }
+
+        await _cacheGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_newsReports != null)
+            {
+                return _newsReports;
             }
 
             var reports = new List<(NewsOrganisation Org, NewsReport Report)>();
@@ -158,8 +221,8 @@ public sealed class DiscoveryKindSuggester(
                 }
             }
 
-            _cache = new CatalogueCache(filmList, showList, reports);
-            return _cache;
+            _newsReports = reports;
+            return _newsReports;
         }
         finally
         {
@@ -539,8 +602,4 @@ public sealed class DiscoveryKindSuggester(
         };
     }
 
-    private sealed record CatalogueCache(
-        IReadOnlyList<Film> Films,
-        IReadOnlyList<TvShow> TvShows,
-        IReadOnlyList<(NewsOrganisation Org, NewsReport Report)> NewsReports);
 }

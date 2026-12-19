@@ -211,6 +211,118 @@ public class DiscoveryKindSuggesterMappedShowRules
         hold!.Candidates.Should().ContainSingle(c => c.Key == DiscoveryKindKeys.Film(film.Id));
     }
 
+    [Fact(DisplayName =
+        "SuggestAsync reads only the film repository for a mapped show, because the exact-title film rule must not add TV show, news organisation or per-organisation report reads to the common mapped path.")]
+    public async Task mapped_show_reads_only_films()
+    {
+        // Arrange
+        var mocker = SetupMapped(out var films);
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        await suggester.SuggestAsync(MappedResult("Manic", TimeSpan.FromMinutes(88)));
+
+        // Assert
+        films.Verify(x => x.GetAll(), Times.Once);
+        mocker.GetMock<ITvShowRepository>().Verify(x => x.GetAll(), Times.Never);
+        mocker.GetMock<INewsOrganisationRepository>().Verify(x => x.GetAll(), Times.Never);
+        mocker.GetMock<INewsReportRepository>()
+            .Verify(x => x.GetByNewsOrganisationId(It.IsAny<Guid>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "SuggestAsync still reads films, TV shows and news organisations for an unmapped show, because the lazy per-collection load must not change the existing rule.")]
+    public async Task unmapped_show_reads_every_collection()
+    {
+        // Arrange
+        var mocker = SetupMapped(out var films);
+        mocker.GetMock<ICatalogueParentLookup>()
+            .Setup(x => x.FindByOwner(It.IsAny<EpisodeUrlOwnerIds>()))
+            .ReturnsAsync((CatalogueParentMatch?)null);
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        await suggester.SuggestAsync(MappedResult("Manic", TimeSpan.FromMinutes(88)));
+
+        // Assert
+        films.Verify(x => x.GetAll(), Times.Once);
+        mocker.GetMock<ITvShowRepository>().Verify(x => x.GetAll(), Times.Once);
+        mocker.GetMock<INewsOrganisationRepository>().Verify(x => x.GetAll(), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "SuggestAsync offers a film on a mapped show when the title equals one of its alternative titles.")]
+    public async Task mapped_show_alternative_title_is_offered()
+    {
+        // Arrange
+        var mocker = SetupMapped(out var films);
+        var film = new Film("Original Name") { Id = Guid.NewGuid(), AlternativeTitles = ["Manic"] };
+        films.Setup(x => x.GetAll()).Returns(new[] { film }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(MappedResult("Manic", TimeSpan.FromMinutes(88)));
+
+        // Assert
+        hold!.Candidates.Should().ContainSingle(c => c.Key == DiscoveryKindKeys.Film(film.Id));
+    }
+
+    [Fact(DisplayName =
+        "SuggestAsync offers a film whose own name ends in a year when the result carries the bare title, because the year is stripped on both sides and checked against the release year.")]
+    public async Task mapped_show_film_name_ending_in_a_year_is_offered()
+    {
+        // Arrange
+        var mocker = SetupMapped(out var films);
+        var film = new Film("Hotel (2012)") { Id = Guid.NewGuid() };
+        film.SetRelease(CatalogueRelease.FromYear(2012));
+        films.Setup(x => x.GetAll()).Returns(new[] { film }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(MappedResult("Hotel", TimeSpan.FromMinutes(88)));
+
+        // Assert
+        hold!.Candidates.Should().ContainSingle(c => c.Key == DiscoveryKindKeys.Film(film.Id));
+    }
+
+    [Fact(DisplayName =
+        "SuggestAsync offers a film with no release when the title carries a year, because there is no release year to disagree with.")]
+    public async Task mapped_show_film_without_release_and_title_year_is_offered()
+    {
+        // Arrange
+        var mocker = SetupMapped(out var films);
+        var film = new Film("Manic") { Id = Guid.NewGuid() };
+        films.Setup(x => x.GetAll()).Returns(new[] { film }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(MappedResult("Manic (2003)", TimeSpan.FromMinutes(88)));
+
+        // Assert
+        hold!.Candidates.Should().ContainSingle(c => c.Key == DiscoveryKindKeys.Film(film.Id) && c.Year == null);
+    }
+
+    [Fact(DisplayName =
+        "SuggestAsync does not offer film Manic for the podcast-owned episode 'Our Father, The Manic Cult Leader', because a podcast-owned show takes the unmapped rule (word-bounded run of at least eight characters) and that title is not an exact match; this documents the open #1873 gap.")]
+    public async Task podcast_owned_manic_title_is_a_documented_gap()
+    {
+        // Arrange
+        var mocker = SetupMapped(out var films);
+        mocker.GetMock<ICatalogueParentLookup>()
+            .Setup(x => x.FindByOwner(It.IsAny<EpisodeUrlOwnerIds>()))
+            .ReturnsAsync((CatalogueParentMatch?)null);
+        var film = new Film("Manic") { Id = Guid.NewGuid() };
+        films.Setup(x => x.GetAll()).Returns(new[] { film }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(
+            MappedResult("Our Father, The Manic Cult Leader", TimeSpan.FromMinutes(88)));
+
+        // Assert
+        hold.Should().BeNull();
+    }
+
     private static AutoMocker SetupMapped(out Mock<IFilmRepository> films)
     {
         var mocker = new AutoMocker();
