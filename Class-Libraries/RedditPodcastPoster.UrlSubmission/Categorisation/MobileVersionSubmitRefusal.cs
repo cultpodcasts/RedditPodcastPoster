@@ -5,8 +5,8 @@ using RedditPodcastPoster.UrlSubmission.Models;
 namespace RedditPodcastPoster.UrlSubmission.Categorisation;
 
 /// <summary>
-/// Policy (Jon, 18 Dec 2026, #1892): submit and staged commit never create an episode whose title carries the 📱
-/// mobile-version indicator. It applies only on the create path: a submit that matches a stored episode is unaffected,
+/// Policy (Jon, 18 Dec 2026, #1892; YouTube-sourced only, #1910): submit and staged commit never create an episode
+/// whose title carries the 📱 mobile-version indicator when the item is YouTube-sourced. It applies only on the create path: a submit that matches a stored episode is unaffected,
 /// and nothing already stored is touched. When the podcast already holds the plain-titled twin the refusal names it.
 /// See docs/mobile-version-titles.md.
 /// </summary>
@@ -25,12 +25,21 @@ public static class MobileVersionSubmitRefusal
             _ => null
         };
 
-    public static bool Applies(CategorisedItem item) => MobileVersionTitle.IsMobileVersion(TitleOf(item));
+    /// <summary>The resolved YouTube item's own title, or null when the item is not YouTube-sourced.</summary>
+    public static string? YouTubeTitleOf(CategorisedItem item) => item.ResolvedYouTubeItem?.EpisodeTitle;
+
+    /// <summary>
+    /// True when the item is YouTube-sourced (it carries a resolved YouTube item, whatever the authority) and that
+    /// YouTube item's own title carries 📱 (#1910). The 📱 marks a YouTube upload, so a Spotify-authority item whose
+    /// Spotify title has 📱 but whose YouTube title does not is created as normal. Spotify / Apple / other items with
+    /// no YouTube item are never refused.
+    /// </summary>
+    public static bool Applies(CategorisedItem item) => MobileVersionTitle.IsMobileVersion(YouTubeTitleOf(item));
 
     /// <summary>A rejected result that writes nothing. Call only when <see cref="Applies"/> is true.</summary>
     public static SubmitResult Refuse(CategorisedItem item)
     {
-        var title = TitleOf(item);
+        var title = YouTubeTitleOf(item);
         var twin = item.MatchingPodcastEpisodes?.FirstOrDefault(e =>
             !e.Removed && MobileVersionTitle.IsPlainTwinTitle(title, e.Title));
         var message = twin == null
