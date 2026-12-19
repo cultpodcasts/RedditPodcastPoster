@@ -134,6 +134,30 @@ public class PostDiscoveryCurationHandlerTests
     }
 
     [Fact(DisplayName =
+        "When an unsupervised curator selects a film that holds a different link, the handler returns 409 with the outcome carrying the conflicting link, because a film holds one link per service (#1909).")]
+    public async Task film_link_conflict_returns_409_with_the_link()
+    {
+        // Arrange
+        var message = _fixture.Create<string>();
+        _submitResult = new DiscoveryCurationSubmitResult(
+            DiscoveryCurationSubmitStatus.KindTargetConflict,
+            new DiscoverySubmitOutcome(
+                "KindTargetConflict", true,
+                [new DiscoverySubmitItemOutcome(_fixture.Create<Guid>(), null, null, "KindTargetConflict", message)],
+                new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+        var sut = _mocker.CreateInstance<PostDiscoveryCurationHandler>();
+
+        // Act
+        var result = await sut.Handle(Context(_fixture.Create<string>(), "curate"), new DiscoverySubmitRequest(),
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var body = await ReadJson(result);
+        body.ToString().Should().Contain(message);
+    }
+
+    [Fact(DisplayName =
         "When an unsupervised curator submits, the submit is applied directly as before and never held.")]
     public async Task unsupervised_submit_is_applied()
     {

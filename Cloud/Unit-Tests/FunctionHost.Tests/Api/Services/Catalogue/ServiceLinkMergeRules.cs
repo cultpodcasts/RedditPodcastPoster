@@ -37,6 +37,25 @@ public class ServiceLinkMergeRules
         target.Should().ContainSingle("Apply returns a new map and leaves the target as it was");
     }
 
+    [Theory(DisplayName = "The same Spotify or Apple episode under another spelling (query, intl path, storefront, slug) is the same link, but a different episode id is a conflict (#1909).")]
+    [InlineData("spotify", "https://open.spotify.com/episode/abc123", "https://open.spotify.com/intl-gb/episode/abc123?si=xyz", true)]
+    [InlineData("spotify", "https://open.spotify.com/episode/abc123", "https://open.spotify.com/episode/def456", false)]
+    [InlineData("apple", "https://podcasts.apple.com/us/podcast/one-slug/id111?i=222", "https://podcasts.apple.com/gb/podcast/other-slug/id111?i=222", true)]
+    [InlineData("apple", "https://podcasts.apple.com/us/podcast/one-slug/id111?i=222", "https://podcasts.apple.com/us/podcast/one-slug/id111?i=333", false)]
+    public void spotify_and_apple_compare_by_episode_id(string service, string a, string b, bool same)
+    {
+        // Arrange
+        var target = new Dictionary<string, ServiceLink> { [service] = Link(a) };
+        var source = new Dictionary<string, ServiceLink> { [service] = Link(b) };
+
+        // Act
+        var plan = ServiceLinkMerge.Plan(target, source);
+
+        // Assert
+        plan.HasConflicts.Should().Be(!same);
+        ServiceLinkMerge.SameLink(service, new Uri(a), new Uri(b)).Should().Be(same);
+    }
+
     [Fact(DisplayName = "Two different YouTube videos are planned as an additional YouTube link (RPP #1411, the Manic case).")]
     public void different_youtube_videos_become_an_alternate()
     {
