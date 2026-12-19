@@ -11,20 +11,15 @@ namespace RedditPodcastPoster.Models.Episodes;
 /// <c>services.youtube.url</c> (<see cref="EpisodeServicePresence.YouTubeEpisodeId"/>), a discovery result with a
 /// <c>urls.youtube</c>, or a submit item with a resolved YouTube item. An item that also has Spotify or Apple ids is
 /// still YouTube-sourced. A Spotify- or Apple-only item whose title contains 📱 is treated as normal.
-/// </para>
 /// Use <see cref="AppliesTo(Episode)"/> / <see cref="AppliesTo(DiscoveryResult)"/>, never <see cref="IsMobileVersion"/>
 /// alone, to decide whether to refuse. See docs/mobile-version-titles.md.
+/// </para>
 /// </summary>
 public static class MobileVersionTitle
 {
     /// <summary>The mobile-phone emoji (U+1F4F1), matched anywhere in the title.</summary>
     public const string Indicator = "\U0001F4F1";
 
-    /// <summary>
-    /// True when <paramref name="title"/> contains the 📱 indicator anywhere. Emoji variation selectors
-    /// (U+FE0F, U+FE0E), zero-width joiners and surrounding whitespace do not change the answer because
-    /// the match is on the code point itself.
-    /// </summary>
     /// <summary>True when the episode is YouTube-sourced (has a YouTube id or url) and its title carries 📱.</summary>
     public static bool AppliesTo(Episode episode) =>
         EpisodeServicePresence.YouTubeEpisodeId(episode) != null && IsMobileVersion(episode.Title);
@@ -33,6 +28,11 @@ public static class MobileVersionTitle
     public static bool AppliesTo(DiscoveryResult result) =>
         result.Urls?.YouTube != null && IsMobileVersion(result.EpisodeName);
 
+    /// <summary>
+    /// True when <paramref name="title"/> contains the 📱 indicator anywhere. Emoji variation selectors
+    /// (U+FE0F, U+FE0E), zero-width joiners and surrounding whitespace do not change the answer because
+    /// the match is on the code point itself.
+    /// </summary>
     public static bool IsMobileVersion(string? title) =>
         !string.IsNullOrEmpty(title) && title.Contains(Indicator, StringComparison.Ordinal);
 

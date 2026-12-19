@@ -25,17 +25,21 @@ public static class MobileVersionSubmitRefusal
             _ => null
         };
 
+    /// <summary>The resolved YouTube item's own title, or null when the item is not YouTube-sourced.</summary>
+    public static string? YouTubeTitleOf(CategorisedItem item) => item.ResolvedYouTubeItem?.EpisodeTitle;
+
     /// <summary>
-    /// True when the item is YouTube-sourced (it carries a resolved YouTube item, whatever the authority) and the title
-    /// the created episode would carry is a mobile version (#1910). Spotify / Apple / other items are never refused.
+    /// True when the item is YouTube-sourced (it carries a resolved YouTube item, whatever the authority) and that
+    /// YouTube item's own title carries 📱 (#1910). The 📱 marks a YouTube upload, so a Spotify-authority item whose
+    /// Spotify title has 📱 but whose YouTube title does not is created as normal. Spotify / Apple / other items with
+    /// no YouTube item are never refused.
     /// </summary>
-    public static bool Applies(CategorisedItem item) =>
-        item.ResolvedYouTubeItem != null && MobileVersionTitle.IsMobileVersion(TitleOf(item));
+    public static bool Applies(CategorisedItem item) => MobileVersionTitle.IsMobileVersion(YouTubeTitleOf(item));
 
     /// <summary>A rejected result that writes nothing. Call only when <see cref="Applies"/> is true.</summary>
     public static SubmitResult Refuse(CategorisedItem item)
     {
-        var title = TitleOf(item);
+        var title = YouTubeTitleOf(item);
         var twin = item.MatchingPodcastEpisodes?.FirstOrDefault(e =>
             !e.Removed && MobileVersionTitle.IsPlainTwinTitle(title, e.Title));
         var message = twin == null

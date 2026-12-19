@@ -49,7 +49,7 @@ public class MobileVersionSubmitRefusalRules
             null,
             Service.YouTube);
 
-    private CategorisedItem SpotifyItem(string title, Podcast? podcast, bool withYouTube = false) =>
+    private CategorisedItem SpotifyItem(string title, Podcast? podcast, bool withYouTube = false, string? youTubeTitle = null) =>
         new(
             podcast,
             [],
@@ -62,7 +62,7 @@ public class MobileVersionSubmitRefusalRules
             withYouTube
                 ? new CategorisedYouTubeItem(
                     "channel", _fixture.CreateYouTubeId(), "Show", "Show description", "Publisher",
-                    title, "Episode description", DateTime.UtcNow.AddDays(-1), TimeSpan.FromMinutes(30),
+                    youTubeTitle ?? title, "Episode description", DateTime.UtcNow.AddDays(-1), TimeSpan.FromMinutes(30),
                     null, false, null, null)
                 : null,
             null,
@@ -172,6 +172,42 @@ public class MobileVersionSubmitRefusalRules
 
         // Act
         var result = await sut.AddEpisodeToExistingPodcast(SpotifyItem($"Episode {Phone}", podcast, withYouTube: true));
+
+        // Assert
+        result.Rejected.Should().BeTrue();
+        _mocker.GetMock<IEpisodeFactory>().Verify(x => x.CreateEpisode(It.IsAny<CategorisedItem>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A Spotify-authority item with a 📱 Spotify title but a plain resolved YouTube title is created as normal: the rule tests the YouTube item's own title.")]
+    public async Task spotify_mobile_title_with_plain_youtube_title_is_created()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+        ArrangeCreatePathMocks(podcast);
+        var sut = _mocker.CreateInstance<PodcastProcessor>();
+
+        // Act
+        var result = await sut.AddEpisodeToExistingPodcast(
+            SpotifyItem($"Episode {Phone}", podcast, withYouTube: true, youTubeTitle: "Episode"));
+
+        // Assert
+        result.Rejected.Should().BeFalse();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+    }
+
+    [Fact(DisplayName =
+        "A Spotify-authority item with a plain Spotify title but a 📱 resolved YouTube title is refused: the YouTube upload is the mobile version.")]
+    public async Task plain_spotify_title_with_mobile_youtube_title_is_refused()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+        ArrangeCreatePathMocks(podcast);
+        var sut = _mocker.CreateInstance<PodcastProcessor>();
+
+        // Act
+        var result = await sut.AddEpisodeToExistingPodcast(
+            SpotifyItem("Episode", podcast, withYouTube: true, youTubeTitle: $"Episode {Phone}"));
 
         // Assert
         result.Rejected.Should().BeTrue();
