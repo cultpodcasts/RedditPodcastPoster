@@ -277,7 +277,9 @@ public class EpisodeFilmMoveService(
                 .Where(subject => !latest.Subjects.Contains(subject, StringComparer.OrdinalIgnoreCase) &&
                                   !latest.RemovedSubjects.Contains(subject, StringComparer.OrdinalIgnoreCase))
                 .ToList();
-            if (!plan.HasWork && addedSubjects.Count == 0)
+            // #1898: the episode's posted / tweeted / Bluesky state goes with the item, in this same write.
+            var carried = PostStateCarry.Carry(episode, latest);
+            if (!plan.HasWork && addedSubjects.Count == 0 && !carried)
             {
                 film = latest;
                 break;

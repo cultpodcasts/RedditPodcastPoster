@@ -73,4 +73,43 @@ public static class CatalogueD1Mirror
                 method, ids.Count);
         }
     }
+
+    /// <summary>
+    /// D1 mirror of a search-index delete that is not a move (#1894): an episode hard delete, an edit that removes or
+    /// rejects an episode, a catalogue item that is excluded or hard-deleted, and a parent or podcast removal. Ids are
+    /// globally unique, so the playable kind is not needed. Idempotent (deleting an absent id succeeds) and best-effort:
+    /// it never throws, and a failure is logged at Warning with the stable prefix <c>D1 search sync failed deleting</c>
+    /// (the client has already queued it for retry, #1709). Nothing is sent when the D1 writer is inactive (the
+    /// <c>d1Search</c> flags), because <see cref="ID1SearchSyncClient"/> no-ops then.
+    /// </summary>
+    public static async Task DeleteRemovedAsync(
+        ID1SearchSyncClient d1SearchSync,
+        ILogger logger,
+        string method,
+        IReadOnlyCollection<Guid> ids)
+    {
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await d1SearchSync.DeleteDocuments(
+                ids.Select(id => id.ToString()).ToArray(), CancellationToken.None);
+            if (!result.Succeeded)
+            {
+                logger.LogWarning(
+                    "{method}: D1 search sync failed deleting {count} document(s) ({failures} failure(s)); the delete is unaffected. " +
+                    "Retry is tracked in #1709.",
+                    method, ids.Count, result.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "{method}: D1 search sync failed deleting {count} document(s); the delete is unaffected.",
+                method, ids.Count);
+        }
+    }
 }

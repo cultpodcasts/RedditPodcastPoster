@@ -95,7 +95,7 @@ public class NewsShowServiceRules
                 SearchModelFactory.IndexDocumentsResult([SearchModelFactory.IndexingResult("id", null, true, 200)]),
                 Mock.Of<Response>()));
         _mocker.Use(new EpisodeSearchIndexCleanup(
-            _searchClient.Object, NullLogger<EpisodeSearchIndexCleanup>.Instance));
+            _searchClient.Object, _mocker.GetMock<RedditPodcastPoster.EntitySearchIndexer.D1Search.ID1SearchSyncClient>().Object, NullLogger<EpisodeSearchIndexCleanup>.Instance));
 
         _mocker.GetMock<IFileKeyAllocator>()
             .Setup(a => a.Allocate(FileKeyKind.NewsShow, It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()))
