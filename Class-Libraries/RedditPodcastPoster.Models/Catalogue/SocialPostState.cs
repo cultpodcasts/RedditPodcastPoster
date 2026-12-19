@@ -50,4 +50,13 @@ public sealed class SocialPostState
         };
         return state.Posted || source.Tweeted || source.BlueskyPosted ? state : null;
     }
+
+    /// <summary>
+    /// #1905: a trailer saved by code from before #1898 holds no state while its source episode row still exists (an
+    /// interrupted attach). Returns the state to write onto such a trailer: the episode's state when the trailer has
+    /// none, else null (nothing to write). An existing state is never replaced, so the resume stays idempotent and
+    /// an unposted episode writes nothing.
+    /// </summary>
+    public static SocialPostState? BackfillFor(SocialPostState? existing, IPromotable source) =>
+        existing is null ? From(source) : null;
 }
