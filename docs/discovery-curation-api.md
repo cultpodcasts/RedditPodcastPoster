@@ -280,6 +280,8 @@ HTTP **500** on catastrophic failure with `{ "message": "Failure" }`.
 
 HTTP **409** `{ "message": "...", "documentIds": [...] }` when any report cannot be claimed (held for supervisor review, already processed, or changed concurrently). Nothing is submitted.
 
+HTTP **409** with the submit outcome (`{ "message", "errorsOccurred": true, "results": [{ "discoveryItemId", "message": "KindTargetConflict", "error": "Film '<name>' already has a different spotify link (<url>). ..." }] }`) when a kind `select` names a film holding a different Spotify / Apple link (#1909). Nothing is claimed or written. Discriminate from the unavailable-reports 409 by `results` present (versus `documentIds`).
+
 #### Claim before submit
 
 The API first claims **every** report in `ids` by moving it `Unprocessed → Processed` with an ETag-guarded write, **before** any episode is submitted. All-or-nothing: if any claim fails, reports already claimed are released and the request returns 409. This makes a normal submit and a supervised hold mutually exclusive. Resubmitting an already-processed report returns 409 (it used to re-ingest).
@@ -482,7 +484,13 @@ written, and the item's `error` carries the conflicting link (`Film '<name>' alr
 status, history `KindTargetConflict`, and the response carries the new `etag`). The curator picks another film,
 `continue` (ordinary episode) or `cancel`. A conflict found only at ingest (the film changed after the preflight, or a
 retry) fails that item with the same message and writes nothing. YouTube keeps its own rule (a different upload is an
-alternate). There is no contract change: the conflicting link travels in the existing `error` string.
+alternate). There is no new DTO: the conflicting link travels in the existing `error` string. But `POST DiscoveryCuration` now has
+**two 409 bodies** (see the route's 409 list): `{ message, documentIds }` (reports not claimable) and the submit outcome
+(`results[].error`, from this conflict). Tell them apart by the presence of `results` (the outcome) versus `documentIds`.
+A distinct discriminator, and the website / Worker handling of the outcome 409, are a follow-up (#1920).
+'Different' compares Spotify by episode id and Apple by its `i=` episode id (so a storefront, title slug, `?si=` or
+`/intl-xx/` spelling never conflicts), falling back to the whole url when an id cannot be read; Move to film shares this
+comparison (`ServiceLinkMerge.SameLink`).
 
 > Note: an ingester result that is not an exception (e.g. `NoUrls`, `DifferentPodcasts`) counts as `Succeeded`
 > with that `message`, matching the existing `Accepted` result state; only exceptions are `Failed`.
