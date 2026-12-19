@@ -33,6 +33,9 @@ public sealed class D1SearchConnection
 
     public bool RequireEnabled { get; set; }
     public bool Enabled => _d1Search.Enabled;
+
+    /// <summary>#1706: the podcast id keys may be sent (default off; see <see cref="D1SearchOptions.SendPodcastIds"/>).</summary>
+    public bool SendPodcastIds => _d1Search.SendPodcastIds;
     public Uri? Endpoint => _api.Endpoint;
     public string Auth0Domain => _auth0.Domain ?? string.Empty;
     public string Audience => _auth0.Audience ?? string.Empty;

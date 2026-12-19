@@ -28,7 +28,15 @@ public static class D1SearchDocuments
         ArgumentNullException.ThrowIfNull(podcast);
         ArgumentNullException.ThrowIfNull(episode);
         var record = new PodcastEpisode(podcast, episode).ToEpisodeSearchRecord(includeUnifiedPlayableFields: true);
-        return From(record, episode.Description, episode.Guests, episode.Timestamp);
+        // #1706: the parent podcast's ids come from the live podcast, as its name and search terms do. Every D1 write
+        // path (drip, reconcile, push mirror, episode move) builds the episode document here.
+        return From(
+            record,
+            episode.Description,
+            episode.Guests,
+            episode.Timestamp,
+            EpisodePodcastProjectionHydration.NullIfBlank(podcast.SpotifyId),
+            EpisodePodcastProjectionHydration.NullIfBlank(podcast.YouTubeChannelId));
     }
 
     public static D1SearchDocument For(TvShowEpisode episode) =>
@@ -48,7 +56,9 @@ public static class D1SearchDocuments
         EpisodeSearchRecord record,
         string? fullDescription,
         IEnumerable<string>? guests,
-        long cosmosTimestampSeconds)
+        long cosmosTimestampSeconds,
+        string? podcastSpotifyId = null,
+        string? podcastYouTubeId = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         var guestList = guests?.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).ToArray();
@@ -66,6 +76,8 @@ public static class D1SearchDocuments
             SpotifyId = record.SpotifyId,
             AppleId = record.AppleId,
             PodcastAppleId = record.PodcastAppleId,
+            PodcastSpotifyId = podcastSpotifyId,
+            PodcastYouTubeId = podcastYouTubeId,
             YoutubeId = record.YoutubeId,
             Bbc = record.BBC,
             InternetArchive = record.InternetArchive,
