@@ -78,7 +78,7 @@ public class EpisodeProvider(
             newEpisodes = foundEpisodeFilter.ReduceEpisodes(podcast, newEpisodes);
         }
 
-        if (newEpisodes != null && newEpisodes.Any(e => MobileVersionTitle.IsMobileVersion(e.Title)))
+        if (newEpisodes != null && newEpisodes.Any(MobileVersionTitle.AppliesTo))
         {
             newEpisodes = RemoveMobileVersions(podcast, newEpisodes, episodes);
         }
@@ -86,7 +86,7 @@ public class EpisodeProvider(
         return newEpisodes ?? new List<Episode>();
     }
 
-    // Policy (Jon, 18 Dec 2026): a title carrying the 📱 mobile-version indicator is never indexed. See docs/mobile-version-titles.md.
+    // Policy (Jon, 18 Dec 2026; YouTube-only #1910): a YouTube-sourced episode whose title carries the 📱 mobile-version indicator is never indexed. See docs/mobile-version-titles.md.
     // A re-seen 📱 episode that a STORED episode already holds (same service id, or same title) is kept: the caller merges
     // it into the stored one (platform-id fill-in) and it is not added. Nothing stored is ever removed here.
     private IList<Episode> RemoveMobileVersions(Podcast podcast, IList<Episode> discovered,
@@ -96,7 +96,7 @@ public class EpisodeProvider(
         var kept = new List<Episode>(discovered.Count);
         foreach (var episode in discovered)
         {
-            if (MobileVersionTitle.IsMobileVersion(episode.Title) && !HeldByStoredEpisode(episode, storedEpisodes))
+            if (MobileVersionTitle.AppliesTo(episode) && !HeldByStoredEpisode(episode, storedEpisodes))
             {
                 // Information, not Warning: a dropped 📱 video is never stored, so it is rediscovered and logged every
                 // run for as long as it stays in the discovery window. It is an expected, permanent skip, not a fault.

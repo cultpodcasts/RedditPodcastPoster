@@ -25,8 +25,8 @@ using Xunit;
 namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 
 /// <summary>
-/// Policy (Jon, 18 Dec 2026, #1892): submit and staged commit never create an episode whose title carries the 📱
-/// mobile-version indicator. The refusal is a rejected result (400 on submit-url, a 422 Rejected outcome on a staged
+/// Policy (Jon, 18 Dec 2026, #1892; YouTube-only 19 Dec 2026, #1910): submit and staged commit never create a
+/// YouTube-sourced episode whose title carries the 📱 mobile-version indicator; Spotify / Apple items are unaffected. The refusal is a rejected result (400 on submit-url, a 422 Rejected outcome on a staged
 /// commit, a refusal message on a discovery submit) and writes nothing.
 /// </summary>
 public class MobileVersionSubmitRefusalRules
@@ -48,6 +48,39 @@ public class MobileVersionSubmitRefusalRules
                 null, false, null, null),
             null,
             Service.YouTube);
+
+    private CategorisedItem SpotifyItem(string title, Podcast? podcast, bool withYouTube = false) =>
+        new(
+            podcast,
+            [],
+            null,
+            new CategorisedSpotifyItem(
+                _fixture.CreateSpotifyId(), _fixture.CreateSpotifyId(), "Show", "Show description", "Publisher",
+                title, "Episode description", DateTime.UtcNow.AddDays(-1), TimeSpan.FromMinutes(30),
+                null, false, null),
+            null,
+            withYouTube
+                ? new CategorisedYouTubeItem(
+                    "channel", _fixture.CreateYouTubeId(), "Show", "Show description", "Publisher",
+                    title, "Episode description", DateTime.UtcNow.AddDays(-1), TimeSpan.FromMinutes(30),
+                    null, false, null, null)
+                : null,
+            null,
+            Service.Spotify);
+
+    private CategorisedItem AppleItem(string title, Podcast? podcast) =>
+        new(
+            podcast,
+            [],
+            null,
+            null,
+            new CategorisedAppleItem(
+                _fixture.CreateAppleId(), _fixture.CreateAppleId(), "Show", "Show description", "Publisher",
+                title, "Episode description", DateTime.UtcNow.AddDays(-1), TimeSpan.FromMinutes(30),
+                null, false, null),
+            null,
+            null,
+            Service.Apple);
 
     private void ArrangeCreatePathMocks(Podcast podcast)
     {
@@ -91,6 +124,83 @@ public class MobileVersionSubmitRefusalRules
         _mocker.GetMock<IEpisodeEnricher>().Verify(
             x => x.ApplyResolvedPodcastServiceProperties(It.IsAny<Podcast>(), It.IsAny<CategorisedItem>(), It.IsAny<Episode?>()),
             Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Submitting a Spotify-sourced item whose title carries 📱 (no YouTube item) to an existing podcast is NOT refused: the episode is created as normal, because the mobile-version rule is YouTube-only.")]
+    public async Task spotify_mobile_title_is_created()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+        ArrangeCreatePathMocks(podcast);
+        var sut = _mocker.CreateInstance<PodcastProcessor>();
+
+        // Act
+        var result = await sut.AddEpisodeToExistingPodcast(SpotifyItem($"Episode {Phone}", podcast));
+
+        // Assert
+        result.Rejected.Should().BeFalse();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _mocker.GetMock<IEpisodeFactory>().Verify(x => x.CreateEpisode(It.IsAny<CategorisedItem>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "Submitting an Apple-sourced item whose title carries 📱 (no YouTube item) to an existing podcast is NOT refused: the episode is created as normal.")]
+    public async Task apple_mobile_title_is_created()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+        ArrangeCreatePathMocks(podcast);
+        var sut = _mocker.CreateInstance<PodcastProcessor>();
+
+        // Act
+        var result = await sut.AddEpisodeToExistingPodcast(AppleItem($"Episode {Phone}", podcast));
+
+        // Assert
+        result.Rejected.Should().BeFalse();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+    }
+
+    [Fact(DisplayName =
+        "A Spotify-authority item that also carries a resolved YouTube item and a 📱 title is YouTube-sourced, so the create is refused.")]
+    public async Task mixed_youtube_and_spotify_mobile_title_is_refused()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+        ArrangeCreatePathMocks(podcast);
+        var sut = _mocker.CreateInstance<PodcastProcessor>();
+
+        // Act
+        var result = await sut.AddEpisodeToExistingPodcast(SpotifyItem($"Episode {Phone}", podcast, withYouTube: true));
+
+        // Assert
+        result.Rejected.Should().BeTrue();
+        _mocker.GetMock<IEpisodeFactory>().Verify(x => x.CreateEpisode(It.IsAny<CategorisedItem>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A 📱 Spotify-sourced title that would create a new podcast is not refused by the mobile-version rule: the podcast and episode are created.")]
+    public async Task spotify_mobile_title_creates_a_new_podcast()
+    {
+        // Arrange
+        var newEpisode = _fixture.CreateYouTubeCatalogueEpisode();
+        _mocker.GetMock<IPodcastAndEpisodeFactory>()
+            .Setup(x => x.CreatePodcastWithEpisode(It.IsAny<CategorisedItem>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .ReturnsAsync(new CreatePodcastWithEpisodeResponse(
+                _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay(),
+                newEpisode,
+                SubmitEpisodeDetails.FromEpisode(newEpisode, [], [], [])));
+        var sut = _mocker.CreateInstance<CategorisedItemProcessor>();
+
+        // Act
+        var result = await sut.ProcessCategorisedItem(
+            SpotifyItem($"A new show episode {Phone}", podcast: null),
+            new SubmitOptions(null, MatchOtherServices: true, CreatePodcast: true, PersistToDatabase: true));
+
+        // Assert
+        result.Rejected.Should().BeFalse();
+        _mocker.GetMock<IPodcastAndEpisodeFactory>().Verify(
+            x => x.CreatePodcastWithEpisode(It.IsAny<CategorisedItem>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Once);
     }
 
     [Fact(DisplayName =

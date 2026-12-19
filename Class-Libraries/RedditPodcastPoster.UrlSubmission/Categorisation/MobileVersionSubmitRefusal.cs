@@ -5,8 +5,8 @@ using RedditPodcastPoster.UrlSubmission.Models;
 namespace RedditPodcastPoster.UrlSubmission.Categorisation;
 
 /// <summary>
-/// Policy (Jon, 18 Dec 2026, #1892): submit and staged commit never create an episode whose title carries the 📱
-/// mobile-version indicator. It applies only on the create path: a submit that matches a stored episode is unaffected,
+/// Policy (Jon, 18 Dec 2026, #1892; YouTube-sourced only, #1910): submit and staged commit never create an episode
+/// whose title carries the 📱 mobile-version indicator when the item is YouTube-sourced. It applies only on the create path: a submit that matches a stored episode is unaffected,
 /// and nothing already stored is touched. When the podcast already holds the plain-titled twin the refusal names it.
 /// See docs/mobile-version-titles.md.
 /// </summary>
@@ -25,7 +25,12 @@ public static class MobileVersionSubmitRefusal
             _ => null
         };
 
-    public static bool Applies(CategorisedItem item) => MobileVersionTitle.IsMobileVersion(TitleOf(item));
+    /// <summary>
+    /// True when the item is YouTube-sourced (it carries a resolved YouTube item, whatever the authority) and the title
+    /// the created episode would carry is a mobile version (#1910). Spotify / Apple / other items are never refused.
+    /// </summary>
+    public static bool Applies(CategorisedItem item) =>
+        item.ResolvedYouTubeItem != null && MobileVersionTitle.IsMobileVersion(TitleOf(item));
 
     /// <summary>A rejected result that writes nothing. Call only when <see cref="Applies"/> is true.</summary>
     public static SubmitResult Refuse(CategorisedItem item)
