@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.YouTube;
@@ -40,8 +41,36 @@ public sealed record ServiceLinkMergePlan(
 /// </list>
 /// Null entries and links with no url are ignored on both sides (#1508).
 /// </summary>
-public static class ServiceLinkMerge
+public static partial class ServiceLinkMerge
 {
+    // #1909: Spotify and Apple compare by episode id first, so a storefront, title slug, /intl-xx/ segment or ?si= query
+    // is never a differing link. Models cannot reference the resolver projects, so the same patterns live here.
+    [GeneratedRegex(@"episode/(?<id>\w+)", RegexOptions.IgnoreCase)]
+    private static partial Regex SpotifyEpisode();
+
+    [GeneratedRegex(@"[?&]i=(?<id>\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex AppleEpisode();
+
+    private static string? ServiceEpisodeId(string service, Uri url)
+    {
+        var text = url.ToString();
+        Match match;
+        if (string.Equals(service, ServiceKeys.Spotify, StringComparison.Ordinal))
+        {
+            match = SpotifyEpisode().Match(text);
+        }
+        else if (string.Equals(service, ServiceKeys.Apple, StringComparison.Ordinal))
+        {
+            match = AppleEpisode().Match(text);
+        }
+        else
+        {
+            return null;
+        }
+
+        return match.Success ? match.Groups["id"].Value : null;
+    }
+
     public static ServiceLinkMergePlan Plan(
         IReadOnlyDictionary<string, ServiceLink>? target,
         IReadOnlyDictionary<string, ServiceLink>? source,
@@ -175,6 +204,13 @@ public static class ServiceLinkMerge
             {
                 return string.Equals(idA, idB, StringComparison.Ordinal);
             }
+        }
+
+        var episodeA = ServiceEpisodeId(service, a);
+        var episodeB = ServiceEpisodeId(service, b);
+        if (episodeA is not null && episodeB is not null)
+        {
+            return string.Equals(episodeA, episodeB, StringComparison.Ordinal);
         }
 
         return string.Equals(
