@@ -92,7 +92,8 @@ public class YouTubeUrlCategoriser(
             throw new InvalidOperationException($"Unable to find video-id in url '{url}'.");
         }
 
-        var items = await youTubeVideoService.GetVideoContentDetails(youTubeService, [videoId], indexingContext, true);
+        var items = await SlowStepTimer.Run(logger, "youtube-video-details",
+            () => youTubeVideoService.GetVideoContentDetails(youTubeService, [videoId], indexingContext, true));
         if (items != null)
         {
             var item = items.FirstOrDefault();
@@ -101,8 +102,9 @@ public class YouTubeUrlCategoriser(
                 throw new InvalidOperationException($"Unable to find video with id '{videoId}'.");
             }
 
-            var channel = await youTubeChannelService.GetChannel(new YouTubeChannelId(item.Snippet.ChannelId),
-                indexingContext, true, true);
+            var channel = await SlowStepTimer.Run(logger, "youtube-channel",
+                () => youTubeChannelService.GetChannel(new YouTubeChannelId(item.Snippet.ChannelId),
+                    indexingContext, true, true));
             var snippetChannelTitle = item.Snippet.ChannelTitle;
             var snippetDescription = channel!.Snippet.Description;
 
@@ -112,9 +114,10 @@ public class YouTubeUrlCategoriser(
                 GetPlaylistInfoResponse? playlist = null;
                 try
                 {
-                    playlist = await youTubePlaylistService.GetPlaylistInfo(
-                        new YouTubePlaylistId(playlistId, YouTubePlaylistIdSource.Unknown, "categoriser"),
-                        indexingContext);
+                    playlist = await SlowStepTimer.Run(logger, "youtube-playlist-info", () =>
+                        youTubePlaylistService.GetPlaylistInfo(
+                            new YouTubePlaylistId(playlistId, YouTubePlaylistIdSource.Unknown, "categoriser"),
+                            indexingContext));
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException ||
                                            !PodcastRunScope.Current.CancellationToken.IsCancellationRequested)
@@ -198,7 +201,8 @@ public class YouTubeUrlCategoriser(
         if (matchingPodcast != null && matchingPodcast.HasYouTubeSource())
         {
             string channelDescription = "", channelContentOwner = "";
-            await HealYouTubeIdsExtractableFromUrls(matchingPodcast, episodes); // pragma: allowlist secret
+            await SlowStepTimer.Run(logger, "youtube-heal-ids",
+                () => HealYouTubeIdsExtractableFromUrls(matchingPodcast, episodes)); // pragma: allowlist secret
             var mismatchedEpisodes = episodes.Where(HasInconsistentYouTubeIdAndUrl).ToArray();
             if (mismatchedEpisodes.Any())
             {
@@ -213,11 +217,11 @@ public class YouTubeUrlCategoriser(
             // A Local-kind day must not shift to the previous UTC day (date-only release rule, #1212).
             var publishedAfter = UtcDateTimes.ToUtcOffset(DateTime.SpecifyKind(band.Start, DateTimeKind.Utc));
             var publishedBefore = UtcDateTimes.ToUtcOffset(DateTime.SpecifyKind(band.End.AddDays(1), DateTimeKind.Utc));
-            var items = await LoadSubmitMatchCandidates(
+            var items = await SlowStepTimer.Run(logger, "youtube-load-match-candidates", () => LoadSubmitMatchCandidates(
                 matchingPodcast,
                 indexingContext,
                 publishedAfter,
-                publishedBefore);
+                publishedBefore));
 
             if (items == null || !items.Any())
             {
@@ -243,20 +247,20 @@ public class YouTubeUrlCategoriser(
             var audioProbe = ToAudioProbeEpisode(criteria);
             var matched = unassignedChannelUploads.Count == 0
                 ? null
-                : await playlistItemFinder.FindMatchingYouTubeVideo(
+                : await SlowStepTimer.Run(logger, "youtube-find-matching-video", () => playlistItemFinder.FindMatchingYouTubeVideo(
                     audioProbe,
                     unassignedChannelUploads,
                     matchingPodcast.YouTubePublishingDelay(),
                     indexingContext,
-                    matchingPodcast);
+                    matchingPodcast));
             if (matched?.PlaylistItem is null && alreadyAssignedUploads.Count > 0)
             {
-                matched = await playlistItemFinder.FindMatchingYouTubeVideo(
+                matched = await SlowStepTimer.Run(logger, "youtube-find-matching-video-assigned", () => playlistItemFinder.FindMatchingYouTubeVideo(
                     audioProbe,
                     alreadyAssignedUploads,
                     matchingPodcast.YouTubePublishingDelay(),
                     indexingContext,
-                    matchingPodcast);
+                    matchingPodcast));
             }
             if (matched?.PlaylistItem is null)
             {
@@ -264,11 +268,11 @@ public class YouTubeUrlCategoriser(
             }
 
             var match = matched.PlaylistItem;
-            var channel = await youTubeChannelService.GetChannel(
+            var channel = await SlowStepTimer.Run(logger, "youtube-channel-matched", () => youTubeChannelService.GetChannel(
                 new YouTubeChannelId(match.Snippet.ChannelId),
                 indexingContext,
                 true,
-                true);
+                true));
             if (channel != null)
             {
                 channelDescription = channel.Snippet.Description;
