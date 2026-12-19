@@ -454,6 +454,23 @@ result id, `selectedKindKeys`, `identityDecisions`, `selectedIdentityKeys`); the
 gets **409**. **400** `InvalidKindDecision` and the report-claim **409** also return the new `etag`. If the restore
 cannot be recorded the response is **500** `ApplyFailed` with the "Outcome could not be recorded" message (#1456).
 
+**Kind suggestions on a mapped show (#1873).** `kindHolds` normally come only from unmapped results. A result whose
+Spotify / Apple / YouTube owner is already mapped to a catalogue parent (news organisation, news show, TV show) keeps
+its routing but still gets an **existing film** candidate (`catalogue:film:<filmId>`, applied through the existing
+kind `select` and `AttachToFilm`) when all of these hold: the folded result title (a trailing `(YYYY)` stripped)
+**equals** the film's name or an alternative title (no word-bounded or fuzzy run, so "Faith" never offers "Fe", #1497);
+the runtime is inside the catalogue duration band when both sides have one; a year written after the title equals the
+film's release year; and the result's release date is not before the film's release year. No TMDB, TV show or news
+report candidates are offered for a mapped result. The candidate carries the film's release year in the existing `year`
+field (no contract change). It is only a candidate: never pre-selected, the default stays the ordinary episode, nothing
+is auto-attached, and there is no podcast-level flag (that is #1872). **Scope:** "mapped" means owned by a news organisation, news show or TV show (`ICatalogueParentLookup.FindByOwner`).
+A **podcast-owned** show is not a parent there, so it takes the ordinary unmapped rule (word-bounded title run of at
+least eight characters, plus TV, news and TMDB candidates). So #1873's podcast-owned scenario (Spotify "Our Father,
+The Manic Cult Leader" vs film "Manic") is **not** solved here; it is pinned by a business-rules test and needs a
+product decision (#1872). The mapped path reads only the films collection. **False-positive caveat:** a review, commentary
+or reaction episode that shares a film's exact title, has a film-length runtime and writes no year is still offered;
+the curator picks `continue` to decline.
+
 > Note: an ingester result that is not an exception (e.g. `NoUrls`, `DifferentPodcasts`) counts as `Succeeded`
 > with that `message`, matching the existing `Accepted` result state; only exceptions are `Failed`.
 
