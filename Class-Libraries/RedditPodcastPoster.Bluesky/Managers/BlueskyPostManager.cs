@@ -34,7 +34,6 @@ public class BlueskyPostManager(
 
     public async Task Post(
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         IReadOnlyList<PodcastEpisode>? preloadedRecentCandidates = null)
     {
         IEnumerable<PodcastEpisode> unposted;
@@ -42,7 +41,6 @@ public class BlueskyPostManager(
         {
             unposted = (await podcastEpisodeProvider.GetBlueskyReadyPodcastEpisodes(
                     youTubeRefreshed,
-                    spotifyRefreshed,
                     preloadedRecentCandidates))
                 .ToArray();
         }
@@ -72,9 +70,8 @@ public class BlueskyPostManager(
         else
         {
             logger.LogWarning(
-                "Bluesky posting skipped because no candidate episodes were returned from the provider. youTubeRefreshed: {youTubeRefreshed}, spotifyRefreshed: {spotifyRefreshed}.",
-                youTubeRefreshed,
-                spotifyRefreshed);
+                "Bluesky posting skipped because no candidate episodes were returned from the provider. youTubeRefreshed: {youTubeRefreshed}.",
+                youTubeRefreshed);
         }
 
         // TV episodes, news reports and films follow the podcast episodes within the same max-posts and
