@@ -622,6 +622,179 @@ public class DiscoveryKindClassificationRules
         _mocker.GetMock<IFilmRepository>().Verify(x => x.TryReplace(existing, "etag-1"), Times.Once);
     }
 
+    private Uri AppleUrl() =>
+        new($"https://podcasts.apple.com/us/podcast/episode/id{_fixture.CreateAppleId()}");
+
+    private Film ArrangeFilm(Dictionary<string, ServiceLink> services)
+    {
+        var film = new Film(_fixture.CreateTitle()) { Services = services };
+        _films.Add(film);
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetFilmForUpdate(film.Id))
+            .ReturnsAsync(new FilmVersion(film, "etag-1"));
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.TryReplace(film, "etag-1"))
+            .ReturnsAsync(true);
+        return film;
+    }
+
+    private void CategoriserReturnsSpotify(Uri url) =>
+        CategoriserReturns(url, new CategorisedItem(
+            null, null, null,
+            new CategorisedSpotifyItem(
+                _fixture.CreateSpotifyId(), _fixture.CreateSpotifyId(), _fixture.CreateTitle(),
+                _fixture.Create<string>(), _fixture.Create<string>(), _fixture.CreateTitle(),
+                _fixture.Create<string>(), DomainTestFixture.UtcToday, _fixture.CreateDuration(), url, false, null),
+            null, null, null, Service.Spotify));
+
+    private void CategoriserReturnsApple(Uri url) =>
+        CategoriserReturns(url, new CategorisedItem(
+            null, null, null, null,
+            new CategorisedAppleItem(
+                _fixture.CreateAppleId(), _fixture.CreateAppleId(), _fixture.CreateTitle(),
+                _fixture.Create<string>(), _fixture.Create<string>(), _fixture.CreateTitle(),
+                _fixture.Create<string>(), DomainTestFixture.UtcToday, _fixture.CreateDuration(), url, false, null),
+            null, null, Service.Apple));
+
+    private SubmitOptions SelectFilmOptions(Uri url, Film film, bool probe = false) =>
+        DiscoveryOptions() with
+        {
+            KindChoice = DiscoveryKindChoice.Select,
+            SelectedKindKey = DiscoveryKindKeys.Film(film.Id),
+            ClassificationSignals = new SubmitClassificationSignals(url, MadeAsFilm: true),
+            TargetFilmId = film.Id,
+            LanguageProbe = probe
+        };
+
+    private void AssertNothingWritten(Film film, IReadOnlyDictionary<string, ServiceLink> servicesBefore)
+    {
+        film.Services.Should().BeEquivalentTo(servicesBefore);
+        _films.Should().ContainSingle().Which.Should().BeSameAs(film);
+        _mocker.GetMock<IFilmRepository>().Verify(x => x.Save(It.IsAny<Film>()), Times.Never);
+        _mocker.GetMock<IFilmRepository>().Verify(x => x.TryReplace(It.IsAny<Film>(), It.IsAny<string>()), Times.Never);
+        _mocker.GetMock<ICatalogueSubmitEnrichment>()
+            .Verify(x => x.Enrich(It.IsAny<Film>(), It.IsAny<CategorisedItem>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Attaching a discovered Spotify episode to a film that already holds a different Spotify link is refused with the conflicting link in the message, and nothing is written (no film change, no new film, no enrichment), because a film holds one link per service and the curator decides (#1909, as Move to film #1522).")]
+    public async Task attach_to_film_with_a_different_spotify_link_is_refused_and_writes_nothing()
+    {
+        // Arrange
+        UseFlag(true);
+        var url = SpotifyUrl();
+        var heldUrl = SpotifyUrl();
+        var film = ArrangeFilm(new Dictionary<string, ServiceLink> { [ServiceKeys.Spotify] = new() { Url = heldUrl } });
+        var before = new Dictionary<string, ServiceLink> { [ServiceKeys.Spotify] = new() { Url = heldUrl } };
+        CategoriserReturnsSpotify(url);
+        UseRealPipeline();
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+
+        // Act
+        var act = () => sut.Submit(Result(spotify: url), new IndexingContext(), SelectFilmOptions(url, film));
+
+        // Assert
+        var thrown = await act.Should().ThrowAsync<InvalidOperationException>();
+        thrown.Which.Message.Should().Contain(heldUrl.ToString()).And.Contain(film.Name).And.Contain("spotify");
+        AssertNothingWritten(film, before);
+    }
+
+    [Fact(DisplayName =
+        "Attaching a discovered Apple episode to a film that already holds a different Apple link is refused with the conflicting link in the message, and nothing is written, because a film holds one link per service (#1909).")]
+    public async Task attach_to_film_with_a_different_apple_link_is_refused_and_writes_nothing()
+    {
+        // Arrange
+        UseFlag(true);
+        var url = AppleUrl();
+        var heldUrl = AppleUrl();
+        var film = ArrangeFilm(new Dictionary<string, ServiceLink> { [ServiceKeys.Apple] = new() { Url = heldUrl } });
+        var before = new Dictionary<string, ServiceLink> { [ServiceKeys.Apple] = new() { Url = heldUrl } };
+        CategoriserReturnsApple(url);
+        UseRealPipeline();
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+
+        // Act
+        var act = () => sut.Submit(
+            new DiscoveryResult { Id = Guid.NewGuid(), Urls = new DiscoveryResultUrls { Apple = url } },
+            new IndexingContext(), SelectFilmOptions(url, film));
+
+        // Assert
+        var thrown = await act.Should().ThrowAsync<InvalidOperationException>();
+        thrown.Which.Message.Should().Contain(heldUrl.ToString()).And.Contain("apple");
+        AssertNothingWritten(film, before);
+    }
+
+    [Fact(DisplayName =
+        "The language probe reports a different Spotify link on the chosen film as a film-link conflict carrying the service and both links, and writes nothing, so the curation preflight can answer 409 before any report is claimed (#1909).")]
+    public async Task probe_reports_the_film_link_conflict_and_writes_nothing()
+    {
+        // Arrange
+        UseFlag(true);
+        var url = SpotifyUrl();
+        var heldUrl = SpotifyUrl();
+        var film = ArrangeFilm(new Dictionary<string, ServiceLink> { [ServiceKeys.Spotify] = new() { Url = heldUrl } });
+        var before = new Dictionary<string, ServiceLink> { [ServiceKeys.Spotify] = new() { Url = heldUrl } };
+        CategoriserReturnsSpotify(url);
+        UseRealPipeline();
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+
+        // Act
+        var result = await sut.Submit(Result(spotify: url), new IndexingContext(), SelectFilmOptions(url, film, true));
+
+        // Assert
+        var conflict = result.FilmServiceLinkConflict.Should().NotBeNull().And.Subject.As<FilmServiceLinkConflict>();
+        conflict.Service.Should().Be(ServiceKeys.Spotify);
+        conflict.FilmId.Should().Be(film.Id);
+        conflict.FilmUrl.Should().Be(heldUrl);
+        conflict.SubmittedUrl.Should().Be(url);
+        AssertNothingWritten(film, before);
+    }
+
+    [Fact(DisplayName =
+        "Attaching a discovered Spotify episode to a film that already holds that same Spotify link still attaches (no conflict), because the same link is not a differing link (#1909).")]
+    public async Task attach_to_film_with_the_same_spotify_link_attaches()
+    {
+        // Arrange
+        UseFlag(true);
+        var url = SpotifyUrl();
+        var film = ArrangeFilm(new Dictionary<string, ServiceLink> { [ServiceKeys.Spotify] = new() { Url = url } });
+        CategoriserReturnsSpotify(url);
+        UseRealPipeline();
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+
+        // Act
+        var result = await sut.Submit(Result(spotify: url), new IndexingContext(), SelectFilmOptions(url, film));
+
+        // Assert
+        result.FilmServiceLinkConflict.Should().BeNull();
+        result.PlayableId.Should().Be(film.Id);
+        film.Services![ServiceKeys.Spotify].Url.Should().Be(url);
+        _mocker.GetMock<IFilmRepository>().Verify(x => x.TryReplace(film, "etag-1"), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "Attaching a discovered Spotify episode to a film that holds only an Apple link (it lacks a Spotify link) still attaches the Spotify link and keeps the Apple link, because a differing link means the same service with another url (#1909).")]
+    public async Task attach_to_film_lacking_the_service_attaches()
+    {
+        // Arrange
+        UseFlag(true);
+        var url = SpotifyUrl();
+        var appleUrl = AppleUrl();
+        var film = ArrangeFilm(new Dictionary<string, ServiceLink> { [ServiceKeys.Apple] = new() { Url = appleUrl } });
+        CategoriserReturnsSpotify(url);
+        UseRealPipeline();
+        var sut = _mocker.CreateInstance<DiscoveryUrlSubmitter>();
+
+        // Act
+        var result = await sut.Submit(Result(spotify: url), new IndexingContext(), SelectFilmOptions(url, film));
+
+        // Assert
+        result.FilmServiceLinkConflict.Should().BeNull();
+        film.Services![ServiceKeys.Spotify].Url.Should().Be(url);
+        film.Services[ServiceKeys.Apple].Url.Should().Be(appleUrl);
+        _mocker.GetMock<IFilmRepository>().Verify(x => x.TryReplace(film, "etag-1"), Times.Once);
+    }
+
     private static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)
     {
         foreach (var item in items)

@@ -96,6 +96,24 @@ public class DiscoveryUrlSubmitter(
 
         var submitResult = await discoveryResultProcessor.CreateSubmitResult(discoveryResult, indexingContext,
             submitOptions, spotifyPodcast, applePodcast, youTubePodcast);
+        // #1909: the chosen film holds a different Spotify / Apple link. Reported by the probe (the curation preflight
+        // answers 409 before anything is claimed) and thrown on a real ingest, where it is the item's error. Nothing
+        // was written either way.
+        if (submitResult.FilmServiceLinkConflict is { } filmConflict)
+        {
+            if (submitOptions.LanguageProbe)
+            {
+                return new DiscoverySubmitResult(
+                    DiscoverySubmitResultState.LanguageProbeClear,
+                    ContentKind: submitResult.ContentKind,
+                    PlayableId: submitResult.PlayableId,
+                    FilmServiceLinkConflict: filmConflict);
+            }
+
+            throw new InvalidOperationException(
+                $"Discovery-result '{discoveryResult.Id}' was not attached to the film: {filmConflict.Message}");
+        }
+
         if (submitOptions.LanguageProbe ||
             submitResult.LanguageHold != null ||
             submitResult.IdentityHold != null)

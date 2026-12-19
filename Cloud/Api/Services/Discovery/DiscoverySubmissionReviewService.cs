@@ -16,6 +16,10 @@ public class DiscoverySubmissionReviewService(
     TimeProvider timeProvider,
     ILogger<DiscoverySubmissionReviewService> logger) : IDiscoverySubmissionReviewService
 {
+    /// <summary>#1909: the HTTP 409 message when a kind select names a film that holds a different Spotify / Apple link; the outcome carries the link.</summary>
+    public const string FilmLinkConflictMessage =
+        "A selected film already holds a different link for this item; nothing was attached. See the item errors for the conflicting link.";
+
     public const string ReviewSavedAction = "ReviewSaved";
     public const string ApplyStartedAction = "ApplyStarted";
     public const string AppliedAction = "Applied";
@@ -310,6 +314,17 @@ public class DiscoverySubmissionReviewService(
                     Outcome: result.Outcome), terminal);
         }
 
+        if (result.Status == DiscoveryCurationSubmitStatus.KindTargetConflict)
+        {
+            submission.Status = previousStatus;
+            EndInProgress(submission);
+            AppendHistory(submission, caller.Subject, "KindTargetConflict");
+            return await PersistApplyHold(submission, claimedETag, historyAtClaim,
+                new(DiscoverySubmissionCommandStatus.Conflict,
+                    FilmLinkConflictMessage,
+                    Outcome: result.Outcome), terminal);
+        }
+
         if (result.Status == DiscoveryCurationSubmitStatus.IdentityDecisionRequired)
         {
             submission.Status = previousStatus;
@@ -491,6 +506,18 @@ public class DiscoverySubmissionReviewService(
                     result.Outcome, terminal),
                 DiscoverySubmissionCommandStatus.Invalid,
                 "select requires a recognised selectedKindKeys entry; the item was not created as a podcast.");
+        }
+
+        if (result.Status == DiscoveryCurationSubmitStatus.KindTargetConflict)
+        {
+            submission.Status = submission.StatusBeforeInProgress ?? submission.Status;
+            EndInProgress(submission);
+            AppendHistory(submission, caller.Subject, "KindTargetConflict");
+            return RetryHold(
+                await Finish(submission, claimedETag, historyAtClaim, DiscoverySubmissionOperation.Retry, caller,
+                    result.Outcome, terminal),
+                DiscoverySubmissionCommandStatus.Conflict,
+                FilmLinkConflictMessage);
         }
 
         if (result.Status == DiscoveryCurationSubmitStatus.IdentityDecisionRequired)

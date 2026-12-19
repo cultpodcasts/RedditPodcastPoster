@@ -471,6 +471,19 @@ product decision (#1872). The mapped path reads only the films collection. **Fal
 or reaction episode that shares a film's exact title, has a film-length runtime and writes no year is still offered;
 the curator picks `continue` to decline.
 
+**Attaching to an existing film with a different link (#1909).** A kind `select` of `catalogue:film:<filmId>` attaches
+the result's Spotify / Apple link to that film. A film holds one link per service, so when the film already holds a
+**different** Spotify or Apple link (same service, another url; the same link, or a service the film lacks, still
+attaches) the select is refused exactly like Move to film (#1522): **409**, nothing claimed, created, removed or
+written, and the item's `error` carries the conflicting link (`Film '<name>' already has a different spotify link
+(<url>). A film holds one link for this service.`). The check runs in the preflight (the language probe), so it covers
+`POST DiscoveryCuration` (409 body is the submit outcome with `results[].error`), supervisor apply and retry
+(`DiscoverySubmissions/{id}/apply|retry`, 409 command body with `outcome`; the submission is restored to its previous
+status, history `KindTargetConflict`, and the response carries the new `etag`). The curator picks another film,
+`continue` (ordinary episode) or `cancel`. A conflict found only at ingest (the film changed after the preflight, or a
+retry) fails that item with the same message and writes nothing. YouTube keeps its own rule (a different upload is an
+alternate). There is no contract change: the conflicting link travels in the existing `error` string.
+
 > Note: an ingester result that is not an exception (e.g. `NoUrls`, `DifferentPodcasts`) counts as `Succeeded`
 > with that `message`, matching the existing `Accepted` result state; only exceptions are `Failed`.
 
