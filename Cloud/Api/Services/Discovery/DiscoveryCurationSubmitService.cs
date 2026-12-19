@@ -523,6 +523,28 @@ public class DiscoveryCurationSubmitService(
         }
 
         var invalidKindSelects = new List<Guid>();
+        // #1909: a select that attaches to an existing film holding a different Spotify / Apple link is refused here, with
+        // the conflicting link, before anything is claimed (Move to film, #1522, answers 409 the same way).
+        var filmLinkConflicts = discoveryResults
+            .Select(result => (result.Id, Conflict: probes.GetValueOrDefault(result.Id)?.FilmServiceLinkConflict))
+            .Where(x => x.Conflict != null)
+            .ToArray();
+        if (filmLinkConflicts.Length > 0)
+        {
+            return new DiscoveryCurationSubmitResult(
+                DiscoveryCurationSubmitStatus.KindTargetConflict,
+                new DiscoverySubmitOutcome(
+                    "KindTargetConflict: the film already holds a different link; nothing was attached.",
+                    true,
+                    filmLinkConflicts.Select(x => new DiscoverySubmitItemOutcome(
+                        x.Id,
+                        null,
+                        null,
+                        "KindTargetConflict",
+                        x.Conflict?.Message)).ToArray(),
+                    new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+        }
+
         var kindHolds = new List<DiscoveryKindHold>();
         foreach (var discoveryResult in discoveryResults)
         {

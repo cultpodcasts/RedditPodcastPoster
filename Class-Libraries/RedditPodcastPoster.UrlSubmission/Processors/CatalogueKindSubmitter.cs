@@ -1156,6 +1156,13 @@ public class CatalogueKindSubmitter(
         }
 
         var film = version.Film;
+        // #1909: a differing Spotify / Apple link is a 409 for the curator (like Move to film, #1522), never a silent
+        // keep. Checked before anything is merged, enriched or written, and in the probe too.
+        if (FindFilmLinkConflict(film, categorisedItem) is { } conflict)
+        {
+            return FilmLinkConflictResult(conflict);
+        }
+
         MergePlatformServices(film, categorisedItem);
         if (submitOptions.LanguageProbe)
         {
@@ -1171,6 +1178,12 @@ public class CatalogueKindSubmitter(
                 version = await films.GetFilmForUpdate(filmId) ??
                           throw new InvalidOperationException($"No film exists for id '{filmId}'.");
                 film = version.Film;
+                if (FindFilmLinkConflict(film, categorisedItem) is { } changed)
+                {
+                    // The film gained a different link while this was being attached: still nothing is written.
+                    return FilmLinkConflictResult(changed);
+                }
+
                 MergePlatformServices(film, categorisedItem);
                 details = await enrichment.Enrich(film, categorisedItem);
                 replaced = await films.TryReplace(film, version.ETag);
@@ -1189,6 +1202,45 @@ public class CatalogueKindSubmitter(
             EpisodeResult = SubmitResultState.Enriched
         };
     }
+
+    /// <summary>
+    /// The first Spotify / Apple link the submitted item resolved that the film already holds with a different url
+    /// (same comparison as Move to film, <see cref="ServiceLinkMerge.SameLink"/>); null when the film lacks the
+    /// service or holds the same link. YouTube is not checked here: it keeps its own rule.
+    /// </summary>
+    private static FilmServiceLinkConflict? FindFilmLinkConflict(Film film, CategorisedItem categorisedItem)
+    {
+        (string Service, Uri? Url)[] submitted =
+        [
+            (ServiceKeys.Spotify, categorisedItem.ResolvedSpotifyItem?.Url),
+            (ServiceKeys.Apple, categorisedItem.ResolvedAppleItem?.Url)
+        ];
+        foreach (var (service, url) in submitted)
+        {
+            if (url is null ||
+                film.Services is not { } services ||
+                !services.TryGetValue(service, out var held) ||
+                held?.Url is not { } heldUrl ||
+                ServiceLinkMerge.SameLink(service, heldUrl, url))
+            {
+                continue;
+            }
+
+            return new FilmServiceLinkConflict(film.Id, film.Name, service, heldUrl, url);
+        }
+
+        return null;
+    }
+
+    private static SubmitResult FilmLinkConflictResult(FilmServiceLinkConflict conflict) =>
+        new(
+            SubmitResultState.None,
+            SubmitResultState.None,
+            ContentKind: SubmitClassification.Film,
+            PlayableId: conflict.FilmId,
+            Rejected: true,
+            RejectionMessage: conflict.Message,
+            FilmServiceLinkConflict: conflict);
 
     private async Task<SubmitResult> AttachToNewsReport(
         Guid organisationId,
