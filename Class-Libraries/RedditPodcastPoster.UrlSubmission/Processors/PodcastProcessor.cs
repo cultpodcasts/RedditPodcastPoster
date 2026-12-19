@@ -83,7 +83,7 @@ public class PodcastProcessor(
             logger.LogWarning(
                 "{prefix} podcast '{podcastName}' ({podcastId}), title '{episodeTitle}'.",
                 MobileVersionSubmitRefusal.LogPrefix, categorisedItem.MatchingPodcast!.Name,
-                categorisedItem.MatchingPodcast.Id, MobileVersionSubmitRefusal.TitleOf(categorisedItem));
+                categorisedItem.MatchingPodcast.Id, MobileVersionSubmitRefusal.YouTubeTitleOf(categorisedItem));
             return refusal;
         }
 

@@ -12,8 +12,9 @@ using Xunit;
 namespace FunctionHost.Tests.Api.Services.Discovery;
 
 /// <summary>
-/// Policy (Jon, 18 Dec 2026, #1892): a discovery result whose title carries the 📱 mobile-version indicator is hidden
-/// from the curator's discovery list, whether or not hidden results are requested. Nothing is written.
+/// Policy (Jon, 18 Dec 2026, #1892; YouTube-only 19 Dec 2026, #1910): a YouTube-sourced discovery result (it has a YouTube
+/// url) whose title carries the 📱 mobile-version indicator is hidden from the curator's discovery list, whether or not
+/// hidden results are requested. A result with no YouTube url (Spotify / Apple) is listed as normal. Nothing is written.
 /// </summary>
 public class DiscoveryMobileVersionTitleRules
 {
@@ -21,9 +22,24 @@ public class DiscoveryMobileVersionTitleRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
 
-    private async Task<IReadOnlyList<string?>> ListedTitles(bool includeHidden, params string[] titles)
+    private DiscoveryResult Result(string title, bool youTube, bool spotify = false, bool apple = false) =>
+        new()
+        {
+            Id = _fixture.CreateGuid(),
+            EpisodeName = title,
+            Urls = new DiscoveryResultUrls
+            {
+                YouTube = youTube ? new Uri($"https://www.youtube.com/watch?v={_fixture.CreateYouTubeId()}") : null,
+                Spotify = spotify ? new Uri($"https://open.spotify.com/episode/{_fixture.CreateSpotifyId()}") : null,
+                Apple = apple ? new Uri($"https://podcasts.apple.com/podcast/id1?i={_fixture.CreateAppleId()}") : null
+            }
+        };
+
+    private Task<IReadOnlyList<string?>> ListedTitles(bool includeHidden, params string[] titles) =>
+        ListedResults(includeHidden, titles.Select(t => Result(t, youTube: true)).ToArray());
+
+    private async Task<IReadOnlyList<string?>> ListedResults(bool includeHidden, params DiscoveryResult[] results)
     {
-        var results = titles.Select(t => new DiscoveryResult { Id = _fixture.CreateGuid(), EpisodeName = t }).ToList();
         var document = new DiscoveryResultsDocument(DateTime.UtcNow, results) { SearchSince = "1.00:00:00" };
         _mocker.GetMock<IDiscoveryResultsRepository>().Setup(r => r.GetAllUnprocessed())
             .Returns(Items([document]));
@@ -72,6 +88,23 @@ public class DiscoveryMobileVersionTitleRules
 
         // Assert
         listed.Should().Equal("The Right Wing War on Christmas");
+    }
+
+    [Fact(DisplayName =
+        "A 📱-titled discovery result with only a Spotify or Apple url (no YouTube url) stays in the curator list; a 📱 result with a YouTube url is hidden even when it also has a Spotify url.")]
+    public async Task mobile_titled_non_youtube_results_are_listed()
+    {
+        // Arrange
+
+        // Act
+        var listed = await ListedResults(false,
+            Result($"Spotify only {Phone}", youTube: false, spotify: true),
+            Result($"Apple only {Phone}", youTube: false, apple: true),
+            Result($"YouTube and Spotify {Phone}", youTube: true, spotify: true),
+            Result("YouTube plain", youTube: true));
+
+        // Assert
+        listed.Should().Equal($"Spotify only {Phone}", $"Apple only {Phone}", "YouTube plain");
     }
 
     private static async IAsyncEnumerable<T> Items<T>(IEnumerable<T> items)

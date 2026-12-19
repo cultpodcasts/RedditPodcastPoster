@@ -6,7 +6,7 @@ pick is passed through `YouTubeCandidatePreferenceApplier` (decorators `Preferri
 enrichment, index-time enrichment and submit-url lookups that resolve via `YouTubeUrlResolver`.
 Submit of an explicit YouTube URL, index-from-playlist and discovery do not choose between candidates and are unaffected.
 
-> **Policy (Jon, 18 Dec 2026): a 📱 title is never indexed.** Preference only chooses between candidates when enriching an
+> **Policy (Jon, 18 Dec 2026): a YouTube-sourced 📱 title is never indexed (YouTube-only, #1910).** Preference only chooses between candidates when enriching an
 > existing episode; it does not stop a 📱 upload being indexed on its own. That is the job of
 > [`MobileVersionTitle`](mobile-version-titles.md), applied in `EpisodeProvider.GetEpisodes`. Preference is unchanged:
 > enrichment still prefers the plain upload.

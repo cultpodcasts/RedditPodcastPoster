@@ -91,7 +91,7 @@ public class CategorisedItemProcessor(
             {
                 logger.LogWarning("{Prefix} podcast '{PodcastName}', title '{EpisodeTitle}'.",
                     MobileVersionSubmitRefusal.LogPrefix, categorisedItem.MatchingPodcast.Name,
-                    MobileVersionSubmitRefusal.TitleOf(categorisedItem));
+                    MobileVersionSubmitRefusal.YouTubeTitleOf(categorisedItem));
                 return mobileRefusal;
             }
 
@@ -182,7 +182,7 @@ public class CategorisedItemProcessor(
             {
                 // #1892: a 📱 mobile-version title never creates a podcast or episode.
                 logger.LogWarning("{Prefix} no podcast matches; title '{EpisodeTitle}'.",
-                    MobileVersionSubmitRefusal.LogPrefix, MobileVersionSubmitRefusal.TitleOf(categorisedItem));
+                    MobileVersionSubmitRefusal.LogPrefix, MobileVersionSubmitRefusal.YouTubeTitleOf(categorisedItem));
                 return MobileVersionSubmitRefusal.Refuse(categorisedItem);
             }
 
