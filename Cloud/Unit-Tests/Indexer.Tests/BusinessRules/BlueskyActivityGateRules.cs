@@ -36,7 +36,6 @@ public class BlueskyActivityGateRules
         _mocker.GetMock<IBlueskyPostManager>()
             .Setup(x => x.Post(
                 It.IsAny<bool>(),
-                It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .Returns(Task.CompletedTask);
         _mocker.GetMock<FunctionContext>()
@@ -66,13 +65,13 @@ public class BlueskyActivityGateRules
         // Assert
         result.Success.Should().BeTrue();
         _mocker.GetMock<IBlueskyPostManager>().Verify(
-            x => x.Post(It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<IReadOnlyList<PodcastEpisode>?>()),
+            x => x.Post(It.IsAny<bool>(), It.IsAny<IReadOnlyList<PodcastEpisode>?>()),
             Times.Never);
     }
 
     [Fact(DisplayName =
-        "When RunBluesky is enabled, Bluesky calls IBlueskyPostManager with YouTube and Spotify availability derived " +
-        "from IndexerContext Skip* and *Error flags.")]
+        "When RunBluesky is enabled, Bluesky calls IBlueskyPostManager with YouTube availability derived " +
+        "from IndexerContext Skip* and *Error flags, and a Spotify skip or error does not change it (#1913).")]
     public async Task enabled_bluesky_passes_derived_availability_flags()
     {
         // Arrange
@@ -90,7 +89,6 @@ public class BlueskyActivityGateRules
         _mocker.GetMock<IBlueskyPostManager>().Verify(
             x => x.Post(
                 true,
-                false,
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()),
             Times.Once);
     }

@@ -842,7 +842,7 @@ public class CatalogueSocialPostRules
         var (show, tvEpisode) = CreateTvEpisode();
         var item = CatalogueParentKindMapper.ToPostProjection(tvEpisode, show);
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([]);
         _mocker.GetMock<ICataloguePlayableSocialPosts>().Setup(x => x.GetUntweeted()).ReturnsAsync([item]);
@@ -852,7 +852,7 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>()
@@ -869,7 +869,7 @@ public class CatalogueSocialPostRules
         var podcast = _fixture.CreatePodcast();
         var podcastItem = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([podcastItem]);
         _mocker.GetMock<IShortnerService>()
@@ -881,7 +881,7 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
@@ -898,7 +898,7 @@ public class CatalogueSocialPostRules
         var newsItem = CatalogueParentKindMapper.ToPostProjection(report, organisation);
         var filmItem = CatalogueParentKindMapper.ToPostProjection(CreateFilm());
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([podcastItem]);
         _mocker.GetMock<IShortnerService>()
@@ -913,7 +913,7 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<BlueskyPostManager>();
 
         // Act
-        await sut.Post(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Post(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<IBlueskyPoster>().Verify(x => x.Post(podcastItem, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);
