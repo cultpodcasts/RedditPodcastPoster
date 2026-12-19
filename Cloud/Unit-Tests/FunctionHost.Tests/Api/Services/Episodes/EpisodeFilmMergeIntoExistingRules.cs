@@ -491,4 +491,80 @@ public class EpisodeFilmMergeIntoExistingRules
         upserted.Should().Equal(film.Id.ToString());
         deleted.Should().Equal(episode.Id.ToString());
     }
+
+    [Fact(DisplayName =
+        "Merging a tweeted and Bluesky-posted episode into an existing film gives the film the posted flag, tweet id and Bluesky post in the same write as the links, so the film is not posted again (#1898).")]
+    public async Task merge_carries_the_episodes_post_state_onto_the_film()
+    {
+        // Arrange
+        var (podcast, episode) = SeedYouTubeEpisode();
+        episode.Posted = true;
+        episode.TweetPost = _fixture.CreateTitle();
+        episode.BlueskyPost = _fixture.CreateTitle();
+        _episodes.Seed(episode);
+        var film = SeedFilm();
+
+        // Act
+        var result = await Merge(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Accepted);
+        _filmSaves.Should().Be(1);
+        var stored = Stored(film.Id)!;
+        stored.Posted.Should().BeTrue();
+        stored.TweetPost.Should().Be(episode.TweetPost);
+        stored.BlueskyPost.Should().Be(episode.BlueskyPost);
+        stored.Tweeted.Should().BeTrue();
+        stored.BlueskyPosted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "A merge never overwrites the film's own tweet id and Bluesky post, and an unposted episode leaves the film unflagged (#1898).")]
+    public async Task merge_keeps_the_films_own_state_and_carries_nothing_when_unposted()
+    {
+        // Arrange
+        var (podcast, episode) = SeedYouTubeEpisode();
+        episode.TweetPost = _fixture.CreateTitle();
+        episode.BlueskyPost = _fixture.CreateTitle();
+        _episodes.Seed(episode);
+        var ownTweet = _fixture.CreateTitle();
+        var ownBluesky = _fixture.CreateTitle();
+        var film = SeedFilm(f =>
+        {
+            f.TweetPost = ownTweet;
+            f.BlueskyPost = ownBluesky;
+        });
+        var (plainPodcast, plainEpisode) = SeedYouTubeEpisode();
+        var plainFilm = SeedFilm();
+
+        // Act
+        await Merge(podcast.Id, episode.Id, film.Id);
+        await Merge(plainPodcast.Id, plainEpisode.Id, plainFilm.Id);
+
+        // Assert
+        Stored(film.Id)!.TweetPost.Should().Be(ownTweet);
+        Stored(film.Id)!.BlueskyPost.Should().Be(ownBluesky);
+        var plain = Stored(plainFilm.Id)!;
+        plain.Posted.Should().BeFalse();
+        plain.Tweeted.Should().BeFalse();
+        plain.BlueskyPosted.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When the film already holds the episode's YouTube link, a merge of a tweeted episode still saves the carried state before the episode row is deleted (#1898).")]
+    public async Task merge_with_no_link_work_still_carries_the_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedYouTubeEpisode();
+        episode.TweetPost = _fixture.CreateTitle();
+        _episodes.Seed(episode);
+        var film = SeedFilm(f => SetYouTube(f, EpisodeServicePresence.YouTubeEpisodeId(episode)!));
+
+        // Act
+        var result = await Merge(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Accepted);
+        Stored(film.Id)!.TweetPost.Should().Be(episode.TweetPost);
+    }
 }

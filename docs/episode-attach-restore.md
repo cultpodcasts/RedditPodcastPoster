@@ -46,6 +46,10 @@ All refusals happen before any write.
 
 Because removing the proof is last, any failure or crash before it leaves the proof on the target and a re-send re-runs steps 3-5, including D1 and the short link. Once the proof is gone the undo is complete: `409 AlreadyRestored` means "the row exists and the target holds nothing to undo". The only thing the route cannot re-run after that is a D1 or short-link write that failed (it is best effort and logged with `D1 search sync failed` / `Short-link restore failed`): D1 is reconciled by its weekly reconcile, and a short link that still redirects is fixed by writing the KV record `{podcast}/{episodeId}` by hand.
 
+## Social-post state (#1898)
+
+An attach carries the episode's posted / tweeted / Bluesky state onto the target (or onto the trailer as `postState`), see [youtube-alternates.md](youtube-alternates.md#social-post-state-goes-with-the-item-1898). The restored row takes its own state from the dump row, so a restored already-posted episode is not posted again. The route does **not** reverse the carry on a postable target (an alternate on a film, TV episode, news report or episode): nothing records what the target held before, so it keeps the state it took. That can only hold a post back, never repeat one; clear it with the status PATCH if the target should be postable. A trailer's `postState` is removed with the trailer. The restore logs `UndoAttachPostState` when the row carries state.
+
 ## Not reverted (reported)
 
 - Service links and subjects an alternate attach merged into the target are not recorded, and a link the target already held cannot be told from one the merge added.

@@ -128,7 +128,8 @@ public class PodcastUpdateServiceEpisodeProjectionHydrationRules
 
     [Fact(DisplayName =
         "Clearing podcast.removed hydrates episodes so parentRemoved becomes false/null, because hydrate must run " +
-        "on restore as well as on soft-delete — otherwise parentRemoved: true lingers (#1621).")]
+        "on restore as well as on soft-delete — otherwise parentRemoved: true lingers (#1621); a restore also re-indexes " +
+        "the episodes once, which upserts them to Azure and D1 after the removal deleted them (#1894).")]
     public async Task clearing_removed_hydrates_parent_removed()
     {
         // Arrange
@@ -145,7 +146,7 @@ public class PodcastUpdateServiceEpisodeProjectionHydrationRules
         _episodes.SavedEpisodes.Should().ContainSingle(e => e.Id == episode.Id);
         _mocker.GetMock<IEpisodeSearchIndexerService>().Verify(
             s => s.IndexEpisodes(It.IsAny<IEnumerable<Guid>>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+            Times.Once);
     }
 
     [Fact(DisplayName =

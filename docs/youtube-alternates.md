@@ -31,6 +31,29 @@ Film or Episode as an alternate, then deletes the episode row and points its sho
 Same conflict / resume behaviour as Move to an existing film (202 / 400 / 404 / 409 / 500). A re-send after the
 episode row is gone is a 404.
 
+## Social-post state goes with the item (#1898)
+
+Moving or attaching an episode must not delete its state: `posted`, `tweeted`, `tweetPost`, `tweetSkipReason`, `bluesky` and `blueskyPost`
+go with it. Every route that hard-deletes the source episode row carries them in the **same write** as the attach, through
+`PostStateCarry.Carry(source, target)` (`RedditPodcastPoster.Models.Catalogue`), so the target is never saved unflagged and the hourly
+Tweet and Bluesky jobs (`Tweeted: false` / `!BlueskyPosted` filters) cannot post the same video again.
+
+- A flag is only raised, never lowered. A target's own `tweetPost` / `blueskyPost` is never overwritten; the target takes the source's id or
+  skip reason only when it has none. `posted` (Reddit) is OR-ed. An unposted source carries nothing.
+- Routes that merge into a postable target (film, TV episode, news report, podcast episode): YouTube alternate (all four target kinds,
+  the film one through `MergeIntoFilmAsync`), episode to an existing film, episode merge within a podcast. A carry that is the only change
+  still counts as work, so a re-attach that adds no links saves the state before the row is deleted.
+- Routes that attach to an entry with no posted fields (a film or TV show **trailer**): the trailer stores the state as `postState`
+  (`SocialPostState`, same names, omitted when the episode had none). The film or show is **not** flagged (it is a different item
+  from the trailer video), and a trailer is never a post candidate, so `postState` is never read by the posters.
+- Routes that create or move to a new entry (film, TV episode, news report, podcast move) already copy every field through
+  `CatalogueParentKindMapper` / the same object; unchanged.
+- Not covered (not API routes): the `FindDuplicateEpisodes` and `AddAudioPodcast` console tools.
+- Undo (`undo-attach`, #1876): the restored row brings its own state back from the dump row. The alternate carry is **not** reversed: the
+  target keeps the state it took (nothing records what it had before), which can only suppress a post, never repeat one. The restore
+  logs `UndoAttachPostState` when the row carries state. A curator can clear it with the status PATCH. A trailer takes its `postState`
+  away with the trailer.
+
 ## PATCH
 
 `PATCH` on a film, news report, TV episode or podcast episode accepts:

@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.Podcasts;
@@ -50,7 +51,9 @@ public static class FilmTrailerFactory
             Release = episode.ReleaseUtc == default ? null : episode.ReleaseUtc,
             Length = episode.Length,
             Ids = CopyPodcastPlatformIds(episode),
-            Services = CopyPodcastPlatformServices(episode)
+            Services = CopyPodcastPlatformServices(episode),
+            // #1898: the episode's posted / tweeted / Bluesky state goes with the item (the row is deleted).
+            PostState = SocialPostState.From(episode)
         };
     }
 

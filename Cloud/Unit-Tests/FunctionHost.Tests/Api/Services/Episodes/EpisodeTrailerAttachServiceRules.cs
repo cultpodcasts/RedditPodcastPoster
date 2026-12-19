@@ -1484,4 +1484,63 @@ public class EpisodeTrailerAttachServiceRules
         upserted.Should().Equal(film.Id.ToString());
         deleted.Should().Equal(episode.Id.ToString());
     }
+
+    [Fact(DisplayName =
+        "Attaching a tweeted and Bluesky-posted episode as a film trailer records its posted flag, tweet id and Bluesky post on the trailer in the same write, so the state goes with the item, and leaves the film's own state alone (#1898).")]
+    public async Task trailer_records_the_episodes_post_state_and_leaves_the_film_unflagged()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e =>
+        {
+            e.Posted = true;
+            e.TweetPost = _fixture.CreateTitle();
+            e.BlueskyPost = _fixture.CreateTitle();
+        });
+        var film = SeedFilm();
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        var stored = Stored(film.Id)!;
+        var state = stored.Trailers.Should().ContainSingle().Which.PostState;
+        state.Should().NotBeNull();
+        state!.Posted.Should().BeTrue();
+        state.TweetPost.Should().Be(episode.TweetPost);
+        state.BlueskyPost.Should().Be(episode.BlueskyPost);
+        stored.Tweeted.Should().BeFalse();
+        stored.BlueskyPosted.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "Attaching a tweeted episode as a trailer on a new film (createFilm) stores its post state on the trailer in the film's only write (#1898).")]
+    public async Task trailer_on_a_created_film_records_the_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e => e.TweetPost = _fixture.CreateTitle());
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, _fixture.CreateTitle());
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        var created = _createdFilms.Should().ContainSingle().Subject;
+        Stored(created.Id)!.Trailers.Should().ContainSingle().Which.PostState!.TweetPost.Should().Be(episode.TweetPost);
+    }
+
+    [Fact(DisplayName =
+        "Attaching an episode that was never posted as a trailer stores no post state on the trailer (#1898).")]
+    public async Task trailer_of_an_unposted_episode_has_no_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var film = SeedFilm();
+
+        // Act
+        await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        Stored(film.Id)!.Trailers.Should().ContainSingle().Which.PostState.Should().BeNull();
+    }
 }

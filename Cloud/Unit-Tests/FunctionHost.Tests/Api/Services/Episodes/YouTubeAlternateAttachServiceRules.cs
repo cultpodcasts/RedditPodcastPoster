@@ -126,10 +126,11 @@ public class YouTubeAlternateAttachServiceRules
     private static TvShowEpisode CloneTv(TvShowEpisode episode) =>
         System.Text.Json.JsonSerializer.Deserialize<TvShowEpisode>(System.Text.Json.JsonSerializer.Serialize(episode))!;
 
-    private (Podcast Podcast, Episode Episode) SeedSource()
+    private (Podcast Podcast, Episode Episode) SeedSource(Action<Episode>? configure = null)
     {
         var podcast = _fixture.CreatePodcast();
         var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        configure?.Invoke(episode);
         _podcasts.Seed(podcast);
         _episodes.Seed(episode);
         return (podcast, episode);
@@ -450,5 +451,141 @@ public class YouTubeAlternateAttachServiceRules
         result.Error.Should().Contain(other.Id.ToString());
         _newsReplaces.Should().Be(0);
         _episodes.GetStored(episode.Id).Should().NotBeNull();
+    }
+
+    private static void MarkPosted(Episode episode, string tweet, string bluesky)
+    {
+        episode.Posted = true;
+        episode.TweetPost = tweet;
+        episode.BlueskyPost = bluesky;
+    }
+
+    [Fact(DisplayName =
+        "Attaching a tweeted and Bluesky-posted episode as a YouTube alternate on a news report gives the report the episode's posted flag, tweet id and Bluesky post in the same write, so the report is not posted again (#1898).")]
+    public async Task alternate_on_news_report_carries_the_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedSource(e => MarkPosted(e, _fixture.CreateTitle(), _fixture.CreateTitle()));
+        var news = SeedNews();
+        var sourceState = _episodes.GetStored(episode.Id);
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, ContentKind.NewsReport, news.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.Accepted);
+        _newsReplaces.Should().Be(1);
+        _news!.Posted.Should().BeTrue();
+        _news.TweetPost.Should().Be(sourceState.TweetPost);
+        _news.BlueskyPost.Should().Be(sourceState.BlueskyPost);
+        _news.Tweeted.Should().BeTrue();
+        _news.BlueskyPosted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Attaching a tweeted and Bluesky-posted episode as a YouTube alternate on a TV episode gives the TV episode the posted flag, tweet id and Bluesky post in the same write (#1898).")]
+    public async Task alternate_on_tv_episode_carries_the_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedSource(e => MarkPosted(e, _fixture.CreateTitle(), _fixture.CreateTitle()));
+        var tv = SeedTv();
+        var sourceState = _episodes.GetStored(episode.Id);
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, ContentKind.TvShowEpisode, tv.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.Accepted);
+        _tvReplaces.Should().Be(1);
+        _tv!.Posted.Should().BeTrue();
+        _tv.TweetPost.Should().Be(sourceState.TweetPost);
+        _tv.BlueskyPost.Should().Be(sourceState.BlueskyPost);
+    }
+
+    [Fact(DisplayName =
+        "Attaching a tweeted and Bluesky-posted episode as a YouTube alternate on another podcast episode gives that episode the posted flag, tweet id and Bluesky post in the same write (#1898).")]
+    public async Task alternate_on_podcast_episode_carries_the_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedSource(e => MarkPosted(e, _fixture.CreateTitle(), _fixture.CreateTitle()));
+        var sourceState = _episodes.GetStored(episode.Id);
+        var targetPodcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithYouTubeOnly(targetPodcast);
+        _podcasts.Seed(targetPodcast);
+        _episodes.Seed(target);
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, ContentKind.Episode, target.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.Accepted);
+        var stored = _episodes.GetStored(target.Id);
+        stored.Posted.Should().BeTrue();
+        stored.TweetPost.Should().Be(sourceState.TweetPost);
+        stored.BlueskyPost.Should().Be(sourceState.BlueskyPost);
+    }
+
+    [Fact(DisplayName =
+        "An alternate attach never overwrites a target's own tweet id and Bluesky post with the episode's, and keeps the target's state (#1898).")]
+    public async Task alternate_attach_keeps_the_targets_own_post_ids()
+    {
+        // Arrange
+        var (podcast, episode) = SeedSource(e => MarkPosted(e, _fixture.CreateTitle(), _fixture.CreateTitle()));
+        var ownTweet = _fixture.CreateTitle();
+        var ownBluesky = _fixture.CreateTitle();
+        var news = SeedNews(r =>
+        {
+            r.TweetPost = ownTweet;
+            r.BlueskyPost = ownBluesky;
+        });
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, ContentKind.NewsReport, news.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.Accepted);
+        _news!.TweetPost.Should().Be(ownTweet);
+        _news.BlueskyPost.Should().Be(ownBluesky);
+    }
+
+    [Fact(DisplayName =
+        "Attaching an episode that was never posted leaves the target unflagged, so the target stays postable inside the window (#1898).")]
+    public async Task alternate_attach_of_an_unposted_episode_carries_nothing()
+    {
+        // Arrange
+        var (podcast, episode) = SeedSource();
+        var news = SeedNews();
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, ContentKind.NewsReport, news.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.Accepted);
+        _news!.Posted.Should().BeFalse();
+        _news.Tweeted.Should().BeFalse();
+        _news.BlueskyPosted.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When the target already holds the episode's YouTube link, an alternate attach of a tweeted episode still saves the carried state before the episode row is deleted (#1898).")]
+    public async Task alternate_attach_with_no_link_work_still_carries_the_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedSource(e => MarkPosted(e, _fixture.CreateTitle(), _fixture.CreateTitle()));
+        var episodeUrl = episode.Services![ServiceKeys.YouTube].Url!;
+        var news = SeedNews(r =>
+        {
+            r.Services = new Dictionary<string, ServiceLink> { [ServiceKeys.YouTube] = new() { Url = episodeUrl } };
+            r.YouTubeId = EpisodeServicePresence.YouTubeEpisodeId(episode);
+        });
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, ContentKind.NewsReport, news.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeYouTubeAlternateAttachStatus.Accepted);
+        _newsReplaces.Should().Be(1);
+        _news!.Tweeted.Should().BeTrue();
+        _news.BlueskyPosted.Should().BeTrue();
     }
 }
