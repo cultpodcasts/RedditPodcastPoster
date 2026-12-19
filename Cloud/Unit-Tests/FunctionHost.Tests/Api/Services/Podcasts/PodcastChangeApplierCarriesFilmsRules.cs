@@ -77,7 +77,7 @@ public class PodcastChangeApplierCarriesFilmsRules
     }
 
     [Fact(DisplayName =
-        "The podcast read model reports the stored carriesFilms flag and omits nothing else, because the client GETs the podcast after the PATCH acknowledgement and binds that body (CQRS).")]
+        "The podcast read model reports carriesFilms while it is true and omits it while it is off, because the client GETs the podcast after the PATCH acknowledgement and binds that body (CQRS).")]
     public void read_model_round_trips_the_flag()
     {
         // Arrange
@@ -91,6 +91,8 @@ public class PodcastChangeApplierCarriesFilmsRules
         // Assert
         dto.CarriesFilms.Should().BeTrue();
         json.Should().Contain("\"carriesFilms\":true");
+        podcast.CarriesFilms = null;
+        JsonSerializer.Serialize(podcast.ToDto()).Should().NotContain("carriesFilms");
     }
 
     [Fact(DisplayName =

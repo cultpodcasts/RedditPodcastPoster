@@ -6,8 +6,8 @@ using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
-using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Models.TvShows;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Tmdb.Clients;
 using RedditPodcastPoster.Tmdb.Models;
@@ -66,15 +66,11 @@ public sealed class DiscoveryKindSuggester(
             return candidates.Count == 0 ? null : Hold(discoveryResult, query, candidates);
         }
 
-        // #1872: a result owned by a podcast that is not flagged carriesFilms never offers a film.
-        var filmsAllowed = podcastOwnership != PodcastOwnership.NoFilms;
-        if (filmsAllowed)
-        {
-            candidates.AddRange(MatchFilms(
-                query,
-                discoveryResult.Length,
-                await LoadFilms(cancellationToken).ConfigureAwait(false)));
-        }
+        // #1872: the flag only adds the exact-title offer above; every other result keeps the rules it had.
+        candidates.AddRange(MatchFilms(
+            query,
+            discoveryResult.Length,
+            await LoadFilms(cancellationToken).ConfigureAwait(false)));
 
         candidates.AddRange(MatchTvShows(
             query,
@@ -85,7 +81,7 @@ public sealed class DiscoveryKindSuggester(
             discoveryResult.Length,
             await LoadNewsReports(cancellationToken).ConfigureAwait(false)));
 
-        if (filmsAllowed && discoveryResult.Length is { } duration && duration > TimeSpan.Zero)
+        if (discoveryResult.Length is { } duration && duration > TimeSpan.Zero)
         {
             candidates.AddRange(
                 await MatchTmdbFilms(query, duration, cancellationToken).ConfigureAwait(false));
@@ -115,59 +111,57 @@ public sealed class DiscoveryKindSuggester(
 
     private enum PodcastOwnership
     {
-        /// <summary>No podcast holds the show or channel.</summary>
+        /// <summary>No live podcast holds the result, or a live holder is not flagged: no extra offer.</summary>
         None,
 
-        /// <summary>A live podcast holds it and every live holder is flagged <c>carriesFilms</c>.</summary>
-        CarriesFilms,
-
-        /// <summary>A podcast holds it and is not (or is not live and) flagged: no film is offered.</summary>
-        NoFilms
+        /// <summary>Live podcast(s) hold the result and every live holder is flagged <c>carriesFilms</c>.</summary>
+        CarriesFilms
     }
 
     /// <summary>
-    /// #1872: the podcast(s) holding the result's Spotify show, Apple show or YouTube channel. Live holders decide
-    /// (all must be flagged); holders that are all removed never offer a film.
+    /// #1872: the live podcasts holding the result, as the union across its Spotify show, Apple show and YouTube
+    /// channel (main or additional). Every live holder must be flagged; a removed podcast is not an owner. The flag
+    /// only adds the exact-title offer, so <see cref="PodcastOwnership.None"/> leaves the result's rules as before.
     /// </summary>
     private async Task<PodcastOwnership> FindPodcastOwnership(
         DiscoveryResult discoveryResult,
         CancellationToken cancellationToken)
     {
-        IAsyncEnumerable<Podcast>? found = null;
+        var holders = new Dictionary<Guid, Podcast>();
+        async Task Collect(IAsyncEnumerable<Podcast>? found)
+        {
+            if (found == null)
+            {
+                return;
+            }
+
+            await foreach (var podcast in found.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                holders[podcast.Id] = podcast;
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(discoveryResult.SpotifyId))
         {
             var spotifyId = discoveryResult.SpotifyId;
-            found = podcasts.GetAllBy(podcast => podcast.SpotifyId == spotifyId);
-        }
-        else if (discoveryResult.AppleId is { } appleId)
-        {
-            found = podcasts.GetAllBy(podcast => podcast.AppleId == appleId);
-        }
-        else if (!string.IsNullOrWhiteSpace(discoveryResult.YouTubeChannelId))
-        {
-            found = podcasts.GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(discoveryResult.YouTubeChannelId));
+            await Collect(podcasts.GetAllBy(podcast => podcast.SpotifyId == spotifyId)).ConfigureAwait(false);
         }
 
-        if (found == null)
+        if (discoveryResult.AppleId is { } appleId)
         {
-            return PodcastOwnership.None;
+            await Collect(podcasts.GetAllBy(podcast => podcast.AppleId == appleId)).ConfigureAwait(false);
         }
 
-        var holders = new List<Podcast>();
-        await foreach (var podcast in found.WithCancellation(cancellationToken).ConfigureAwait(false))
+        if (!string.IsNullOrWhiteSpace(discoveryResult.YouTubeChannelId))
         {
-            holders.Add(podcast);
+            await Collect(podcasts.GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(discoveryResult.YouTubeChannelId)))
+                .ConfigureAwait(false);
         }
 
-        if (holders.Count == 0)
-        {
-            return PodcastOwnership.None;
-        }
-
-        var live = holders.Where(x => !x.IsRemoved()).ToList();
+        var live = holders.Values.Where(x => !x.IsRemoved()).ToList();
         return live.Count > 0 && live.TrueForAll(x => x.CarriesFilms == true)
             ? PodcastOwnership.CarriesFilms
-            : PodcastOwnership.NoFilms;
+            : PodcastOwnership.None;
     }
 
     private async Task<bool> IsMappedToParent(DiscoveryResult discoveryResult, CancellationToken cancellationToken)

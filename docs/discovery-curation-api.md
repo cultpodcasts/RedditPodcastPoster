@@ -477,14 +477,16 @@ organisation, news show or TV show. It did **not** cover a podcast-owned show su
 "Manic" still became an ordinary episode. #1872 adds the missing half: the podcast PATCH takes `carriesFilms`
 (`true` sets, `false` clears it back to null/off, omitted leaves it unchanged; default off; the PATCH is
 acknowledged and the client GETs the podcast, whose read model reports `carriesFilms` only while it is true).
-For a discovery result whose Spotify show, Apple show or YouTube channel is held by live podcast(s) that are **all**
-flagged `carriesFilms`, the kind suggester applies the same strict rule as #1873 (exact folded title, duration band,
-year checks; films only, no TMDB / TV / news candidates), so the film is offered as `catalogue:film:<filmId>`. It is
-still only a candidate: never pre-selected, the curator selects it with `kindDecisions` / `selectedKindKeys`, and
-nothing is auto-attached. A flagged podcast with no exact-title film offers nothing. A result held by a podcast that
-is **not** flagged (or by removed podcasts only) never offers a film (catalogue or TMDB); its TV and news
-candidates are unchanged. The #1909 Spotify/Apple 409 still applies to the select. The flag is a curator action
-(Real Stories is flagged in the UI after deploy, not by a data change).
+For a discovery result held by live podcast(s) that are **all** flagged `carriesFilms` (holders are the union across
+the result's Spotify show, Apple show and YouTube channel, main or additional; a removed podcast is not an owner),
+the kind suggester treats it like a mapped show (#1873): the strict rule (exact folded title, duration band, year checks; films only,
+no TMDB / TV / news candidates), so the film is offered as `catalogue:film:<filmId>`. It is still only a candidate:
+never pre-selected, the curator selects it with `kindDecisions` / `selectedKindKeys`, and nothing is auto-attached.
+A flagged podcast with no exact-title film offers nothing. Nothing changes for other results: a result held by an
+unflagged podcast (or by removed podcasts only, or by a flagged and an unflagged live podcast together) gets exactly
+the suggestions it got before #1872 (the looser word-bounded film hint, TV, news and TMDB candidates). The #1909
+Spotify/Apple 409 still applies to the select. The flag is a curator action (Real Stories is flagged in the UI after
+deploy, not by a data change).
 
 **Attaching to an existing film with a different link (#1909).** A kind `select` of `catalogue:film:<filmId>` attaches
 the result's Spotify / Apple link to that film. A film holds one link per service, so when the film already holds a
