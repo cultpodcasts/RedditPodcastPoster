@@ -8,9 +8,9 @@ using RedditPodcastPoster.PodcastServices.Tests.Support;
 namespace RedditPodcastPoster.PodcastServices.Tests.BusinessRules.Indexing;
 
 /// <summary>
-/// Policy (Jon, 18 Dec 2026): an episode whose YouTube title carries the 📱 mobile-version indicator
-/// is never indexed. The rule sits in <see cref="Catalogue.Episodes.EpisodeProvider"/> so every
-/// index and discovery path for a parent (YouTube, Spotify, Apple) is covered.
+/// Policy (Jon, 18 Dec 2026; narrowed to YouTube-sourced episodes 19 Dec 2026, #1910): an episode whose YouTube title
+/// carries the 📱 mobile-version indicator is never indexed. The rule sits in <see cref="Catalogue.Episodes.EpisodeProvider"/>
+/// so every index and discovery path for a parent is covered, and applies only to an episode with a YouTube id/url.
 /// </summary>
 public class MobileVersionTitleRules
 {
@@ -84,8 +84,8 @@ public class MobileVersionTitleRules
     }
 
     [Fact(DisplayName =
-        "A 📱 mobile-version title discovered through Spotify is not indexed.")]
-    public async Task mobile_version_title_from_spotify_is_not_indexed()
+        "A 📱 title on a Spotify-sourced episode (no YouTube id or url) is indexed as normal: the mobile-version rule is YouTube-only.")]
+    public async Task mobile_version_title_from_spotify_is_indexed()
     {
         // Arrange
         var harness = new EpisodeProviderTestHarness();
@@ -102,12 +102,12 @@ public class MobileVersionTitleRules
         var discovered = await sut.GetEpisodes(podcast, [], context);
 
         // Assert
-        discovered.Should().ContainSingle().Which.Should().BeSameAs(plain);
+        discovered.Should().HaveCount(2).And.Contain(mobile);
     }
 
     [Fact(DisplayName =
-        "A 📱 mobile-version title discovered through Apple is not indexed.")]
-    public async Task mobile_version_title_from_apple_is_not_indexed()
+        "A 📱 title on an Apple-sourced episode (no YouTube id or url) is indexed as normal: the mobile-version rule is YouTube-only.")]
+    public async Task mobile_version_title_from_apple_is_indexed()
     {
         // Arrange
         var harness = new EpisodeProviderTestHarness();
@@ -126,7 +126,28 @@ public class MobileVersionTitleRules
         var discovered = await sut.GetEpisodes(podcast, [], context);
 
         // Assert
-        discovered.Should().ContainSingle().Which.Should().BeSameAs(plain);
+        discovered.Should().HaveCount(2).And.Contain(mobile);
+    }
+
+    [Fact(DisplayName =
+        "A 📱 title on an episode that carries both a YouTube id and a Spotify id is YouTube-sourced, so it is not indexed.")]
+    public async Task mobile_version_title_with_youtube_and_spotify_ids_is_not_indexed()
+    {
+        // Arrange
+        var harness = new EpisodeProviderTestHarness();
+        var sut = harness.CreateSut();
+        var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
+        var context = new IndexingContext { SkipYouTubeUrlResolving = true };
+        var mixed = _fixture.CreateStoredEpisodeWithYouTubeAndSpotify(podcast, title: $"Episode {Phone}");
+        harness.SpotifyHandler
+            .Setup(x => x.GetEpisodes(podcast, context))
+            .ReturnsAsync(new EpisodeRetrievalHandlerResponse([mixed], Handled: true));
+
+        // Act
+        var discovered = await sut.GetEpisodes(podcast, [], context);
+
+        // Assert
+        discovered.Should().BeEmpty();
     }
 
     [Fact(DisplayName =
@@ -189,4 +210,36 @@ public class MobileVersionTitleRules
     [InlineData(null, false)]
     public void is_mobile_version_matches_the_phone_code_point(string? title, bool expected) =>
         MobileVersionTitle.IsMobileVersion(title).Should().Be(expected);
+
+    [Theory(DisplayName =
+        "MobileVersionTitle.AppliesTo(Episode) is true only when the title carries 📱 AND the episode has a YouTube id or url; Spotify-only and Apple-only episodes are never mobile versions.")]
+    [InlineData(true, true, false, false, true)]
+    [InlineData(true, true, true, false, true)]
+    [InlineData(true, false, true, false, false)]
+    [InlineData(true, false, false, true, false)]
+    [InlineData(false, true, false, false, false)]
+    [InlineData(false, true, true, false, false)]
+    public void applies_to_episode_only_when_youtube_sourced_and_mobile_titled(
+        bool mobileTitle, bool youTube, bool spotify, bool apple, bool expected)
+    {
+        // Arrange
+        var episode = _fixture.CreateEpisode(e => e.Title = mobileTitle ? $"Episode {Phone}" : "Episode");
+        if (youTube)
+        {
+            EpisodeServicePresence.SetYouTubeIdentity(episode, _fixture.CreateYouTubeId());
+        }
+
+        if (spotify)
+        {
+            EpisodeServicePresence.SetSpotifyIdentity(episode, _fixture.CreateSpotifyId());
+        }
+
+        if (apple)
+        {
+            EpisodeServicePresence.SetAppleIdentity(episode, _fixture.CreateAppleId());
+        }
+
+        // Act + Assert
+        MobileVersionTitle.AppliesTo(episode).Should().Be(expected);
+    }
 }
