@@ -16,6 +16,7 @@ using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Films;
@@ -1346,5 +1347,113 @@ public class EpisodeTvShowTrailerAttachServiceRules
 
         // Assert
         Stored(show.Id)!.Trailers.Should().ContainSingle().Which.PostState.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Resuming an interrupted TV show trailer attach whose trailer was saved without post state (pre-#1902) writes the episode's posted, tweet and Bluesky state onto the existing trailer before the episode row is deleted (#1905).")]
+    public async Task resume_backfills_post_state_onto_a_trailer_saved_without_it()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e =>
+        {
+            e.Posted = true;
+            e.TweetPost = _fixture.CreateTitle();
+            e.BlueskyPost = _fixture.CreateTitle();
+        });
+        var show = SeedShow(x =>
+        {
+            var trailer = CreateTrailer();
+            trailer.Id = episode.Id;
+            x.Trailers = [trailer];
+        });
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, show.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Accepted);
+        var state = Stored(show.Id)!.Trailers.Should().ContainSingle().Which.PostState;
+        state.Should().NotBeNull();
+        state!.Posted.Should().BeTrue();
+        state.TweetPost.Should().Be(episode.TweetPost);
+        state.BlueskyPost.Should().Be(episode.BlueskyPost);
+        _showSaves.Should().Be(1);
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Resuming a TV show trailer attach never overwrites a post state the trailer already holds and saves nothing for it, so the resume stays idempotent (#1905).")]
+    public async Task resume_never_overwrites_an_existing_trailer_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e =>
+        {
+            e.Posted = true;
+            e.TweetPost = _fixture.CreateTitle();
+        });
+        var keptTweet = _fixture.CreateTitle();
+        var show = SeedShow(x =>
+        {
+            var trailer = CreateTrailer();
+            trailer.Id = episode.Id;
+            trailer.PostState = new SocialPostState { TweetPost = keptTweet };
+            x.Trailers = [trailer];
+        });
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, show.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Accepted);
+        var state = Stored(show.Id)!.Trailers.Should().ContainSingle().Which.PostState;
+        state!.TweetPost.Should().Be(keptTweet);
+        state.Posted.Should().BeFalse();
+        _showSaves.Should().Be(0);
+    }
+
+    [Fact(DisplayName =
+        "Resuming a TV show trailer attach for an episode that was never posted writes no post state and no extra save (#1905).")]
+    public async Task resume_of_an_unposted_episode_writes_nothing()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var show = SeedShow(x =>
+        {
+            var trailer = CreateTrailer();
+            trailer.Id = episode.Id;
+            x.Trailers = [trailer];
+        });
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, show.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Accepted);
+        Stored(show.Id)!.Trailers.Should().ContainSingle().Which.PostState.Should().BeNull();
+        _showSaves.Should().Be(0);
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "A post-state backfill on resume of a TV show trailer attach that loses an ETag race re-reads and still applies the state (#1905).")]
+    public async Task resume_backfill_is_etag_guarded()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e => e.Posted = true);
+        var show = SeedShow(x =>
+        {
+            var trailer = CreateTrailer();
+            trailer.Id = episode.Id;
+            x.Trailers = [trailer];
+        });
+        _beforeReplace = () => WriteConcurrently(show.Id, x => x.Description = _fixture.CreateTitle());
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, show.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowTrailerAttachStatus.Accepted);
+        Stored(show.Id)!.Trailers.Should().ContainSingle().Which.PostState!.Posted.Should().BeTrue();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().BeNull();
     }
 }
