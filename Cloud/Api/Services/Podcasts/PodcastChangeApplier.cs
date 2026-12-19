@@ -44,6 +44,11 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
             podcast.AlwaysPromoteAsHero = podcastChangeRequest.AlwaysPromoteAsHero.Value;
         }
 
+        if (podcastChangeRequest.CarriesFilms != null)
+        {
+            podcast.CarriesFilms = podcastChangeRequest.CarriesFilms.Value ? true : null;
+        }
+
         if (podcastChangeRequest.IndexRemoved != null)
         {
             podcast.IndexRemoved = podcastChangeRequest.IndexRemoved.Value ? true : null;

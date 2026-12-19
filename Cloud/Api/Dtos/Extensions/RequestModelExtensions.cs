@@ -59,6 +59,7 @@ public static class RequestModelExtensions
         IndexAllEpisodes = request.IndexAllEpisodes,
         BypassShortEpisodeChecking = request.BypassShortEpisodeChecking,
         AlwaysPromoteAsHero = request.AlwaysPromoteAsHero,
+        CarriesFilms = request.CarriesFilms,
         IndexRemoved = request.IndexRemoved,
         ReleaseAuthority = request.ReleaseAuthority.ToDomain(),
         UnsetReleaseAuthority = request.UnsetReleaseAuthority,
