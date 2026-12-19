@@ -40,6 +40,7 @@ public class EpisodeUpdateServiceTests
         _mocker.Use(new EpisodeChangeApplier(NullLogger<EpisodeChangeApplier>.Instance));
         _mocker.Use(new EpisodeSearchIndexCleanup(
             CreateUninitializedSearchClient(),
+            _mocker.GetMock<RedditPodcastPoster.EntitySearchIndexer.D1Search.ID1SearchSyncClient>().Object,
             NullLogger<EpisodeSearchIndexCleanup>.Instance));
         _mocker.Use(NullLogger<EpisodeUpdateService>.Instance);
         _mocker.GetMock<IPodcastEpisodeResolver>()
@@ -115,6 +116,29 @@ public class EpisodeUpdateServiceTests
         // Assert
         result.Status.Should().Be(EpisodeUpdateStatus.Accepted);
         _saved.Should().Be(episode);
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when an episode edit sets removed, then its D1 search document is deleted too, because the hourly change feed is not relied on for a removal the API itself requested (#1894).")]
+    public async Task update_removed_true_deletes_the_d1_document()
+    {
+        // Arrange
+        var (episode, podcast) = ResolvedOldPair();
+        var d1Deletes = new List<string>();
+        _mocker.GetMock<RedditPodcastPoster.EntitySearchIndexer.D1Search.ID1SearchSyncClient>()
+            .Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => d1Deletes.AddRange(ids))
+            .ReturnsAsync(RedditPodcastPoster.EntitySearchIndexer.D1Search.D1SearchSyncResult.Empty);
+        var sut = _mocker.CreateInstance<EpisodeUpdateService>();
+
+        // Act
+        var result = await sut.UpdateAsync(
+            new EpisodeChangeRequestWrapper(podcast.Id, episode.Id, new EpisodeChangeRequest { Removed = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(EpisodeUpdateStatus.Accepted);
+        d1Deletes.Should().ContainSingle().Which.Should().Be(episode.Id.ToString());
     }
 
     [Fact(DisplayName =

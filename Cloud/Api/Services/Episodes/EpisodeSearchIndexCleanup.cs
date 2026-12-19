@@ -1,11 +1,14 @@
 using Azure.Search.Documents;
 using Azure.Search.Documents.Models;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 
 namespace Api.Services.Episodes;
 
 public class EpisodeSearchIndexCleanup(
     SearchClient searchClient,
+    ID1SearchSyncClient d1SearchSync,
     ILogger<EpisodeSearchIndexCleanup> logger)
 {
     public async Task DeleteSearchEntry(
@@ -38,6 +41,9 @@ public class EpisodeSearchIndexCleanup(
                 "Error removing episode from podcast '{podcastName}' with episode-id '{episodeId}' from search-index.",
                 podcastName, episodeId);
         }
+
+        // The Azure delete is best-effort and its outcome does not gate D1: Cosmos is the source of truth and a D1 delete is idempotent (#1894).
+        await CatalogueD1Mirror.DeleteRemovedAsync(d1SearchSync, logger, nameof(DeleteSearchEntry), [episodeId]);
     }
 
     /// <summary>Azure Search accepts at most 1000 actions per batch.</summary>
@@ -46,7 +52,8 @@ public class EpisodeSearchIndexCleanup(
     /// <summary>
     /// Deletes many documents by id, in batches, the way a podcast removal does
     /// (<c>ThrowOnAnyError = false</c>, log the failures). Deleting an id that is not in the index succeeds, so this is
-    /// safe to retry. Returns false when any batch or document failed.
+    /// safe to retry. Returns false when any batch or document failed. The same ids are then deleted from D1 whatever the
+    /// Azure outcome, best-effort and not part of the return value (#1894).
     /// </summary>
     public async Task<bool> DeleteSearchEntries(
         string parentName,
@@ -82,6 +89,8 @@ public class EpisodeSearchIndexCleanup(
                     batch.Length, parentName);
             }
         }
+
+        await CatalogueD1Mirror.DeleteRemovedAsync(d1SearchSync, logger, nameof(DeleteSearchEntries), ids);
 
         return success;
     }
