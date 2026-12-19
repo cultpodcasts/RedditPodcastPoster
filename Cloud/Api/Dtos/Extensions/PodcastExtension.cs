@@ -17,6 +17,7 @@ public static class PodcastExtension
             IndexAllEpisodes = podcast.IndexAllEpisodes,
             BypassShortEpisodeChecking = podcast.BypassShortEpisodeChecking,
             AlwaysPromoteAsHero = podcast.AlwaysPromoteAsHero,
+            CarriesFilms = podcast.CarriesFilms,
             IndexRemoved = podcast.IsIndexRemoved() ? true : null,
             ReleaseAuthority = podcast.ReleaseAuthority,
             PrimaryPostService = podcast.PrimaryPostService,

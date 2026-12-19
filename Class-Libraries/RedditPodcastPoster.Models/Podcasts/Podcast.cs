@@ -61,6 +61,16 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     [JsonPropertyOrder(62)]
     public bool? AlwaysPromoteAsHero { get; set; }
 
+    /// <summary>
+    /// Curator flag (#1872): this podcast carries films as well as episodes. A discovery result matched to a flagged
+    /// podcast is offered an existing film on an exact title match (suggestion only, never auto-attached). Null or
+    /// false means off.
+    /// </summary>
+    [JsonPropertyName("carriesFilms")]
+    [JsonPropertyOrder(63)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CarriesFilms { get; set; }
+
     [JsonPropertyName("minimumDuration")]
     [JsonPropertyOrder(61)]
     public TimeSpan? MinimumDuration { get; set; }
@@ -310,6 +320,7 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
             BypassShortEpisodeChecking = BypassShortEpisodeChecking,
             MinimumDuration = MinimumDuration,
             AlwaysPromoteAsHero = AlwaysPromoteAsHero,
+            CarriesFilms = CarriesFilms,
             ReleaseAuthority = ReleaseAuthority,
             PrimaryPostService = PrimaryPostService,
             YouTubePublicationOffset = YouTubePublicationOffset,
