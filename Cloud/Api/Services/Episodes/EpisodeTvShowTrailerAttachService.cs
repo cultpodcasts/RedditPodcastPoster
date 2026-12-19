@@ -8,6 +8,7 @@ using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Cosmos;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.TvShows;
@@ -164,6 +165,14 @@ public class EpisodeTvShowTrailerAttachService(
                 logger.LogWarning(
                     "{method}: TV show '{tvShowId}' already holds trailer '{episodeId}' still in podcast '{podcastId}'; resuming.",
                     nameof(AttachAsync), show.Id, episode.Id, podcast.Id);
+
+                var (backfilled, backfillStop) = await BackfillPostState(show.Id, episode);
+                if (backfillStop is not null)
+                {
+                    return backfillStop;
+                }
+
+                show = backfilled!;
             }
             else if (!show.HasTrailer(episode.Id))
             {
@@ -533,6 +542,56 @@ public class EpisodeTvShowTrailerAttachService(
         logger.LogError(
             "{method}: TV show '{tvShowId}' kept changing; trailer '{trailerId}' not added. Episode row kept; re-send to resume.",
             nameof(AddTrailer), tvShowId, trailer.Id);
+        return (null, new EpisodeTvShowTrailerAttachResult(EpisodeTvShowTrailerAttachStatus.Failed, tvShowId));
+    }
+
+    /// <summary>
+    /// #1905: resuming an attach whose trailer was saved before #1898 left it with no <see cref="TvShowTrailer.PostState"/>.
+    /// While the episode row still exists, its posted / tweeted / Bluesky state is written onto that existing trailer, in an
+    /// ETag-guarded save before the row is deleted. A trailer that already has a state is never overwritten and an unposted
+    /// episode writes nothing (no save).
+    /// </summary>
+    private async Task<(TvShow? Show, EpisodeTvShowTrailerAttachResult? Stop)> BackfillPostState(Guid tvShowId, Episode episode)
+    {
+        for (var attempt = 1; attempt <= MaxSaveAttempts; attempt++)
+        {
+            var version = await tvShowRepository.GetTvShowForUpdate(tvShowId);
+            if (version is null)
+            {
+                return (null, new EpisodeTvShowTrailerAttachResult(
+                    EpisodeTvShowTrailerAttachStatus.NotFound, Error: "TV show not found"));
+            }
+
+            var latest = version.TvShow;
+            var trailer = latest.Trailers?.FirstOrDefault(x => x.Id == episode.Id);
+            if (trailer is null)
+            {
+                return (latest, null);
+            }
+
+            var state = SocialPostState.BackfillFor(trailer.PostState, episode);
+            if (state is null)
+            {
+                return (latest, null);
+            }
+
+            trailer.PostState = state;
+            if (await tvShowRepository.TryReplace(latest, version.ETag))
+            {
+                logger.LogInformation(
+                    "{method}: Wrote post state onto existing trailer '{trailerId}' of TV show '{tvShowId}' while resuming.",
+                    nameof(BackfillPostState), trailer.Id, tvShowId);
+                return (latest, null);
+            }
+
+            logger.LogWarning(
+                "{method}: TV show '{tvShowId}' changed while backfilling trailer '{trailerId}' (attempt {attempt} of {max}); re-reading.",
+                nameof(BackfillPostState), tvShowId, trailer.Id, attempt, MaxSaveAttempts);
+        }
+
+        logger.LogError(
+            "{method}: TV show '{tvShowId}' kept changing; post state not written for trailer '{trailerId}'. Episode row kept; re-send to resume.",
+            nameof(BackfillPostState), tvShowId, episode.Id);
         return (null, new EpisodeTvShowTrailerAttachResult(EpisodeTvShowTrailerAttachStatus.Failed, tvShowId));
     }
 
