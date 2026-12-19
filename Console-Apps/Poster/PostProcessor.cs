@@ -161,12 +161,12 @@ public class PostProcessor(
             {
                 if (!request.SkipTweet)
                 {
-                    await tweeter.Tweet(true, true);
+                    await tweeter.Tweet(true);
                 }
 
                 if (!request.SkipBluesky)
                 {
-                    await blueskyPostManager.Post(true, true);
+                    await blueskyPostManager.Post(true);
                 }
             }
         }

@@ -23,7 +23,6 @@ public class Tweeter(
 
     public async Task Tweet(
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         IReadOnlyList<PodcastEpisode>? preloadedRecentCandidates = null)
     {
         IEnumerable<PodcastEpisode> untweeted;
@@ -31,7 +30,6 @@ public class Tweeter(
         {
             untweeted = await podcastEpisodeProvider.GetUntweetedPodcastEpisodes(
                 youTubeRefreshed,
-                spotifyRefreshed,
                 preloadedRecentCandidates);
         }
         catch (Exception ex)
@@ -63,9 +61,8 @@ public class Tweeter(
         else
         {
             logger.LogWarning(
-                "Tweet posting skipped podcast episodes because no candidates were returned from the provider. youTubeRefreshed: {youTubeRefreshed}, spotifyRefreshed: {spotifyRefreshed}.",
-                youTubeRefreshed,
-                spotifyRefreshed);
+                "Tweet posting skipped podcast episodes because no candidates were returned from the provider. youTubeRefreshed: {youTubeRefreshed}.",
+                youTubeRefreshed);
         }
 
         // Podcast episodes go first. TV episodes, news reports and films fill any remaining

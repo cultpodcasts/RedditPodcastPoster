@@ -33,7 +33,7 @@ public class TweeterMaxPostsRules
             .Setup(x => x.GetUntweeted())
             .ReturnsAsync(Array.Empty<PodcastEpisode>());
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync(Array.Empty<PodcastEpisode>());
     }
@@ -63,7 +63,7 @@ public class TweeterMaxPostsRules
     private void SetupPodcasts(params PodcastEpisode[] items)
     {
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync(items);
     }
@@ -110,7 +110,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyWarningContaining("Tweet posting skipped podcast episodes because no candidates were returned");
@@ -129,7 +129,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyWarningContaining("Tweet posting run started with");
@@ -153,7 +153,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
@@ -181,7 +181,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
@@ -207,7 +207,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
@@ -230,7 +230,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
@@ -257,7 +257,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
@@ -282,7 +282,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(podcastItem, Times.Once());
@@ -307,7 +307,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
@@ -333,7 +333,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
