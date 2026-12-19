@@ -5,6 +5,8 @@ using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Tmdb.Clients;
@@ -24,6 +26,7 @@ namespace RedditPodcastPoster.UrlSubmission.Services;
 /// </summary>
 public sealed class DiscoveryKindSuggester(
     ICatalogueParentLookup parentLookup,
+    IPodcastRepository podcasts,
     IFilmRepository films,
     ITvShowRepository tvShows,
     INewsOrganisationRepository newsOrganisations,
@@ -50,19 +53,29 @@ public sealed class DiscoveryKindSuggester(
         }
 
         var candidates = new List<CatalogueAuthorityCandidate>();
-        if (mapped)
+        var podcastOwnership = mapped
+            ? PodcastOwnership.None
+            : await FindPodcastOwnership(discoveryResult, cancellationToken).ConfigureAwait(false);
+        if (mapped || podcastOwnership == PodcastOwnership.CarriesFilms)
         {
             // #1873: a mapped show keeps its routing; only an existing film with an exact title is offered.
+            // #1872: the same strict rule for a result owned by a podcast the curator flagged carriesFilms.
             candidates.AddRange(MatchFilmsOnMappedShow(
                 discoveryResult,
                 await LoadFilms(cancellationToken).ConfigureAwait(false)));
             return candidates.Count == 0 ? null : Hold(discoveryResult, query, candidates);
         }
 
-        candidates.AddRange(MatchFilms(
-            query,
-            discoveryResult.Length,
-            await LoadFilms(cancellationToken).ConfigureAwait(false)));
+        // #1872: a result owned by a podcast that is not flagged carriesFilms never offers a film.
+        var filmsAllowed = podcastOwnership != PodcastOwnership.NoFilms;
+        if (filmsAllowed)
+        {
+            candidates.AddRange(MatchFilms(
+                query,
+                discoveryResult.Length,
+                await LoadFilms(cancellationToken).ConfigureAwait(false)));
+        }
+
         candidates.AddRange(MatchTvShows(
             query,
             discoveryResult.ShowName,
@@ -72,7 +85,7 @@ public sealed class DiscoveryKindSuggester(
             discoveryResult.Length,
             await LoadNewsReports(cancellationToken).ConfigureAwait(false)));
 
-        if (discoveryResult.Length is { } duration && duration > TimeSpan.Zero)
+        if (filmsAllowed && discoveryResult.Length is { } duration && duration > TimeSpan.Zero)
         {
             candidates.AddRange(
                 await MatchTmdbFilms(query, duration, cancellationToken).ConfigureAwait(false));
@@ -98,6 +111,63 @@ public sealed class DiscoveryKindSuggester(
             target,
             query);
         return new DiscoveryKindHold(target, query, distinct, discoveryResult.Id);
+    }
+
+    private enum PodcastOwnership
+    {
+        /// <summary>No podcast holds the show or channel.</summary>
+        None,
+
+        /// <summary>A live podcast holds it and every live holder is flagged <c>carriesFilms</c>.</summary>
+        CarriesFilms,
+
+        /// <summary>A podcast holds it and is not (or is not live and) flagged: no film is offered.</summary>
+        NoFilms
+    }
+
+    /// <summary>
+    /// #1872: the podcast(s) holding the result's Spotify show, Apple show or YouTube channel. Live holders decide
+    /// (all must be flagged); holders that are all removed never offer a film.
+    /// </summary>
+    private async Task<PodcastOwnership> FindPodcastOwnership(
+        DiscoveryResult discoveryResult,
+        CancellationToken cancellationToken)
+    {
+        IAsyncEnumerable<Podcast>? found = null;
+        if (!string.IsNullOrWhiteSpace(discoveryResult.SpotifyId))
+        {
+            var spotifyId = discoveryResult.SpotifyId;
+            found = podcasts.GetAllBy(podcast => podcast.SpotifyId == spotifyId);
+        }
+        else if (discoveryResult.AppleId is { } appleId)
+        {
+            found = podcasts.GetAllBy(podcast => podcast.AppleId == appleId);
+        }
+        else if (!string.IsNullOrWhiteSpace(discoveryResult.YouTubeChannelId))
+        {
+            found = podcasts.GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(discoveryResult.YouTubeChannelId));
+        }
+
+        if (found == null)
+        {
+            return PodcastOwnership.None;
+        }
+
+        var holders = new List<Podcast>();
+        await foreach (var podcast in found.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            holders.Add(podcast);
+        }
+
+        if (holders.Count == 0)
+        {
+            return PodcastOwnership.None;
+        }
+
+        var live = holders.Where(x => !x.IsRemoved()).ToList();
+        return live.Count > 0 && live.TrueForAll(x => x.CarriesFilms == true)
+            ? PodcastOwnership.CarriesFilms
+            : PodcastOwnership.NoFilms;
     }
 
     private async Task<bool> IsMappedToParent(DiscoveryResult discoveryResult, CancellationToken cancellationToken)
