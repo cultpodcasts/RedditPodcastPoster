@@ -37,7 +37,7 @@ public class TweetRunStopRules
         var first = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
         var second = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([first, second]);
         _mocker.GetMock<IShortnerService>()
@@ -66,7 +66,7 @@ public class TweetRunStopRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(first, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);
@@ -89,7 +89,7 @@ public class TweetRunStopRules
             ContentKind = nameof(ContentKind.Film)
         };
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([]);
         _mocker.GetMock<ICataloguePlayableSocialPosts>()
@@ -104,7 +104,7 @@ public class TweetRunStopRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
@@ -121,7 +121,7 @@ public class TweetRunStopRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(second, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);

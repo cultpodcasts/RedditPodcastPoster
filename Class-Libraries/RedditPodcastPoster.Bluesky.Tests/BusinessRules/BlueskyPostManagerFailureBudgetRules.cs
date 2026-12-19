@@ -35,7 +35,7 @@ public class BlueskyPostManagerFailureBudgetRules
             .Setup(x => x.GetBlueskyReady())
             .ReturnsAsync(Array.Empty<PodcastEpisode>());
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync(Array.Empty<PodcastEpisode>());
     }
@@ -61,7 +61,7 @@ public class BlueskyPostManagerFailureBudgetRules
     private void SetupPodcasts(params PodcastEpisode[] items)
     {
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync(items);
     }
@@ -104,7 +104,7 @@ public class BlueskyPostManagerFailureBudgetRules
         var sut = _mocker.CreateInstance<BlueskyPostManager>();
 
         // Act
-        await sut.Post(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Post(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());

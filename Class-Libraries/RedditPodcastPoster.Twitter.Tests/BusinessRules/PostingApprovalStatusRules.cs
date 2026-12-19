@@ -12,7 +12,7 @@ using RedditPodcastPoster.SocialPosting.Episodes;
 namespace RedditPodcastPoster.Twitter.Tests.BusinessRules;
 
 /// <summary>
-/// #1484: the posting jobs (Reddit, X, Bluesky) key off an episode's approval status: an episode awaiting approval
+/// #1484: the posting jobs (X, Bluesky) key off an episode's approval status: an episode awaiting approval
 /// or rejected is never posted, whatever its removed and posting flags say; an approved one posts under the usual rules.
 /// </summary>
 public class PostingApprovalStatusRules
@@ -63,16 +63,15 @@ public class PostingApprovalStatusRules
     private Episode[] All => [_ordinary, _awaiting, _rejected, _approved];
 
     [Fact(DisplayName =
-        "Reddit posting skips an episode awaiting approval or rejected, and posts an approved split-off like an " +
-        "ordinary episode (#1484).")]
-    public async Task reddit_posting_keys_off_approval_status()
+        "X posting through the YouTube-refresh-aware gate skips an episode awaiting approval or rejected, and " +
+        "posts an approved split-off like an ordinary episode (#1484).")]
+    public async Task x_posting_with_youtube_refresh_keys_off_approval_status()
     {
         // Arrange
         var sut = _mocker.CreateInstance<PodcastEpisodeFilter>();
-        var candidates = All.Select(e => new PodcastEpisode(_podcast, e)).ToArray();
 
         // Act
-        var result = await sut.GetNewEpisodesReleasedSince(candidates, DateTime.UtcNow.AddDays(-7), true, true);
+        var result = await sut.GetMostRecentUntweetedEpisodes(_podcast, All, youTubeRefreshed: true, numberOfDays: 7);
 
         // Assert
         result.Select(x => x.Episode).Should().BeEquivalentTo([_ordinary, _approved]);
