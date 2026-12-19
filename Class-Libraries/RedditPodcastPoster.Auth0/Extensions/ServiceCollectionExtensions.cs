@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using RedditPodcastPoster.Auth0.Clients;
@@ -17,7 +18,9 @@ public static class ServiceCollectionExtensions
     {
         public IServiceCollection AddAuth0Client()
         {
+            services.TryAddSingleton(TimeProvider.System);
             return services
+                .AddSingleton<IAuth0ClientTokenCache, Auth0ClientTokenCache>()
                 .AddScoped<IAuth0Client, Auth0Client>()
                 .BindConfiguration<Auth0Options>("auth0client");
         }

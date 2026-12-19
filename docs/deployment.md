@@ -446,3 +446,5 @@ az functionapp config appsettings set -g AutomatedInfra -n indexer-infra --setti
 Local console override (Bot Fight testing only): `dotnet user-secrets set "api:Endpoint" "<host>"` — not `appsettings.json`.
 
 **Long-term:** upgrade the zone to Pro and add a WAF skip for Bearer on `/hero-curation`, then set `Api-Endpoint` back to `https://api.cultpodcasts.com`. Detail: Api repo `docs/hero-curation-m2m-edge.md`.
+
+**Edge M2M token cache (#1917):** the `auth0client` token is cached process-wide (`Auth0ClientTokenCache`, singleton) until `expires_in` minus 60 s, single-flight, and dropped on a 401 from the Edge API. Auth0 Free caps M2M tokens at 1,000, and the uncached client minted about 18 a day (one per hero-promote). The fix takes effect on the next deploy; each fresh host process still mints one.
