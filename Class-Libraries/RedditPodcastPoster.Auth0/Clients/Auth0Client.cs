@@ -19,9 +19,11 @@ public class Auth0Client(
 {
     private readonly Auth0Options _auth0Options = auth0Options.Value;
 
-    public Task<string> GetClientToken() => tokenCache.GetOrMint(MintToken);
+    public Task<string> GetClientToken() => tokenCache.GetOrMint(CacheKey, MintToken);
 
-    public void InvalidateClientToken() => tokenCache.Invalidate();
+    public void InvalidateClientToken(string rejectedToken) => tokenCache.Invalidate(CacheKey, rejectedToken);
+
+    private string CacheKey => $"{_auth0Options.Domain}|{_auth0Options.Audience}|{_auth0Options.ClientId}";
 
     private async Task<MintedAuth0Token> MintToken()
     {

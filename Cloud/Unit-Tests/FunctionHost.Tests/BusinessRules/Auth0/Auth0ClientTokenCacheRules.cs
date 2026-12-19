@@ -95,7 +95,7 @@ public class Auth0ClientTokenCacheRules
     }
 
     [Fact(DisplayName =
-        "InvalidateClientToken (a 401 from the Edge API) drops the cached token, because a rotated secret or rebuilt client must be re-minted on the next call.")]
+        "InvalidateClientToken with the cached token (a 401 from the Edge API) drops it, because a rotated secret or rebuilt client must be re-minted on the next call.")]
     public async Task invalidate_forces_a_fresh_mint()
     {
         // Arrange
@@ -103,12 +103,48 @@ public class Auth0ClientTokenCacheRules
         var first = await sut.GetClientToken();
 
         // Act
-        sut.InvalidateClientToken();
+        sut.InvalidateClientToken(first);
         var second = await sut.GetClientToken();
 
         // Assert
         second.Should().NotBe(first);
         _handler.Mints.Should().Be(2);
+    }
+
+    [Fact(DisplayName =
+        "A second invalidation carrying the stale token does not discard a fresh token another caller minted, because two 401s on the same stale token must cost one mint, not two.")]
+    public async Task stale_token_invalidation_keeps_a_fresh_token()
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<Auth0Client>();
+        var stale = await sut.GetClientToken();
+        sut.InvalidateClientToken(stale);
+        var fresh = await sut.GetClientToken();
+
+        // Act
+        sut.InvalidateClientToken(stale);
+        var afterSecondInvalidation = await sut.GetClientToken();
+
+        // Assert
+        afterSecondInvalidation.Should().Be(fresh);
+        _handler.Mints.Should().Be(2);
+    }
+
+    [Fact(DisplayName =
+        "Clients with different options never share a cached token, because the cache is keyed by domain, audience and client id and a second Auth0 client must not receive the Edge client's token.")]
+    public async Task different_clients_do_not_share_a_slot()
+    {
+        // Arrange
+        var cache = _mocker.Get<IAuth0ClientTokenCache>();
+        var keyA = _fixture.Create<string>();
+        var keyB = _fixture.Create<string>();
+
+        // Act
+        var a = await cache.GetOrMint(keyA, () => Task.FromResult(new MintedAuth0Token(_fixture.Create<string>(), LifetimeSeconds)));
+        var b = await cache.GetOrMint(keyB, () => Task.FromResult(new MintedAuth0Token(_fixture.Create<string>(), LifetimeSeconds)));
+
+        // Assert
+        b.Should().NotBe(a);
     }
 
     [Fact(DisplayName =

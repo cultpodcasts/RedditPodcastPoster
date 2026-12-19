@@ -25,7 +25,7 @@ public class ApiClient(
         var response = await httpClient.GetAsync(new Uri(_apiOptions.Endpoint, "test"));
         if (response.StatusCode != HttpStatusCode.OK)
         {
-            InvalidateTokenOnUnauthorized(response.StatusCode);
+            InvalidateTokenOnUnauthorized(response.StatusCode, token);
             logger.LogError("Edge API test endpoint failed with status {StatusCode}.", response.StatusCode);
         }
         else
@@ -53,7 +53,7 @@ public class ApiClient(
         var response = await httpClient.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            InvalidateTokenOnUnauthorized(response.StatusCode);
+            InvalidateTokenOnUnauthorized(response.StatusCode, token);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (CloudflareChallengeResponse.LooksLikeBotChallenge(response.StatusCode, body))
             {
@@ -83,12 +83,12 @@ public class ApiClient(
             episodeIdList);
     }
 
-    private void InvalidateTokenOnUnauthorized(HttpStatusCode statusCode)
+    private void InvalidateTokenOnUnauthorized(HttpStatusCode statusCode, string rejectedToken)
     {
         if (statusCode == HttpStatusCode.Unauthorized)
         {
             // The cached M2M token was rejected (rotated secret, rebuilt client): the next call mints a fresh one.
-            auth0Client.InvalidateClientToken();
+            auth0Client.InvalidateClientToken(rejectedToken);
         }
     }
 
