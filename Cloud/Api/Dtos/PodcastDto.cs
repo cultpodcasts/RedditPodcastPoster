@@ -34,6 +34,11 @@ public class PodcastDto
     [JsonPropertyName("alwaysPromoteAsHero")]
     public bool? AlwaysPromoteAsHero { get; set; }
 
+    /// <summary>Podcast carries films (#1872). Omitted when off.</summary>
+    [JsonPropertyName("carriesFilms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CarriesFilms { get; set; }
+
     /// <summary>
     /// When true with <c>removed</c>, hourly Index still includes this podcast (#1606).
     /// Omitted when null/false; GET may echo true.

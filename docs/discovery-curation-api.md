@@ -465,13 +465,28 @@ the runtime is inside the catalogue duration band when both sides have one; a ye
 film's release year; and the result's release date is not before the film's release year. No TMDB, TV show or news
 report candidates are offered for a mapped result. The candidate carries the film's release year in the existing `year`
 field (no contract change). It is only a candidate: never pre-selected, the default stays the ordinary episode, nothing
-is auto-attached, and there is no podcast-level flag (that is #1872). **Scope:** "mapped" means owned by a news organisation, news show or TV show (`ICatalogueParentLookup.FindByOwner`).
+is auto-attached, and the podcast-level flag is the separate #1872 section below. **Scope:** "mapped" means owned by a news organisation, news show or TV show (`ICatalogueParentLookup.FindByOwner`).
 A **podcast-owned** show is not a parent there, so it takes the ordinary unmapped rule (word-bounded title run of at
 least eight characters, plus TV, news and TMDB candidates). So #1873's podcast-owned scenario (Spotify "Our Father,
-The Manic Cult Leader" vs film "Manic") is **not** solved here; it is pinned by a business-rules test and needs a
-product decision (#1872). The mapped path reads only the films collection. **False-positive caveat:** a review, commentary
+The Manic Cult Leader" vs film "Manic") is **not** solved by #1873 (see the next section, #1872). The mapped path reads only the films collection. **False-positive caveat:** a review, commentary
 or reaction episode that shares a film's exact title, has a film-length runtime and writes no year is still offered;
 the curator picks `continue` to decline.
+
+**Podcast-owned shows that carry films (#1872).** #1873 / PR #1907 covered **only** results owned by a news
+organisation, news show or TV show. It did **not** cover a podcast-owned show such as Real Stories, so a film like
+"Manic" still became an ordinary episode. #1872 adds the missing half: the podcast PATCH takes `carriesFilms`
+(`true` sets, `false` clears it back to null/off, omitted leaves it unchanged; default off; the PATCH is
+acknowledged and the client GETs the podcast, whose read model reports `carriesFilms` only while it is true).
+For a discovery result held by live podcast(s) that are **all** flagged `carriesFilms` (holders are the union across
+the result's Spotify show, Apple show and YouTube channel, main or additional; a removed podcast is not an owner),
+the kind suggester treats it like a mapped show (#1873): the strict rule (exact folded title, duration band, year checks; films only,
+no TMDB / TV / news candidates), so the film is offered as `catalogue:film:<filmId>`. It is still only a candidate:
+never pre-selected, the curator selects it with `kindDecisions` / `selectedKindKeys`, and nothing is auto-attached.
+A flagged podcast with no exact-title film offers nothing. Nothing changes for other results: a result held by an
+unflagged podcast (or by removed podcasts only, or by a flagged and an unflagged live podcast together) gets exactly
+the suggestions it got before #1872 (the looser word-bounded film hint, TV, news and TMDB candidates). The #1909
+Spotify/Apple 409 still applies to the select. The flag is a curator action (Real Stories is flagged in the UI after
+deploy, not by a data change).
 
 **Attaching to an existing film with a different link (#1909).** A kind `select` of `catalogue:film:<filmId>` attaches
 the result's Spotify / Apple link to that film. A film holds one link per service, so when the film already holds a
