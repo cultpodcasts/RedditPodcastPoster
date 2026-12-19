@@ -115,7 +115,7 @@ public class EpisodeDeleteD1MirrorRules
         _mocker.GetMock<ILogger<EpisodeSearchIndexCleanup>>().Verify(l => l.Log(
             LogLevel.Warning,
             It.IsAny<EventId>(),
-            It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains("D1 search sync failed")),
+            It.Is<It.IsAnyType>((state, _) => IsD1SyncFailure(state)),
             It.IsAny<Exception?>(),
             It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
     }
@@ -145,6 +145,9 @@ public class EpisodeDeleteD1MirrorRules
         _resolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
         return (podcast, episode);
     }
+
+    private static bool IsD1SyncFailure(object? state) =>
+        (state?.ToString() ?? string.Empty).Contains("D1 search sync failed");
 
 #pragma warning disable SYSLIB0050
     private static SearchClient CreateUninitializedSearchClient() =>
