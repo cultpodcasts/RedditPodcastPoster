@@ -76,6 +76,8 @@ item's document, which has the same id.
 Re-sending resumes an interrupted attach without adding the trailer twice. A removed episode, a removed show or an
 episode with no link is a 400.
 
+**Resume backfills the trailer's post state (#1905).** A trailer saved by code from before #1898 has no `postState`. When a re-send finds the show already holds the trailer and the episode row still exists, and that trailer has no `postState` while the episode is posted, tweeted or Bluesky-posted, the state is written onto the existing trailer in an ETag-guarded save (re-read on a conflict, up to three attempts; a save that keeps losing keeps the episode row so a re-send can finish) before the episode row is deleted. A trailer that already has a `postState` is never overwritten, and an unposted episode writes nothing (no extra save).
+
 ### Attaching to a show that does not exist yet
 
 With `createShow`, the trailer goes to the show with that name (case-insensitive); if none exists one is created
