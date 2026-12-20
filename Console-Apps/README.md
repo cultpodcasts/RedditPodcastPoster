@@ -340,6 +340,20 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --podcast-
 dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 ```
 
+### RemovedContentReport
+
+**Purpose:** Read-only report of episodes a publisher has removed from one podcast (#1935 slice A): batched YouTube `videos.list` availability (50 ids a call, quota units counted and capped), a weak stored-thumbnail signal, per-episode verdict, confidence and evidence, and a series-level publisher-purge pattern. Never writes Cosmos, search, D1, short links or posts. Spotify and Apple are a documented gap. See [docs/removed-content-detection.md](../docs/removed-content-detection.md).
+
+**Run:** `dotnet run --project Console-Apps/RemovedContentReport --` · PATH: `RemovedContentReport`
+
+| Option | Description |
+|--------|-------------|
+| `-p, --podcast` | Exact podcast name or file key (must match exactly one) |
+| `-i, --podcast-id` | Podcast GUID (alternative to `--podcast`) |
+| `--max-quota-units` | YouTube quota budget (default `50`; one `videos.list` call of up to 50 ids is one unit) |
+| `--skip-thumbnails` | Do not probe the stored YouTube thumbnails |
+| `--include-all` | Also list Available and Unknown episodes |
+
 ### UnusableFileKeyAudit
 
 **Purpose:** Read-only count of podcast / TV show / news organisation / film rows whose `fileKey` fails `FileKeyFactory.IsUsableFileKey` (empty, placeholder slug, wrong prefix). Use the totals to decide whether a consent-gated `RepairIfUnusable` backfill is needed (#1167). Never writes Cosmos.
