@@ -15,6 +15,22 @@ App setting `indexer__ParallelPasses`: `Off` (default / absent), `OddHours`, `Al
 
 Baseline before #1560 (7 days to 26 Nov 2026): even-hour Indexer wall p50 289 s / p95 404 s; odd-hour p50 149 s / p95 270 s. Spotify 429s: zero.
 
+## Cosmos DB backup cost (#1948 / #1952)
+
+Cost Management, 21 Nov to 20 Dec 2026 (Jon's screenshots): total £22.68, of which Cosmos DB £10.02.
+
+- **Backup Data Stored: about £0.20/day, flat, about £6/month (~60% of the Cosmos line).** Live Data Stored is about nothing (backup is roughly 20x live data).
+- **1M RUs: about £3/month and falling.**
+
+The account `cultpodcasts-db` (RG `automateddata`, UK South, serverless) was on the portal-set **Periodic** policy: `backupIntervalInMinutes` 240, `backupRetentionIntervalInHours` 168, `backupStorageRedundancy` Geo (not in bicep). `Infrastructure/cosmos-db.bicep` now declares **Continuous, tier `Continuous7Days`**.
+
+- Docs: the 7-day continuous tier is not charged for backup storage (30/35-day are; restore is always charged, one-off per restore). Expected saving: up to the ~£6/month backup meter. The actual saving is **unverified** until the first bills after the migration; if the meter does not fall, check #1937 (no-op writes) and the tier on the account.
+- Periodic -> Continuous is one-way. Periodic restores need a support request; continuous restores are self-service into a new account (7-day window).
+- Unverified: that serverless accounts accept continuous backup (the docs consulted do not say either way; a rejected provision would show the answer without changing the account), and the exact restore price.
+- CosmosDbDownloader dumps stay the real backup.
+
 ## Next step
+
+After the migration completes, run a restore drill into a throwaway account (Jon's call; a restore costs a little) and record the result on #1948. Then the parallel-pass soak below.
 
 Soak `indexer__ParallelPasses` (OddHours → All) and decide whether to leave All on; do not tune Spotify/Apple rate limits in place if 429s appear — roll back to Off and report on #1560.
