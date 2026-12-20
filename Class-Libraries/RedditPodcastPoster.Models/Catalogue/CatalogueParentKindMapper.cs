@@ -272,7 +272,9 @@ public static class CatalogueParentKindMapper
             SearchTerms = film.SearchTerms,
             HashTag = film.HashTag,
             Services = CloneServices(film.Services),
-            Guests = CloneArray(film.Guests)
+            Guests = CloneArray(film.Guests),
+            // Cosmos _ts: the catalogue social-post grace window (#1929) is measured from it.
+            Timestamp = film.Timestamp
         };
         episode.SetRelease(film.Release);
         episode.SetPodcastProperties(podcast);
@@ -288,6 +290,8 @@ public static class CatalogueParentKindMapper
         var podcast = ToProjectionPodcast(parent);
         var episode = new Episode { Id = playable.Id };
         CopyPlayable(playable, episode);
+        // Cosmos _ts: the catalogue social-post grace window (#1929) is measured from it.
+        episode.Timestamp = playable.Timestamp;
         episode.SetPodcastProperties(podcast);
         return new PodcastEpisode(podcast, episode) { ContentKind = contentKind };
     }

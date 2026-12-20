@@ -13,6 +13,19 @@ A streaming-only item (for example HBO Max and Discovery+ only) is therefore pos
 
 The catalogue path uses `IPodcastEpisodeFilter.GetMostRecentUntweetedCataloguePlayables` and `GetMostRecentBlueskyReadyCataloguePlayables`. The podcast methods are unchanged.
 
+## Apple-URL posts wait up to 6 hours for Spotify (#1929)
+
+The post URL order is YouTube, Spotify, Apple, then other services, so Apple is used only when an item has neither YouTube nor Spotify. Spotify renders a player in a post and Apple does not, so a catalogue playable whose post **would use an Apple URL** is held from X and Bluesky while all of these hold:
+
+- its parent has a Spotify show (`Podcast.SpotifyId` on the post projection; a film has none, so a film is never held);
+- the item has no YouTube or Spotify URL (so the preferred URL is Apple; an item with a Spotify, YouTube or non-Apple streaming URL is unaffected);
+- now is before **first indexed + 6 hours** (`CatalogueSpotifyGrace.Window`).
+
+After 6 hours with still no Spotify URL it is posted with the Apple URL: a hold is never indefinite. A parent with no Spotify show posts at once with Apple. A Spotify error or skip needs no separate flag: it leaves the item with no Spotify URL, so the item is held until the window ends and then posts. The hold re-evaluates on every Tweet/Bluesky run, so a Spotify URL found by an enrichment pass in the window is used on the next run.
+
+**First indexed** is the stored document's Cosmos `_ts` (`Episode.Timestamp` on the projection; `CatalogueParentKindMapper` copies it). No created/indexed member exists on catalogue playables and none was added. `_ts` is last-write time, so it equals first-indexed until the document is rewritten; a hold therefore also ends **24 hours after release** (`MaxHoldAfterRelease`) so a rewrite cannot extend it indefinitely. A zero or absent `_ts` is never held. Podcast episodes are unchanged (they already need a YouTube or Spotify URL).
+
+A held item logs with the stable prefix `CatalogueAppleUrlHeldForSpotify`. Tests: `CatalogueAppleUrlSpotifyGraceRules` (PodcastServices.Tests, `BusinessRules/Indexing`).
 ## Holds that still apply to every item
 
 - Removed, Ignored, held for approval (`AwaitingApproval`, `Rejected`).

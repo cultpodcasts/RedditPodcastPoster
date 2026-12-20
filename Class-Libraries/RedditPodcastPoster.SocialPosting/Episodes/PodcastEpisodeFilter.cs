@@ -11,9 +11,12 @@ namespace RedditPodcastPoster.SocialPosting.Episodes;
 
 public class PodcastEpisodeFilter(
     IOptions<DelayedYouTubePublication> delayedYouTubePublicationSettings,
-    ILogger<PodcastEpisodeFilter> logger)
+    ILogger<PodcastEpisodeFilter> logger,
+    TimeProvider? timeProvider = null)
     : IPodcastEpisodeFilter
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+
     private readonly DelayedYouTubePublication _delayedYouTubePublicationSettings =
         delayedYouTubePublicationSettings.Value;
 
@@ -228,17 +231,33 @@ public class PodcastEpisodeFilter(
     /// watch/listen URL (YouTube, Spotify, Apple, Netflix, HBO Max, Discovery+, iPlayer and so on). The CultPodcasts
     /// page link is always added to a catalogue post but is not a watch/listen URL, so an item with none stays unposted.
     /// </summary>
-    private static bool HasCataloguePostableUrl(Podcast podcast, Episode episode)
+    private bool HasCataloguePostableUrl(Podcast podcast, Episode episode)
     {
         if (podcast.ReleaseAuthority == Service.YouTube)
         {
             return EpisodeServicePresence.HasUrl(episode, ServiceKeys.YouTube);
         }
 
-        return EpisodeServicePresence.TryGetPreferredSocialPostUrl(episode, out _, out _);
+        if (!EpisodeServicePresence.TryGetPreferredSocialPostUrl(episode, out _, out _))
+        {
+            return false;
+        }
+
+        // #1929: an Apple-URL post waits (bounded) for Spotify when the parent has a Spotify show.
+        if (CatalogueSpotifyGrace.ShouldHold(podcast, episode, _timeProvider.GetUtcNow().UtcDateTime,
+                out var indexedUtc))
+        {
+            logger.LogInformation(
+                "{HeldPrefix} Holding catalogue item with episode-id '{EpisodeId}' and episode-title '{EpisodeTitle}' of parent '{PodcastName}' (parent-id '{PodcastId}'): its post would use an Apple URL, the parent has a Spotify show and the item has no Spotify URL. First indexed (Cosmos _ts) '{IndexedUtc:u}', grace window '{Window}'.",
+                CatalogueSpotifyGrace.HeldLogPrefix, episode.Id, episode.Title, podcast.Name, podcast.Id, indexedUtc,
+                CatalogueSpotifyGrace.Window);
+            return false;
+        }
+
+        return true;
     }
 
-    private static bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable) =>
+    private bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable) =>
         cataloguePlayable
             ? HasCataloguePostableUrl(podcast, episode)
             : HasPodcastPostableUrl(podcast, episode);
