@@ -149,6 +149,7 @@ public static class CatalogueParentKindMapper
         film.Services = CloneServices(playable.Services);
         film.YouTubeId = string.IsNullOrWhiteSpace(youTubeId) ? null : youTubeId;
         film.Guests = CloneArray(playable.Guests);
+        film.Created = playable.Created;
         return film;
     }
 
@@ -272,7 +273,8 @@ public static class CatalogueParentKindMapper
             SearchTerms = film.SearchTerms,
             HashTag = film.HashTag,
             Services = CloneServices(film.Services),
-            Guests = CloneArray(film.Guests)
+            Guests = CloneArray(film.Guests),
+            Created = film.Created
         };
         episode.SetRelease(film.Release);
         episode.SetPodcastProperties(podcast);
@@ -331,6 +333,7 @@ public static class CatalogueParentKindMapper
 
     private static void CopyPlayable(Playable source, Playable target)
     {
+        target.Created = source.Created;
         target.Title = source.Title;
         target.Description = source.Description;
         target.SetRelease(source.Release);

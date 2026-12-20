@@ -1744,6 +1744,7 @@ public class CatalogueParentsUpdater(
         var episode = new Episode
         {
             Id = playable.Id,
+            Created = playable.Created,
             PodcastId = podcast.Id,
             PodcastName = podcast.Name,
             Title = playable.Title,

@@ -11,6 +11,17 @@ namespace RedditPodcastPoster.Models.Catalogue;
 /// </summary>
 public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IPromotable
 {
+    /// <summary>
+    /// UTC instant this playable was created (#1929). Set once, on every create path, by
+    /// <see cref="CatalogueCreated.Stamp{T}(T)"/>; never rewritten by an update, enrichment, merge or attach, and
+    /// carried by a move. Null on every row created before it existed: such a row is never posted on an Apple URL.
+    /// Not exported to a DTO or to search.
+    /// </summary>
+    [JsonPropertyName("created")]
+    [JsonPropertyOrder(3)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? Created { get; set; }
+
     [JsonPropertyName("title")]
     [JsonPropertyOrder(10)]
     public string Title { get; set; } = string.Empty;

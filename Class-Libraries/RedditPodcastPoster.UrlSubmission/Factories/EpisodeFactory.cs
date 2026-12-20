@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Configuration;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
@@ -78,6 +79,7 @@ public class EpisodeFactory(
             Explicit = @explicit,
             Description = description
         };
+        CatalogueCreated.Stamp(newEpisode);
         if (categorisedItem.ResolvedSpotifyItem != null)
         {
             EpisodeServicePresence.SetSpotifyIdentity(newEpisode, categorisedItem.ResolvedSpotifyItem.EpisodeId);

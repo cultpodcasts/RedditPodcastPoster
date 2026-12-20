@@ -692,6 +692,24 @@ public class EpisodeTrailerAttachServiceRules
             CancellationToken.None);
 
     [Fact(DisplayName =
+        "A film created by a trailer attach is a new catalogue row and is stamped once with a UTC Created at creation (#1929).")]
+    public async Task create_film_stamps_created()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var before = DateTime.UtcNow;
+
+        // Act
+        await AttachCreating(podcast.Id, episode.Id, _fixture.CreateTitle());
+
+        // Assert
+        var created = _createdFilms.Should().ContainSingle().Subject.Created;
+        created.Should().NotBeNull();
+        created!.Value.Kind.Should().Be(DateTimeKind.Utc);
+        created.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+    }
+
+    [Fact(DisplayName =
         "#1418: createFilm with a name no film has creates an unreleased film (no release, no services, allocated file key), attaches the trailer to it and deletes the episode.")]
     public async Task create_film_creates_unreleased_film_and_attaches_trailer()
     {

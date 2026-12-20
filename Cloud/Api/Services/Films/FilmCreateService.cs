@@ -3,6 +3,7 @@ using Api.Models;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Identity;
 using RedditPodcastPoster.CloudflareRedirect.Models;
@@ -230,6 +231,7 @@ public partial class FilmCreateService(
     {
         // Same deterministic id as a film created by Attach as trailer, so overlapping creates converge.
         film.Id = EpisodeTrailerAttachService.NewFilmId(film.Name);
+        CatalogueCreated.Stamp(film);
         film.FileKey = await fileKeyAllocator.Allocate(FileKeyKind.Film, film.Name, film.Id);
 
         if (!await filmRepository.TryCreate(film))

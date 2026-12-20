@@ -355,6 +355,7 @@ public class EpisodeTrailerAttachService(
         }
 
         var film = new Film(filmName) { Id = filmId, Description = string.Empty, Trailers = [trailer] };
+        CatalogueCreated.Stamp(film);
         film.FileKey = await fileKeyAllocator.Allocate(FileKeyKind.Film, filmName, film.Id);
         FilmMoveTarget.ApplyIdentity(film, admission, identityEnricher, logger);
         await FilmMoveTarget.ApplyIdentityMetadataAsync(film, identityMetadata, cancellationToken);
