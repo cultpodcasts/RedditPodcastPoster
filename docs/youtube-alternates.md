@@ -54,8 +54,11 @@ Tweet and Bluesky jobs (`Tweeted: false` / `!BlueskyPosted` filters) cannot post
   stays with the item the tweet's short link resolves to (#1911): after the short link is restored, the undo reads it (`shortner.Read`);
   when it resolves to the restored episode (`{podcast}/{episodeId}`) the target gives back its tweet id / Bluesky post **only where each
   equals the dump row's id** (an equal id proves it was carried; `PostStateCarry.Release`), in the same ETag-guarded write that removes the
-  proof. A flag with no id (legacy `tweeted` / `bluesky`), a target's own different id, or a link that cannot be read or still resolves to
-  the target all leave the target flagged (that can only suppress a post, never repeat one); a curator can clear it with the status PATCH.
+  proof. The link must equal exactly what the restore writes (`ShortnerEpisodePath.For`); this verifies our own restore write, not an
+  independent source. A legacy flag (`tweeted` / `bluesky`) is **never** lowered, whether the carry copied it or the target held it (they
+  cannot be told apart), so release is fully effective only for a source with an id and no legacy flag, or an unflagged target: for a
+  source with both, the id is lowered but the target stays tweeted / Bluesky-posted. A target's own different id, or a link that cannot be
+  read or still resolves to the target, also leave the target flagged (that can only suppress a post, never repeat one); a curator can clear it with the status PATCH.
   The restore logs `UndoAttachPostState`. A trailer takes its `postState` away with the trailer.
 - `SocialPostState.BackfillFor` is all-or-nothing by design (#1911): a trailer that already holds any `postState` is never topped up.
 

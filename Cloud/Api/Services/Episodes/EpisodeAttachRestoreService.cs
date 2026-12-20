@@ -178,11 +178,10 @@ public class EpisodeAttachRestoreService(
             if (SocialPostState.From(row) is not null)
             {
                 // #1898: the dump row carries its own posted / tweeted / Bluesky state, so the restored episode is not
-                // posted again. The attach copied that state onto the target (a target takes only what it lacked), and
-                // without a marker it cannot be told apart from the target's own, so the target keeps it: it can
-                // never be posted twice. A curator can clear the target's state with the status PATCH if wanted.
+                // posted again. This line records only that fact; whether the target kept or gave back what the attach
+                // carried onto it is logged separately (#1911), under the same prefix, once that is decided.
                 logger.LogWarning(
-                    "UndoAttachPostState: Restored episode '{episodeId}' carries social-post state; target '{targetId}' keeps any state the attach carried onto it.",
+                    "UndoAttachPostState: Restored episode '{episodeId}' carries social-post state; target '{targetId}' outcome is logged separately.",
                     row.Id, request.TargetId);
             }
         }
@@ -219,11 +218,19 @@ public class EpisodeAttachRestoreService(
         // restored episode: an unreadable or still-redirected link keeps the target flagged (it can only suppress a
         // post, never repeat one).
         IPromotable? release = null;
-        if (request.AttachKind == EpisodeAttachKind.YouTubeAlternate &&
-            SocialPostState.From(restored) is not null &&
-            await ShortLinkResolvesTo(restored))
+        if (request.AttachKind == EpisodeAttachKind.YouTubeAlternate && SocialPostState.From(restored) is not null)
         {
-            release = restored;
+            var (resolves, reason) = await ShortLinkResolvesTo(podcast, restored);
+            if (resolves)
+            {
+                release = restored;
+            }
+            else
+            {
+                logger.LogWarning(
+                    "UndoAttachPostState: Target '{targetId}' keeps any state the attach carried onto it from episode '{episodeId}': {reason}.",
+                    request.TargetId, row.Id, reason);
+            }
         }
 
         var reverted = await loaded.RemoveProof(release);
@@ -249,23 +256,53 @@ public class EpisodeAttachRestoreService(
                 : []);
     }
 
-    private async Task<bool> ShortLinkResolvesTo(Episode episode)
+    /// <summary>
+    /// Whether the episode's short link now points at the episode. This verifies our own restore write (read back, exact
+    /// equality with the value <see cref="IShortnerService.Restore"/> writes), not an independent source of truth: false
+    /// means the restore did not land, or is not yet visible, and the safe outcome (the target stays flagged) follows.
+    /// </summary>
+    private async Task<(bool Resolves, string Reason)> ShortLinkResolvesTo(Podcast podcast, Episode episode)
     {
         try
         {
             var record = await shortnerService.Read(episode.Id.ToBase64());
-            return record is not null &&
-                   record.Value.EndsWith($"/{episode.Id}", StringComparison.OrdinalIgnoreCase);
+            if (record is null)
+            {
+                return (false, "the short link could not be read (no record)");
+            }
+
+            return string.Equals(record.Value, ShortnerEpisodePath.For(new PodcastEpisode(podcast, episode)),
+                StringComparison.Ordinal)
+                ? (true, "")
+                : (false, "the short link still points elsewhere (not the restored episode)");
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
-                "{method}: Could not read the short link of episode '{episodeId}'; the target keeps any carried post state.",
+                "{method}: Could not read the short link of episode '{episodeId}'.",
                 nameof(ShortLinkResolvesTo), episode.Id);
-            return false;
+            return (false, "the short link could not be read (error)");
         }
     }
 
+    /// <summary>Gives back the carried tweet id / Bluesky post and logs the outcome, kept or released, with its reason.</summary>
+    private void ReleaseCarriedState(IPromotable source, IPromotable target, Guid targetId, Guid episodeId)
+    {
+        if (PostStateCarry.Release(source, target))
+        {
+            logger.LogWarning(
+                "UndoAttachPostState: Target '{targetId}' gave back the tweet / Bluesky post it took from episode '{episodeId}'; the short link resolves to the restored episode.",
+                targetId, episodeId);
+            return;
+        }
+
+        var reason = string.IsNullOrWhiteSpace(source.TweetPost) && string.IsNullOrWhiteSpace(source.BlueskyPost)
+            ? "the restored episode has no tweet id or Bluesky post id (legacy flags only)"
+            : "the target holds no tweet id or Bluesky post id equal to the episode's";
+        logger.LogWarning(
+            "UndoAttachPostState: Target '{targetId}' keeps its post state after the undo of episode '{episodeId}': {reason}.",
+            targetId, episodeId, reason);
+    }
     private static IReadOnlyList<string> UnrevertedLinks(Episode row, Loaded target) =>
         (row.Services ?? [])
         .Where(pair => pair.Value?.Url is not null && pair.Key != ServiceKeys.YouTube)
@@ -421,11 +458,9 @@ public class EpisodeAttachRestoreService(
                 }
 
                 item.AdditionalYouTube = RemoveAlternates(item.AdditionalYouTube, row.Id, rowYouTubeId);
-                if (release is not null && item is IPromotable promotable && PostStateCarry.Release(release, promotable))
+                if (release is not null && item is IPromotable promotable)
                 {
-                    logger.LogWarning(
-                        "UndoAttachPostState: Target '{targetId}' gave back the tweet / Bluesky post it took from episode '{episodeId}'; the short link resolves to the restored episode.",
-                        idOf(item), row.Id);
+                    ReleaseCarriedState(release, promotable, idOf(item), row.Id);
                 }
 
                 if (item is ICatalogueYouTubeItem catalogue)
@@ -501,7 +536,7 @@ public class EpisodeAttachRestoreService(
                 StripProof(item);
                 if (!trailer && release is not null)
                 {
-                    PostStateCarry.Release(release, item);
+                    ReleaseCarriedState(release, item, item.Id, row.Id);
                 }
 
                 return true;

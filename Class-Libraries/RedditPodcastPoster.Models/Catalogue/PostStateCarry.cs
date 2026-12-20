@@ -69,9 +69,13 @@ public static class PostStateCarry
 
     /// <summary>
     /// #1911: undo of a carry. Lowers the target's tweet id and Bluesky post when, and only when, each equals the
-    /// source's (an equal id proves it came from the source). A flag with no id (legacy <c>tweeted</c> / <c>bluesky</c>)
-    /// cannot be told apart from the target's own and stays. The caller decides whether the tweet's link now resolves to
-    /// the source; call this only then. True when the target changed.
+    /// source's (an equal id proves it came from the source). It never lowers a legacy flag (<c>tweeted</c> /
+    /// <c>bluesky</c>, <see cref="IPromotable.OldTweeted"/> / <see cref="IPromotable.OldBlueskyPosted"/>), whether
+    /// <see cref="Carry"/> copied it or the target held it itself: the two cannot be told apart. So release is fully
+    /// effective only when the source has an id and no legacy flag, or the target was unflagged; for a source that held
+    /// a legacy flag as well as an id, the id is lowered but the target stays tweeted / Bluesky-posted (safe: it can only
+    /// suppress a post). The caller decides whether the tweet's link now resolves to the source; call this only then.
+    /// True when the target changed.
     /// </summary>
     public static bool Release(IPromotable source, IPromotable target)
     {
