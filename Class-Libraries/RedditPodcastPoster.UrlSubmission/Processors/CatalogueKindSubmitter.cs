@@ -321,6 +321,7 @@ public class CatalogueKindSubmitter(
             Services = ServiceMap(source),
             PublisherName = TrimmedOrEmpty(source.Publisher)
         };
+        CatalogueCreated.Stamp(film);
         if (source.Release is { } release)
         {
             film.SetRelease(CatalogueRelease.FromDateTimeUtc(release));
@@ -419,6 +420,7 @@ public class CatalogueKindSubmitter(
             Explicit = source.Explicit,
             Services = ServiceMap(source)
         };
+        CatalogueCreated.Stamp(episode);
         episode.SetTvShowProperties(show);
         if (creatingParent && admitted.Admission.LanguageCode != null &&
             string.IsNullOrWhiteSpace(episode.Language))
@@ -567,6 +569,7 @@ public class CatalogueKindSubmitter(
             Explicit = source.Explicit,
             Services = ServiceMap(source)
         };
+        CatalogueCreated.Stamp(report);
         report.SetNewsOrganisationProperties(organisation);
         if (creatingParent && admitted.Admission.LanguageCode != null &&
             string.IsNullOrWhiteSpace(report.Language))

@@ -14,6 +14,9 @@ public interface IPlayable
 {
     bool IsRemoved();
 
+    /// <summary>UTC creation stamp (#1929); null on rows created before it existed. See <see cref="CatalogueCreated"/>.</summary>
+    DateTime? Created { get; set; }
+
     /// <summary>Semantic release (year / date / UTC datetime). Prefer <see cref="SetRelease"/>.</summary>
     CatalogueRelease? Release { get; set; }
 
