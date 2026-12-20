@@ -32,6 +32,7 @@
     <ProjectReference Include="..\D1SearchReconcile\D1SearchReconcile.csproj" />
     <ProjectReference Include="..\Index\Index.csproj" />
     <ProjectReference Include="..\Poster\Poster.csproj" />
+    <ProjectReference Include="..\RemovedContentReport\RemovedContentReport.csproj" />
     <ProjectReference Include="..\SubmitUrl\SubmitUrl.csproj" />
     <ProjectReference Include="..\TvShowEpisodeListDiff\TvShowEpisodeListDiff.csproj" />
   </ItemGroup>
