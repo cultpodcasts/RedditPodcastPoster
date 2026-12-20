@@ -23,6 +23,7 @@ public static class RequestModelExtensions
         Tweeted = request.Tweeted,
         BlueskyPosted = request.BlueskyPosted,
         UnBluesky = request.UnBluesky,
+        MarkUnTweeted = request.MarkUnTweeted,
         Ignored = request.Ignored,
         Removed = request.Removed,
         ApprovalDecision = request.ApprovalDecision,
@@ -132,6 +133,7 @@ public static class RequestModelExtensions
             Tweeted = request.Tweeted,
             BlueskyPosted = request.BlueskyPosted,
             UnBluesky = request.UnBluesky,
+            MarkUnTweeted = request.MarkUnTweeted,
             Subjects = request.Subjects,
             Guests = request.Guests,
             AlternativeTitles = request.AlternativeTitles,
@@ -245,6 +247,7 @@ public static class RequestModelExtensions
         model.Tweeted = request.Tweeted;
         model.BlueskyPosted = request.BlueskyPosted;
         model.UnBluesky = request.UnBluesky;
+        model.MarkUnTweeted = request.MarkUnTweeted;
         model.Explicit = request.Explicit;
         model.Ignored = request.Ignored;
         model.Removed = request.Removed;

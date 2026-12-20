@@ -26,6 +26,7 @@ public class FilmChangeRequest : PublisherFieldsChange
     public bool? Tweeted { get; set; }
     public bool? BlueskyPosted { get; set; }
     public bool? UnBluesky { get; set; }
+    public bool? MarkUnTweeted { get; set; }
     public string[]? Subjects { get; set; }
     public string[]? Guests { get; set; }
     public string[]? AlternativeTitles { get; set; }
