@@ -166,7 +166,11 @@ public class YouTubeUrlCategoriser(
                         item.ContentDetails.ContentRating.YtRating == "ytAgeRestricted",
                         await youTubeThumbnailResolver.GetImageUrlAsync(item),
                         playlistId
-                    );
+                    )
+                    {
+                        // #1926: YouTube's own statement of the spoken language, a signal for a new podcast's default.
+                        DefaultAudioLanguage = item.Snippet.DefaultAudioLanguage ?? item.Snippet.DefaultLanguage
+                    };
                 }
 
                 // Reached only when the stored podcast has no YouTube source (a playlist podcast returned above).

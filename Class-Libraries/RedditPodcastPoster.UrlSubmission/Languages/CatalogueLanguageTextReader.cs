@@ -15,6 +15,7 @@ public static class CatalogueLanguageTextReader
         string? showDescription = null;
         string? childTitle = null;
         string? childDescription = null;
+        string? declaredLanguage = null;
         switch (item.Authority)
         {
             case Service.Apple:
@@ -34,6 +35,7 @@ public static class CatalogueLanguageTextReader
                 showDescription = item.ResolvedYouTubeItem?.ShowDescription;
                 childTitle = item.ResolvedYouTubeItem?.EpisodeTitle;
                 childDescription = item.ResolvedYouTubeItem?.EpisodeDescription;
+                declaredLanguage = item.ResolvedYouTubeItem?.DefaultAudioLanguage;
                 break;
             case Service.Other:
                 showName = item.ResolvedNonPodcastServiceItem?.ShowName;
@@ -50,7 +52,8 @@ public static class CatalogueLanguageTextReader
             childTitle,
             childDescription,
             "Podcast",
-            "Episode");
+            "Episode",
+            declaredLanguage);
     }
 
     public static CatalogueLanguageTexts ForParentAndChild(
