@@ -82,7 +82,8 @@ internal sealed class PodcastUpdaterTestHarness
             TvShows.Object,
             NewsOrganisations.Object,
             Time,
-            logger ?? NullLogger<PodcastUpdater>.Instance);
+            logger ?? NullLogger<PodcastUpdater>.Instance,
+            NullLogger<HeroAutoPromote>.Instance);
 
         EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(

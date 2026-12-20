@@ -19,6 +19,7 @@ public class CategorisedItemProcessor(
     IPodcastAndEpisodeFactory podcastAndEpisodeFactory,
     IHeroEpisodePromoter heroEpisodePromoter,
     ILogger<CategorisedItem> logger,
+    ILogger<HeroAutoPromote> heroLogger,
     ICatalogueLanguageGate? languageGate = null,
     ICatalogueKindSubmitter? catalogueKindSubmitter = null,
     IServiceLinkConflictGate? serviceLinkConflictGate = null) : ICategorisedItemProcessor
@@ -255,8 +256,9 @@ public class CategorisedItemProcessor(
         else if (podcast is { AlwaysPromoteAsHero: true })
         {
             HeroAutoPromoteLogger.LogSkipped(
-                logger,
+                heroLogger,
                 HeroAutoPromoteSkipReason.NotCreated,
+                submitOptions.CreationSource,
                 submitResult.Episode?.Id ?? Guid.Empty,
                 podcast.Id,
                 podcast.AlwaysPromoteAsHero,
@@ -314,8 +316,9 @@ public class CategorisedItemProcessor(
                 ? HeroAutoPromoteSelector.GetCutoff(utcNow)
                 : (DateTime?)null;
             HeroAutoPromoteLogger.LogSkipped(
-                logger,
+                heroLogger,
                 skipReason,
+                creationSource,
                 episode.Id,
                 podcast.Id,
                 podcast.AlwaysPromoteAsHero,
@@ -326,7 +329,7 @@ public class CategorisedItemProcessor(
         }
 
         HeroAutoPromoteLogger.LogAttempt(
-            logger,
+            heroLogger,
             creationSource,
             podcast.Id,
             [episode.Id]);

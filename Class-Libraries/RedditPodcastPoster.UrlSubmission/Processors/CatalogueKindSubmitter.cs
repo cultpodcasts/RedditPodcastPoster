@@ -42,7 +42,7 @@ public class CatalogueKindSubmitter(
     ICatalogueParentNameGuard nameGuard,
     ICatalogueSubmitEnrichment enrichment,
     TimeProvider timeProvider,
-    ILogger<CatalogueKindSubmitter> logger) : ICatalogueKindSubmitter
+    ILogger<HeroAutoPromote> heroLogger) : ICatalogueKindSubmitter
 {
     public async Task<SubmitResult?> TrySubmit(CategorisedItem categorisedItem, SubmitOptions submitOptions)
     {
@@ -231,7 +231,7 @@ public class CatalogueKindSubmitter(
         }
 
         return CatalogueHeroAutoPromotion.PromoteIfEligible(
-            logger,
+            heroLogger,
             heroEpisodePromoter,
             timeProvider,
             searchSource.Parent,
