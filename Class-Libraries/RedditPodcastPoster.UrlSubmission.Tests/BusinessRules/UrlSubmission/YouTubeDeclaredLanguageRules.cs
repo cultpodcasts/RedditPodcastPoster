@@ -105,6 +105,7 @@ public class YouTubeDeclaredLanguageRules
     [InlineData("und")]
     [InlineData("zxx")]
     [InlineData("not-a-language")]
+    [InlineData("-nl")]
     public async Task English_missing_or_unusable_declaration_sets_no_language(string? declared)
     {
         // Arrange

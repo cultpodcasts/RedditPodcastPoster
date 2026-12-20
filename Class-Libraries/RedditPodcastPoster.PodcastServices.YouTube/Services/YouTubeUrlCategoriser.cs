@@ -169,7 +169,7 @@ public class YouTubeUrlCategoriser(
                     )
                     {
                         // #1926: YouTube's own statement of the spoken language, a signal for a new podcast's default.
-                        DefaultAudioLanguage = item.Snippet.DefaultAudioLanguage ?? item.Snippet.DefaultLanguage
+                        DefaultAudioLanguage = DeclaredLanguage(item.Snippet)
                     };
                 }
 
@@ -532,6 +532,10 @@ public class YouTubeUrlCategoriser(
                (!idMissing && youTubeUrl is not null &&
                 YouTubeIdResolver.Extract(youTubeUrl) != youTubeId);
     }
+
+    /// <summary>The language YouTube declares for a video: the spoken-audio language first, else the metadata language; null when neither is set (#1926).</summary>
+    internal static string? DeclaredLanguage(VideoSnippet snippet) =>
+        snippet.DefaultAudioLanguage ?? snippet.DefaultLanguage;
 
     /// <summary>
     /// The uploads published within <see cref="PublishThreshold"/> either side of <paramref name="expectedPublish"/>.
