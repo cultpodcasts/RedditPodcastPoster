@@ -214,7 +214,7 @@ public class EpisodeUpdateService(
         var hadAdditionalYouTube = episode.AdditionalYouTube is { Count: > 0 };
         // Taken before the change is applied: a legacy un-tweet (no stored tweet id) searches X for the post by the
         // release and length it was made with, not the ones this request writes (#1204). Never saved.
-        var tweetRemovalTarget = request.Tweeted == false && episode.Tweeted
+        var tweetRemovalTarget = request.Tweeted == false && request.MarkUnTweeted != true && episode.Tweeted
             ? new PodcastEpisode(podcast, SnapshotForRemoval(episode))
             : null;
 
@@ -360,10 +360,16 @@ public class EpisodeUpdateService(
                 removeTweetResult = RemoveTweetState.Other;
             }
 
+            var tweetPostId = episode.TweetPost;
             outcome.TweetDeleted = removeTweetResult is RemoveTweetState.Deleted or RemoveTweetState.NotFound;
             if (outcome.TweetDeleted == true)
             {
                 episode.ClearTweetState();
+            }
+            else
+            {
+                outcome.TweetRemoveState = removeTweetResult;
+                outcome.TweetPostId = string.IsNullOrWhiteSpace(tweetPostId) ? null : tweetPostId;
             }
         }
 

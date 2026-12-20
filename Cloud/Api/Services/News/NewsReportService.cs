@@ -95,9 +95,9 @@ public class NewsReportService(
             // Bluesky needs the AT URI still stored; tweeted is cleared only when the tweet was deleted.
             var outcome = new EpisodeUpdateOutcome
             {
-                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, report, target),
-                TweetDeleted = await socialRetraction.RemoveTweet(postStatus, report, target)
+                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, report, target)
             };
+            outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, report, target));
             await newsReportRepository.Save(report);
 
             // As the episode API: removed=true always deletes the search document and the short link (the newsreport
@@ -194,9 +194,9 @@ public class NewsReportService(
             // Deletes run only after the replace. A later 409 leaves the live posts in place.
             var outcome = new EpisodeUpdateOutcome
             {
-                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, latest.Item, target),
-                TweetDeleted = await socialRetraction.RemoveTweet(postStatus, latest.Item, target)
+                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, latest.Item, target)
             };
+            outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, latest.Item, target));
             var report = latest.Item;
             if (outcome.TweetDeleted == true || outcome.BlueskyPostDeleted == true)
             {
