@@ -147,7 +147,7 @@ public class RemovedContentAssessorRules
         var series = RemovedContentAssessor.Assess(episodes);
 
         // Assert
-        series.UnavailableShare.Should().Be(0.5);
+        series.RemovedShare.Should().Be(0.5);
         series.IsPublisherPurge.Should().BeFalse();
     }
 
@@ -305,9 +305,30 @@ public class RemovedContentAssessorRules
     }
 
     [Fact(DisplayName =
-        "Inconclusive episodes are left out of the purge share, because only episodes with a verdict show what " +
-        "the publisher did.")]
-    public void unknown_episodes_do_not_dilute_or_inflate_the_purge_share()
+        "A series whose YouTube videos are gone but whose episodes all hold an unchecked Spotify id is not a " +
+        "purge, because only an episode gone from every held service counts and Spotify may still serve them.")]
+    public void youtube_gone_with_unchecked_spotify_is_not_a_purge()
+    {
+        // Arrange
+        var episodes = Enumerable.Range(0, 10)
+            .Select(_ => Episode([Upload(YouTubeUploadState.NotReturned)], spotify: ServiceState.NotChecked))
+            .ToArray();
+
+        // Act
+        var series = RemovedContentAssessor.Assess(episodes);
+
+        // Assert
+        series.PartiallyUnavailable.Should().Be(10);
+        series.LikelyRemoved.Should().Be(0);
+        series.YouTubeGoneShare.Should().Be(1.0);
+        series.RemovedShare.Should().Be(0);
+        series.IsPublisherPurge.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A series with few conclusive episodes among many errored ones is inconclusive and not a purge, because " +
+        "five verdicts out of twenty-five episodes say nothing about the series.")]
+    public void unknown_dominating_the_series_is_inconclusive_not_a_purge()
     {
         // Arrange
         var episodes = Enumerable.Range(0, 5).Select(_ => GoneOnYouTube())
@@ -319,7 +340,8 @@ public class RemovedContentAssessorRules
 
         // Assert
         series.Conclusive.Should().Be(5);
-        series.UnavailableShare.Should().Be(1.0);
-        series.IsPublisherPurge.Should().BeTrue();
+        series.Unknown.Should().Be(20);
+        series.IsInconclusive.Should().BeTrue();
+        series.IsPublisherPurge.Should().BeFalse();
     }
 }

@@ -1,0 +1,63 @@
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.PodcastServices.YouTube.Thumbnails;
+using RemovedContentReport;
+using Xunit;
+
+namespace RemovedContentReport.Tests.BusinessRules;
+
+public class RemovedContentReportStructureRules
+{
+    private static readonly string[] ForbiddenNamespaceParts =
+    [
+        "EntitySearchIndexer", "D1Search", "UrlShortening", "SocialPosting", "Twitter", "Bluesky", "RedditPodcastPoster.Reddit",
+        "EpisodeLookup", "PodcastServices.Spotify", "PodcastServices.Apple", "ContentPublisher", "Cloudflare",
+        "RedditPodcastPoster.Search"
+    ];
+
+    [Fact(DisplayName =
+        "The console registers no search, D1, shortener, posting or catalogue-lookup service (by namespace; the " +
+        "write-capable Cosmos repositories from AddRepositories remain), because the " +
+        "report has no way to write to them and a later registration must break this rule.")]
+    public void console_registers_no_writer_services()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        services.AddRemovedContentReportConsoleServices();
+
+        // Assert
+        var offenders = services
+            .SelectMany(d => new[] { d.ServiceType, d.ImplementationType }.Where(t => t is not null).Select(t => t!))
+            .Select(t => t.Namespace ?? string.Empty)
+            .Where(name => ForbiddenNamespaceParts.Any(name.Contains))
+            .Distinct()
+            .ToArray();
+        offenders.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "The processor depends on exactly the two repositories (read only in use), the YouTube reader, the " +
+        "thumbnail probe and a logger, because any added dependency could be a write path and must be reviewed.")]
+    public void processor_constructor_dependencies_are_pinned()
+    {
+        // Arrange
+        var constructor = typeof(RemovedContentReportProcessor).GetConstructors().Should().ContainSingle().Subject;
+
+        // Act
+        var dependencies = constructor.GetParameters().Select(p => p.ParameterType).ToArray();
+
+        // Assert
+        dependencies.Should().BeEquivalentTo(
+        [
+            typeof(IPodcastRepository),
+            typeof(IEpisodeRepository),
+            typeof(IYouTubeVideoStatusReader),
+            typeof(IYouTubeThumbnailResolver),
+            typeof(ILogger<RemovedContentReportProcessor>)
+        ]);
+    }
+}

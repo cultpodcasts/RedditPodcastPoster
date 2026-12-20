@@ -351,6 +351,7 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 | `-p, --podcast` | Exact podcast name or file key (must match exactly one) |
 | `-i, --podcast-id` | Podcast GUID (alternative to `--podcast`) |
 | `--max-quota-units` | YouTube quota budget (default `50`; one `videos.list` call of up to 50 ids is one unit) |
+| `--max-thumbnail-probes` | Most stored thumbnails to probe, newest first, 4 at a time (default `200`) |
 | `--skip-thumbnails` | Do not probe the stored YouTube thumbnails |
 | `--include-all` | Also list Available and Unknown episodes |
 

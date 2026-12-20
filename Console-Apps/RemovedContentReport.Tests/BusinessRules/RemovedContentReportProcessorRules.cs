@@ -276,4 +276,31 @@ public class RemovedContentReportProcessorRules
         exit.Should().Be(RemovedContentReportProcessor.ExitPodcastNotResolved);
         report.Should().Contain(_podcast.Id.ToString()).And.Contain(other.Id.ToString());
     }
+
+    private static Episode EpisodeWithImage(DomainTestFixture fixture, Podcast podcast) =>
+        fixture.CreateStoredEpisode(podcast, e =>
+        {
+            var id = fixture.CreateYouTubeId();
+            EpisodeServicePresence.SetYouTubeIdentity(e, id);
+            EpisodeServicePresence.Upsert(e, ServiceKeys.YouTube, fixture.DefaultYouTubeUrl(id), fixture.DefaultYouTubeImage(id));
+        });
+
+    [Fact(DisplayName =
+        "At most --max-thumbnail-probes stored images are downloaded and the rest are not checked, because the " +
+        "weak signal must not stretch a run over hundreds of slow CDN responses.")]
+    public async Task thumbnail_probes_are_capped()
+    {
+        // Arrange
+        GivenEpisodes(EpisodeWithImage(_fixture, _podcast), EpisodeWithImage(_fixture, _podcast), EpisodeWithImage(_fixture, _podcast));
+        _mocker.GetMock<IYouTubeThumbnailResolver>()
+            .Setup(r => r.IsStoredImageUsableAsync(It.IsAny<Uri>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        // Act
+        await Run(ById(r => r.MaxThumbnailProbes = 2));
+
+        // Assert
+        _mocker.GetMock<IYouTubeThumbnailResolver>().Verify(
+            r => r.IsStoredImageUsableAsync(It.IsAny<Uri>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
 }

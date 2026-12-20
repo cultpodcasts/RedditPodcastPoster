@@ -8,7 +8,7 @@ link or post. A removal stays a curator decision made later through the existing
 ```powershell
 dotnet run --project Console-Apps/RemovedContentReport -- --podcast "Jenesis Productions"
 # or: --podcast-id <guid> | --podcast jenesis_productions (file key)
-# options: --max-quota-units 50 (default) · --skip-thumbnails · --include-all
+# options: --max-quota-units 50 (default) · --max-thumbnail-probes 200 · --skip-thumbnails · --include-all
 ```
 
 Needs the shared console user-secrets / `RedditPodcastPoster_` env vars: `cosmosdb:*` (read) and one
@@ -22,7 +22,7 @@ Needs the shared console user-secrets / `RedditPodcastPoster_` env vars: `cosmos
 | YouTube video not returned / private / deleted / rejected | batched `videos.list?part=status`, 50 ids a call, 1 quota unit a call, counted and printed, capped by `--max-quota-units` | strong |
 | Spotify / Apple not found | **not in v1** (see gap below); the verdict rules already accept it, counted only when the lookup says not-found, never on error or rate limit | strong |
 | Stored YouTube thumbnail serves no real image | `IYouTubeThumbnailResolver.IsStoredImageUsableAsync` (no quota); a timeout is a failed check, never "unusable" | weak: corroborates, never decides |
-| Series pattern | more than half of the conclusive episodes unavailable, with at least 5 conclusive | corroborates every candidate (confidence to High) |
+| Series pattern | more than half of the conclusive episodes LikelyRemoved (gone from every held service; PartiallyUnavailable never counts), at least 5 conclusive, and not more Unknown than conclusive. The report also prints the YouTube-side share (LikelyRemoved + PartiallyUnavailable) separately, labelled as such | corroborates every candidate (confidence to High) |
 
 Rules (pure, `Console-Apps/RemovedContentReport/Detection/RemovedContentAssessor.cs`, tests `RemovedContentAssessorRules`):
 an episode is **Available** if any held service (a YouTube upload including an `additionalYouTube` alternate, Spotify, Apple) has it;
@@ -77,3 +77,17 @@ Curator apply / UI: list candidates from this report, confirm per episode, set `
 keep short-link behaviour and D1 delete as the route does them, backup first (fresh full CosmosDbDownloader dump) and
 Jon's typed approval. Also: scheduled spot checks (random sample, budgeted quota, stable Warning-level log prefixes), and the
 Spotify/Apple exists-by-id lookup.
+
+## Zero-writes guarantee: how it is held
+
+`AddRepositories()` registers write-capable Cosmos repositories, so the guarantee is not that writing is impossible: it is that the
+processor has no write path, backed by structure rules (`RemovedContentReportStructureRules`): the console's real
+`AddRemovedContentReportConsoleServices()` registrations contain no search, D1, shortener, posting, EpisodeLookup, Spotify, Apple,
+content-publisher or Cloudflare namespace, and the processor's constructor dependencies are pinned by reflection, so adding a
+writer fails a test. A read-only repository wrapper would make it structural; it is a follow-up, not in this slice.
+
+## Thumbnail probe bounds
+
+Stored images are probed newest first, at most `--max-thumbnail-probes` (default 200), 4 at a time; the rest are NotChecked.
+`IsStoredImageUsableAsync` treats any non-2xx answer, 429 and 5xx included, as unusable (a failed check at worst: the signal is weak
+and never decides); a timeout is a failed check.

@@ -46,6 +46,8 @@ public class RemovedContentReportProcessor(
         var videoIds = episodes.SelectMany(YouTubeIdsOf).ToArray();
         var statuses = await youTubeVideoStatusReader.ReadAsync(videoIds, request.MaxQuotaUnits, cancellationToken);
 
+        var thumbnails = await ProbeThumbnails(episodes, request, cancellationToken);
+
         var signals = new List<EpisodeSignals>(episodes.Count);
         foreach (var episode in episodes)
         {
@@ -62,7 +64,7 @@ public class RemovedContentReportProcessor(
                 // side-effect-free existence check (see docs/removed-content-detection.md), so a held id is NotChecked.
                 EpisodeServicePresence.SpotifyEpisodeId(episode) is null ? ServiceState.NoId : ServiceState.NotChecked,
                 EpisodeServicePresence.AppleEpisodeId(episode) is null ? ServiceState.NoId : ServiceState.NotChecked,
-                await ProbeThumbnail(episode, request.SkipThumbnails, cancellationToken)));
+                thumbnails[episode.Id]));
         }
 
         var series = RemovedContentAssessor.Assess(signals);
@@ -131,19 +133,58 @@ public class RemovedContentReportProcessor(
         return ids;
     }
 
-    private async Task<ThumbnailState> ProbeThumbnail(Episode episode, bool skip, CancellationToken cancellationToken)
+    private const int ThumbnailProbeParallelism = 4;
+
+    /// <summary>
+    /// Probes at most <see cref="RemovedContentReportRequest.MaxThumbnailProbes"/> stored images (newest first),
+    /// <see cref="ThumbnailProbeParallelism"/> at a time; the rest are NotChecked. A non-2xx answer (429 and 5xx
+    /// included) counts as unusable, a timeout as a failed check: the signal is weak and never decides.
+    /// </summary>
+    private async Task<Dictionary<Guid, ThumbnailState>> ProbeThumbnails(
+        IReadOnlyList<Episode> episodes, RemovedContentReportRequest request, CancellationToken cancellationToken)
     {
-        var image = EpisodeServicePresence.TryGetImage(episode, ServiceKeys.YouTube);
-        if (image is null)
+        var states = new Dictionary<Guid, ThumbnailState>();
+        var toProbe = new List<(Guid Id, Uri Image)>();
+        foreach (var episode in episodes.OrderByDescending(e => e.ReleaseSort))
         {
-            return ThumbnailState.NoImage;
+            var image = EpisodeServicePresence.TryGetImage(episode, ServiceKeys.YouTube);
+            if (image is null)
+            {
+                states[episode.Id] = ThumbnailState.NoImage;
+            }
+            else if (request.SkipThumbnails || toProbe.Count >= request.MaxThumbnailProbes)
+            {
+                states[episode.Id] = ThumbnailState.NotChecked;
+            }
+            else
+            {
+                toProbe.Add((episode.Id, image));
+            }
         }
 
-        if (skip)
+        using var gate = new SemaphoreSlim(ThumbnailProbeParallelism);
+        var results = await Task.WhenAll(toProbe.Select(async probe =>
         {
-            return ThumbnailState.NotChecked;
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                return (probe.Id, State: await ProbeThumbnail(probe.Image, cancellationToken));
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }));
+        foreach (var (id, state) in results)
+        {
+            states[id] = state;
         }
 
+        return states;
+    }
+
+    private async Task<ThumbnailState> ProbeThumbnail(Uri image, CancellationToken cancellationToken)
+    {
         try
         {
             return await youTubeThumbnailResolver.IsStoredImageUsableAsync(image, cancellationToken)
@@ -183,11 +224,12 @@ public class RemovedContentReportProcessor(
             $"Available {series.Available}; Unknown {series.Unknown}");
         output.WriteLine(string.Format(
             inv,
-            "Series pattern: {0} of {1} conclusive episodes unavailable ({2:P0}); publisher purge: {3}",
-            series.LikelyRemoved + series.PartiallyUnavailable,
+            "Series pattern: {0} of {1} conclusive episodes gone from every held service ({2:P0}); YouTube-side unavailable (incl. other services unchecked): {3:P0}; publisher purge: {4}",
+            series.LikelyRemoved,
             series.Conclusive,
-            series.UnavailableShare,
-            series.IsPublisherPurge ? "YES" : series.IsInconclusive ? "INCONCLUSIVE (too few conclusive episodes)" : "no"));
+            series.RemovedShare,
+            series.YouTubeGoneShare,
+            series.IsPublisherPurge ? "YES" : series.IsInconclusive ? "INCONCLUSIVE (too few conclusive episodes, or more Unknown than conclusive)" : "no"));
         output.WriteLine();
 
         var listed = series.Episodes

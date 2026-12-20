@@ -13,7 +13,8 @@ namespace RemovedContentReport.Detection;
 /// <item>One service gone and the rest unchecked is <see cref="RemovalVerdict.PartiallyUnavailable"/>.</item>
 /// <item>A thumbnail that fails is weak evidence: it never creates a verdict, and may only lift confidence.</item>
 /// <item>A series with MORE than <see cref="SeriesPatternThresholds.PurgeShare"/> of its conclusive episodes
-/// unavailable (and at least <see cref="SeriesPatternThresholds.MinConclusiveEpisodes"/> of them) is a
+/// LikelyRemoved (PartiallyUnavailable never counts), with at least <see cref="SeriesPatternThresholds.MinConclusiveEpisodes"/>
+/// conclusive and no more Unknown than conclusive episodes, is a
 /// publisher purge, which corroborates each candidate.</item>
 /// </list>
 /// </summary>
@@ -35,15 +36,16 @@ public static class RemovedContentAssessor
 
         var count = (RemovalVerdict verdict) => assessments.Count(a => a.Verdict == verdict);
         var conclusive = assessments.Count(a => a.Verdict != RemovalVerdict.Unknown);
-        var unavailable = count(RemovalVerdict.LikelyRemoved) + count(RemovalVerdict.PartiallyUnavailable);
-        var enoughToJudge = conclusive >= thresholds.MinConclusiveEpisodes;
-        var isPurge = enoughToJudge && (double)unavailable / conclusive > thresholds.PurgeShare;
+        var removed = count(RemovalVerdict.LikelyRemoved);
+        var unknown = count(RemovalVerdict.Unknown);
+        var enoughToJudge = conclusive >= thresholds.MinConclusiveEpisodes && unknown <= conclusive;
+        var isPurge = enoughToJudge && (double)removed / conclusive > thresholds.PurgeShare;
 
         if (isPurge)
         {
             for (var i = 0; i < assessments.Count; i++)
             {
-                assessments[i] = CorroborateWithPattern(assessments[i], unavailable, conclusive);
+                assessments[i] = CorroborateWithPattern(assessments[i], removed, conclusive);
             }
         }
 
@@ -57,7 +59,7 @@ public static class RemovedContentAssessor
             IsInconclusive: assessments.Count > 0 && !enoughToJudge);
     }
 
-    private static EpisodeAssessment CorroborateWithPattern(EpisodeAssessment assessment, int unavailable, int conclusive)
+    private static EpisodeAssessment CorroborateWithPattern(EpisodeAssessment assessment, int removed, int conclusive)
     {
         if (assessment.Verdict != RemovalVerdict.LikelyRemoved)
         {
@@ -71,7 +73,7 @@ public static class RemovedContentAssessor
                 .Append(new Evidence(
                     EvidenceStrength.Info,
                     "Series",
-                    $"publisher-purge pattern: {unavailable} of {conclusive} conclusive episodes are unavailable"))
+                    $"publisher-purge pattern: {removed} of {conclusive} conclusive episodes are gone from every held service"))
                 .ToArray()
         };
     }

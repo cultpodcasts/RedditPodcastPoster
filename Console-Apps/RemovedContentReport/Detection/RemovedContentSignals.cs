@@ -109,7 +109,7 @@ public sealed record EpisodeAssessment(
 
 /// <summary>Thresholds for the parent-level pattern.</summary>
 /// <param name="MinConclusiveEpisodes">Fewer conclusive episodes than this is never called a purge.</param>
-/// <param name="PurgeShare">A purge needs MORE than this share of the conclusive episodes unavailable.</param>
+/// <param name="PurgeShare">A purge needs MORE than this share of the conclusive episodes LikelyRemoved (gone from every held service).</param>
 public sealed record SeriesPatternThresholds(int MinConclusiveEpisodes = 5, double PurgeShare = 0.5);
 
 public sealed record SeriesAssessment(
@@ -126,7 +126,10 @@ public sealed record SeriesAssessment(
     /// <summary>Episodes with a verdict other than <see cref="RemovalVerdict.Unknown"/>.</summary>
     public int Conclusive => Available + LikelyRemoved + PartiallyUnavailable;
 
-    /// <summary>LikelyRemoved plus PartiallyUnavailable over the conclusive episodes (0 when none).</summary>
-    public double UnavailableShare =>
+    /// <summary>YouTube-side only: LikelyRemoved plus PartiallyUnavailable over the conclusive episodes (0 when none).</summary>
+    public double YouTubeGoneShare =>
         Conclusive == 0 ? 0 : (double)(LikelyRemoved + PartiallyUnavailable) / Conclusive;
+
+    /// <summary>LikelyRemoved (gone from every held service) over the conclusive episodes (0 when none).</summary>
+    public double RemovedShare => Conclusive == 0 ? 0 : (double)LikelyRemoved / Conclusive;
 }
