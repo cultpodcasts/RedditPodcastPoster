@@ -35,7 +35,10 @@ public sealed class SocialPostState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? BlueskyPost { get; set; }
 
-    /// <summary>The state of <paramref name="source"/>, or null when nothing was posted, tweeted or skipped.</summary>
+    /// <summary>
+    /// The state of <paramref name="source"/>, or null when nothing was posted or tweeted. #1911: a skip reason is not a
+    /// post and is never recorded (<see cref="TweetSkipReason"/> stays on the type to read documents stored earlier).
+    /// </summary>
     public static SocialPostState? From(IPromotable source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -44,18 +47,20 @@ public sealed class SocialPostState
             Posted = source.Posted,
             OldTweeted = source.OldTweeted,
             TweetPost = source.TweetPost,
-            TweetSkipReason = source.TweetSkipReason,
             OldBlueskyPosted = source.OldBlueskyPosted,
             BlueskyPost = source.BlueskyPost
         };
-        return state.Posted || source.Tweeted || source.BlueskyPosted ? state : null;
+        var tweeted = source.OldTweeted == true || !string.IsNullOrWhiteSpace(source.TweetPost);
+        return state.Posted || tweeted || source.BlueskyPosted ? state : null;
     }
 
     /// <summary>
     /// #1905: a trailer saved by code from before #1898 holds no state while its source episode row still exists (an
     /// interrupted attach). Returns the state to write onto such a trailer: the episode's state when the trailer has
     /// none, else null (nothing to write). An existing state is never replaced, so the resume stays idempotent and
-    /// an unposted episode writes nothing.
+    /// an unposted episode writes nothing. All-or-nothing by design (#1911, keeps the #1906 behaviour): a trailer that
+    /// holds any state, even a partial one, is left as it is, never topped up field by field, because a trailer saved by
+    /// #1898 code already holds the episode's whole state and a per-field merge could only mix two moments in time.
     /// </summary>
     public static SocialPostState? BackfillFor(SocialPostState? existing, IPromotable source) =>
         existing is null ? From(source) : null;

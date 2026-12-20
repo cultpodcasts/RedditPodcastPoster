@@ -42,14 +42,13 @@ public class CarriedPostStateRules
     }
 
     [Fact(DisplayName =
-        "Carrying legacy tweeted and bluesky flags and a tweet skip reason sets the same flags on the target, because the posters treat every one of them as done.")]
-    public void carry_keeps_the_legacy_flags_and_the_skip_reason()
+        "Carrying the legacy tweeted and bluesky flags sets the same flags on the target, because the posters treat every real post marker as done.")]
+    public void carry_keeps_the_legacy_flags()
     {
         // Arrange
         var source = NewEpisode();
         source.OldTweeted = true;
         source.OldBlueskyPosted = true;
-        source.TweetSkipReason = _fixture.CreateTitle();
         var target = NewEpisode();
 
         // Act
@@ -58,7 +57,123 @@ public class CarriedPostStateRules
         // Assert
         target.OldTweeted.Should().BeTrue();
         target.OldBlueskyPosted.Should().BeTrue();
-        target.TweetSkipReason.Should().Be(source.TweetSkipReason);
+        target.Tweeted.Should().BeTrue();
+        target.BlueskyPosted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "A source whose only X state is a tweet skip reason carries nothing, because the reason described that item's own title budget and a skip is not a post (#1911).")]
+    public void carry_of_a_skip_reason_only_source_carries_nothing()
+    {
+        // Arrange
+        var source = NewEpisode();
+        source.TweetSkipReason = _fixture.CreateTitle();
+        var target = NewEpisode();
+
+        // Act
+        var changed = PostStateCarry.Carry(source, target);
+
+        // Assert
+        changed.Should().BeFalse();
+        target.TweetSkipReason.Should().BeNull();
+        target.Tweeted.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A source with a real tweet and a skip reason carries the tweet but never the skip reason, so the target is marked tweeted by a post and not by a skip (#1911).")]
+    public void carry_takes_the_real_tweet_and_leaves_the_skip_reason()
+    {
+        // Arrange
+        var source = NewEpisode();
+        source.TweetPost = _fixture.CreateTitle();
+        source.TweetSkipReason = _fixture.CreateTitle();
+        var target = NewEpisode();
+
+        // Act
+        PostStateCarry.Carry(source, target);
+
+        // Assert
+        target.TweetPost.Should().Be(source.TweetPost);
+        target.TweetSkipReason.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "A source with a skip reason and a Bluesky post carries the Bluesky post only, so the X side of the target stays postable (#1911).")]
+    public void carry_of_a_skip_reason_does_not_hold_back_the_bluesky_post()
+    {
+        // Arrange
+        var source = NewEpisode();
+        source.TweetSkipReason = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        var target = NewEpisode();
+
+        // Act
+        var changed = PostStateCarry.Carry(source, target);
+
+        // Assert
+        changed.Should().BeTrue();
+        target.BlueskyPost.Should().Be(source.BlueskyPost);
+        target.Tweeted.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "The state recorded for a trailer is null for an episode whose only X state is a skip reason, and never holds a skip reason, because a skip is not carried (#1911).")]
+    public void trailer_post_state_never_holds_a_skip_reason()
+    {
+        // Arrange
+        var skipOnly = NewEpisode();
+        skipOnly.TweetSkipReason = _fixture.CreateTitle();
+        var posted = NewEpisode();
+        posted.Posted = true;
+        posted.TweetSkipReason = _fixture.CreateTitle();
+
+        // Act
+        var none = SocialPostState.From(skipOnly);
+        var state = SocialPostState.From(posted);
+
+        // Assert
+        none.Should().BeNull();
+        state!.Posted.Should().BeTrue();
+        state.TweetSkipReason.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Releasing a carried state lowers the target's tweet id and Bluesky post only when each equals the source's id, because an equal id proves it came from the source (#1911).")]
+    public void release_lowers_only_flags_whose_id_equals_the_sources()
+    {
+        // Arrange
+        var source = NewEpisode();
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        var target = NewEpisode();
+        target.TweetPost = source.TweetPost;
+        target.BlueskyPost = _fixture.CreateTitle();
+
+        // Act
+        var changed = PostStateCarry.Release(source, target);
+
+        // Assert
+        changed.Should().BeTrue();
+        target.TweetPost.Should().BeNull();
+        target.BlueskyPost.Should().NotBeNull().And.NotBe(source.BlueskyPost);
+    }
+
+    [Fact(DisplayName =
+        "Releasing never lowers a flag that has no id, because a legacy flag cannot be told apart from the target's own (#1911).")]
+    public void release_keeps_flags_with_no_id()
+    {
+        // Arrange
+        var source = NewEpisode();
+        source.TweetPost = _fixture.CreateTitle();
+        var target = NewEpisode();
+        target.OldTweeted = true;
+        target.OldBlueskyPosted = true;
+
+        // Act
+        var changed = PostStateCarry.Release(source, target);
+
+        // Assert
+        changed.Should().BeFalse();
         target.Tweeted.Should().BeTrue();
         target.BlueskyPosted.Should().BeTrue();
     }
