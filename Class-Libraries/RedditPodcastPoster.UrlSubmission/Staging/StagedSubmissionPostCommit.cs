@@ -33,7 +33,8 @@ public sealed class StagedSubmissionPostCommit(
     IHeroEpisodePromoter heroEpisodePromoter,
     IStagedSubmissionSearchUploader searchUploader,
     TimeProvider timeProvider,
-    ILogger<StagedSubmissionPostCommit> logger) : IStagedSubmissionPostCommit
+    ILogger<StagedSubmissionPostCommit> logger,
+    ILogger<HeroAutoPromote> heroLogger) : IStagedSubmissionPostCommit
 {
     public async Task<StagedPostCommitResult> RunAsync(StagedCommittedItem item, CancellationToken cancellationToken = default)
     {
@@ -83,7 +84,7 @@ public sealed class StagedSubmissionPostCommit(
         var indexed = await UploadSafely(
             () => searchUploader.UploadPodcastEpisodeAsync(item.ChildId, cancellationToken), item.ChildId);
         await CatalogueHeroAutoPromotion.PromoteIfEligible(
-            logger, heroEpisodePromoter, timeProvider, podcast, episode, item.ChildId, EpisodeCreationSource.SubmitUrl);
+            heroLogger, heroEpisodePromoter, timeProvider, podcast, episode, item.ChildId, EpisodeCreationSource.SubmitUrl);
         return new StagedPostCommitResult(indexed, HeroChecked: true);
     }
 
@@ -146,7 +147,7 @@ public sealed class StagedSubmissionPostCommit(
     {
         var indexed = await UploadSafely(() => searchUploader.UploadEpisodeAsync(source, cancellationToken), playableId);
         await CatalogueHeroAutoPromotion.PromoteIfEligible(
-            logger, heroEpisodePromoter, timeProvider, source.Parent, source.Episode, playableId, EpisodeCreationSource.SubmitUrl);
+            heroLogger, heroEpisodePromoter, timeProvider, source.Parent, source.Episode, playableId, EpisodeCreationSource.SubmitUrl);
         return new StagedPostCommitResult(indexed, HeroChecked: true);
     }
 

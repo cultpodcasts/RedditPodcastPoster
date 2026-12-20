@@ -44,7 +44,8 @@ public class CatalogueParentSubmitter(
     ICatalogueLanguageGate languageGate,
     IHeroEpisodePromoter heroEpisodePromoter,
     TimeProvider timeProvider,
-    ILogger<CatalogueParentSubmitter> logger) : ICatalogueParentSubmitter
+    ILogger<CatalogueParentSubmitter> logger,
+    ILogger<HeroAutoPromote> heroLogger) : ICatalogueParentSubmitter
 {
     public async Task<SubmitResult> Submit(
         CatalogueParentMatch parent,
@@ -286,7 +287,7 @@ public class CatalogueParentSubmitter(
     /// <summary>Same rule as <c>CategorisedItemProcessor</c> for a podcast: flag on, not ignored / removed, in the week window.</summary>
     private Task PromoteIfEligible(Podcast transient, Episode episode, Guid playableId, SubmitOptions submitOptions) =>
         CatalogueHeroAutoPromotion.PromoteIfEligible(
-            logger, heroEpisodePromoter, timeProvider, transient, episode, playableId, submitOptions.CreationSource);
+            heroLogger, heroEpisodePromoter, timeProvider, transient, episode, playableId, submitOptions.CreationSource);
 
     /// <summary>What the podcast enricher may change on a matched episode, copied back onto the stored playable.</summary>
     private static void ApplyEnrichment(Episode merged, Playable target)
