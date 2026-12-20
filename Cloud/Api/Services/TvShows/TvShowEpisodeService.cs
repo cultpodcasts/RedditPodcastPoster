@@ -113,9 +113,9 @@ public class TvShowEpisodeService(
             // Bluesky needs the AT URI still stored; tweeted is cleared only when the tweet was deleted.
             var outcome = new EpisodeUpdateOutcome
             {
-                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, episode, target),
-                TweetDeleted = await socialRetraction.RemoveTweet(postStatus, episode, target)
+                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, episode, target)
             };
+            outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, episode, target));
             await tvShowEpisodeRepository.Save(episode);
 
             // As news reports: removed=true always deletes the search document and the short link (the sibling pull
@@ -244,9 +244,9 @@ public class TvShowEpisodeService(
             // Deletes run only after the replace. A later 409 leaves the live posts in place.
             var outcome = new EpisodeUpdateOutcome
             {
-                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, latest.Item, target),
-                TweetDeleted = await socialRetraction.RemoveTweet(postStatus, latest.Item, target)
+                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, latest.Item, target)
             };
+            outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, latest.Item, target));
             var saved = latest.Item;
             if (outcome.TweetDeleted == true || outcome.BlueskyPostDeleted == true)
             {

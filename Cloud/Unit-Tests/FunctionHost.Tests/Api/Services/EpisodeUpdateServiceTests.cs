@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Moq.AutoMock;
+using Api.Dtos.Extensions;
 using Api.Models;
 using Api.Resolvers;
 using Api.Services.Episodes;
@@ -582,6 +583,143 @@ public class EpisodeUpdateServiceTests
         var podcast = _fixture.CreatePodcast(p => p.Id = splitOff.PodcastId);
         _resolved = new PodcastEpisodeResolverResponse(splitOff, podcast, PodcastEpisodeResolveState.Resolved);
         return (splitOff, podcast);
+    }
+
+    [Theory(DisplayName =
+        "Plain English rule: when markUnTweeted is sent, then the tweeted state and the stored tweet id are cleared and saved with no call to X, because the curator deleted the post by hand after X quota blocked the delete (#1924).")]
+    [InlineData("1234567890123456789")]
+    [InlineData(null)]
+    public async Task update_mark_untweeted_clears_state_without_calling_x(string? tweetId)
+    {
+        // Arrange
+        var (episode, podcast) = ResolvedOldPair(e =>
+        {
+            e.OldTweeted = true;
+            e.TweetPost = tweetId;
+            e.Posted = true;
+            e.BlueskyPost = "at://did:plc:example/app.bsky.feed.post/3k2yuhir2j2";
+        });
+        var sut = _mocker.CreateInstance<EpisodeUpdateService>();
+
+        // Act
+        var result = await sut.UpdateAsync(
+            new EpisodeChangeRequestWrapper(podcast.Id, episode.Id, new EpisodeChangeRequest { MarkUnTweeted = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(EpisodeUpdateStatus.Accepted);
+        _saved.Should().Be(episode);
+        episode.Tweeted.Should().BeFalse();
+        episode.TweetPost.Should().BeNull();
+        episode.Posted.Should().BeTrue();
+        episode.BlueskyPost.Should().NotBeNull();
+        result.Outcome!.TweetDeleted.Should().BeNull();
+        _mocker.GetMock<ITweetManager>().Verify(m => m.RemoveTweet(It.IsAny<PodcastEpisode>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when markUnTweeted is sent for an episode that is not tweeted, then nothing changes and X is not called, because the mark is idempotent (#1924).")]
+    public async Task update_mark_untweeted_is_idempotent()
+    {
+        // Arrange
+        var (episode, podcast) = ResolvedOldPair(e => e.OldTweeted = null);
+        var sut = _mocker.CreateInstance<EpisodeUpdateService>();
+
+        // Act
+        var first = await sut.UpdateAsync(
+            new EpisodeChangeRequestWrapper(podcast.Id, episode.Id, new EpisodeChangeRequest { MarkUnTweeted = true }),
+            CancellationToken.None);
+        var second = await sut.UpdateAsync(
+            new EpisodeChangeRequestWrapper(podcast.Id, episode.Id, new EpisodeChangeRequest { MarkUnTweeted = true }),
+            CancellationToken.None);
+
+        // Assert
+        first.Status.Should().Be(EpisodeUpdateStatus.Accepted);
+        second.Status.Should().Be(EpisodeUpdateStatus.Accepted);
+        episode.Tweeted.Should().BeFalse();
+        _mocker.GetMock<ITweetManager>().Verify(m => m.RemoveTweet(It.IsAny<PodcastEpisode>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when markUnTweeted and tweeted=false are sent together, then X is not called, because the mark wins and never triggers a delete (#1924).")]
+    public async Task update_mark_untweeted_wins_over_tweeted_false()
+    {
+        // Arrange
+        var (episode, podcast) = ResolvedOldPair(e =>
+        {
+            e.OldTweeted = true;
+            e.TweetPost = "1234567890123456789";
+        });
+        var sut = _mocker.CreateInstance<EpisodeUpdateService>();
+
+        // Act
+        await sut.UpdateAsync(
+            new EpisodeChangeRequestWrapper(podcast.Id, episode.Id,
+                new EpisodeChangeRequest { Tweeted = false, MarkUnTweeted = true }),
+            CancellationToken.None);
+
+        // Assert
+        episode.Tweeted.Should().BeFalse();
+        _mocker.GetMock<ITweetManager>().Verify(m => m.RemoveTweet(It.IsAny<PodcastEpisode>()), Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "Plain English rule: when an un-tweet is not deleted, then the outcome names the reason (quota or other failure) and the stored tweet id, and the id is left out when none was stored, so the curator can delete the post by hand (#1924).")]
+    [InlineData(RemoveTweetState.TooManyRequests, global::Api.Dtos.TweetDeleteFailure.TooManyRequests, "1234567890123456789")]
+    [InlineData(RemoveTweetState.Other, global::Api.Dtos.TweetDeleteFailure.Failed, "1234567890123456789")]
+    [InlineData(RemoveTweetState.TooManyRequests, global::Api.Dtos.TweetDeleteFailure.TooManyRequests, null)]
+    public async Task update_untweet_not_deleted_reports_reason_and_post_id(
+        RemoveTweetState state, global::Api.Dtos.TweetDeleteFailure expected, string? tweetId)
+    {
+        // Arrange
+        var (episode, podcast) = ResolvedOldPair(e =>
+        {
+            e.OldTweeted = true;
+            e.TweetPost = tweetId;
+        });
+        _mocker.GetMock<ITweetManager>()
+            .Setup(m => m.RemoveTweet(It.IsAny<PodcastEpisode>()))
+            .ReturnsAsync(state);
+        var sut = _mocker.CreateInstance<EpisodeUpdateService>();
+
+        // Act
+        var result = await sut.UpdateAsync(
+            new EpisodeChangeRequestWrapper(podcast.Id, episode.Id, new EpisodeChangeRequest { Tweeted = false }),
+            CancellationToken.None);
+
+        // Assert
+        var dto = result.Outcome!.ToDto();
+        dto.TweetDeleted.Should().BeFalse();
+        dto.TweetDeleteFailure.Should().Be(expected);
+        dto.TweetPostId.Should().Be(tweetId);
+        episode.Tweeted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when an un-tweet deletes the post, then the outcome carries no failure reason and no post id, because there is nothing left to delete by hand (#1924).")]
+    public async Task update_untweet_deleted_reports_no_reason()
+    {
+        // Arrange
+        var (episode, podcast) = ResolvedOldPair(e =>
+        {
+            e.OldTweeted = true;
+            e.TweetPost = "1234567890123456789";
+        });
+        _mocker.GetMock<ITweetManager>()
+            .Setup(m => m.RemoveTweet(It.IsAny<PodcastEpisode>()))
+            .ReturnsAsync(RemoveTweetState.Deleted);
+        var sut = _mocker.CreateInstance<EpisodeUpdateService>();
+
+        // Act
+        var result = await sut.UpdateAsync(
+            new EpisodeChangeRequestWrapper(podcast.Id, episode.Id, new EpisodeChangeRequest { Tweeted = false }),
+            CancellationToken.None);
+
+        // Assert
+        var dto = result.Outcome!.ToDto();
+        dto.TweetDeleted.Should().BeTrue();
+        dto.TweetDeleteFailure.Should().BeNull();
+        dto.TweetPostId.Should().BeNull();
     }
 
     private (Episode Episode, Podcast Podcast) ResolvedOldPair(Action<Episode>? customize = null)
