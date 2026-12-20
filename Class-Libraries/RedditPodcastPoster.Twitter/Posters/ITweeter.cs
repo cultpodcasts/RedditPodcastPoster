@@ -7,6 +7,5 @@ public interface ITweeter
 {
     Task Tweet(
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         IReadOnlyList<PodcastEpisode>? preloadedRecentCandidates = null);
 }

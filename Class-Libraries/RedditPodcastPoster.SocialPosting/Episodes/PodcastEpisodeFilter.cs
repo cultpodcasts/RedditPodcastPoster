@@ -17,21 +17,6 @@ public class PodcastEpisodeFilter(
     private readonly DelayedYouTubePublication _delayedYouTubePublicationSettings =
         delayedYouTubePublicationSettings.Value;
 
-    public Task<IEnumerable<PodcastEpisode>> GetNewEpisodesReleasedSince(
-        IEnumerable<PodcastEpisode> podcastEpisodes,
-        DateTime since,
-        bool youTubeRefreshed,
-        bool spotifyRefreshed)
-    {
-        var resolvedPodcastEpisodeSince = podcastEpisodes
-            .Where(x => IsReadyToPost(x.Podcast, x.Episode, since))
-            .Where(x => !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
-            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed, spotifyRefreshed))
-            .ToArray();
-
-        return Task.FromResult<IEnumerable<PodcastEpisode>>(resolvedPodcastEpisodeSince);
-    }
-
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedEpisodes(
         Podcast podcast,
         IEnumerable<Episode> episodes,
@@ -103,7 +88,6 @@ public class PodcastEpisodeFilter(
         Podcast podcast,
         IEnumerable<Episode> episodes,
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         int numberOfDays)
     {
         if (podcast.Removed == true)
@@ -123,7 +107,7 @@ public class PodcastEpisodeFilter(
                 !x.Episode.IsHeldForApproval() &&
                 HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable: false) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
-            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed, spotifyRefreshed))
+            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
             .ToArray();
         if (!podcastEpisodes.Any())
@@ -140,7 +124,6 @@ public class PodcastEpisodeFilter(
         Podcast podcast,
         IEnumerable<Episode> episodes,
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         int numberOfDays)
     {
         if (podcast.Removed == true)
@@ -162,14 +145,14 @@ public class PodcastEpisodeFilter(
                 !x.Episode.IsHeldForApproval() &&
                 HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable: false) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
-            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed, spotifyRefreshed))
+            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
             .ToArray();
         if (!podcastEpisodes.Any())
         {
             logger.LogInformation(
-                "No Podcast-Episode found ready to Bluesky for podcast '{PodcastName}' with podcast-id '{PodcastId}'. Candidate-episodes: {candidateCount}, released-since: '{releasedSince:u}', youTubeRefreshed: {youTubeRefreshed}, spotifyRefreshed: {spotifyRefreshed}.",
-                podcast.Name, podcast.Id, episodeArray.Length, since, youTubeRefreshed, spotifyRefreshed);
+                "No Podcast-Episode found ready to Bluesky for podcast '{PodcastName}' with podcast-id '{PodcastId}'. Candidate-episodes: {candidateCount}, released-since: '{releasedSince:u}', youTubeRefreshed: {youTubeRefreshed}.",
+                podcast.Name, podcast.Id, episodeArray.Length, since, youTubeRefreshed);
         }
 
         return Task.FromResult<IEnumerable<PodcastEpisode>>(podcastEpisodes);
@@ -259,44 +242,10 @@ public class PodcastEpisodeFilter(
         cataloguePlayable
             ? HasCataloguePostableUrl(podcast, episode)
             : HasPodcastPostableUrl(podcast, episode);
-    private bool IsReadyToPost(Podcast podcast, Episode episode, DateTime since)
-    {
-        // #1484: an episode held for curator approval is never posted, whatever its other flags say.
-        if (episode.Posted || episode.Ignored || episode.IsRemoved() || episode.IsHeldForApproval())
-        {
-            return false;
-        }
-
-        var youTubePublishingDelay = podcast.YouTubePublishingDelay();
-        if (podcast.ReleaseAuthority == Service.YouTube)
-        {
-            since += youTubePublishingDelay;
-        }
-
-        if (episode.ReleaseUtc >= since)
-        {
-            if ((!string.IsNullOrWhiteSpace(podcast.SpotifyId) &&
-                 EpisodeServicePresence.HasUrl(episode, ServiceKeys.Spotify)) ||
-                (string.IsNullOrWhiteSpace(podcast.SpotifyId) &&
-                 podcast.AppleId != null && EpisodeServicePresence.HasUrl(episode, ServiceKeys.Apple)) ||
-                (podcast.AppleId == null &&
-                 podcast.HasYouTubeSource() &&
-                 EpisodeServicePresence.HasUrl(episode, ServiceKeys.YouTube)) ||
-                !podcast.HasYouTubeSource())
-            {
-                return true;
-            }
-        }
-
-        var releasedSince = episode.ReleaseUtc >= since && episode.ReleaseUtc - DateTime.UtcNow < youTubePublishingDelay;
-
-        return releasedSince || IsRecentlyExpiredDelayedPublishing(podcast, episode);
-    }
 
     private bool EliminateItemsDueToIndexingErrors(
         PodcastEpisode podcastEpisode,
-        bool youTubeRefreshed,
-        bool _)
+        bool youTubeRefreshed)
     {
         if (!youTubeRefreshed &&
             podcastEpisode.Podcast.HasYouTubeSource() &&
