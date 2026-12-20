@@ -50,7 +50,7 @@ public static class PlayableChangeApplier
         }
 
         postStatus = PostStatusApplier.Apply(
-            playable, change.Posted, change.Tweeted, change.BlueskyPosted, change.UnBluesky);
+            playable, change.Posted, change.Tweeted, change.BlueskyPosted, change.UnBluesky, change.MarkUnTweeted);
 
         if (!string.IsNullOrWhiteSpace(change.Title))
         {

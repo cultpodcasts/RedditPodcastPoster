@@ -15,6 +15,8 @@ public readonly record struct PostStatusChange(bool UnTweet, bool UnBluesky)
 /// <item><c>tweeted</c>: true sets the flag. true → false asks for the tweet to be deleted and leaves the flag set:
 /// <see cref="IPlayableSocialRetraction"/> clears it (and the stored tweet id) only once the tweet is gone, so a live
 /// tweet is never forgotten.</item>
+/// <item><c>markUnTweeted</c>: true clears the tweet state and stored id with no call to X (the curator deleted the
+/// post by hand after X quota blocked the delete); it wins over <c>tweeted: false</c>.</item>
 /// <item><c>blueskyPosted</c>: true sets <see cref="IPromotable.OldBlueskyPosted"/> (curator/manual mark; no network
 /// post). true → false asks for the Bluesky post to be deleted and leaves the state set:
 /// <see cref="IPlayableSocialRetraction"/> clears it only once the post is gone.</item>
@@ -29,7 +31,8 @@ public static class PostStatusApplier
         bool? posted,
         bool? tweeted,
         bool? blueskyPosted,
-        bool? unBluesky)
+        bool? unBluesky,
+        bool? markUnTweeted = null)
     {
         if (posted != null)
         {
@@ -37,7 +40,13 @@ public static class PostStatusApplier
         }
 
         var unTweet = false;
-        if (tweeted != null)
+        if (markUnTweeted == true)
+        {
+            // The curator deleted the X post by hand: drop the state (tweet id and skip reason too) without calling X.
+            // Clearing an item that is not tweeted is a no-op, so a repeat is harmless.
+            item.ClearTweetState();
+        }
+        else if (tweeted != null)
         {
             if (!tweeted.Value && item.Tweeted)
             {
