@@ -145,7 +145,7 @@ public class ShortnerService(
         return new KVRecord
         {
             Key = item.Base64EpisodeKey,
-            Value = $"{item.PodcastName}/{item.EpisodeId}",
+            Value = ShortnerEpisodePath.For(podcastEpisode),
             Metadata = metadata
         };
     }
