@@ -981,7 +981,7 @@ public class EpisodeAttachRestoreServiceRules
     }
 
     [Fact(DisplayName =
-        "Undoing an alternate attach whose target took the episode's state keeps that state on the target and restores the row's own state, so the same video can never be posted from either item (#1898).")]
+        "Undoing an alternate attach whose target took the episode's state keeps that state on the target when the tweet's short link cannot be shown to resolve to the restored episode, so the same video is never posted twice (#1898, #1911).")]
     public async Task alternate_undo_keeps_the_carried_state_on_the_target()
     {
         // Arrange
@@ -995,5 +995,67 @@ public class EpisodeAttachRestoreServiceRules
         _news!.TweetPost.Should().Be(s.Row.TweetPost);
         _news.BlueskyPost.Should().Be(s.Row.BlueskyPost);
         _episodes.GetStored(s.Row.Id).Tweeted.Should().BeTrue();
+    }
+
+    private void ShortLinkResolvesTo(string value) =>
+        _mocker.GetMock<IShortnerService>()
+            .Setup(s => s.Read(It.IsAny<string>()))
+            .ReturnsAsync(new KVRecord { Key = "k", Value = value });
+
+    [Fact(DisplayName =
+        "Undoing an alternate attach lowers the target's tweet id and Bluesky post when they equal the episode's and the tweet's short link now resolves to the restored episode, because the flag stays with the item the link resolves to (#1911).")]
+    public async Task undo_lowers_the_carried_flags_when_the_link_resolves_to_the_restored_episode()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        PostStateCarry.Carry(s.Row, _news!);
+        ShortLinkResolvesTo($"some-podcast/{s.Row.Id}");
+
+        // Act
+        var result = await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        result.Status.Should().Be(EpisodeAttachRestoreStatus.Accepted);
+        _news!.TweetPost.Should().BeNull();
+        _news.BlueskyPost.Should().BeNull();
+        _news.Tweeted.Should().BeFalse();
+        _news.AdditionalYouTube.Should().NotContain(a => a.SourceEpisodeId == s.Row.Id);
+        _episodes.GetStored(s.Row.Id).TweetPost.Should().Be(s.Row.TweetPost);
+    }
+
+    [Fact(DisplayName =
+        "Undoing an alternate attach keeps the target's tweet id and Bluesky post when the tweet's short link still resolves to the target, because the flag stays with the item the link resolves to (#1911).")]
+    public async Task undo_keeps_the_carried_flags_when_the_link_still_resolves_to_the_target()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        PostStateCarry.Carry(s.Row, _news!);
+        ShortLinkResolvesTo($"/news/{s.TargetId}");
+
+        // Act
+        await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        _news!.TweetPost.Should().Be(s.Row.TweetPost);
+        _news.BlueskyPost.Should().Be(s.Row.BlueskyPost);
+    }
+
+    [Fact(DisplayName =
+        "Undoing an alternate attach never lowers a target flag whose id is the target's own or has no id, even when the short link resolves to the restored episode, because only an equal id proves the flag was carried (#1911).")]
+    public async Task undo_keeps_the_targets_own_and_id_less_flags()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+        _news!.TweetPost = _fixture.CreateTitle();
+        _news.OldBlueskyPosted = true;
+        var ownTweet = _news.TweetPost;
+        ShortLinkResolvesTo($"some-podcast/{s.Row.Id}");
+
+        // Act
+        await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.NewsReport);
+
+        // Assert
+        _news.TweetPost.Should().Be(ownTweet);
+        _news.BlueskyPosted.Should().BeTrue();
     }
 }

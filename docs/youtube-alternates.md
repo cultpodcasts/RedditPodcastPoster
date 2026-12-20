@@ -33,13 +33,14 @@ episode row is gone is a 404.
 
 ## Social-post state goes with the item (#1898)
 
-Moving or attaching an episode must not delete its state: `posted`, `tweeted`, `tweetPost`, `tweetSkipReason`, `bluesky` and `blueskyPost`
-go with it. Every route that hard-deletes the source episode row carries them in the **same write** as the attach, through
+Moving or attaching an episode must not delete its state: `posted`, `tweeted`, `tweetPost`, `bluesky` and `blueskyPost`
+go with it. The skip marker `tweetSkipReason` ("this item cannot form an X post", e.g. `title-too-long`) is **not** carried (#1911): it
+describes the source's own title budget and is not a post, so a source with only a skip reason carries nothing and a source with a real tweet
+carries the tweet and not the reason; a trailer's `postState` never records it either. Every route that hard-deletes the source episode row carries them in the **same write** as the attach, through
 `PostStateCarry.Carry(source, target)` (`RedditPodcastPoster.Models.Catalogue`), so the target is never saved unflagged and the hourly
 Tweet and Bluesky jobs (`Tweeted: false` / `!BlueskyPosted` filters) cannot post the same video again.
 
-- A flag is only raised, never lowered. A target's own `tweetPost` / `blueskyPost` is never overwritten; the target takes the source's id or
-  skip reason only when it has none. `posted` (Reddit) is OR-ed. An unposted source carries nothing.
+- A flag is only raised, never lowered. A target's own `tweetPost` / `blueskyPost` is never overwritten; the target takes the source's id only when it has none. `posted` (Reddit) is OR-ed. An unposted source carries nothing.
 - Routes that merge into a postable target (film, TV episode, news report, podcast episode): YouTube alternate (all four target kinds,
   the film one through `MergeIntoFilmAsync`), episode to an existing film, episode merge within a podcast. A carry that is the only change
   still counts as work, so a re-attach that adds no links saves the state before the row is deleted.
@@ -49,10 +50,14 @@ Tweet and Bluesky jobs (`Tweeted: false` / `!BlueskyPosted` filters) cannot post
 - Routes that create or move to a new entry (film, TV episode, news report, podcast move) already copy every field through
   `CatalogueParentKindMapper` / the same object; unchanged.
 - Not covered (not API routes): the `FindDuplicateEpisodes` and `AddAudioPodcast` console tools.
-- Undo (`undo-attach`, #1876): the restored row brings its own state back from the dump row. The alternate carry is **not** reversed: the
-  target keeps the state it took (nothing records what it had before), which can only suppress a post, never repeat one. The restore
-  logs `UndoAttachPostState` when the row carries state. A curator can clear it with the status PATCH. A trailer takes its `postState`
-  away with the trailer.
+- Undo (`undo-attach`, #1876): the restored row brings its own state back from the dump row. For a **YouTube alternate** attach the flag
+  stays with the item the tweet's short link resolves to (#1911): after the short link is restored, the undo reads it (`shortner.Read`);
+  when it resolves to the restored episode (`{podcast}/{episodeId}`) the target gives back its tweet id / Bluesky post **only where each
+  equals the dump row's id** (an equal id proves it was carried; `PostStateCarry.Release`), in the same ETag-guarded write that removes the
+  proof. A flag with no id (legacy `tweeted` / `bluesky`), a target's own different id, or a link that cannot be read or still resolves to
+  the target all leave the target flagged (that can only suppress a post, never repeat one); a curator can clear it with the status PATCH.
+  The restore logs `UndoAttachPostState`. A trailer takes its `postState` away with the trailer.
+- `SocialPostState.BackfillFor` is all-or-nothing by design (#1911): a trailer that already holds any `postState` is never topped up.
 
 ## PATCH
 

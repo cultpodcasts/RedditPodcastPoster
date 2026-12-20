@@ -14,6 +14,7 @@ using RedditPodcastPoster.Persistence.Abstractions.Providers;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Updaters;
 using RedditPodcastPoster.Search.Models;
+using RedditPodcastPoster.UrlShortening.Extensions;
 using RedditPodcastPoster.UrlShortening.Services;
 using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.Models.YouTube;
@@ -35,6 +36,8 @@ namespace Api.Services.Episodes;
 /// target, ETag-guarded, three attempts. This is the commit point and comes last: until it succeeds a re-send
 /// re-runs every step above, so a crash never leaves D1 or the short link un-restored behind an AlreadyRestored.</item>
 /// </list>
+/// An alternate attach also carried the episode's tweet id and Bluesky post onto the target (#1898); the undo gives
+/// them back (#1911) in the commit-point write when the tweet's short link is shown to resolve to the restored episode.
 /// Service links and subjects an attach merged into the target are reported, never reverted: they are not recorded, and
 /// a link the target already held cannot be told from one the merge added.
 /// </summary>
@@ -68,7 +71,7 @@ public class EpisodeAttachRestoreService(
         ProofState Proof,
         IReadOnlyList<string> ServiceKeys,
         IReadOnlyList<string> Subjects,
-        Func<Task<Loaded?>> RemoveProof,
+        Func<IPromotable?, Task<Loaded?>> RemoveProof,
         Func<Podcast?, (IReadOnlyList<EpisodeSearchRecord> Search, D1SearchDocument? D1)> Projected);
 
     public async Task<EpisodeAttachRestoreResult> RestoreAsync(
@@ -209,7 +212,21 @@ public class EpisodeAttachRestoreService(
         await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(RestoreCore), d1Documents);
         await RestoreShortLink(podcast, restored);
 
-        var reverted = await loaded.RemoveProof();
+        // #1911: the tweeted / Bluesky flag stays with the item the tweet's short link resolves to. An alternate attach
+        // carried the episode's tweet id and Bluesky post onto the target; now the link is back on the restored
+        // episode (which has its own state) the target gives the carried flags back, in the same write that removes
+        // the proof. Only an id equal to the episode's is lowered, and only when the link is shown to resolve to the
+        // restored episode: an unreadable or still-redirected link keeps the target flagged (it can only suppress a
+        // post, never repeat one).
+        IPromotable? release = null;
+        if (request.AttachKind == EpisodeAttachKind.YouTubeAlternate &&
+            SocialPostState.From(restored) is not null &&
+            await ShortLinkResolvesTo(restored))
+        {
+            release = restored;
+        }
+
+        var reverted = await loaded.RemoveProof(release);
         if (reverted is null)
         {
             return Failed(row, loaded, "The target kept changing; send again");
@@ -230,6 +247,23 @@ public class EpisodeAttachRestoreService(
             UnrevertedTargetSubjects: request.AttachKind == EpisodeAttachKind.YouTubeAlternate
                 ? row.Subjects.Where(s => reverted.Subjects.Contains(s, StringComparer.OrdinalIgnoreCase)).ToList()
                 : []);
+    }
+
+    private async Task<bool> ShortLinkResolvesTo(Episode episode)
+    {
+        try
+        {
+            var record = await shortnerService.Read(episode.Id.ToBase64());
+            return record is not null &&
+                   record.Value.EndsWith($"/{episode.Id}", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "{method}: Could not read the short link of episode '{episodeId}'; the target keeps any carried post state.",
+                nameof(ShortLinkResolvesTo), episode.Id);
+            return false;
+        }
     }
 
     private static IReadOnlyList<string> UnrevertedLinks(Episode row, Loaded target) =>
@@ -370,7 +404,7 @@ public class EpisodeAttachRestoreService(
                 return documents(projected, podcast);
             });
 
-        async Task<Loaded?> Remove()
+        async Task<Loaded?> Remove(IPromotable? release)
         {
             for (var attempt = 1; attempt <= MaxSaveAttempts; attempt++)
             {
@@ -387,6 +421,13 @@ public class EpisodeAttachRestoreService(
                 }
 
                 item.AdditionalYouTube = RemoveAlternates(item.AdditionalYouTube, row.Id, rowYouTubeId);
+                if (release is not null && item is IPromotable promotable && PostStateCarry.Release(release, promotable))
+                {
+                    logger.LogWarning(
+                        "UndoAttachPostState: Target '{targetId}' gave back the tweet / Bluesky post it took from episode '{episodeId}'; the short link resolves to the restored episode.",
+                        idOf(item), row.Id);
+                }
+
                 if (item is ICatalogueYouTubeItem catalogue)
                 {
                     EpisodeServicePresence.SyncCatalogueYouTubeIdFromUrl(catalogue);
@@ -448,7 +489,7 @@ public class EpisodeAttachRestoreService(
             }
         }
 
-        async Task<Loaded?> Remove()
+        async Task<Loaded?> Remove(IPromotable? release)
         {
             var updated = await filmRepository.Update(filmId, item =>
             {
@@ -458,6 +499,11 @@ public class EpisodeAttachRestoreService(
                 }
 
                 StripProof(item);
+                if (!trailer && release is not null)
+                {
+                    PostStateCarry.Release(release, item);
+                }
+
                 return true;
             });
             return updated is null ? null : Make(updated);
@@ -489,7 +535,7 @@ public class EpisodeAttachRestoreService(
             Remove,
             _ => ([], null));
 
-        async Task<Loaded?> Remove()
+        async Task<Loaded?> Remove(IPromotable? _)
         {
             var updated = await tvShowRepository.Update(showId, item =>
             {
