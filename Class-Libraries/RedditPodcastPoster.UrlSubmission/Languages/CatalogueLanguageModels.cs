@@ -23,7 +23,8 @@ public static class CatalogueLanguageChoices
 
 public sealed record CatalogueLanguageField(string Key, string Label, string? Text);
 
-public sealed record CatalogueLanguageTexts(IReadOnlyList<CatalogueLanguageField> Fields)
+/// <param name="DeclaredLanguage">A language the source declares itself (YouTube defaultAudioLanguage), used only when text detection has no winner (#1926).</param>
+public sealed record CatalogueLanguageTexts(IReadOnlyList<CatalogueLanguageField> Fields, string? DeclaredLanguage = null)
 {
     public static CatalogueLanguageTexts From(
         string? parentTitle,
@@ -31,13 +32,14 @@ public sealed record CatalogueLanguageTexts(IReadOnlyList<CatalogueLanguageField
         string? childTitle,
         string? childDescription,
         string parentNoun,
-        string childNoun) =>
+        string childNoun,
+        string? declaredLanguage = null) =>
         new([
             new CatalogueLanguageField("parentTitle", $"{parentNoun} title", parentTitle),
             new CatalogueLanguageField("parentDescription", $"{parentNoun} description", parentDescription),
             new CatalogueLanguageField("episodeTitle", $"{childNoun} title", childTitle),
             new CatalogueLanguageField("episodeDescription", $"{childNoun} description", childDescription)
-        ]);
+        ], declaredLanguage);
 }
 
 public sealed record CatalogueLanguageSignal(string Field, string Label, string Excerpt, string Reason);

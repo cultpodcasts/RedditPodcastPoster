@@ -64,4 +64,7 @@ public class ResolvedYouTubeItem
     public bool Explicit { get; init; }
     public Uri? Image { get; init; }
     public string? PlaylistId { get; init; }
+
+    /// <summary>YouTube's declared audio language (snippet defaultAudioLanguage, else defaultLanguage), e.g. nl or nl-NL. Null when YouTube declares none (#1926).</summary>
+    public string? DefaultAudioLanguage { get; init; }
 }
