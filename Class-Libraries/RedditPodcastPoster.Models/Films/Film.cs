@@ -36,6 +36,15 @@ public sealed class Film : Publisher, IPlayable, ICatalogueYouTubeItem, IPromota
         FileKey = FileKeyFactory.GetFilmFileKey(name, Id);
     }
 
+    /// <summary>
+    /// UTC instant this film was created (#1929). Set once on every create path (<see cref="CatalogueCreated"/>),
+    /// never rewritten, carried by a move. Null on rows created before it existed: never posted on an Apple URL.
+    /// </summary>
+    [JsonPropertyName("created")]
+    [JsonPropertyOrder(3)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? Created { get; set; }
+
     private CatalogueRelease? _release;
 
     [JsonPropertyName("release")]

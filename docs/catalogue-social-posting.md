@@ -13,20 +13,22 @@ A streaming-only item (for example HBO Max and Discovery+ only) is therefore pos
 
 The catalogue path uses `IPodcastEpisodeFilter.GetMostRecentUntweetedCataloguePlayables` and `GetMostRecentBlueskyReadyCataloguePlayables`. The podcast methods are unchanged.
 
-## Apple-URL posts wait up to 6 hours for Spotify (#1929)
+## Apple-URL posts need `Created` and wait up to 6 hours for Spotify (#1929)
 
-The post URL order is YouTube, Spotify, Apple, then other services, so Apple is used only when an item has neither YouTube nor Spotify. Spotify renders a player in a post and Apple does not, so a catalogue playable whose post **would use an Apple URL** is held from X and Bluesky while all of these hold:
+**This narrows #1674 / #1809 for legacy rows.** A catalogue playable (TV episode, news report, film) is posted on its **Apple URL** to X and Bluesky only when it has `Created`, the UTC create-time stamp (`Playable.Created`, `Film.Created`; JSON `created`; null on every row created before the stamp existed). A catalogue playable **without `Created` is never posted on its Apple URL**: it posts only if it has a YouTube or Spotify URL (or a non-Apple streaming URL such as HBO Max, when no Apple URL is the preferred one), exactly as before. No backfill of `Created` is run: a backfill would make legacy Apple-only items postable and is a posting-behaviour decision that needs Jon's typed approval and a fresh dump.
 
-- its parent has a Spotify show (`Podcast.SpotifyId` on the post projection; a film has none, so a film is never held);
-- the item has no YouTube or Spotify URL (so the preferred URL is Apple; an item with a Spotify, YouTube or non-Apple streaming URL is unaffected);
-- now is before **first indexed + 6 hours** (`CatalogueSpotifyGrace.Window`).
+The post URL order is YouTube, Spotify, Apple, then other services, so Apple is used only when an item has neither YouTube nor Spotify. For an item **with `Created`** whose post would use an Apple URL:
 
-After 6 hours with still no Spotify URL it is posted with the Apple URL: a hold is never indefinite. A parent with no Spotify show posts at once with Apple. A Spotify error or skip needs no separate flag: it leaves the item with no Spotify URL, so the item is held until the window ends and then posts. The hold re-evaluates on every Tweet/Bluesky run, so a Spotify URL found by an enrichment pass in the window is used on the next run.
+- its parent has a Spotify show (`Podcast.SpotifyId` on the post projection; a film has none) and the item has no Spotify URL: it is held from X and Bluesky until **`Created` + 6 hours** (`CatalogueSpotifyGrace.Window`), then posted with the Apple URL (a hold is never indefinite). Spotify renders a player in a post and Apple does not;
+- its parent has **no** Spotify show: posted at once with Apple (Spotify can never arrive);
+- it is already posted on **either** platform (X or Bluesky): never held, so one post does not restart a hold on the other platform;
+- an item with a YouTube, Spotify or non-Apple streaming URL is unaffected whether or not it has `Created`; podcast episodes are unchanged (they already need a YouTube or Spotify URL); Reddit and the URL preference are unchanged.
 
-**First indexed** is the stored document's Cosmos `_ts` (`Episode.Timestamp` on the projection; `CatalogueParentKindMapper` copies it). No created/indexed member exists on catalogue playables and none was added. `_ts` is last-write time, so it equals first-indexed until the document is rewritten; a hold therefore also ends **24 hours after release** (`MaxHoldAfterRelease`) so a rewrite cannot extend it indefinitely. This 24 h bound is a deliberate addition beyond the 6 h rule (an item first indexed 1 h ago but released over 24 h ago posts at once with Apple); it is pending Jon's decision on #1929. A zero or absent `_ts` is never held. Podcast episodes are unchanged (they already need a YouTube or Spotify URL).
+A Spotify error or skip needs no separate flag: it leaves the item with no Spotify URL, so it is held until the 6 hours end and then posts. The hold re-evaluates on every Tweet/Bluesky run, so a Spotify URL found by an enrichment pass inside the window is used on the next run.
 
-A held item logs with the stable prefix `CatalogueAppleUrlHeldForSpotify`. Tests: `CatalogueAppleUrlSpotifyGraceRules` (PodcastServices.Tests, `BusinessRules/Indexing`).
+**`Created`** is set once, by `CatalogueCreated.Stamp`, on every path that creates a row (indexer `EpisodeMerger`, submit `EpisodeFactory` and `CatalogueKindSubmitter` (so discovery accept and staged commit), `EpisodeServiceLinks.SplitOff`, film create and trailer-attach film create, the AddAudioPodcast and EnrichYouTubeOnlyPodcasts consoles). It is never rewritten by an update, enrichment, merge or attach, and a move between kinds (`CatalogueParentKindMapper`) copies the source's value. It is not exported on a DTO and not written to a search document.
 
+A zero-`Created` item logs with the stable prefix `CatalogueAppleUrlNoCreated`; a held item logs with `CatalogueAppleUrlHeldForSpotify`. Tests: `CatalogueAppleUrlCreatedRules` (PodcastServices.Tests, `BusinessRules/Indexing`), `EpisodeCreatedStampRules` (Episodes.Tests), `EpisodeFactoryCreatedStampRules` and `CatalogueKindSubmitRules` (UrlSubmission.Tests), `FilmCreateServiceRules` and `EpisodeTrailerAttachServiceRules` (FunctionHost.Tests).
 ## Holds that still apply to every item
 
 - Removed, Ignored, held for approval (`AwaitingApproval`, `Rejected`).

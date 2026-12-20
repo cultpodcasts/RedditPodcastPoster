@@ -149,6 +149,7 @@ public static class CatalogueParentKindMapper
         film.Services = CloneServices(playable.Services);
         film.YouTubeId = string.IsNullOrWhiteSpace(youTubeId) ? null : youTubeId;
         film.Guests = CloneArray(playable.Guests);
+        film.Created = playable.Created;
         return film;
     }
 
@@ -273,8 +274,7 @@ public static class CatalogueParentKindMapper
             HashTag = film.HashTag,
             Services = CloneServices(film.Services),
             Guests = CloneArray(film.Guests),
-            // Cosmos _ts: the catalogue social-post grace window (#1929) is measured from it.
-            Timestamp = film.Timestamp
+            Created = film.Created
         };
         episode.SetRelease(film.Release);
         episode.SetPodcastProperties(podcast);
@@ -290,8 +290,6 @@ public static class CatalogueParentKindMapper
         var podcast = ToProjectionPodcast(parent);
         var episode = new Episode { Id = playable.Id };
         CopyPlayable(playable, episode);
-        // Cosmos _ts: the catalogue social-post grace window (#1929) is measured from it.
-        episode.Timestamp = playable.Timestamp;
         episode.SetPodcastProperties(podcast);
         return new PodcastEpisode(podcast, episode) { ContentKind = contentKind };
     }
@@ -335,6 +333,7 @@ public static class CatalogueParentKindMapper
 
     private static void CopyPlayable(Playable source, Playable target)
     {
+        target.Created = source.Created;
         target.Title = source.Title;
         target.Description = source.Description;
         target.SetRelease(source.Release);

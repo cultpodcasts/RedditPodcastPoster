@@ -5,50 +5,63 @@ using RedditPodcastPoster.Models.Serialization;
 namespace RedditPodcastPoster.SocialPosting.Episodes;
 
 /// <summary>
-/// Catalogue playables only (#1929): a post that would carry an Apple URL waits for Spotify, because Spotify renders
-/// a player in the post and Apple does not. The wait only applies when the parent has a Spotify show (otherwise
-/// Spotify can never arrive) and the item has neither a YouTube nor a Spotify URL (the preferred post URL order is
-/// YouTube, Spotify, Apple), and it is bounded so an item is never held forever.
-/// <para>
-/// "First indexed" is the stored document's Cosmos <c>_ts</c> (<see cref="Episode.Timestamp"/>); no created/indexed
-/// member exists on catalogue playables and none is added. <c>_ts</c> is last-write time, so it equals first-indexed
-/// until the document is rewritten; <see cref="MaxHoldAfterRelease"/> bounds a rewrite that moves it. A zero
-/// <c>_ts</c> (unstamped, or a projection that never carried one) is never held.
-/// </para>
+/// Catalogue playables only (#1929, narrows #1674 / #1809): a post that would carry an Apple URL (the preferred URL
+/// order is YouTube, Spotify, Apple, then other services, so only an item with neither YouTube nor Spotify) is made
+/// only when the item has <see cref="Episode.Created"/>.
+/// <list type="bullet">
+/// <item>No <c>Created</c> (every row created before the stamp existed): never posted on an Apple URL.</item>
+/// <item><c>Created</c>, the parent has a Spotify show and the item has no Spotify URL: held for
+/// <see cref="Window"/> from <c>Created</c> (Spotify renders a player in the post; Apple does not), then posted.</item>
+/// <item><c>Created</c>, the parent has no Spotify show: posted at once.</item>
+/// <item>Already posted on either platform: never held (the post must not restart a hold).</item>
+/// </list>
 /// </summary>
 public static class CatalogueSpotifyGrace
 {
-    /// <summary>How long after first indexing an Apple-URL post waits for a Spotify URL.</summary>
+    /// <summary>How long after Created an Apple-URL post waits for a Spotify URL.</summary>
     public static readonly TimeSpan Window = TimeSpan.FromHours(6);
 
-    /// <summary>Hard bound from release: after this a document rewrite can no longer extend the hold.</summary>
-    public static readonly TimeSpan MaxHoldAfterRelease = TimeSpan.FromHours(24);
-
     /// <summary>Stable log prefix for a held item (App Insights keys off it).</summary>
-    private const long MaxUnixSeconds = 253402300799;
-
     public const string HeldLogPrefix = "CatalogueAppleUrlHeldForSpotify";
 
-    public static bool ShouldHold(Podcast parent, Episode episode, DateTime nowUtc, out DateTime indexedUtc)
-    {
-        indexedUtc = default;
-        // Already posted on another platform: marking it posted rewrote the document and moved _ts, so the post
-        // itself must not restart the window. An out-of-range _ts is treated like zero (never held, never throws).
-        if (string.IsNullOrWhiteSpace(parent.SpotifyId) || episode.Tweeted || episode.BlueskyPosted ||
-            episode.Timestamp <= 0 || episode.Timestamp > MaxUnixSeconds)
-        {
-            return false;
-        }
+    /// <summary>Stable log prefix for an Apple-only item refused because it has no <c>Created</c>.</summary>
+    public const string NoCreatedLogPrefix = "CatalogueAppleUrlNoCreated";
 
+    public enum AppleUrlDecision
+    {
+        /// <summary>The post would not use an Apple URL: this rule does not apply.</summary>
+        NotAnApplePost,
+
+        /// <summary>The post would use an Apple URL and the item has no <c>Created</c>: never postable.</summary>
+        NoCreated,
+
+        /// <summary>Held until <c>Created</c> + <see cref="Window"/> for a Spotify URL.</summary>
+        HeldForSpotify,
+
+        /// <summary>Postable on its Apple URL.</summary>
+        Postable
+    }
+
+    public static AppleUrlDecision Evaluate(Podcast parent, Episode episode, DateTime nowUtc)
+    {
         if (!EpisodeServicePresence.TryGetPreferredSocialPost(episode, out _, out var serviceKey, out _) ||
             serviceKey != ServiceKeys.Apple)
         {
-            return false;
+            return AppleUrlDecision.NotAnApplePost;
         }
 
-        indexedUtc = DateTimeOffset.FromUnixTimeSeconds(episode.Timestamp).UtcDateTime;
-        var now = UtcDateTimes.ToUtc(nowUtc);
-        return now < indexedUtc + Window &&
-               now < UtcDateTimes.ToUtc(episode.ReleaseUtc) + MaxHoldAfterRelease;
+        if (episode.Created is not { } created)
+        {
+            return AppleUrlDecision.NoCreated;
+        }
+
+        if (string.IsNullOrWhiteSpace(parent.SpotifyId) || episode.Tweeted || episode.BlueskyPosted)
+        {
+            return AppleUrlDecision.Postable;
+        }
+
+        return UtcDateTimes.ToUtc(nowUtc) < UtcDateTimes.ToUtc(created) + Window
+            ? AppleUrlDecision.HeldForSpotify
+            : AppleUrlDecision.Postable;
     }
 }
