@@ -1,3 +1,4 @@
+using Api.Models;
 using RedditPodcastPoster.Models.Catalogue;
 
 namespace Api.Services.Catalogue;
@@ -16,5 +17,5 @@ public interface IPlayableSocialRetraction
     /// can be retried. Callers on an etag loop do this after the replace commits, then patch the flags.
     /// Returns null when nothing was requested.
     /// </summary>
-    Task<bool?> RemoveTweet(PostStatusChange change, IPromotable item, SocialPostRemovalTarget target);
+    Task<TweetRetraction?> RemoveTweet(PostStatusChange change, IPromotable item, SocialPostRemovalTarget target);
 }

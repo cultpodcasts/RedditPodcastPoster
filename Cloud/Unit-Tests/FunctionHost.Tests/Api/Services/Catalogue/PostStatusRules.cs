@@ -431,4 +431,114 @@ public class PostStatusRules
         saved.PublisherName.Should().Be(publisher);
         film.ToDto().PublisherName.Should().Be(publisher);
     }
+
+    [Theory(DisplayName =
+        "PATCH news report markUnTweeted clears tweeted and the stored tweet id and saves with no call to X, even with tweeted=false in the same body, because the curator deleted the post by hand after X quota blocked the delete (#1924).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task mark_untweeted_clears_without_calling_x(bool withTweetedFalse)
+    {
+        // Arrange
+        var report = CreateReport(r =>
+        {
+            r.OldTweeted = true;
+            r.TweetPost = "1234567890123456789";
+            r.Posted = true;
+            r.BlueskyPost = SyntheticAtUri;
+        });
+
+        // Act
+        var result = await Update(report,
+            new NewsReportChangeRequest { MarkUnTweeted = true, Tweeted = withTweetedFalse ? false : null });
+
+        // Assert
+        result.Status.Should().Be(NewsReportUpdateStatus.Accepted);
+        _calls.Should().Equal("save");
+        _savedReport!.Tweeted.Should().BeFalse();
+        _savedReport.TweetPost.Should().BeNull();
+        _savedReport.Posted.Should().BeTrue();
+        _savedReport.BlueskyPost.Should().Be(SyntheticAtUri);
+        result.Outcome!.TweetDeleted.Should().BeNull();
+        _tweets.VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName =
+        "PATCH news report markUnTweeted on a report that is not tweeted changes nothing and calls no social network, because the mark is idempotent (#1924).")]
+    public async Task mark_untweeted_is_idempotent()
+    {
+        // Arrange
+        var report = CreateReport();
+
+        // Act
+        var result = await Update(report, new NewsReportChangeRequest { MarkUnTweeted = true });
+
+        // Assert
+        result.Status.Should().Be(NewsReportUpdateStatus.Accepted);
+        _savedReport!.Tweeted.Should().BeFalse();
+        _tweets.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName =
+        "PATCH news report un-tweet that X did not delete reports the reason (quota or other failure) and the stored tweet id, and no id when none was stored, so the curator can delete the post by hand (#1924).")]
+    [InlineData(RemoveTweetState.TooManyRequests, global::Api.Dtos.TweetDeleteFailure.TooManyRequests, "1234567890123456789")]
+    [InlineData(RemoveTweetState.Other, global::Api.Dtos.TweetDeleteFailure.Failed, "1234567890123456789")]
+    [InlineData(RemoveTweetState.TooManyRequests, global::Api.Dtos.TweetDeleteFailure.TooManyRequests, null)]
+    public async Task untweet_not_deleted_reports_reason_and_post_id(
+        RemoveTweetState state, global::Api.Dtos.TweetDeleteFailure expected, string? tweetId)
+    {
+        // Arrange
+        var report = CreateReport(r =>
+        {
+            r.OldTweeted = true;
+            r.TweetPost = tweetId;
+        });
+        _tweets.Setup(t => t.RemoveTweet(It.IsAny<PodcastEpisode>())).ReturnsAsync(state);
+
+        // Act
+        var result = await Update(report, new NewsReportChangeRequest { Tweeted = false });
+
+        // Assert
+        var dto = result.Outcome!.ToDto();
+        dto.TweetDeleted.Should().BeFalse();
+        dto.TweetDeleteFailure.Should().Be(expected);
+        dto.TweetPostId.Should().Be(tweetId);
+        _savedReport!.Tweeted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "PATCH TV episode and film markUnTweeted clear tweeted and the stored tweet id with no call to X, because every catalogue playable has the same manual un-tweet (#1924).")]
+    public async Task tv_episode_and_film_mark_untweeted()
+    {
+        // Arrange
+        var show = new TvShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var episode = new TvShowEpisode(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), OldTweeted = true, TweetPost = "1234567890123456789" };
+        episode.SetTvShowProperties(show);
+        episode.SetRelease(CatalogueRelease.FromDate(DateOnly.FromDateTime(DomainTestFixture.UtcDateDaysAgo(5))));
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(r => r.GetBy(It.IsAny<Expression<Func<TvShowEpisode, bool>>>()))
+            .ReturnsAsync(episode);
+        var film = new Film(_fixture.CreateTitle(3)) { Id = _fixture.CreateGuid(), OldTweeted = true, TweetPost = "9876543210987654321" };
+        film.SetRelease(CatalogueRelease.FromYear(DomainTestFixture.UtcToday.Year - 30));
+        Film? savedFilm = null;
+        _mocker.GetMock<IFilmRepository>().Setup(r => r.GetFilm(film.Id)).ReturnsAsync(film);
+        _mocker.GetMock<IFilmRepository>().Setup(r => r.Save(It.IsAny<Film>()))
+            .Callback<Film>(f => savedFilm = f).Returns(Task.CompletedTask);
+
+        // Act
+        var tvResult = await _mocker.CreateInstance<TvShowEpisodeService>().UpdateAsync(
+            new TvShowEpisodeChangeRequestWrapper(episode.Id, new TvShowEpisodeChangeRequest { MarkUnTweeted = true }),
+            CancellationToken.None);
+        var filmResult = await _mocker.CreateInstance<FilmService>().UpdateAsync(
+            new FilmChangeRequestWrapper(film.Id, new FilmChangeRequest { Tweeted = false, MarkUnTweeted = true }),
+            CancellationToken.None);
+
+        // Assert
+        tvResult.Outcome!.TweetDeleted.Should().BeNull();
+        filmResult.Outcome!.TweetDeleted.Should().BeNull();
+        episode.Tweeted.Should().BeFalse();
+        episode.TweetPost.Should().BeNull();
+        savedFilm!.Tweeted.Should().BeFalse();
+        savedFilm.TweetPost.Should().BeNull();
+        _tweets.VerifyNoOtherCalls();
+    }
 }
