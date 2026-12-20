@@ -25,6 +25,12 @@ public sealed class CatalogueLanguageGate(
         }
 
         var detection = detector.Detect(texts);
+        if (creatingNewParent && string.IsNullOrWhiteSpace(detection.Code))
+        {
+            // #1926: text detection has no winner; fall back to the language the source itself declares, for a new parent only (an existing parent keeps its own).
+            detection = DeclaredLanguageDetection(texts.DeclaredLanguage) ?? detection;
+        }
+
         if (string.IsNullOrWhiteSpace(detection.Code) || EpisodeLanguageResolution.IsEnglish(detection.Code))
         {
             return CatalogueLanguageAdmission.Proceed();
@@ -80,5 +86,36 @@ public sealed class CatalogueLanguageGate(
         return stored == null
             ? CatalogueLanguageAdmission.Proceed()
             : CatalogueLanguageAdmission.Proceed(stored, setsDefault: true);
+    }
+
+    /// <summary>
+    /// A language the source declares (for example YouTube <c>nl</c> or <c>nl-NL</c>), reduced to its neutral code.
+    /// Null for English, an empty or unrecognised tag (<c>und</c>, <c>zxx</c>, junk): nothing is guessed.
+    /// </summary>
+    private static CatalogueLanguageDetection? DeclaredLanguageDetection(string? declared)
+    {
+        if (string.IsNullOrWhiteSpace(declared))
+        {
+            return null;
+        }
+
+        var raw = declared.Trim();
+        var code = raw.Split('-', '_')[0].ToLowerInvariant();
+        if (EpisodeLanguageResolution.IsEnglish(code) ||
+            !NeutralCultureLanguageLookup.TryResolveByCode(code, out var name))
+        {
+            return null;
+        }
+
+        return new CatalogueLanguageDetection(
+            code,
+            name,
+            [
+                new CatalogueLanguageSignal(
+                    "declaredLanguage",
+                    "YouTube audio language",
+                    raw,
+                    $"YouTube declares the audio language as {name}")
+            ]);
     }
 }
