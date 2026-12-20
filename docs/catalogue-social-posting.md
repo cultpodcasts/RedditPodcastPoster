@@ -23,9 +23,10 @@ The post URL order is YouTube, Spotify, Apple, then other services, so Apple is 
 
 After 6 hours with still no Spotify URL it is posted with the Apple URL: a hold is never indefinite. A parent with no Spotify show posts at once with Apple. A Spotify error or skip needs no separate flag: it leaves the item with no Spotify URL, so the item is held until the window ends and then posts. The hold re-evaluates on every Tweet/Bluesky run, so a Spotify URL found by an enrichment pass in the window is used on the next run.
 
-**First indexed** is the stored document's Cosmos `_ts` (`Episode.Timestamp` on the projection; `CatalogueParentKindMapper` copies it). No created/indexed member exists on catalogue playables and none was added. `_ts` is last-write time, so it equals first-indexed until the document is rewritten; a hold therefore also ends **24 hours after release** (`MaxHoldAfterRelease`) so a rewrite cannot extend it indefinitely. A zero or absent `_ts` is never held. Podcast episodes are unchanged (they already need a YouTube or Spotify URL).
+**First indexed** is the stored document's Cosmos `_ts` (`Episode.Timestamp` on the projection; `CatalogueParentKindMapper` copies it). No created/indexed member exists on catalogue playables and none was added. `_ts` is last-write time, so it equals first-indexed until the document is rewritten; a hold therefore also ends **24 hours after release** (`MaxHoldAfterRelease`) so a rewrite cannot extend it indefinitely. This 24 h bound is a deliberate addition beyond the 6 h rule (an item first indexed 1 h ago but released over 24 h ago posts at once with Apple); it is pending Jon's decision on #1929. A zero or absent `_ts` is never held. Podcast episodes are unchanged (they already need a YouTube or Spotify URL).
 
 A held item logs with the stable prefix `CatalogueAppleUrlHeldForSpotify`. Tests: `CatalogueAppleUrlSpotifyGraceRules` (PodcastServices.Tests, `BusinessRules/Indexing`).
+
 ## Holds that still apply to every item
 
 - Removed, Ignored, held for approval (`AwaitingApproval`, `Rejected`).

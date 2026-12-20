@@ -215,6 +215,70 @@ public class CatalogueAppleUrlSpotifyGraceRules
     }
 
     [Fact(DisplayName =
+        "An Apple-only catalogue playable already posted to X is not held from Bluesky even when marking it tweeted moved Cosmos _ts to now, because the post itself must not restart the 6-hour window (#1929).")]
+    public async Task tweeted_item_is_not_held_from_bluesky()
+    {
+        // Arrange
+        var parent = CreateParent(withSpotifyShow: true);
+        var episode = CreateAppleOnly(indexedAgo: TimeSpan.FromSeconds(5));
+        episode.TweetPost = "tweet-1";
+        var sut = CreateSut();
+
+        // Act
+        var bluesky = await sut.GetMostRecentBlueskyReadyCataloguePlayables(parent, [episode], numberOfDays: 7);
+
+        // Assert
+        bluesky.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "An Apple-only catalogue playable already posted to Bluesky is not held from X even when marking it posted moved Cosmos _ts to now, because the post itself must not restart the 6-hour window (#1929).")]
+    public async Task bluesky_posted_item_is_not_held_from_x()
+    {
+        // Arrange
+        var parent = CreateParent(withSpotifyShow: true);
+        var episode = CreateAppleOnly(indexedAgo: TimeSpan.FromSeconds(5));
+        episode.BlueskyPost = "at://did:plc:x/app.bsky.feed.post/1";
+        var sut = CreateSut();
+
+        // Act
+        var tweet = await sut.GetMostRecentUntweetedCataloguePlayables(parent, [episode], numberOfDays: 7);
+
+        // Assert
+        tweet.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "An unposted Apple-only catalogue playable with a fresh Cosmos _ts is still held, so the already-posted exemption applies only to items posted on another platform (#1929).")]
+    public async Task unposted_item_with_fresh_stamp_is_still_held()
+    {
+        // Arrange
+        var parent = CreateParent(withSpotifyShow: true);
+        var episode = CreateAppleOnly(indexedAgo: TimeSpan.FromSeconds(5));
+
+        // Act
+        var ready = await Ready(parent, episode);
+
+        // Assert
+        ready.Should().Be((0, 0));
+    }
+
+    [Fact(DisplayName =
+        "A catalogue playable whose Cosmos _ts is out of range is never held and does not throw, because a corrupt stamp must not fail the whole posting activity (#1929).")]
+    public async Task out_of_range_stamp_is_never_held()
+    {
+        // Arrange
+        var parent = CreateParent(withSpotifyShow: true);
+        var episode = CreateAppleOnly(indexedAgo: TimeSpan.FromHours(1));
+        episode.Timestamp = long.MaxValue;
+
+        // Act
+        var ready = await Ready(parent, episode);
+
+        // Assert
+        ready.Should().Be((1, 1));
+    }
+    [Fact(DisplayName =
         "A podcast episode is unaffected by the Apple hold: one with a Spotify URL first indexed minutes ago is posted at once, and an Apple-only podcast episode is still not postable (#1929).")]
     public async Task podcast_episode_is_unchanged()
     {

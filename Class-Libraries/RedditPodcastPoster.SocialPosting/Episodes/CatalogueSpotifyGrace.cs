@@ -25,12 +25,17 @@ public static class CatalogueSpotifyGrace
     public static readonly TimeSpan MaxHoldAfterRelease = TimeSpan.FromHours(24);
 
     /// <summary>Stable log prefix for a held item (App Insights keys off it).</summary>
+    private const long MaxUnixSeconds = 253402300799;
+
     public const string HeldLogPrefix = "CatalogueAppleUrlHeldForSpotify";
 
     public static bool ShouldHold(Podcast parent, Episode episode, DateTime nowUtc, out DateTime indexedUtc)
     {
         indexedUtc = default;
-        if (string.IsNullOrWhiteSpace(parent.SpotifyId) || episode.Timestamp <= 0)
+        // Already posted on another platform: marking it posted rewrote the document and moved _ts, so the post
+        // itself must not restart the window. An out-of-range _ts is treated like zero (never held, never throws).
+        if (string.IsNullOrWhiteSpace(parent.SpotifyId) || episode.Tweeted || episode.BlueskyPosted ||
+            episode.Timestamp <= 0 || episode.Timestamp > MaxUnixSeconds)
         {
             return false;
         }
