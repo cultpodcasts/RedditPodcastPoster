@@ -257,6 +257,31 @@ public class CatalogueKindSubmitRules
         Source(showName: _fixture.CreateTitle()) with { Description = description };
 
     [Theory(DisplayName =
+        "When a film, TV episode or news report is created by a submit, it is stamped once with a UTC Created taken at creation, " +
+        "because an Apple-URL post of a catalogue playable is allowed only for an item that has Created (#1929).")]
+    [MemberData(nameof(Kinds))]
+    public async Task created_is_stamped_on_every_catalogue_kind_create(string kind)
+    {
+        // Arrange
+        var before = DateTime.UtcNow;
+        var source = KindSource("A description");
+
+        // Act
+        var (_, _, saved) = await SubmitKind(kind, source);
+
+        // Assert
+        var created = saved switch
+        {
+            Film film => film.Created,
+            Playable playable => playable.Created,
+            _ => throw new InvalidOperationException()
+        };
+        created.Should().NotBeNull();
+        created!.Value.Kind.Should().Be(DateTimeKind.Utc);
+        created.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+    }
+
+    [Theory(DisplayName =
         "When a film, TV episode or news report is submitted and its description names a subject and a guest, " +
         "then both are saved on the item, because these kinds get the podcast-episode enrichment before save.")]
     [MemberData(nameof(Kinds))]

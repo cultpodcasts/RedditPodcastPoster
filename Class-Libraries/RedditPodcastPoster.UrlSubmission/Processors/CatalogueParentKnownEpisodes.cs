@@ -21,6 +21,7 @@ public static class CatalogueParentKnownEpisodes
         var episode = new Episode
         {
             Id = playable.Id,
+            Created = playable.Created,
             PodcastId = transient.Id,
             PodcastName = transient.Name,
             Title = playable.Title,

@@ -153,6 +153,25 @@ public class FilmCreateServiceRules
     }
 
     [Fact(DisplayName =
+        "A film created by TMDB id is stamped once with a UTC Created taken at creation, because an Apple-URL post is allowed only for an item that has Created (#1929).")]
+    public async Task created_film_is_stamped_created()
+    {
+        // Arrange
+        var tmdbId = _fixture.CreateTmdbId();
+        ArrangeIdentity(tmdbId);
+        var before = DateTime.UtcNow;
+
+        // Act
+        var result = await Create(new FilmCreateRequest { TmdbId = tmdbId });
+
+        // Assert
+        var created = Stored(result.FilmId!.Value)!.Created;
+        created.Should().NotBeNull();
+        created!.Value.Kind.Should().Be(DateTimeKind.Utc);
+        created.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+    }
+
+    [Fact(DisplayName =
         "Creating a film by IMDb id looks the movie up by that id, stores the IMDb id and the TMDB id the lookup returns, because a curator may know only one of them.")]
     public async Task create_by_imdb_id_stores_both_ids()
     {

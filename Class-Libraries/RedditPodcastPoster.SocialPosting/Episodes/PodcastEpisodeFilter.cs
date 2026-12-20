@@ -11,9 +11,12 @@ namespace RedditPodcastPoster.SocialPosting.Episodes;
 
 public class PodcastEpisodeFilter(
     IOptions<DelayedYouTubePublication> delayedYouTubePublicationSettings,
-    ILogger<PodcastEpisodeFilter> logger)
+    ILogger<PodcastEpisodeFilter> logger,
+    TimeProvider? timeProvider = null)
     : IPodcastEpisodeFilter
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+
     private readonly DelayedYouTubePublication _delayedYouTubePublicationSettings =
         delayedYouTubePublicationSettings.Value;
 
@@ -227,18 +230,41 @@ public class PodcastEpisodeFilter(
     /// YouTube URL, so it never posts before its YouTube upload exists. Any other parent posts with any
     /// watch/listen URL (YouTube, Spotify, Apple, Netflix, HBO Max, Discovery+, iPlayer and so on). The CultPodcasts
     /// page link is always added to a catalogue post but is not a watch/listen URL, so an item with none stays unposted.
+    /// #1929 narrows the Apple case: a post that would use an Apple URL needs <c>Created</c> and may be held 6 hours
+    /// from it (see <see cref="CatalogueSpotifyGrace"/>).
     /// </summary>
-    private static bool HasCataloguePostableUrl(Podcast podcast, Episode episode)
+    private bool HasCataloguePostableUrl(Podcast podcast, Episode episode)
     {
         if (podcast.ReleaseAuthority == Service.YouTube)
         {
             return EpisodeServicePresence.HasUrl(episode, ServiceKeys.YouTube);
         }
 
-        return EpisodeServicePresence.TryGetPreferredSocialPostUrl(episode, out _, out _);
+        if (!EpisodeServicePresence.TryGetPreferredSocialPostUrl(episode, out _, out _))
+        {
+            return false;
+        }
+
+        // #1929: an Apple-URL post needs Created, and waits (bounded) for Spotify when the parent has a Spotify show.
+        switch (CatalogueSpotifyGrace.Evaluate(podcast, episode, _timeProvider.GetUtcNow().UtcDateTime))
+        {
+            case CatalogueSpotifyGrace.AppleUrlDecision.NoCreated:
+                logger.LogInformation(
+                    "{NoCreatedPrefix} Not posting catalogue item with episode-id '{EpisodeId}' and episode-title '{EpisodeTitle}' of parent '{PodcastName}' (parent-id '{PodcastId}'): its post would use an Apple URL and the item has no Created stamp.",
+                    CatalogueSpotifyGrace.NoCreatedLogPrefix, episode.Id, episode.Title, podcast.Name, podcast.Id);
+                return false;
+            case CatalogueSpotifyGrace.AppleUrlDecision.HeldForSpotify:
+                logger.LogInformation(
+                    "{HeldPrefix} Holding catalogue item with episode-id '{EpisodeId}' and episode-title '{EpisodeTitle}' of parent '{PodcastName}' (parent-id '{PodcastId}'): its post would use an Apple URL, the parent has a Spotify show and the item has no Spotify URL. Created '{CreatedUtc:u}', grace window '{Window}'.",
+                    CatalogueSpotifyGrace.HeldLogPrefix, episode.Id, episode.Title, podcast.Name, podcast.Id,
+                    episode.Created, CatalogueSpotifyGrace.Window);
+                return false;
+        }
+
+        return true;
     }
 
-    private static bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable) =>
+    private bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable) =>
         cataloguePlayable
             ? HasCataloguePostableUrl(podcast, episode)
             : HasPodcastPostableUrl(podcast, episode);
