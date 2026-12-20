@@ -465,6 +465,7 @@ public class StagedSubmissionAttachUrlRealMatcherRules
             Mock.Of<IPodcastAndEpisodeFactory>(),
             Mock.Of<IHeroEpisodePromoter>(),
             NullLogger<CategorisedItem>.Instance,
+            NullLogger<HeroAutoPromote>.Instance,
             new CatalogueLanguageGate(new CatalogueLanguageDetector(), Mock.Of<ISupportedLanguageRegistrar>()),
             catalogueKindSubmitter: null,
             serviceLinkConflictGate: new ServiceLinkConflictGate(helper, NullLogger<ServiceLinkConflictGate>.Instance));

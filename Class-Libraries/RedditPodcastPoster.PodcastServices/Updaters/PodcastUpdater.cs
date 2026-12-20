@@ -49,7 +49,8 @@ public class PodcastUpdater(
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     TimeProvider timeProvider,
-    ILogger<PodcastUpdater> logger)
+    ILogger<PodcastUpdater> logger,
+    ILogger<HeroAutoPromote> heroLogger)
     : IPodcastUpdater
 {
     /// <summary>
@@ -257,8 +258,9 @@ public class PodcastUpdater(
                     if (skipReason != HeroAutoPromoteSkipReason.None)
                     {
                         HeroAutoPromoteLogger.LogSkipped(
-                            logger,
+                            heroLogger,
                             skipReason,
+                            EpisodeCreationSource.Indexer,
                             added.Id,
                             podcast.Id,
                             podcast.AlwaysPromoteAsHero,
@@ -276,7 +278,7 @@ public class PodcastUpdater(
                 if (heroIds.Count > 0)
                 {
                     HeroAutoPromoteLogger.LogAttempt(
-                        logger,
+                        heroLogger,
                         EpisodeCreationSource.Indexer,
                         podcast.Id,
                         heroIds);

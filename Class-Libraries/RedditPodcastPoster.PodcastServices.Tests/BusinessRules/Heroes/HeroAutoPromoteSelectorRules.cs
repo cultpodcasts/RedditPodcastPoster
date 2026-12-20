@@ -140,7 +140,7 @@ public class HeroAutoPromoteSelectorRules
     }
 
     [Fact(DisplayName =
-        "Hero auto-promote skip diagnostic: LogSkipped emits Information with Hero auto-promote prefix and reason, because skip diagnostics are not elevated above attempt logs.")]
+        "Hero auto-promote skip diagnostic: LogSkipped emits Information with Hero auto-promote prefix, reason and the creation route, because the route shows which ingest path reached the skip (#1923).")]
     public void log_skipped_emits_information_with_stable_prefix()
     {
         // Arrange
@@ -154,6 +154,7 @@ public class HeroAutoPromoteSelectorRules
         HeroAutoPromoteLogger.LogSkipped(
             logger,
             HeroAutoPromoteSkipReason.OutsideWeekWindow,
+            EpisodeCreationSource.Discovery,
             episodeId,
             podcastId,
             alwaysPromoteAsHero: true,
@@ -166,6 +167,7 @@ public class HeroAutoPromoteSelectorRules
             m.StartsWith(HeroAutoPromoteLogger.MessagePrefix) &&
             m.Contains("skipped") &&
             m.Contains("OutsideWeekWindow") &&
+            m.Contains("source=Discovery") &&
             m.Contains(episodeId.ToString()) &&
             m.Contains(podcastId.ToString()));
         logger.Warnings.Should().BeEmpty();

@@ -26,6 +26,8 @@
       "RedditPodcastPoster.PodcastServices.Merging": "Information",
       "RedditPodcastPoster.PodcastServices.YouTube": "Information",
       "RedditPodcastPoster.PodcastServices.YouTube.CandidatePreference": "Information",
+      "RedditPodcastPoster.PodcastServices.Abstractions.Heroes": "Information",
+      "RedditPodcastPoster.EdgeApi.Heroes": "Information",
       "Indexer": "Information"
     }
   },

@@ -33,6 +33,19 @@ public static class ApplicationLogLevels
     /// </summary>
     public const string YouTubeCandidatePreferenceCategory = "RedditPodcastPoster.PodcastServices.YouTube.CandidatePreference";
 
+    /// <summary>
+    /// Namespace of <c>HeroAutoPromote</c> (the logger category of the "Hero auto-promote:" skip and attempt lines,
+    /// RedditPodcastPoster.PodcastServices.Abstractions project). One line per ingested episode on an always-promote
+    /// podcast, so a missed star can be explained from App Insights (#1923).
+    /// </summary>
+    public const string HeroAutoPromoteCategory = "RedditPodcastPoster.PodcastServices.Abstractions.Heroes";
+
+    /// <summary>
+    /// Namespace of <c>EdgeHeroEpisodePromoter</c> (RedditPodcastPoster.EdgeApi project): the "Hero auto-promote: posted"
+    /// line, one per promote call. Failures stay Error.
+    /// </summary>
+    public const string EdgeHeroesCategory = "RedditPodcastPoster.EdgeApi.Heroes";
+
     public static void Configure(ILoggingBuilder logging)
     {
         logging.AddFilter("Microsoft", LogLevel.Warning);
@@ -44,6 +57,8 @@ public static class ApplicationLogLevels
         logging.AddFilter(EpisodeLookupCategory, LogLevel.Information);
         logging.AddFilter(EpisodeMergingCategory, LogLevel.Information);
         logging.AddFilter(YouTubeCandidatePreferenceCategory, LogLevel.Information);
+        logging.AddFilter(HeroAutoPromoteCategory, LogLevel.Information);
+        logging.AddFilter(EdgeHeroesCategory, LogLevel.Information);
         logging.AddFilter("Indexer", LogLevel.Information);
         logging.AddFilter("Api", LogLevel.Information);
         logging.AddFilter("Discovery", LogLevel.Information);
