@@ -51,6 +51,7 @@ public class ContractWireRules
                 "FilmTrailerChangeRequest",
                 "FilmTrailerDto",
                 "PersonDto",
+                "NewsReportDto",
                 "NewsReportNewsShowMoveRequest",
                 "NewsReportNewsShowMoveResponse",
                 "NewsShowDto",
