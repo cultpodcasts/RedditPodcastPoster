@@ -43,7 +43,20 @@ public class NewsOrganisationController(
         HttpRequestData req,
         string newsOrganisationIdentifier,
         CancellationToken ct) =>
-        Get(req, newsOrganisationIdentifier, ct);
+        // The host tries routes in function-name order, so this catch-all (it sorts before
+        // NewsOrganisationShowsGet) also receives GET newsorganisation/{guid}/shows as "{guid}/shows": dispatch it
+        // here (#1943).
+        TryParseShowsRoute(newsOrganisationIdentifier, out var organisationId)
+            ? GetShows(req, organisationId, ct)
+            : Get(req, newsOrganisationIdentifier, ct);
+
+    private static bool TryParseShowsRoute(string identifier, out Guid newsOrganisationId)
+    {
+        newsOrganisationId = Guid.Empty;
+        const string suffix = "/shows";
+        return identifier.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
+               Guid.TryParse(identifier.AsSpan(0, identifier.Length - suffix.Length), out newsOrganisationId);
+    }
 
     [Function("NewsOrganisationShowsGet")]
     public Task<HttpResponseData> GetShows(
