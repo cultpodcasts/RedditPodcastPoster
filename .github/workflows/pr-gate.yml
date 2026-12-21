@@ -8,6 +8,10 @@
 #                `permissions: variables: write` scope that made every Provision and Deploy run end with 0 jobs (#1309)
 #   bicep    - compiles every Infrastructure/**/*.bicep (no Azure login; .bicepparam needs deploy-time env, so it is not built)
 #
+# PR without C# (#1958): `detect` also lists the PR's files; when EVERY file is on the non-build allowlist (docs, markdown,
+# .cursor, workflow scripts, other workflows, Infrastructure bicep that no test reads; .github/scripts/pr-gate-detect.cjs)
+# `build` is skipped for any tip shape. The always-run `gate` job still reports, so the required checks stay reported.
+#
 # Merge-from-main tips (#1555): when the PR tip is a chain of pure merge-from-base commits (two parents, second parent on
 # main, merge delta a subset of the main side, tip matches main on every main-touched path; .github/scripts/merge-only-tip.cjs),
 # walking first parents reaches a commit whose `gate` check-run (this workflow, GitHub Actions app) concluded success, AND
@@ -53,6 +57,7 @@ jobs:
     permissions:
       contents: read
       checks: read
+      pull-requests: read
     outputs:
       skip_heavy: ${{ steps.detect.outputs.skip_heavy }}
       skip_coverage: ${{ steps.detect.outputs.skip_coverage }}
