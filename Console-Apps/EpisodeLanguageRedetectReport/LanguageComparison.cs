@@ -14,7 +14,10 @@ public enum LanguageVerdict
     DisagreeUnreviewed,
 
     /// <summary>The detector returned null (English or not confident). Never a mismatch.</summary>
-    Undetected
+    Undetected,
+
+    /// <summary>The detector named a different language but the matched words are weak evidence (#1972): common short words, shared words, or a lone flag in an otherwise agreeing podcast. Not authoritative.</summary>
+    DisagreeWeak
 }
 
 public static class LanguageComparison
@@ -55,4 +58,53 @@ public static class LanguageComparison
 
         return unreviewed.Contains(detected) ? LanguageVerdict.DisagreeUnreviewed : LanguageVerdict.Disagree;
     }
+}
+
+/// <summary>How the rest of a podcast bears on one flagged episode (#1972).</summary>
+public enum PodcastAgreement
+{
+    /// <summary>Too few episodes (or no peers) to say.</summary>
+    NotApplicable,
+
+    /// <summary>Only this episode of at least three stored in the same language is flagged to that language: weak.</summary>
+    Lone,
+
+    /// <summary>At least two episodes, and half or more of those stored in the same language, are flagged to the same language.</summary>
+    Corroborated,
+
+    Mixed
+}
+
+public static class EvidenceGrading
+{
+    public const int MinimumEpisodesForLone = 3;
+
+    /// <param name="stored">This episode's stored code.</param>
+    /// <param name="detected">This episode's detected code.</param>
+    /// <param name="peers">Every episode of the podcast as (stored code, detected code, flagged as a disagreement).</param>
+    public static PodcastAgreement Agreement(string stored, string detected, IReadOnlyCollection<(string Stored, string? Detected, bool Flagged)> peers)
+    {
+        var sameStored = peers.Where(p => p.Stored == stored).ToArray();
+        var flaggedSame = sameStored.Count(p => p.Flagged && string.Equals(p.Detected, detected, StringComparison.Ordinal));
+        if (sameStored.Length < MinimumEpisodesForLone)
+        {
+            return flaggedSame >= 2 && flaggedSame * 2 >= sameStored.Length ? PodcastAgreement.Corroborated : PodcastAgreement.NotApplicable;
+        }
+
+        if (flaggedSame == 1)
+        {
+            return PodcastAgreement.Lone;
+        }
+
+        return flaggedSame >= 2 && flaggedSame * 2 >= sameStored.Length ? PodcastAgreement.Corroborated : PodcastAgreement.Mixed;
+    }
+
+    /// <summary>A lone flag drops one tier; a corroborated Moderate flag rises to Strong. Weak never rises.</summary>
+    public static LanguageEvidenceStrength Final(LanguageEvidenceStrength wordStrength, PodcastAgreement agreement) =>
+        agreement switch
+        {
+            PodcastAgreement.Lone => wordStrength == LanguageEvidenceStrength.Strong ? LanguageEvidenceStrength.Moderate : LanguageEvidenceStrength.Weak,
+            PodcastAgreement.Corroborated when wordStrength == LanguageEvidenceStrength.Moderate => LanguageEvidenceStrength.Strong,
+            _ => wordStrength
+        };
 }
