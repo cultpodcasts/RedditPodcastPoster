@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.SocialPosting;
 using RedditPodcastPoster.SocialPosting.Episodes;
 using RedditPodcastPoster.Models.Episodes;
@@ -15,10 +16,15 @@ public class Tweeter(
     IPodcastEpisodeProvider podcastEpisodeProvider,
     IShortnerService shortnerService,
     ICataloguePlayableSocialPosts cataloguePlayableSocialPosts,
+    IXDailyPostSpendStore dailyPostSpendStore,
+    TimeProvider timeProvider,
     IOptions<TwitterOptions> options,
     ILogger<Tweeter> logger)
     : ITweeter
 {
+    /// <summary>Stable log prefix for the daily spend guard (#1203); App Insights keys off it. Do not reword.</summary>
+    public const string DailySpendGuardLogPrefix = "X daily spend guard";
+
     private readonly TwitterOptions _options = options.Value;
 
     public async Task Tweet(
@@ -128,6 +134,34 @@ public class Tweeter(
             return false;
         }
 
+        // Daily spend guard (#1203): every X post carries a URL and is billed at the Create-with-URL price, so a
+        // slot of the persisted per-UTC-day budget is reserved before the send and given back if no post went out.
+        var utcDay = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+        bool slotReserved;
+        try
+        {
+            slotReserved = await dailyPostSpendStore.TryReserveAsync(utcDay, _options.DailyUrlPostCap);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "{Prefix}: unable to read or write the daily post count; stopping tweet run without posting (fail closed).",
+                DailySpendGuardLogPrefix);
+            run.Stop();
+            return false;
+        }
+
+        if (!slotReserved)
+        {
+            logger.LogWarning(
+                "{Prefix}: daily budget of {DailyBudgetDollars} dollars ({DailyUrlPostCap} URL posts at {UrlPostCostDollars} dollars each) is spent for UTC day {UtcDay}; stopping tweet run. {ContentKind} with id '{EpisodeId}' is left untweeted and retried when the budget allows.",
+                DailySpendGuardLogPrefix, _options.DailyBudgetDollars, _options.DailyUrlPostCap,
+                _options.UrlPostCostDollars, utcDay.ToString("yyyy-MM-dd"), podcastEpisode.ContentKind ?? "episode",
+                podcastEpisode.Episode.Id);
+            run.Stop();
+            return false;
+        }
+
         try
         {
             Uri? shortUrl;
@@ -156,6 +190,11 @@ public class Tweeter(
                 run.RecordSent();
             }
 
+            if (ReleasesDailySlot(tweetStatus.TweetSendStatus))
+            {
+                await ReleaseDailySlot(utcDay);
+            }
+
             if (StopsRun(tweetStatus.TweetSendStatus))
             {
                 LogRunStopped(tweetStatus.TweetSendStatus, podcastEpisode);
@@ -182,11 +221,34 @@ public class Tweeter(
         }
         catch (Exception ex)
         {
+            await ReleaseDailySlot(utcDay);
             logger.LogError(ex,
                 "Unable to tweet {ContentKind} with id '{EpisodeId}' with title '{EpisodeTitle}' from parent with id '{PodcastId}' and name '{PodcastName}'.",
                 podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id, podcastEpisode.Episode.Title,
                 podcastEpisode.Podcast.Id, podcastEpisode.Podcast.Name);
             return run.RecordFailure();
+        }
+    }
+
+    /// <summary>
+    /// Statuses where no billed post went out, so the reserved daily slot is given back. A post that is or may be
+    /// live (sent, sent but unsaved, server error, timeout) keeps its slot: the guard errs towards not overspending.
+    /// </summary>
+    public static bool ReleasesDailySlot(TweetSendStatus status) =>
+        status is not (TweetSendStatus.Sent or TweetSendStatus.SentNotSaved or TweetSendStatus.ServerError
+            or TweetSendStatus.Timeout);
+
+    private async Task ReleaseDailySlot(DateOnly utcDay)
+    {
+        try
+        {
+            await dailyPostSpendStore.ReleaseAsync(utcDay);
+        }
+        catch (Exception ex)
+        {
+            // Leaving the slot reserved over-counts, which is the safe direction for a spend cap.
+            logger.LogWarning(ex, "{Prefix}: unable to release a daily slot for UTC day {UtcDay}; it stays counted.",
+                DailySpendGuardLogPrefix, utcDay.ToString("yyyy-MM-dd"));
         }
     }
 

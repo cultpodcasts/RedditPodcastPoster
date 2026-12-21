@@ -50,6 +50,10 @@ public class CatalogueSocialPostRules
 
     public CatalogueSocialPostRules()
     {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _mocker.GetMock<ITextSanitiser>()
             .Setup(x => x.SanitiseTitle(It.IsAny<PostModel>()))
             .ReturnsAsync((PostModel pm) => pm.EpisodeTitle);

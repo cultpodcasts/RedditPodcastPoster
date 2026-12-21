@@ -1,0 +1,39 @@
+# X daily spend guard (#1203)
+
+Every X post this repo sends carries a URL (`TweetBuilder` appends the platform URL, or the short / site URL, and
+throws `UntweetableException` when there is no link), so every post is billed at the Create-with-URL price
+(0.20 dollars). Jon's decision (20 Dec 2026, option A): keep a URL on every post and put a hard daily spend cap in front
+of it. Nothing about Reddit, Bluesky or other posting changes.
+
+## Rule
+
+- `twitter__DailyBudgetDollars` (default **2.00**, 0 to 20.00) and `twitter__UrlPostCostDollars` (default **0.20**, > 0)
+  give the cap: `DailyUrlPostCap = floor(DailyBudgetDollars / UrlPostCostDollars)`; the default is 10 posts per UTC day.
+- This is separate from `twitter__MaxPosts`, which is **per run**. A run still stops at `MaxPosts`; the day's total
+  across all runs and Indexer instances stops at the daily cap.
+- `Tweeter.TryTweet` reserves one slot for the current UTC day before each send (`IXDailyPostSpendStore.TryReserveAsync`).
+  When the day is full it logs a Warning starting `X daily spend guard:` and stops the run; the candidate stays
+  untweeted and is retried when the budget allows (the next UTC day).
+- A slot is released when no billed post went out: `Failed`, `TooManyRequests`, `PaymentRequired`,
+  `AuthenticationFailed`, `DuplicateForbidden`, `Untweetable`, or an exception. A post that is or may be live (`Sent`,
+  `SentNotSaved`, `ServerError`, `Timeout`) keeps its slot, so the guard errs towards not overspending.
+- If the store cannot be read or written, the run stops without posting (fail closed).
+
+## Storage and concurrency
+
+`XDailyPostSpend` is a singleton in the existing `LookUps` container (partition = its own id, `ModelType.XDailyPostSpend`),
+holding `{ day: "yyyy-MM-dd", posts }`. No new container. The day rolls by overwriting `day` and restarting the
+count, so the document never grows; it is operational state, not a backup artefact. Every change is a read followed by a
+`ReplaceItemAsync` with `IfMatchEtag`: a run that loses the race re-reads and sees the cap reached, so concurrent runs
+cannot both take the last slot. After 5 lost races the reservation is refused (fail closed). A failed release leaves
+the slot counted (over-counts, the safe direction). The day is the UTC date from `TimeProvider`.
+
+## Tuning
+
+Set `twitter__DailyBudgetDollars` / `twitter__UrlPostCostDollars` as Function app settings (they bind to the `twitter`
+section like `twitter__MaxPosts`). Nothing is set in `Infrastructure/functions.bicep` by this change, so the default of
+2.00 dollars (10 posts) applies until it is set. Also set the spend cap in the X developer console.
+
+## Not here
+
+Choosing which items use the day's posts (a ranked daily list / top N) is a separate design ticket (#1947).
