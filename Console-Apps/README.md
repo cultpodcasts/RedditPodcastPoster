@@ -355,6 +355,20 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 | `--skip-thumbnails` | Do not probe the stored YouTube thumbnails |
 | `--include-all` | Also list Available and Unknown episodes |
 
+### EpisodeLanguageRedetectReport
+
+**Purpose:** Read-only report (#1957 slice A) of each not-removed episode's stored `Language` beside what `CatalogueLanguageDetector` detects from its title and description. Per podcast and per language counts, stored-to-detected pair counts with sample rows, per-episode disagreement lines with the matched-word evidence. Stored null is English (never the podcast default); a null detection is "undetected", never a mismatch; a detection of a language whose word list has no native review (default `nr st tn ts ve nso ss da no`) is labelled unreviewed. YouTube's declared language is not used. No podcast-level recommendation. Never writes anything (a reviewed apply is slice B). Reads: one projected single-partition episode query per podcast, capped by `--max-episodes-per-podcast`.
+
+**Run:** `dotnet run --project Console-Apps/EpisodeLanguageRedetectReport --` · PATH: `EpisodeLanguageRedetectReport`
+
+| Option | Description |
+|--------|-------------|
+| `-p, --podcast` | Podcast name or file key; repeatable. Default: every podcast |
+| `--unreviewed-language` | ISO code with an unreviewed word list; repeatable. Replaces the default set |
+| `--max-episodes-per-podcast` | Most episodes read per podcast (default `5000`) |
+| `--sample-rows` | Sample rows per language pair (default `5`) |
+| `--include-all` | List every episode, not only disagreements |
+
 ### UnusableFileKeyAudit
 
 **Purpose:** Read-only count of podcast / TV show / news organisation / film rows whose `fileKey` fails `FileKeyFactory.IsUsableFileKey` (empty, placeholder slug, wrong prefix). Use the totals to decide whether a consent-gated `RepairIfUnusable` backfill is needed (#1167). Never writes Cosmos.
