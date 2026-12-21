@@ -26,21 +26,15 @@ public sealed record CatalogueLanguageEvidence(
 
 /// <summary>
 /// Grades a detected language by the function words that support it. Rules: a word of 1 or 2 letters carries no weight;
-/// a short word that is a common English or URL token (com, do, as, ...) carries none; a word that appears in more than
-/// one language's list carries half; a word of 5 or more letters earns an extra half; a weighted word in a title adds one.
+/// a word that appears in more than one language's function-word list carries half (the only
+/// ambiguity rule, computed from the lists in <see cref="CatalogueLanguageDetector"/>; this class holds no word list of its own); a word of 5 or more letters earns an extra half; a weighted word in a title adds one.
 /// </summary>
 public static class CatalogueLanguageEvidenceScorer
 {
     public const double StrongScore = 4;
     public const double ModerateScore = 2;
 
-    /// <summary>Spelled like a function word of another language but common in English text, URLs and names.</summary>
-    internal static readonly HashSet<string> AmbiguousWords = new(StringComparer.Ordinal)
-    {
-        "com", "do", "as", "die", "van", "kung", "mint"
-    };
-
-    public static CatalogueLanguageEvidence Score(CatalogueLanguageTexts texts, string? code)
+        public static CatalogueLanguageEvidence Score(CatalogueLanguageTexts texts, string? code)
     {
         ArgumentNullException.ThrowIfNull(texts);
         if (string.IsNullOrWhiteSpace(code) || !CatalogueLanguageDetector.LatinWords.TryGetValue(code, out var list))
@@ -81,7 +75,7 @@ public static class CatalogueLanguageEvidenceScorer
 
     private static double Weight(string word)
     {
-        if (word.Length <= 2 || AmbiguousWords.Contains(word))
+        if (word.Length <= 2)
         {
             return 0;
         }
