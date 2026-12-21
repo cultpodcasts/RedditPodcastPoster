@@ -201,6 +201,9 @@ public static class ServiceCollectionExtensions
                     new XOAuth2TokenStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<XOAuth2TokenStore>>()))
+                .AddSingleton<IXDailyPostSpendStore>(s =>
+                    new XDailyPostSpendStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
                 .AddSingleton<IXApiRateLimitStore>(s =>
                     new XApiRateLimitStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))

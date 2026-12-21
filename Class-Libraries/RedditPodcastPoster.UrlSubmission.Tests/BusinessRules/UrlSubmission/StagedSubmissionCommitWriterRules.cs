@@ -143,6 +143,66 @@ public class StagedSubmissionCommitWriterRules
         _mocker.GetMock<ITvShowEpisodeRepository>().Verify(x => x.Save(It.IsAny<TvShowEpisode>()), Times.Never);
     }
 
+    [Fact(DisplayName =
+        "a new parent refused because one podcast already holds the owner rejects with that podcast's id and kind as the claimant, writing nothing (#1861)")]
+    public async Task PodcastOwnsOwnerRefusalCarriesTheClaimant()
+    {
+        // Arrange
+        var podcastId = _fixture.Create<Guid>();
+        CreatorResult = new CreateParentFromOwnerResult(
+            CreateParentFromOwnerOutcome.PodcastOwnsOwner, ConflictPodcastId: podcastId, ConflictPodcastIds: [podcastId]);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.Write(Request(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow, _fixture.Create<Guid>(), newParent: true, _fixture.Create<Guid>()));
+
+        // Assert
+        result.Outcome.Should().Be(StagedCommitWriteOutcome.Rejected);
+        result.ParentCreated.Should().BeFalse();
+        result.ClaimantId.Should().Be(podcastId);
+        result.ClaimantKind.Should().Be(StagedSubmissionClaimantKind.Podcast);
+        _submitOptions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "a new parent refused because another news organisation holds the owner rejects with that parent's id and kind as the claimant (#1861)")]
+    public async Task ParentOwnsOwnerRefusalCarriesTheClaimant()
+    {
+        // Arrange
+        var holderId = _fixture.Create<Guid>();
+        CreatorResult = new CreateParentFromOwnerResult(
+            CreateParentFromOwnerOutcome.ParentOwnsOwner,
+            ConflictParentKind: CatalogueParentKind.NewsOrganisation, ConflictParentIds: [holderId]);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.Write(Request(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow, _fixture.Create<Guid>(), newParent: true, _fixture.Create<Guid>()));
+
+        // Assert
+        result.Outcome.Should().Be(StagedCommitWriteOutcome.Rejected);
+        result.ClaimantId.Should().Be(holderId);
+        result.ClaimantKind.Should().Be(StagedSubmissionClaimantKind.NewsOrganisation);
+    }
+
+    [Fact(DisplayName =
+        "a claimed owner held by several podcasts names no single claimant: the refusal has no claimant id, so the client does not link to a guess (#1861)")]
+    public async Task AmbiguousClaimHasNoClaimant()
+    {
+        // Arrange
+        Guid[] podcastIds = [_fixture.Create<Guid>(), _fixture.Create<Guid>()];
+        CreatorResult = new CreateParentFromOwnerResult(
+            CreateParentFromOwnerOutcome.PodcastOwnsOwner, ConflictPodcastIds: podcastIds);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.Write(Request(ContentKind.TvShowEpisode, StagedSubmissionParentKind.TvShow, _fixture.Create<Guid>(), newParent: true, _fixture.Create<Guid>()));
+
+        // Assert
+        result.Outcome.Should().Be(StagedCommitWriteOutcome.Rejected);
+        result.ClaimantId.Should().BeNull();
+        result.ClaimantKind.Should().BeNull();
+    }
+
     [Fact(DisplayName = "a new podcast parent is created under its pre-allocated id with index-all-episodes off")]
     public async Task NewPodcastParentIsSavedWithIndexingOff()
     {

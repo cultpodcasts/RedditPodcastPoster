@@ -19,6 +19,7 @@ public class CategorisedItemProcessor(
     IPodcastAndEpisodeFactory podcastAndEpisodeFactory,
     IHeroEpisodePromoter heroEpisodePromoter,
     ILogger<CategorisedItem> logger,
+    ILogger<HeroAutoPromote> heroLogger,
     ICatalogueLanguageGate? languageGate = null,
     ICatalogueKindSubmitter? catalogueKindSubmitter = null,
     IServiceLinkConflictGate? serviceLinkConflictGate = null) : ICategorisedItemProcessor
@@ -86,6 +87,15 @@ public class CategorisedItemProcessor(
         SubmitResult submitResult;
         if (categorisedItem.MatchingPodcast != null)
         {
+            // #1892: refuse first, before any language or service-link question, and in probe mode too.
+            if (podcastProcessor.RefuseMobileVersionCreate(categorisedItem) is { } mobileRefusal)
+            {
+                logger.LogWarning("{Prefix} podcast '{PodcastName}', title '{EpisodeTitle}'.",
+                    MobileVersionSubmitRefusal.LogPrefix, categorisedItem.MatchingPodcast.Name,
+                    MobileVersionSubmitRefusal.YouTubeTitleOf(categorisedItem));
+                return mobileRefusal;
+            }
+
             var admission = CatalogueLanguageAdmission.Proceed();
             if (submitOptions.EnforceLanguageGate)
             {
@@ -129,6 +139,12 @@ public class CategorisedItemProcessor(
             }
 
             submitResult = await podcastProcessor.AddEpisodeToExistingPodcast(categorisedItem);
+            if (submitResult.Rejected)
+            {
+                // #1892: refused before any write; nothing is planned or saved.
+                return submitResult;
+            }
+
             if (splitOffEpisode != null)
             {
                 // The stored episode has lost its old links to the split-off, so it is saved even if the submitted
@@ -163,6 +179,14 @@ public class CategorisedItemProcessor(
         }
         else
         {
+            if (MobileVersionSubmitRefusal.Applies(categorisedItem))
+            {
+                // #1892: a 📱 mobile-version title never creates a podcast or episode.
+                logger.LogWarning("{Prefix} no podcast matches; title '{EpisodeTitle}'.",
+                    MobileVersionSubmitRefusal.LogPrefix, MobileVersionSubmitRefusal.YouTubeTitleOf(categorisedItem));
+                return MobileVersionSubmitRefusal.Refuse(categorisedItem);
+            }
+
             var admission = CatalogueLanguageAdmission.Proceed();
             if (submitOptions.EnforceLanguageGate)
             {
@@ -232,8 +256,9 @@ public class CategorisedItemProcessor(
         else if (podcast is { AlwaysPromoteAsHero: true })
         {
             HeroAutoPromoteLogger.LogSkipped(
-                logger,
+                heroLogger,
                 HeroAutoPromoteSkipReason.NotCreated,
+                submitOptions.CreationSource,
                 submitResult.Episode?.Id ?? Guid.Empty,
                 podcast.Id,
                 podcast.AlwaysPromoteAsHero,
@@ -291,8 +316,9 @@ public class CategorisedItemProcessor(
                 ? HeroAutoPromoteSelector.GetCutoff(utcNow)
                 : (DateTime?)null;
             HeroAutoPromoteLogger.LogSkipped(
-                logger,
+                heroLogger,
                 skipReason,
+                creationSource,
                 episode.Id,
                 podcast.Id,
                 podcast.AlwaysPromoteAsHero,
@@ -303,7 +329,7 @@ public class CategorisedItemProcessor(
         }
 
         HeroAutoPromoteLogger.LogAttempt(
-            logger,
+            heroLogger,
             creationSource,
             podcast.Id,
             [episode.Id]);

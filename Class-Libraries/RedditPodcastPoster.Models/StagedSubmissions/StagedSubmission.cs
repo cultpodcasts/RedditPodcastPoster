@@ -192,6 +192,15 @@ public enum StagedSubmissionParentKind
     NewsShow
 }
 
+/// <summary>What holds a claimed owner when a staged commit's new parent is refused (#1861): a podcast, or another parent.</summary>
+public enum StagedSubmissionClaimantKind
+{
+    Podcast = 0,
+    TvShow,
+    NewsOrganisation,
+    NewsShow
+}
+
 /// <summary>String-name only converter for <see cref="StagedSubmissionParentKind"/> (integer JSON is rejected).</summary>
 public sealed class StagedSubmissionParentKindJsonConverter()
     : JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false);

@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using Api.Models;
 using Microsoft.Extensions.Logging;
+using Api.Services.Catalogue;
 using RedditPodcastPoster.EntitySearchIndexer;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.News;
@@ -37,6 +39,7 @@ public class NewsReportNewsShowMoveService(
     IFilmRepository filmRepository,
     INewsReportOrganisationMoveService organisationMoveService,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IParentIndexingLockStore indexingLockStore,
     TimeProvider timeProvider,
     ILogger<NewsReportNewsShowMoveService> logger) : INewsReportNewsShowMoveService
@@ -261,6 +264,10 @@ public class NewsReportNewsShowMoveService(
             await SaveReports(toAttach);
             var moved = toAttach.Select(report => report.Id).ToList();
 
+            // The Azure swap below runs only when eligibility or search terms changed, so a show-only move would
+            // otherwise reach D1 only through the hourly change feed (#1875).
+            await MirrorD1(_ => targetOrg, _ => show, toAttach);
+
             // Same-org reports rescued from a removed show (or whose search terms changed) need search refreshed;
             // cross-org reports already had SwapSearch run by organisationMoveService.
             var searchChanged = searchSyncCandidates
@@ -464,6 +471,7 @@ public class NewsReportNewsShowMoveService(
 
         await SaveReports(liveToClear);
         var moved = liveToClear.Select(report => report.Id).ToList();
+        await MirrorD1(report => orgsById[report.NewsOrganisationId], _ => null, liveToClear);
 
         if (syncNeeded.Count > 0 && !await SwapSearch(report => orgsById[report.NewsOrganisationId], _ => null, syncNeeded, cancellationToken))
         {
@@ -593,6 +601,24 @@ public class NewsReportNewsShowMoveService(
             reports,
             new ParallelOptions { MaxDegreeOfParallelism = CatalogueBulkWrite.Parallelism },
             async (report, _) => await CatalogueBulkWrite.RetryThrottled(() => newsReportRepository.Save(report)));
+    }
+
+    /// <summary>
+    /// D1 mirror of the move (#1875): an eligible report is upserted with its show fields (null when the show is
+    /// cleared), an excluded one is deleted. Never fails the move.
+    /// </summary>
+    private async Task MirrorD1(
+        Func<NewsReport, NewsOrganisation> organisationFor,
+        Func<NewsReport, NewsShow?> showFor,
+        IReadOnlyList<NewsReport> reports)
+    {
+        var excluded = reports
+            .Where(report => CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(
+                organisationFor(report), showFor(report), report))
+            .ToList();
+        var documents = reports.Except(excluded).Select(D1SearchDocuments.For).ToList();
+        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(MirrorD1), documents);
+        await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(MirrorD1), excluded.Select(r => r.Id).ToList());
     }
 
     private async Task<bool> SwapSearch(

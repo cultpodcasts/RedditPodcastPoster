@@ -14,8 +14,8 @@ using RedditPodcastPoster.UrlSubmission.Submitters;
 namespace RedditPodcastPoster.UrlSubmission.Staging;
 
 /// <summary>
-/// The staged commit state machine (cultpodcasts/RedditPodcastPoster#1211 / S7, proposal §3.5). Commit and supervised Add ignore
-/// <see cref="SubmitStagingOptions.Enabled"/> (#1844); supervisor approve and return still need it on. Steps: an If-Match ETag and a Staged state; validate the kind for the
+/// The staged commit state machine (cultpodcasts/RedditPodcastPoster#1211 / S7, proposal §3.5). Commit ignores
+/// <see cref="SubmitStagingOptions.Enabled"/> (#1844); supervised Add, supervisor approve and return need it on (#1849). Steps: an If-Match ETag and a Staged state; validate the kind for the
 /// URL, the parent (exists and is not removed) and the language and identity answers; pre-allocate the parent and
 /// child ids on the document as <c>Committing</c> (ETag-guarded); re-check the catalogue (an existing owner discards
 /// the item as <c>AlreadyExists</c>); write through <see cref="IStagedSubmissionCommitWriter"/>; then <c>Committed</c>.
@@ -42,6 +42,10 @@ public sealed class StagedSubmissionCommitter(
     /// <summary>The <see cref="StagedSubmissionCommit.Error"/> code of a discard made by the re-check.</summary>
     public const string AlreadyExistsCode = "AlreadyExists";
 
+    /// <summary>The message of the <c>Disabled</c> outcome of a supervised Add made while submitStaging is off (#1849).</summary>
+    public const string SupervisedAddDisabledMessage =
+        "Supervised review is not available: submitting for supervisor review needs submitStaging to be enabled.";
+
     public Task<StagedCommitOutcome> Commit(
         Guid id,
         string? etag,
@@ -63,6 +67,13 @@ public sealed class StagedSubmissionCommitter(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(decision);
+        // Approve, return and the supervisor reads need the flag, so an item moved to review with it off could never be
+        // read, approved or returned. Refuse before any read or write (#1849, option B).
+        if (!options.Value.Enabled)
+        {
+            return StagedCommitOutcome.Of(StagedCommitOutcomeKind.Disabled, SupervisedAddDisabledMessage);
+        }
+
         var current = await repository.GetById(id, cancellationToken);
         if (current is null)
         {
@@ -346,7 +357,8 @@ public sealed class StagedSubmissionCommitter(
                 return new StagedCommitOutcome(StagedCommitOutcomeKind.Rejected, allocation!.Kind, allocation.ParentId, allocation.ChildId,
                     ParentCreated: true, Message: result.Message);
             case StagedCommitWriteOutcome.Rejected:
-                return await Revert(current, etagAfterAllocation, result.Message, fromApproval, cancellationToken);
+                return await Revert(current, etagAfterAllocation, result.Message, fromApproval, cancellationToken,
+                    result.ClaimantId, result.ClaimantKind);
         }
 
         allocation!.ParentCreated = result.ParentCreated;
@@ -658,7 +670,9 @@ public sealed class StagedSubmissionCommitter(
         string? etag,
         string? message,
         bool fromApproval,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? claimantId = null,
+        StagedSubmissionClaimantKind? claimantKind = null)
     {
         // Nothing was written, so the commit's ids are dropped. A supervised approval that is refused keeps the
         // supervisor gate: the item returns to AwaitingSupervisorReview with its decision, never to Staged.
@@ -673,7 +687,8 @@ public sealed class StagedSubmissionCommitter(
         var written = await repository.TryReplace(current, etag!, cancellationToken);
         return written is null
             ? StagedCommitOutcome.Of(StagedCommitOutcomeKind.Conflict)
-            : StagedCommitOutcome.Of(StagedCommitOutcomeKind.Rejected, message);
+            : new StagedCommitOutcome(StagedCommitOutcomeKind.Rejected, Message: message,
+                ClaimantId: claimantId, ClaimantKind: claimantKind);
     }
 
     /// <summary>

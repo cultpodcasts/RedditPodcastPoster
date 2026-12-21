@@ -26,7 +26,8 @@ public static class TvShowTrailerFactory
                 Release = trailer.Release,
                 Length = trailer.Length,
                 Ids = trailer.Ids,
-                Services = trailer.Services
+                Services = trailer.Services,
+                PostState = trailer.PostState
             };
     }
 }

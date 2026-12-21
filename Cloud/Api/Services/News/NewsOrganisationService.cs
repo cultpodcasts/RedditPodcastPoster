@@ -1,5 +1,6 @@
 using Api.Services.YouTube;
 using Api.Models;
+using RedditPodcastPoster.Models.Social;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
@@ -74,6 +75,11 @@ public class NewsOrganisationService(
             if (organisation is null)
             {
                 return new NewsOrganisationUpdateResult(NewsOrganisationUpdateStatus.NotFound);
+            }
+
+            if (SocialHandle.ValidateHandles(request.Change.TwitterHandle, request.Change.BlueskyHandle) is { } handleError)
+            {
+                return new NewsOrganisationUpdateResult(NewsOrganisationUpdateStatus.BadRequest, handleError);
             }
 
             if (AdditionalYouTubeChannels.Check(organisation, request.Change) is { } channelsRefused)

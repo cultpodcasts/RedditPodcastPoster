@@ -402,7 +402,7 @@ public class FilmLinkUpdateRules
         _mocker.GetMock<IPlayableSocialRetraction>()
             .Setup(retraction => retraction.RemoveTweet(
                 It.IsAny<PostStatusChange>(), It.IsAny<IPromotable>(), It.IsAny<SocialPostRemovalTarget>()))
-            .ReturnsAsync(true);
+            .ReturnsAsync(TweetRetraction.Deleted);
         Film? cleared = null;
         repository
             .Setup(r => r.Update(film.Id, It.IsAny<Func<Film, bool>>()))

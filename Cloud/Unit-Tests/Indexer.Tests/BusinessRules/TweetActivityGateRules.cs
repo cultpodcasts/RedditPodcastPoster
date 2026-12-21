@@ -36,7 +36,6 @@ public class TweetActivityGateRules
         _mocker.GetMock<ITweeter>()
             .Setup(x => x.Tweet(
                 It.IsAny<bool>(),
-                It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .Returns(Task.CompletedTask);
         _mocker.GetMock<FunctionContext>()
@@ -66,13 +65,13 @@ public class TweetActivityGateRules
         // Assert
         result.Success.Should().BeTrue();
         _mocker.GetMock<ITweeter>().Verify(
-            x => x.Tweet(It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<IReadOnlyList<PodcastEpisode>?>()),
+            x => x.Tweet(It.IsAny<bool>(), It.IsAny<IReadOnlyList<PodcastEpisode>?>()),
             Times.Never);
     }
 
     [Fact(DisplayName =
-        "When RunTweet is enabled, Tweet calls ITweeter with YouTube and Spotify availability derived from " +
-        "IndexerContext Skip* and *Error flags.")]
+        "When RunTweet is enabled, Tweet calls ITweeter with YouTube availability derived from IndexerContext " +
+        "Skip* and *Error flags, and a Spotify skip or error does not change it (#1913).")]
     public async Task enabled_tweet_passes_derived_availability_flags()
     {
         // Arrange
@@ -90,7 +89,6 @@ public class TweetActivityGateRules
         _mocker.GetMock<ITweeter>().Verify(
             x => x.Tweet(
                 true,
-                false,
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()),
             Times.Once);
     }

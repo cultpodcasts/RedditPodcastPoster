@@ -1,4 +1,5 @@
 using Api.Models;
+using RedditPodcastPoster.Models.Social;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
@@ -65,6 +66,11 @@ public class FilmService(
                 return new FilmUpdateResult(FilmUpdateStatus.NotFound);
             }
 
+            if (SocialHandle.ValidateHandles(request.Change.TwitterHandle, request.Change.BlueskyHandle) is { } handleError)
+            {
+                return new FilmUpdateResult(FilmUpdateStatus.BadRequest, handleError);
+            }
+
             // Projected before the PATCH, so the match uses the release, length and AT URI the post was made with.
             var target = SocialPostRemovalTarget.For(film);
             var hadTrailers = film.Trailers is { Count: > 0 };
@@ -91,7 +97,7 @@ public class FilmService(
             // Same decision as PostStatusApplier, without writing the film this request first read.
             // The replace below applies the request onto the film that wins the ETag race.
             var postStatus = new PostStatusChange(
-                request.Change.Tweeted == false && film.Tweeted,
+                request.Change.Tweeted == false && request.Change.MarkUnTweeted != true && film.Tweeted,
                 PostStatusApplier.RequestsUnBluesky(film, request.Change.BlueskyPosted, request.Change.UnBluesky));
 
             // A keep-list is rejected before any write when the stored film already has a trailer this client did
@@ -130,9 +136,9 @@ public class FilmService(
             var saved = persisted.Film;
             var outcome = new EpisodeUpdateOutcome
             {
-                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, saved, target),
-                TweetDeleted = await socialRetraction.RemoveTweet(postStatus, saved, target)
+                BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, saved, target)
             };
+            outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, saved, target));
             if (outcome.TweetDeleted == true || outcome.BlueskyPostDeleted == true)
             {
                 var cleared = await filmRepository.Update(saved.Id, stored =>
@@ -467,7 +473,7 @@ public class FilmService(
             film.Image = image.Value;
         }
         postStatus = PostStatusApplier.Apply(
-            film, change.Posted, change.Tweeted, change.BlueskyPosted, change.UnBluesky);
+            film, change.Posted, change.Tweeted, change.BlueskyPosted, change.UnBluesky, change.MarkUnTweeted);
 
         if (release is not null)
         {

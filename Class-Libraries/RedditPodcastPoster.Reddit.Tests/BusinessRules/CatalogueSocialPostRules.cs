@@ -50,6 +50,10 @@ public class CatalogueSocialPostRules
 
     public CatalogueSocialPostRules()
     {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _mocker.GetMock<ITextSanitiser>()
             .Setup(x => x.SanitiseTitle(It.IsAny<PostModel>()))
             .ReturnsAsync((PostModel pm) => pm.EpisodeTitle);
@@ -842,7 +846,7 @@ public class CatalogueSocialPostRules
         var (show, tvEpisode) = CreateTvEpisode();
         var item = CatalogueParentKindMapper.ToPostProjection(tvEpisode, show);
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([]);
         _mocker.GetMock<ICataloguePlayableSocialPosts>().Setup(x => x.GetUntweeted()).ReturnsAsync([item]);
@@ -852,7 +856,7 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>()
@@ -869,7 +873,7 @@ public class CatalogueSocialPostRules
         var podcast = _fixture.CreatePodcast();
         var podcastItem = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([podcastItem]);
         _mocker.GetMock<IShortnerService>()
@@ -881,7 +885,7 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
@@ -898,7 +902,7 @@ public class CatalogueSocialPostRules
         var newsItem = CatalogueParentKindMapper.ToPostProjection(report, organisation);
         var filmItem = CatalogueParentKindMapper.ToPostProjection(CreateFilm());
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([podcastItem]);
         _mocker.GetMock<IShortnerService>()
@@ -913,7 +917,7 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<BlueskyPostManager>();
 
         // Act
-        await sut.Post(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Post(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<IBlueskyPoster>().Verify(x => x.Post(podcastItem, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);
@@ -1759,5 +1763,94 @@ public class CatalogueSocialPostRules
         post.Url.Should().Be(MaxUrl);
         post.UrlService.Should().Be(Service.Other);
         Lines(post.Text).Should().Contain(siteLink.AbsoluteUri);
+    }
+
+    // ---- #1898: state carried by an attach keeps the hourly jobs off the target ------------------------
+
+    private Episode CreatePostedSourceEpisode()
+    {
+        var podcast = _fixture.CreatePodcast();
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        source.Posted = true;
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        return source;
+    }
+
+    [Fact(DisplayName =
+        "When a TV episode takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task tv_episode_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var (show, tvEpisode) = CreateTvEpisode();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), tvEpisode);
+        SetupTvOnlyCatalogue(show, tvEpisode);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a news report takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task news_report_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), report);
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a film takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task film_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var film = CreateFilm();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), film);
+        SetupFilmOnlyCatalogue(film);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a film takes the state of an episode that was never posted (#1898), then it is still a tweet and Bluesky candidate inside the window, because nothing is carried when nothing was posted.")]
+    public async Task film_taking_an_unposted_episode_stays_a_candidate()
+    {
+        // Arrange
+        var film = CreateFilm();
+        var unposted = _fixture.CreateStoredEpisodeWithYouTubeOnly(_fixture.CreatePodcast());
+        PostStateCarry.Carry(unposted, film);
+        SetupFilmOnlyCatalogue(film);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
     }
 }

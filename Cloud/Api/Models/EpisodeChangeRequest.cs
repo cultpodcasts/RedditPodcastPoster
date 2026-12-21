@@ -25,6 +25,7 @@ public class EpisodeChangeRequest
     /// state only when the post is gone.
     /// </summary>
     public bool? UnBluesky { get; set; }
+    public bool? MarkUnTweeted { get; set; }
 
     public bool? Ignored { get; set; }
 
@@ -68,6 +69,7 @@ public class EpisodeChangeRequest
         Tweeted != null ||
         BlueskyPosted != null ||
         UnBluesky != null ||
+        MarkUnTweeted != null ||
         Ignored != null ||
         Removed != null ||
         ApprovalDecision != null ||

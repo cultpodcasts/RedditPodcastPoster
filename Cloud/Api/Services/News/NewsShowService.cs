@@ -1,4 +1,5 @@
 using Api.Models;
+using RedditPodcastPoster.Models.Social;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Api.Services.YouTube;
@@ -250,6 +251,11 @@ public class NewsShowService(
             if (show is null)
             {
                 return new NewsShowUpdateResult(NewsShowUpdateStatus.NotFound);
+            }
+
+            if (SocialHandle.ValidateHandles(request.Change.TwitterHandle, request.Change.BlueskyHandle) is { } handleError)
+            {
+                return new NewsShowUpdateResult(NewsShowUpdateStatus.BadRequest, handleError);
             }
 
             var listRequested = AdditionalYouTubeChannelsCore.ListRequested(

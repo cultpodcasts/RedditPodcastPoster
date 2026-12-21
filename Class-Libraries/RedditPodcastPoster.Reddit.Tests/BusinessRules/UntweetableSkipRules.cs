@@ -26,6 +26,10 @@ public class UntweetableSkipRules
 
     public UntweetableSkipRules()
     {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _mocker.Use(Options.Create(new TwitterOptions()));
     }
 
@@ -97,7 +101,7 @@ public class UntweetableSkipRules
         var first = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
         var second = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([first, second]);
         _mocker.GetMock<IShortnerService>()
@@ -112,7 +116,7 @@ public class UntweetableSkipRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(first, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);

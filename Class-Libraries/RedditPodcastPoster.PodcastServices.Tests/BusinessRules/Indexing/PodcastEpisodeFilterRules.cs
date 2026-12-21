@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.SocialPosting.Episodes;
@@ -458,4 +459,48 @@ public class PodcastEpisodeFilterRules
     }
 
     private Podcast CreateYouTubeAuthorityPodcast() =>        _fixture.CreateYouTubeReleaseAuthorityPodcastWithNegativeDelay();
+
+    [Fact(DisplayName =
+        "A podcast episode that took the state of an already tweeted and Bluesky-posted episode (#1898) is neither tweet-ready nor Bluesky-ready, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task podcast_episode_with_carried_state_is_not_tweet_or_bluesky_ready()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var podcast = CreateYouTubeAuthorityPodcast();
+        var release = DomainTestFixture.UtcAtTime(-1, _fixture.CreateNonMidnightTimeOfDay());
+        var target = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast, release: release);
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast, release: release);
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        PostStateCarry.Carry(source, target);
+
+        // Act
+        var tweet = await sut.GetMostRecentUntweetedEpisodes(podcast, [target], numberOfDays: 2);
+        var bluesky = await sut.GetMostRecentBlueskyReadyEpisodes(podcast, [target], numberOfDays: 2);
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A podcast episode that took the state of an episode that was never posted (#1898) stays tweet-ready and Bluesky-ready, because nothing is carried when nothing was posted.")]
+    public async Task podcast_episode_taking_an_unposted_episode_stays_ready()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var podcast = CreateYouTubeAuthorityPodcast();
+        var release = DomainTestFixture.UtcAtTime(-1, _fixture.CreateNonMidnightTimeOfDay());
+        var target = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast, release: release);
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast, release: release);
+        PostStateCarry.Carry(source, target);
+
+        // Act
+        var tweet = await sut.GetMostRecentUntweetedEpisodes(podcast, [target], numberOfDays: 2);
+        var bluesky = await sut.GetMostRecentBlueskyReadyEpisodes(podcast, [target], numberOfDays: 2);
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(target.Id);
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(target.Id);
+    }
 }

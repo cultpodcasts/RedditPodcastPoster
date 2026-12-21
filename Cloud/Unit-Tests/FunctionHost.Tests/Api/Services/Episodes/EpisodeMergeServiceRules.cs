@@ -5,6 +5,7 @@ using Moq.AutoMock;
 using Api.Models;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -92,6 +93,75 @@ public class EpisodeMergeServiceRules
         (await _episodes.GetEpisode(podcast.Id, source.Id)).Should().BeNull();
         (await _podcasts.GetPodcast(podcast.Id)).Should().NotBeNull();
         _deletedShortLinks.Should().Equal(source.Id);
+    }
+
+    [Fact(DisplayName =
+        "Merging episodes deletes each merged-away episode's D1 document and upserts the surviving episode's, because a hard-deleted episode leaves the change feed no signal and its D1 row would otherwise outlive it until the weekly reconcile (#1885).")]
+    public async Task merge_deletes_source_d1_documents_and_upserts_the_survivor()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(target, source);
+        var upserted = new List<D1SearchDocument>();
+        var deleted = new List<string>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => upserted.AddRange(docs))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => deleted.AddRange(ids))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+
+        // Act
+        var result = await Merge(podcast.Id, target.Id, source.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeMergeStatus.Accepted);
+        deleted.Should().ContainSingle().Which.Should().Be(source.Id.ToString());
+        upserted.Should().ContainSingle().Which.Id.Should().Be(target.Id.ToString());
+    }
+
+    [Theory(DisplayName =
+        "A D1 sync failure (a failed result or a thrown exception) does not fail an episode merge: it stays Accepted and the source row is still deleted (#1885).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task d1_failure_does_not_fail_the_merge(bool throws)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(target, source);
+        var failed = new D1SearchSyncResult(0, 0,
+            [new D1SearchSyncFailure(source.Id.ToString(), D1SearchSyncOperation.Delete, 1, "HTTP 503", DateTime.UtcNow)]);
+        var client = _mocker.GetMock<ID1SearchSyncClient>();
+        var upsert = client.Setup(c => c.UpsertDocuments(
+            It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()));
+        var delete = client.Setup(c => c.DeleteDocuments(
+            It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()));
+        if (throws)
+        {
+            upsert.ThrowsAsync(new HttpRequestException("D1 unreachable"));
+            delete.ThrowsAsync(new HttpRequestException("D1 unreachable"));
+        }
+        else
+        {
+            upsert.ReturnsAsync(failed);
+            delete.ReturnsAsync(failed);
+        }
+
+        // Act
+        var result = await Merge(podcast.Id, target.Id, source.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeMergeStatus.Accepted);
+        result.MergedSourceEpisodeIds.Should().Equal(source.Id);
+        (await _episodes.GetEpisode(podcast.Id, source.Id)).Should().BeNull();
     }
 
     [Fact(DisplayName =
@@ -364,5 +434,62 @@ public class EpisodeMergeServiceRules
         (await _episodes.GetEpisode(podcast.Id, youTubeSource.Id)).Should().BeNull();
         (await _episodes.GetEpisode(podcast.Id, appleSource.Id)).Should().BeNull();
         _deletedShortLinks.Should().BeEquivalentTo([youTubeSource.Id, appleSource.Id]);
+    }
+
+    [Fact(DisplayName =
+        "Merging a tweeted and Bluesky-posted source into an unposted target gives the surviving target the posted flag, tweet id and Bluesky post in its one write, so the merged episode is not posted again (#1898).")]
+    public async Task merge_carries_the_sources_post_state_onto_the_target()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        source.Posted = true;
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(target, source);
+
+        // Act
+        var result = await Merge(podcast.Id, target.Id, source.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeMergeStatus.Accepted);
+        var stored = _episodes.GetStored(target.Id);
+        stored.Posted.Should().BeTrue();
+        stored.TweetPost.Should().Be(source.TweetPost);
+        stored.BlueskyPost.Should().Be(source.BlueskyPost);
+        stored.Tweeted.Should().BeTrue();
+        stored.BlueskyPosted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Merging never overwrites the target's own tweet id and Bluesky post, and an unposted source carries nothing onto an unposted target (#1898).")]
+    public async Task merge_keeps_the_targets_own_state_and_carries_nothing_when_unposted()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var target = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        target.TweetPost = _fixture.CreateTitle();
+        target.BlueskyPost = _fixture.CreateTitle();
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        var plainTarget = _fixture.CreateStoredEpisodeWithSpotifyOnly(podcast);
+        var plainSource = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(target, source, plainTarget, plainSource);
+
+        // Act
+        await Merge(podcast.Id, target.Id, source.Id);
+        await Merge(podcast.Id, plainTarget.Id, plainSource.Id);
+
+        // Assert
+        _episodes.GetStored(target.Id).TweetPost.Should().Be(target.TweetPost);
+        _episodes.GetStored(target.Id).BlueskyPost.Should().Be(target.BlueskyPost);
+        var plain = _episodes.GetStored(plainTarget.Id);
+        plain.Posted.Should().BeFalse();
+        plain.Tweeted.Should().BeFalse();
+        plain.BlueskyPosted.Should().BeFalse();
     }
 }

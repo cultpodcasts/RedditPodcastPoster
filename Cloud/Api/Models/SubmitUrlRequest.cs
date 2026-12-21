@@ -52,7 +52,8 @@ public class SubmitUrlRequest
 
     /// <summary>
     /// Set by <c>SubmitUrlController</c> from the <c>X-Submit-Staging: 1</c> request header; never mapped from the request
-    /// body (#1813). With <c>submitStaging:Enabled</c> it stages the submit instead of persisting it.
+    /// body (#1813). <c>PostSubmitUrlHandler</c> also sets it for every caller without the <c>curate</c> scope while
+    /// <c>submitStaging:Enabled</c> is on (#1864). With the flag on it stages the submit instead of persisting it.
     /// </summary>
     public bool StageRequested { get; set; }
 

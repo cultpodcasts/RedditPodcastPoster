@@ -86,6 +86,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostEpisodeTvShowTrailerAttachHandler, PostEpisodeTvShowTrailerAttachHandler>()
             .AddScoped<IYouTubeAlternateAttachService, YouTubeAlternateAttachService>()
             .AddScoped<IPostEpisodeYouTubeAlternateAttachHandler, PostEpisodeYouTubeAlternateAttachHandler>()
+            .AddScoped<IEpisodeAttachRestoreService, EpisodeAttachRestoreService>()
+            .AddScoped<IPostEpisodeAttachRestoreHandler, PostEpisodeAttachRestoreHandler>()
             .AddScoped<IEpisodeTvShowMoveService, EpisodeTvShowMoveService>()
             .AddScoped<IPostEpisodeTvShowMoveHandler, PostEpisodeTvShowMoveHandler>()
             .AddScoped<IEpisodeNewsMoveService, EpisodeNewsMoveService>()
@@ -116,6 +118,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddSingleton<IPodcastKindTransferQueue, PodcastKindTransferQueue>()
             .AddScoped<IPodcastIndexService, PodcastIndexService>()
             .AddScoped<IPodcastBacklogConfirmEnqueueService, PodcastBacklogConfirmEnqueueService>()
+            .AddScoped<IPodcastBacklogConfirmSyncShim, PodcastBacklogConfirmSyncShim>()
             .AddScoped<IPodcastBacklogConfirmStatusService, PodcastBacklogConfirmStatusService>()
             .AddScoped<IPodcastBacklogConfirmProcessor, PodcastBacklogConfirmProcessor>()
             .AddSingleton<IPodcastBacklogConfirmQueue>(sp => new PodcastBacklogConfirmQueue(

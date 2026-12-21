@@ -13,8 +13,19 @@ public static class CatalogueDtoMapping
     {
         dto.YouTubeChannelId = indexing?.YouTubeChannelId ?? "";
         dto.YouTubePlaylistId = indexing?.YouTubePlaylistId ?? "";
-        dto.YouTubePlaylistIdHistory = indexing?.YouTubePlaylistIdHistory?.ToArray();
-        dto.YouTubeIndexingHints = indexing?.CurrentYouTubeIndexingHints()?.Copy();
+        dto.YouTubePlaylistIdHistory = indexing?.YouTubePlaylistIdHistory?
+            .Select(entry => new YouTubePlaylistIdHistoryEntryDto { Id = entry.Id, ReplacedAt = entry.ReplacedAt })
+            .ToArray();
+        dto.YouTubeIndexingHints = indexing?.CurrentYouTubeIndexingHints() is { } hints
+            ? new YouTubeIndexingHintsDto
+            {
+                PlaylistId = hints.PlaylistId,
+                LastFullWalk = hints.LastFullWalk,
+                PlaylistItemCount = hints.PlaylistItemCount,
+                UploadsCheckedThrough = hints.UploadsCheckedThrough,
+                UploadsCheckedThroughVideoId = hints.UploadsCheckedThroughVideoId
+            }
+            : null;
         dto.SpotifyId = indexing?.SpotifyId ?? "";
         dto.AppleId = indexing?.AppleId;
         dto.IndexAllEpisodes = indexing?.IndexAllEpisodes ?? false;
@@ -26,7 +37,7 @@ public static class CatalogueDtoMapping
         dto.BypassShortEpisodeChecking = indexing?.BypassShortEpisodeChecking;
         dto.AlwaysPromoteAsHero = indexing?.AlwaysPromoteAsHero;
         dto.MinimumDuration = indexing?.MinimumDuration?.ToString();
-        dto.ReleaseAuthority = indexing?.ReleaseAuthority;
+        dto.ReleaseAuthority = indexing?.ReleaseAuthority.ToDto();
         dto.YouTubePublicationDelay = indexing?.YouTubePublicationOffset is { } offset
             ? TimeSpan.FromTicks(offset).ToString("g")
             : "";

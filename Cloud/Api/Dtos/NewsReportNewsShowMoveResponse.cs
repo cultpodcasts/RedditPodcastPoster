@@ -1,10 +1,12 @@
 using System.Text.Json.Serialization;
+using Api.Contracts;
 
 namespace Api.Dtos;
 
 /// <summary>
 /// Command outcome of POST newsshow/{newsShowId}/reports/move. The client GETs the news show for the read model.
 /// </summary>
+[ExportContract]
 public sealed class NewsReportNewsShowMoveResponse
 {
     [JsonPropertyName("targetNewsShowId")]

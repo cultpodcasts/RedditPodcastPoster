@@ -340,6 +340,21 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --podcast-
 dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 ```
 
+### RemovedContentReport
+
+**Purpose:** Read-only report of episodes a publisher has removed from one podcast (#1935 slice A): batched YouTube `videos.list` availability (50 ids a call, quota units counted and capped), a weak stored-thumbnail signal, per-episode verdict, confidence and evidence, and a series-level publisher-purge pattern. Never writes Cosmos, search, D1, short links or posts. Spotify and Apple are a documented gap. See [docs/removed-content-detection.md](../docs/removed-content-detection.md).
+
+**Run:** `dotnet run --project Console-Apps/RemovedContentReport --` · PATH: `RemovedContentReport`
+
+| Option | Description |
+|--------|-------------|
+| `-p, --podcast` | Exact podcast name or file key (must match exactly one) |
+| `-i, --podcast-id` | Podcast GUID (alternative to `--podcast`) |
+| `--max-quota-units` | YouTube quota budget (default `50`; one `videos.list` call of up to 50 ids is one unit) |
+| `--max-thumbnail-probes` | Most stored thumbnails to probe, newest first, 4 at a time (default `200`) |
+| `--skip-thumbnails` | Do not probe the stored YouTube thumbnails |
+| `--include-all` | Also list Available and Unknown episodes |
+
 ### UnusableFileKeyAudit
 
 **Purpose:** Read-only count of podcast / TV show / news organisation / film rows whose `fileKey` fails `FileKeyFactory.IsUsableFileKey` (empty, placeholder slug, wrong prefix). Use the totals to decide whether a consent-gated `RepairIfUnusable` backfill is needed (#1167). Never writes Cosmos.
@@ -701,7 +716,7 @@ Git only sees the final tree and pairs an old and a new file by content similari
 
 Exit codes: `0` published; `1` the data cannot be published consistently (a file-key or id problem, or unexplained removals, in which case nothing was changed); `2` the arguments or the output folder are unusable (a missing folder, one wrongly empty or populated, a `--migrations-out` path inside it), or staged files from an interrupted run are present (nothing was changed); `3` an unexpected failure (for example Cosmos or the disk): the folder is unchanged unless the message says it may be partly updated, in which case run `git status` and then `--discard-staging`.
 
-The check works on whole files by key and id (and on episode ids to recognise a podcast that became a film). It does not compare file contents, so an episode that disappears from inside a file that is still published is not detected. Two live films with the same title would share `film-{slug}.json`; the run fails naming both films, and one must be given a different stored `fileKey` in Cosmos (the policy for choosing one is tracked in cultpodcasts/RedditPodcastPoster#1041).
+The check works on whole files by key and id (and on episode ids to recognise a podcast that became a film). It does not compare file contents and never blocks on a child: an episode, TV show episode or news report that disappears from inside a file that is still published is treated as **deleted in Cosmos** (the source of truth; hard deletes such as removing a duplicate batch are deliberate), and the file is simply published without it ([#1044](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1044), Jon, 20 Dec 2026). The baseline reads the ids of every `episodes` and `reports` entry in every file, and after staging the summary prints, for a published run, the number of vanished children, each file whose child count changed (`before -> after`) and every vanished child id with its file. A child that is published in any other file (an episode that became a film keeps its id) has moved and is not listed. Two live films with the same title would share `film-{slug}.json`; the run fails naming both films, and one must be given a different stored `fileKey` in Cosmos (the policy for choosing one is tracked in cultpodcasts/RedditPodcastPoster#1041).
 
 **Run:** `dotnet run --project Console-Apps/CultPodcasts.DatabasePublisher` · PATH: `CultPodcasts.DatabasePublisher`
 

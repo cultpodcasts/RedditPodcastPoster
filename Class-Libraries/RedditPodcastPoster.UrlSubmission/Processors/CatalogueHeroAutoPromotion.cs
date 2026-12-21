@@ -38,6 +38,7 @@ internal static class CatalogueHeroAutoPromotion
             HeroAutoPromoteLogger.LogSkipped(
                 logger,
                 skipReason,
+                creationSource,
                 playableId,
                 transient.Id,
                 transient.AlwaysPromoteAsHero,

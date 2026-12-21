@@ -4,6 +4,7 @@ using RedditPodcastPoster.ContentPublisher.Publishers;
 using RedditPodcastPoster.Discovery.Services;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Services.Discovery;
@@ -26,8 +27,11 @@ public class DiscoveryResultsService(
         logger.LogInformation("{Method} initiated. IncludeHidden={IncludeHidden}.", nameof(Get), includeHidden);
         var documents = await discoveryResultsRepository.GetAllUnprocessed().ToListAsync(c);
         logger.LogInformation("{Method} obtained unprocessed documents.", nameof(Get));
+        // #1892/#1910: a YouTube-sourced 📱 mobile-version title is never offered to the curator, hidden or not (filtered before the
+        // deduplicator so a plain-titled twin of the same release is the one that survives).
         var allResults = discoveryResultDeduplicator.Deduplicate(
-            documents.SelectMany(x => x.DiscoveryResults));
+            documents.SelectMany(x => x.DiscoveryResults)
+                .Where(x => !MobileVersionTitle.AppliesTo(x)));
         var hiddenCount = allResults.Count(x => x.AutoHidden);
         var visibleResults = includeHidden
             ? allResults

@@ -10,6 +10,7 @@ using Api.Services.Films;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -689,6 +690,24 @@ public class EpisodeTrailerAttachServiceRules
                     SelectedIdentityKey = selectedIdentityKey
                 }),
             CancellationToken.None);
+
+    [Fact(DisplayName =
+        "A film created by a trailer attach is a new catalogue row and is stamped once with a UTC Created at creation (#1929).")]
+    public async Task create_film_stamps_created()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var before = DateTime.UtcNow;
+
+        // Act
+        await AttachCreating(podcast.Id, episode.Id, _fixture.CreateTitle());
+
+        // Assert
+        var created = _createdFilms.Should().ContainSingle().Subject.Created;
+        created.Should().NotBeNull();
+        created!.Value.Kind.Should().Be(DateTimeKind.Utc);
+        created.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+    }
 
     [Fact(DisplayName =
         "#1418: createFilm with a name no film has creates an unreleased film (no release, no services, allocated file key), attaches the trailer to it and deletes the episode.")]
@@ -1449,5 +1468,205 @@ public class EpisodeTrailerAttachServiceRules
                 held.Version + 1);
             return Task.FromResult(true);
         }
+    }
+
+    private (List<string> Upserted, List<string> Deleted) CaptureD1()
+    {
+        var upserted = new List<string>();
+        var deleted = new List<string>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => upserted.AddRange(docs.Select(d => d.Id)))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => deleted.AddRange(ids))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        return (upserted, deleted);
+    }
+
+    [Fact(DisplayName =
+        "Attaching an episode as a film trailer upserts the film's D1 document and deletes the episode's D1 document, because a hard-deleted episode leaves the change feed no signal (#1875, #1885).")]
+    public async Task attach_mirrors_film_upsert_and_episode_delete_to_d1()
+    {
+        // Arrange
+        var film = SeedFilm();
+        var (podcast, episode) = SeedEpisode();
+        var (upserted, deleted) = CaptureD1();
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        upserted.Should().Equal(film.Id.ToString());
+        deleted.Should().Equal(episode.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "Attaching a tweeted and Bluesky-posted episode as a film trailer records its posted flag, tweet id and Bluesky post on the trailer in the same write, so the state goes with the item, and leaves the film's own state alone (#1898).")]
+    public async Task trailer_records_the_episodes_post_state_and_leaves_the_film_unflagged()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e =>
+        {
+            e.Posted = true;
+            e.TweetPost = _fixture.CreateTitle();
+            e.BlueskyPost = _fixture.CreateTitle();
+        });
+        var film = SeedFilm();
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        var stored = Stored(film.Id)!;
+        var state = stored.Trailers.Should().ContainSingle().Which.PostState;
+        state.Should().NotBeNull();
+        state!.Posted.Should().BeTrue();
+        state.TweetPost.Should().Be(episode.TweetPost);
+        state.BlueskyPost.Should().Be(episode.BlueskyPost);
+        stored.Tweeted.Should().BeFalse();
+        stored.BlueskyPosted.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "Attaching a tweeted episode as a trailer on a new film (createFilm) stores its post state on the trailer in the film's only write (#1898).")]
+    public async Task trailer_on_a_created_film_records_the_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e => e.TweetPost = _fixture.CreateTitle());
+
+        // Act
+        var result = await AttachCreating(podcast.Id, episode.Id, _fixture.CreateTitle());
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        var created = _createdFilms.Should().ContainSingle().Subject;
+        Stored(created.Id)!.Trailers.Should().ContainSingle().Which.PostState!.TweetPost.Should().Be(episode.TweetPost);
+    }
+
+    [Fact(DisplayName =
+        "Attaching an episode that was never posted as a trailer stores no post state on the trailer (#1898).")]
+    public async Task trailer_of_an_unposted_episode_has_no_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var film = SeedFilm();
+
+        // Act
+        await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        Stored(film.Id)!.Trailers.Should().ContainSingle().Which.PostState.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Resuming an interrupted film trailer attach whose trailer was saved without post state (pre-#1902) writes the episode's posted, tweet and Bluesky state onto the existing trailer before the episode row is deleted (#1905).")]
+    public async Task resume_backfills_post_state_onto_a_trailer_saved_without_it()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e =>
+        {
+            e.Posted = true;
+            e.TweetPost = _fixture.CreateTitle();
+            e.BlueskyPost = _fixture.CreateTitle();
+        });
+        var film = SeedFilm(x =>
+        {
+            var trailer = CreateTrailer();
+            trailer.Id = episode.Id;
+            x.Trailers = [trailer];
+        });
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        var state = Stored(film.Id)!.Trailers.Should().ContainSingle().Which.PostState;
+        state.Should().NotBeNull();
+        state!.Posted.Should().BeTrue();
+        state.TweetPost.Should().Be(episode.TweetPost);
+        state.BlueskyPost.Should().Be(episode.BlueskyPost);
+        _filmSaves.Should().Be(1);
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Resuming a film trailer attach never overwrites a post state the trailer already holds and saves nothing for it, so the resume stays idempotent (#1905).")]
+    public async Task resume_never_overwrites_an_existing_trailer_post_state()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e =>
+        {
+            e.Posted = true;
+            e.TweetPost = _fixture.CreateTitle();
+        });
+        var keptTweet = _fixture.CreateTitle();
+        var film = SeedFilm(x =>
+        {
+            var trailer = CreateTrailer();
+            trailer.Id = episode.Id;
+            trailer.PostState = new SocialPostState { TweetPost = keptTweet };
+            x.Trailers = [trailer];
+        });
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        var state = Stored(film.Id)!.Trailers.Should().ContainSingle().Which.PostState;
+        state!.TweetPost.Should().Be(keptTweet);
+        state.Posted.Should().BeFalse();
+        _filmSaves.Should().Be(0);
+    }
+
+    [Fact(DisplayName =
+        "Resuming a film trailer attach for an episode that was never posted writes no post state and no extra save (#1905).")]
+    public async Task resume_of_an_unposted_episode_writes_nothing()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode();
+        var film = SeedFilm(x =>
+        {
+            var trailer = CreateTrailer();
+            trailer.Id = episode.Id;
+            x.Trailers = [trailer];
+        });
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        Stored(film.Id)!.Trailers.Should().ContainSingle().Which.PostState.Should().BeNull();
+        _filmSaves.Should().Be(0);
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "A post-state backfill on resume of a film trailer attach that loses an ETag race re-reads and still applies the state (#1905).")]
+    public async Task resume_backfill_is_etag_guarded()
+    {
+        // Arrange
+        var (podcast, episode) = SeedEpisode(e => e.Posted = true);
+        var film = SeedFilm(x =>
+        {
+            var trailer = CreateTrailer();
+            trailer.Id = episode.Id;
+            x.Trailers = [trailer];
+        });
+        _beforeReplace = () => WriteConcurrently(film.Id, x => x.Description = _fixture.CreateTitle());
+
+        // Act
+        var result = await Attach(podcast.Id, episode.Id, film.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTrailerAttachStatus.Accepted);
+        Stored(film.Id)!.Trailers.Should().ContainSingle().Which.PostState!.Posted.Should().BeTrue();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().BeNull();
     }
 }

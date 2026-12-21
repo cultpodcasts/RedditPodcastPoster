@@ -1,8 +1,8 @@
 # Staged submissions (entry doc)
 
-Epic #1211 (option A, phase 1), rollout ticket #1687. Decision record: [ADR 0007](adr/0007-staged-submissions-container-and-lifecycle.md).
-Everything here sits behind the Function app setting `submitStaging__Enabled` (config key `submitStaging:Enabled`), **off by default**.
-This page describes what is on `main`; items still open are listed under [Pending](#pending-not-shipped-yet) and are not described as shipped.
+Epic #1211 (option A, phase 1), rollout docs #1687 (flag flip #1954). Decision record: [ADR 0007](adr/0007-staged-submissions-container-and-lifecycle.md).
+Staging sits behind the Function app setting `submitStaging__Enabled` (config key `submitStaging:Enabled`), **off by default**. With it off, staging itself does not run and the read routes (GET, list) and supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404, as does a supervised curator's Add (#1849). A full curator's **commit** and **discard** of an already-pending item are flag-independent (#1844). Nothing else, including reads of one's own items, works with the flag off.
+This page describes what is on `main`; items still open are listed under [Rollout status](#rollout-status-20-dec-2026) and are not described as shipped.
 
 ## What it is
 
@@ -23,7 +23,7 @@ A submit used to write to the catalogue immediately, which created unwanted podc
 ## Routes (Azure `api-infra`, `StagedSubmissionsController`)
 
 CQRS ([`Cloud/Api/architecture.md`](../Cloud/Api/architecture.md#cqrs)): queries return the read model, commands return an acknowledgement or a command outcome and never the document.
-After a command the client GETs the item. With the flag off the **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer **404 before any auth check**. **Commit and discard do not depend on the flag** (#1844), so a pending item can still be committed or discarded; the committer's `Commit` and supervised Add (`SubmitForSupervisorReview`) never return `Disabled`.
+After a command the client GETs the item. With the flag off the **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer **404 before any auth check**. **A full curator's commit and discard do not depend on the flag** (#1844), so a pending item can still be committed or discarded; the committer's `Commit` never returns `Disabled`. A **supervised curator's Add** (`curate:supervised` on `commit`, `SubmitForSupervisorReview`) is **rejected with the flag off** (#1849): the committer returns `Disabled` with a message and the route answers **404** with the `Disabled` outcome body, the same status as flag-off approve and return. Nothing is saved, so no `AwaitingSupervisorReview` item that nobody can read, approve or return is created. **Flag-off commit needs `If-Match`** (428 without), and the ETag normally comes from the GET (or list) that 404s with the flag off, so a flag-off commit only works for clients already holding an ETag from an earlier read or list.
 
 | Route | Kind | Scopes | Notes |
 | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ After a command the client GETs the item. With the flag off the **read** routes 
 
 Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`) Add goes to review;
 **Supervisor** is `supervise` or `admin` (admin implies supervise, Jon 12 Dec 2026), and a caller holding `curate:supervised` is never a supervisor, even with `supervise`.
-Known gap: the read scopes do not include `supervise`, so a supervisor who holds only `supervise` (no `curate*`) cannot GET or list items. Permissions: [Auth0 map](../../website/cultpodcasts/docs/auth0-roles-and-permissions.md).
+`supervise` is a read scope (#1867): a supervisor holding only `supervise` can GET and list any item (and receives `submittedBy`); it widens no write. Scopes are read from the `permissions` claim or the space-delimited OAuth `scope` claim. Permissions: [Auth0 map](../../website/cultpodcasts/docs/auth0-roles-and-permissions.md).
 
 ### Read model: `etag` (#1817 / #1829)
 
@@ -54,9 +54,10 @@ Known gap: the read scopes do not include `supervise`, so a supervisor who holds
 | `guess` | `{ kind, confidence, reasons? }` (`kind`: `Episode`, `TvShowEpisode`, `Film`, `NewsReport`; `confidence`: `Low`, `Medium`, `High`) | no guess stored; `reasons` omitted when empty. `alternatives` stay server-side |
 | `scraped` | the stored scrape summary: `title?`, `description?`, `showName?`, `publisher?`, `release?` (UTC `Z`), `duration?` (`hh:mm:ss`), `explicit?`, `madeAsFilm?`, `image?`, `services` (always an object), `language? { detected?, hold? { code?, name?, signals[] } }`, `identity? { target?, query?, candidates[] }` | always present; unset members omitted |
 | `owner` | `{ title?, spotifyShowId?, applePodcastId?, youTubeChannelId? }` | the URL has no platform owner; unset ids omitted |
+| `submittedBy` | `{ subject, permission }`: the opaque Auth0 subject of the submitter and the permission it submitted under (#1867) | a Submitter-only caller (scope `submit`, no curate or supervise): never sent, not even for their own item. Curators, supervised curators and supervisors always get it |
 | `proposedParent` | `{ mode, kind, id?, name?, draft? { name, publisher?, language? }, candidateIds? }` (`mode`: `Existing`, `New`, `Ambiguous`; `kind`: `Podcast`, `TvShow`, `NewsOrganisation`, `NewsShow`) | none proposed (a film) |
 
-Names are camelCase, enums are strings, null members are omitted (WhenWritingNull). **Not exposed:** `submitter` (subject, permission, supervisor subjects), `decision`, `commit`, `discoveryResultId`, `discardedBy`, `ttl`, claims and `guess.alternatives`.
+Names are camelCase, enums are strings, null members are omitted (WhenWritingNull). **Not exposed:** the rest of `submitter` (supervised flag and supervisor subjects), `decision`, `commit`, `discoveryResultId`, `discardedBy`, `ttl`, claims and `guess.alternatives`.
 **List items omit `scraped.description`** (the full text is several KB and the list is unpaged); the single GET keeps it. Identity candidates also carry an optional `description`.
 `scraped` is the stored summary, never a raw scrape payload. It exposes the whole summary because the Add dialog header, the kind forms and the inline language and identity prompts are built from every part of it; the cost is limited by the list omission above.
 
@@ -65,8 +66,14 @@ Regenerated TypeScript contracts need a `contracts/package.json` release-line bu
 
 ### Command outcomes
 
-A commit, approve or return answers `{ outcome, kind?, parentId?, childId?, parentCreated, message?, urls? }`. Status mapping: `Committed`, `AlreadyCommitted`, `AwaitingSupervisorReview`, `Returned` are 202;
+A commit, approve or return answers `{ outcome, kind?, parentId?, childId?, claimantId?, claimantKind?, parentCreated, message?, urls? }`. Status mapping: `Committed`, `AlreadyCommitted`, `AwaitingSupervisorReview`, `Returned` are 202;
 `Conflict` (ETag) 412; `InProgress` (a fresh Committing lease) 409; `NotPermitted` 403; `NotFound` and `Disabled` 404; `Rejected` 422; `AlreadyExists`, `NotStaged`, `Cancelled` 409; anything else (decision or parent problems) 400.
+
+**Commit body and parent kind (#1861).** The body carries `kind` and `parent` only; the server derives the parent kind from `kind`: `Episode` files under a podcast, `TvShowEpisode` under a TV show, `NewsReport` under a news organisation (a news show is not chosen by this body). `parent` is required for those three kinds (`existing` + `id`, or `new` + `draft.name`). A `Film` takes **no** `parent`: sending one is refused with 400 and the `InvalidDecision` outcome (`A film has no parent.`) before the committer runs. A body error (unknown kind, missing or malformed parent) is answered in the same outcome shape (`{ outcome: "InvalidDecision", message }`), a superset of the old `{ message }` body.
+
+**Claimed owner (#1861).** When a new TV show or news organisation is refused because its Spotify, Apple or YouTube owner already belongs to a podcast or another parent, the 422 `Rejected` outcome also carries optional `claimantId` (that holder's id) and `claimantKind` (`Podcast`, `TvShow`, `NewsOrganisation`, `NewsShow`) so the client can link to it. Both are omitted for every other outcome, and when several podcasts hold the owner (no single claimant to link to). Nothing is written on this refusal.
+
+**Contracts (#1861).** `StagedSubmissionCommitRequest` (with its parent, draft and edits), `StagedSubmissionCommitOutcomeDto` (with the per-URL DTO) and the submit acknowledgement `SubmitUrlStagedResponse` are `[ExportContract]` types in `@cultpodcasts/contracts`. Every request key is optional on the wire. The identity candidate key (`selectedIdentityKey`) is **not** accepted on commit yet: it is a deferred decision (the website offers only "Continue as submitted").
 
 ### Per-URL outcomes (#1686 / #1828)
 
@@ -76,7 +83,7 @@ service (#1828 / #1830): it cannot be stored on the item, so it is left alone. D
 
 ### Submit lookup: `staged` and `owner` (#1813 PR B / #1851)
 
-`GET api/SubmitUrl?url=` (scopes `curate`, `submit`) gains two optional fields **only while the flag is on**. With the flag off the response is exactly the pre-staging one and neither the staged repository nor the owner router is called. The lookup stays a query: it reads and never writes. These DTOs are not `[ExportContract]` (like the other submit DTOs), so the wire shape is documented here.
+`GET api/SubmitUrl?url=` (scopes `curate`, `submit`) gains two optional fields **only while the flag is on**. With the flag off the response is exactly the pre-staging one and neither the staged repository nor the owner router is called. The lookup stays a query: it reads and never writes. The lookup DTOs are not `[ExportContract]`, so their wire shape is documented here (the staged-submit acknowledgement below is exported, #1861).
 
 ```json
 {
@@ -97,6 +104,12 @@ service (#1828 / #1830): it cannot be stored on the item, so it is left alone. D
 
 Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRules.cs`.
 
+**Submitter privacy choice (#1867).** The stored submitter holds only the Auth0 subject (an opaque id such as `auth0|...`, no name or email) and the permission. `submittedBy` exposes exactly those two: the least that lets a curator tell submitters apart and look one up in Auth0. It is sent only when the caller reads any subject's items (`curate`, `curate:supervised`, `supervise`); `submittedBy.permission` is exactly one of `curate` (submit URL by a curator, or a discovery hold), `curate:supervised` (a supervised curator's review item) or `submit` (any other token on submit URL); it is never `admin` or `supervise`. A `submit`-only caller sees just their own items and receives no `submittedBy`, so no other user's submitter data reaches a Submitter. `supervise` already reads the list and GET; write and approve scopes are unchanged. Bulk-approve for supervisors is out of scope.
+
+## Flag-flip monitoring
+
+Jon decided (#1864/#1866) to keep the fail-closed 400 for a non-`curate` token with no subject when `submitStaging:Enabled` is on, and to "see what fails". After the flag is turned on, watch App Insights Warning-level logs and 400 responses on `POST submit` and record what fails (which callers, which tokens), then decide whether the fail-closed rule needs changing.
+
 ## Jon's hard rules (recorded on #1687)
 
 - A parent created by steering never gets index-all-episodes: the server forces it off, with no include-title regex.
@@ -109,38 +122,53 @@ Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRul
 
 | Flag | Behaviour |
 | --- | --- |
-| Off (default) | `IStagedSubmissionService.Stage` runs today's immediate submit unchanged. The **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404 before auth, and the committer's approve and return return `Disabled`. **Commit and discard still work** on pending items (#1844). Discovery curation uses its non-staged ingest. |
+| Off (default) | `IStagedSubmissionService.Stage` runs today's immediate submit unchanged. The **read** routes (GET, list) and the supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404 before auth, and the committer's approve and return return `Disabled`. **A full curator's commit and discard still work** on pending items (#1844); a supervised Add is rejected (404, `Disabled`, #1849). Discovery curation uses its non-staged ingest. |
 | On | Stage-capable callers hold submits in `StagedSubmissions`; the routes above are live. |
 
-**Rollback is flag off** (through bicep, see [deployment.md](deployment.md#submit-staging-rollout-1687)). Pending items are **not deleted** and expire on their own (14 days). **While the flag is off they can still be committed (full curator commit, or a supervised curator's Add) and discarded** (Jon, #1687 decisions, #1844), but cannot be read (GET and list 404) or approved, returned or bulk-approved by a supervisor. Reads and supervisor actions return when the flag is turned back on, if the items have not expired.
+**Rollback is flag off** (through bicep, see [deployment.md](deployment.md#submit-staging-rollout-1687)). Pending items are **not deleted** and expire on their own (14 days). **While the flag is off they can still be committed (full curator commit only; a supervised Add is rejected, #1849) and discarded** (Jon, #1687 decisions, #1844), but cannot be read (GET and list 404) or approved, returned or bulk-approved by a supervisor. Reads and supervisor actions return when the flag is turned back on, if the items have not expired.
 
 Only the **Api host** reads the flag in production: `UrlSubmission` (`AddUrlSubmission`) is registered by `Cloud/Api` and the console `SubmitUrl`; the Discover and Indexer hosts do not register it.
 
 ## Submit with staging (`POST api/SubmitUrl`, #1813)
 
-`POST api/SubmitUrl` (scopes `curate`, `submit`) stages the submit when the request carries the header **`X-Submit-Staging: 1`** (exactly `1`; `0`, `true`, blank or no header leave staging off) **and** `submitStaging:Enabled` is on.
-The controller reads the header and sets a server-only `StageRequested` on the domain request; a body field can never request staging. With the flag off, or without the header, the submit is exactly the immediate submit and no `staged` key is ever returned.
+`POST api/SubmitUrl` (scopes `curate`, `submit`) stages the submit when the request carries the header **`X-Submit-Staging: 1`** (exactly `1`; `0`, `true`, blank or no header leave a `curate` caller's staging off) **and** `submitStaging:Enabled` is on.
+The controller reads the header and sets a server-only `StageRequested` on the domain request; a body field can never request staging. With the flag off, or for a `curate` caller without the header, the submit is exactly the immediate submit and no `staged` key is returned. A caller without `curate` is staged regardless (below).
 
 - **Outcome** (HTTP 200): `{ "staged": { "id": "<guid>", "kind": "Episode|TvShowEpisode|Film|NewsReport", "confidence": "Low|Medium|High" } }` and nothing else. It is a command acknowledgement (CQRS): the client GETs `StagedSubmissions/{id}` for the item. `kind` and `confidence` are the stored guess (`StageOutcome.Guess`). An unrecognised Spotify or Apple owner stages as `Episode` with `Medium`; no signals stage as `Episode` with `Low`.
 - **Attribution.** The staged item is attributed to the caller's subject with `permission: curate` when the token holds `curate`, otherwise `submit`. A token with no subject is refused with 400 (never an immediate submit).
 - **Duplicates.** The same subject staging an already-staged link gets the same `staged` body (idempotent). Another subject's active item: a curator gets that item's id; a `submit`-only caller cannot read it, so it gets 409 `{ "message": "This link is already awaiting review." }` with no id. A lost staging claim (another request is staging the link) stays the existing 400 rejected disposition for now.
 - **Immediate outcomes.** Enrich, already-exists and removed (no plan to stage) run the identical post-submit path as the flag-off submit: the normal success body, search indexing and the same refusals. A BBC News page answers the flag-off 400 `{ contentKind: "NewsReport", rejected: true, message }`.
 - **Decisions are not applied at stage time.** `languageDecision`, `identityDecision`, `selectedIdentityKey` and `serviceLinkConflict*` on a header-on request are ignored (the answers are given when the item is committed); a `cancel` answer still short-circuits to `cancelled` with nothing staged.
-- **Header-gated.** Staging is strictly header-gated: a `submit`-only caller can omit the header and get the immediate submit. Whether the server should force staging for callers without `curate` is an open point for Jon.
+- **Forced for non-curate callers (#1864, Jon 17 Dec 2026).** With `submitStaging:Enabled` on, the server stages every `POST api/SubmitUrl` from a caller **without the `curate` scope** (a `submit`-only caller, or `curate:supervised`), whatever the header says (absent, `0` or `1`): `PostSubmitUrlHandler` sets `StageRequested` for them, so the header is never trusted to opt a non-curator out. A caller holding `curate` keeps the opt-in: header `1` stages, no header is the immediate submit. A forced caller whose token has no subject is refused with the existing 400 ("Staging a submit needs the submitting caller's subject."), never submitted immediately. With the flag off nothing is forced and the submit is as before. The staged `{ staged }` response and the 409 shapes are unchanged. Other direct-ingest entries: `POST DiscoveryCuration` needs `curate` and already stages when the flag is on (a supervised curator's call is held, not ingested); `SubmitUrl/prepare`, `SubmitUrl/extract` and the lookup `GET` write nothing to the catalogue. Nothing else is left bypassing staging.
 - Pre-submit validation (parent target, podcast name lookup and its 409 candidates, BBC rejection) runs before staging, exactly as for an immediate submit.
 
-## Pending (not shipped yet)
+## Rollout status (20 Dec 2026)
 
-| Item | Ticket | Status |
+Jon, 20 Dec 2026 (option A on #1687): #1687 delivers the docs; the flag flip is the separate ticket #1954 (draft PR, Jon merges); the smoke checklist is on epic #1211 and Jon runs it.
+
+| Slice | Ticket | State on `main` |
 | --- | --- | --- |
-| Worker routes for the staged endpoints | Api#351 | Merged on the Api side, **not deployed**. |
-| Worker passthrough for the submit header and outcome | Api#352 | Open. |
-| Website Add dialog and pending page | website #756, #757 | Open. |
-| Follow-ups that may gate the flip (Jon decides) | RPP #1803, #1805 | Open. |
+| RPP model, container, service, commit, routes, discovery staging, bulk approve (S1 to S9) | #1678 to #1686, #1802, #1803, #1805 | Merged (children closed). |
+| Worker staged routes (`/staged-submissions` GET, list, commit, discard, approve, return, commit-high-confidence) | Api#351 (PR 386), Api#406 | Merged. The Worker has **no** `bulk-approve` route (the Azure route `StagedSubmissions/bulk-approve` has no Worker proxy in `registerOpenApiRoutes.ts`). |
+| Worker `POST /submit` header passthrough and lookup `staged`/`owner` | Api#352 (PR 391) | Merged. |
+| Website Add dialog, pending page, discovery links | website #756, #757 (and #755) | Merged. |
+| Flag flip `submitStaging__Enabled` | #1954 | Open. `submitStaging` is not in `Infrastructure/functions.bicep` yet, so the flag is off everywhere. |
+| Phase 2: signed-out D1 queue promote | Api#353 | Open (not part of this rollout). |
 
-Cross-repo docs (`submit-url-flows.md`, the Auth0 map) are updated in the website repo, not here.
+"Merged" is the state of `main`. Whether each repo is **deployed** was not checked for these docs; the deploy order is RPP, then Api, then website ([deployment.md](deployment.md#submit-staging-rollout-1687)).
 
 ## Smoke test
 
-Jon runs it, or names it explicitly; agents run none and flip nothing (#1687, option A). There is no preview Function app: the flip is a production change. Steps are in the flip PR and on #1211:
-stage and commit each kind, R2 steer, close and resume, discard, Submitter review, SupervisedCurator review, discovery staged, and a backup run that includes `StagedSubmissions` and excludes the claims container.
+Jon runs it (agents run none and flip nothing). The checklist is posted on epic #1211. It needs the flag **on** for the app under test, which is the #1954 change (or an app setting Jon sets by hand on a non-production app); with the flag off only a pending item's commit and discard work, by design. Order: RPP, Api, website deployed first.
+
+1. **Stage and commit each kind.** As a Curator submit a link for each of Episode, TvShowEpisode, Film, NewsReport (`X-Submit-Staging: 1`, which the website sends). Expect `200 { staged: { id, kind, confidence } }` and nothing in the catalogue. Commit each in the Add dialog; a Film takes no parent. Expect 202 `Committed` and the item in the catalogue.
+2. **R2 steer.** Stage an unrecognised YouTube channel link, steer to a new news organisation or TV show, commit. Expect a new parent with index-all-episodes **off**, no include-title regex, channel claimed with no playlist. Repeat with a Spotify or Apple link of an unknown owner: preselected kind is podcast episode. A link whose owner a podcast already holds is refused 422 with `claimantId`.
+3. **Close and resume.** Close the Add dialog; expect "Saved as pending" with Resume and the item on `/pending` (14-day expiry). Resume reopens the same item with a fresh ETag.
+4. **Discard.** Discard with a reason; expect an empty 202 and the item gone from `/pending`.
+5. **Submitter.** A `submit`-only user submits (staged whatever the header says, #1864): "Submitted for review"; sees only their own items, with no `submittedBy`; cannot commit. A second Submitter staging the same link gets 409 "This link is already awaiting review."
+6. **SupervisedCurator.** Sign in as a user with `curate` + `curate:supervised`, Add an item: it must end `AwaitingSupervisorReview`, **not** `Committed`. (The website's commit call requests scope `curate` only, `staged-submission.service.ts`; confirm the token Azure sees decides this correctly.) Then as Supervisor approve one item and return another with a reason; a stale ETag gives 412.
+7. **Discovery staged.** Submit from Discovery: the result says `Staged` with a staged id, the snackbar offers Resume or Pending, and "Add all high-confidence" commits only High-confidence Discovery items (Curator only).
+8. **Backup.** Run CosmosDbDownloader (default, or `--only stagedsubmissions`): `StagedSubmissions` is downloaded; `StagedSubmissionClaims` is not.
+9. **Flag off.** Turn the flag off again: GET and list answer 404, a pending item can still be committed (full curator, `If-Match`) and discarded, a supervised Add is refused 404 `Disabled`.
+
+After the flip watch App Insights for the fail-closed 400 ([Flag-flip monitoring](#flag-flip-monitoring)).

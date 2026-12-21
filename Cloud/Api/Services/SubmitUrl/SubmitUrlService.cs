@@ -97,7 +97,7 @@ public class SubmitUrlService(
                 }
             }
 
-            // #1813: the header (set by the controller, never the body) stages the submit when submitStaging is on.
+            // #1813/#1864: StageRequested (the curator header, or forced by the handler for a non-curate caller) stages the submit when submitStaging is on.
             var staging = submitUrlModel.StageRequested && submitStaging?.Value is { Enabled: true } &&
                           stagedSubmissions != null;
             if (staging && submitUrlModel.StagingSubmitter == null)

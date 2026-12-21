@@ -280,6 +280,8 @@ HTTP **500** on catastrophic failure with `{ "message": "Failure" }`.
 
 HTTP **409** `{ "message": "...", "documentIds": [...] }` when any report cannot be claimed (held for supervisor review, already processed, or changed concurrently). Nothing is submitted.
 
+HTTP **409** with the submit outcome (`{ "message", "errorsOccurred": true, "results": [{ "discoveryItemId", "message": "KindTargetConflict", "error": "Film '<name>' already has a different spotify link (<url>). ..." }] }`) when a kind `select` names a film holding a different Spotify / Apple link (#1909). Nothing is claimed or written. Discriminate from the unavailable-reports 409 by `results` present (versus `documentIds`).
+
 #### Claim before submit
 
 The API first claims **every** report in `ids` by moving it `Unprocessed → Processed` with an ETag-guarded write, **before** any episode is submitted. All-or-nothing: if any claim fails, reports already claimed are released and the request returns 409. This makes a normal submit and a supervised hold mutually exclusive. Resubmitting an already-processed report returns 409 (it used to re-ingest).
@@ -453,6 +455,57 @@ with that `etag` plus the decision maps (`languageDecisions`, `kindDecisions` `s
 result id, `selectedKindKeys`, `identityDecisions`, `selectedIdentityKeys`); the page's original etag is stale and
 gets **409**. **400** `InvalidKindDecision` and the report-claim **409** also return the new `etag`. If the restore
 cannot be recorded the response is **500** `ApplyFailed` with the "Outcome could not be recorded" message (#1456).
+
+**Kind suggestions on a mapped show (#1873).** `kindHolds` normally come only from unmapped results. A result whose
+Spotify / Apple / YouTube owner is already mapped to a catalogue parent (news organisation, news show, TV show) keeps
+its routing but still gets an **existing film** candidate (`catalogue:film:<filmId>`, applied through the existing
+kind `select` and `AttachToFilm`) when all of these hold: the folded result title (a trailing `(YYYY)` stripped)
+**equals** the film's name or an alternative title (no word-bounded or fuzzy run, so "Faith" never offers "Fe", #1497);
+the runtime is inside the catalogue duration band when both sides have one; a year written after the title equals the
+film's release year; and the result's release date is not before the film's release year. No TMDB, TV show or news
+report candidates are offered for a mapped result. The candidate carries the film's release year in the existing `year`
+field (no contract change). It is only a candidate: never pre-selected, the default stays the ordinary episode, nothing
+is auto-attached, and the podcast-level flag is the separate #1872 section below. **Scope:** "mapped" means owned by a news organisation, news show or TV show (`ICatalogueParentLookup.FindByOwner`).
+A **podcast-owned** show is not a parent there, so it takes the ordinary unmapped rule (word-bounded title run of at
+least eight characters, plus TV, news and TMDB candidates). So #1873's podcast-owned scenario (Spotify "Our Father,
+The Manic Cult Leader" vs film "Manic") is **not** solved by #1873 (see the next section, #1872). The mapped path reads only the films collection. **False-positive caveat:** a review, commentary
+or reaction episode that shares a film's exact title, has a film-length runtime and writes no year is still offered;
+the curator picks `continue` to decline.
+
+**Podcast-owned shows that carry films (#1872).** #1873 / PR #1907 covered **only** results owned by a news
+organisation, news show or TV show. It did **not** cover a podcast-owned show such as Real Stories, so a film like
+"Manic" still became an ordinary episode. #1872 adds the missing half: the podcast PATCH takes `carriesFilms`
+(`true` sets, `false` clears it back to null/off, omitted leaves it unchanged; default off; the PATCH is
+acknowledged and the client GETs the podcast, whose read model reports `carriesFilms` only while it is true).
+For a discovery result held by live podcast(s) that are **all** flagged `carriesFilms` (holders are the union across
+the result's Spotify show, Apple show and YouTube channel, main or additional; a removed podcast is not an owner),
+the kind suggester treats it like a mapped show (#1873): the strict rule (exact folded title, duration band, year checks; films only,
+no TMDB / TV / news candidates), so the film is offered as `catalogue:film:<filmId>`. It is still only a candidate:
+never pre-selected, the curator selects it with `kindDecisions` / `selectedKindKeys`, and nothing is auto-attached.
+A flagged podcast with no exact-title film offers nothing. Nothing changes for other results: a result held by an
+unflagged podcast (or by removed podcasts only, or by a flagged and an unflagged live podcast together) gets exactly
+the suggestions it got before #1872 (the looser word-bounded film hint, TV, news and TMDB candidates). The #1909
+Spotify/Apple 409 still applies to the select. The flag is a curator action (Real Stories is flagged in the UI after
+deploy, not by a data change).
+
+**Attaching to an existing film with a different link (#1909).** A kind `select` of `catalogue:film:<filmId>` attaches
+the result's Spotify / Apple link to that film. A film holds one link per service, so when the film already holds a
+**different** Spotify or Apple link (same service, another url; the same link, or a service the film lacks, still
+attaches) the select is refused exactly like Move to film (#1522): **409**, nothing claimed, created, removed or
+written, and the item's `error` carries the conflicting link (`Film '<name>' already has a different spotify link
+(<url>). A film holds one link for this service.`). The check runs in the preflight (the language probe), so it covers
+`POST DiscoveryCuration` (409 body is the submit outcome with `results[].error`), supervisor apply and retry
+(`DiscoverySubmissions/{id}/apply|retry`, 409 command body with `outcome`; the submission is restored to its previous
+status, history `KindTargetConflict`, and the response carries the new `etag`). The curator picks another film,
+`continue` (ordinary episode) or `cancel`. A conflict found only at ingest (the film changed after the preflight, or a
+retry) fails that item with the same message and writes nothing. YouTube keeps its own rule (a different upload is an
+alternate). There is no new DTO: the conflicting link travels in the existing `error` string. But `POST DiscoveryCuration` now has
+**two 409 bodies** (see the route's 409 list): `{ message, documentIds }` (reports not claimable) and the submit outcome
+(`results[].error`, from this conflict). Tell them apart by the presence of `results` (the outcome) versus `documentIds`.
+A distinct discriminator, and the website / Worker handling of the outcome 409, are a follow-up (#1920).
+'Different' compares Spotify by episode id and Apple by its `i=` episode id (so a storefront, title slug, `?si=` or
+`/intl-xx/` spelling never conflicts), falling back to the whole url when an id cannot be read; Move to film shares this
+comparison (`ServiceLinkMerge.SameLink`).
 
 > Note: an ingester result that is not an exception (e.g. `NoUrls`, `DifferentPodcasts`) counts as `Succeeded`
 > with that `message`, matching the existing `Accepted` result state; only exceptions are `Failed`.

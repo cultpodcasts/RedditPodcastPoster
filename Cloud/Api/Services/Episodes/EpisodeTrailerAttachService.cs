@@ -4,8 +4,10 @@ using Api.Services.Films;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.Cosmos;
@@ -46,6 +48,7 @@ public class EpisodeTrailerAttachService(
     IEpisodeRepository episodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ICatalogueIdentityEnricher identityEnricher,
     IIdentityMetadataEnricher identityMetadata,
@@ -144,6 +147,14 @@ public class EpisodeTrailerAttachService(
                 logger.LogWarning(
                     "{method}: Film '{filmId}' already holds trailer '{episodeId}' still in podcast '{podcastId}'; resuming.",
                     nameof(AttachAsync), film.Id, episode.Id, podcast.Id);
+
+                var (backfilled, backfillStop) = await BackfillPostState(film.Id, episode);
+                if (backfillStop is not null)
+                {
+                    return backfillStop;
+                }
+
+                film = backfilled!;
             }
             else if (!film.HasTrailer(episode.Id))
             {
@@ -207,6 +218,10 @@ public class EpisodeTrailerAttachService(
                 // indexing failure: the client prompts a re-send, which puts both back in step.
                 return Failed(film);
             }
+
+            // D1 mirror (#1875): upsert the film and delete the episode's D1 row (no change-feed signal for a hard delete).
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(AttachAsync), [D1SearchDocuments.For(film)]);
+            await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(AttachAsync), [episode.Id]);
 
             await episodeRepository.Delete(podcast.Id, episode.Id);
             logger.LogInformation(
@@ -340,6 +355,7 @@ public class EpisodeTrailerAttachService(
         }
 
         var film = new Film(filmName) { Id = filmId, Description = string.Empty, Trailers = [trailer] };
+        CatalogueCreated.Stamp(film);
         film.FileKey = await fileKeyAllocator.Allocate(FileKeyKind.Film, filmName, film.Id);
         FilmMoveTarget.ApplyIdentity(film, admission, identityEnricher, logger);
         await FilmMoveTarget.ApplyIdentityMetadataAsync(film, identityMetadata, cancellationToken);
@@ -507,6 +523,55 @@ public class EpisodeTrailerAttachService(
         logger.LogError(
             "{method}: Film '{filmId}' kept changing; trailer '{trailerId}' not added. Episode row kept; re-send to resume.",
             nameof(AddTrailer), filmId, trailer.Id);
+        return (null, new EpisodeTrailerAttachResult(EpisodeTrailerAttachStatus.Failed, filmId));
+    }
+
+    /// <summary>
+    /// #1905: resuming an attach whose trailer was saved before #1898 left it with no <see cref="FilmTrailer.PostState"/>.
+    /// While the episode row still exists, its posted / tweeted / Bluesky state is written onto that existing trailer, in an
+    /// ETag-guarded save before the row is deleted. A trailer that already has a state is never overwritten and an unposted
+    /// episode writes nothing (no save).
+    /// </summary>
+    private async Task<(Film? Film, EpisodeTrailerAttachResult? Stop)> BackfillPostState(Guid filmId, Episode episode)
+    {
+        for (var attempt = 1; attempt <= MaxSaveAttempts; attempt++)
+        {
+            var version = await filmRepository.GetFilmForUpdate(filmId);
+            if (version is null)
+            {
+                return (null, new EpisodeTrailerAttachResult(EpisodeTrailerAttachStatus.NotFound, Error: "Film not found"));
+            }
+
+            var latest = version.Film;
+            var trailer = latest.Trailers?.FirstOrDefault(x => x.Id == episode.Id);
+            if (trailer is null)
+            {
+                return (latest, null);
+            }
+
+            var state = SocialPostState.BackfillFor(trailer.PostState, episode);
+            if (state is null)
+            {
+                return (latest, null);
+            }
+
+            trailer.PostState = state;
+            if (await filmRepository.TryReplace(latest, version.ETag))
+            {
+                logger.LogInformation(
+                    "{method}: Wrote post state onto existing trailer '{trailerId}' of film '{filmId}' while resuming.",
+                    nameof(BackfillPostState), trailer.Id, filmId);
+                return (latest, null);
+            }
+
+            logger.LogWarning(
+                "{method}: Film '{filmId}' changed while backfilling trailer '{trailerId}' (attempt {attempt} of {max}); re-reading.",
+                nameof(BackfillPostState), filmId, trailer.Id, attempt, MaxSaveAttempts);
+        }
+
+        logger.LogError(
+            "{method}: Film '{filmId}' kept changing; post state not written for trailer '{trailerId}'. Episode row kept; re-send to resume.",
+            nameof(BackfillPostState), filmId, episode.Id);
         return (null, new EpisodeTrailerAttachResult(EpisodeTrailerAttachStatus.Failed, filmId));
     }
 

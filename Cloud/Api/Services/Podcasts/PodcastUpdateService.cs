@@ -1,8 +1,11 @@
 using System.Text.Json;
 using Api.Models;
+using Api.Services.Catalogue;
+using RedditPodcastPoster.Models.Social;
 using Azure.Search.Documents;
 using Microsoft.Extensions.Logging;
 using DomainPodcast = RedditPodcastPoster.Models.Podcasts.Podcast;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Episodes;
@@ -20,6 +23,7 @@ public class PodcastUpdateService(
     IEpisodeRepository episodeRepository,
     IEpisodeSearchIndexerService searchIndexerService,
     SearchClient searchClient,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     PodcastChangeApplier podcastChangeApplier,
     PodcastEpisodeProjectionHelper episodeProjectionHelper,
@@ -28,6 +32,9 @@ public class PodcastUpdateService(
     IChannelWideYouTubeClaimGuard channelWideYouTubeClaimGuard,
     ILogger<PodcastUpdateService> logger) : IPodcastUpdateService
 {
+    /// <summary>Episodes re-indexed per call after a restore or a projection change (#1894).</summary>
+    internal const int ReindexBatchSize = 100;
+
     public async Task<PodcastUpdateResult> UpdateAsync(
         PodcastChangeRequestWrapper podcastChangeRequestWrapper,
         CancellationToken c)
@@ -62,6 +69,18 @@ public class PodcastUpdateService(
                     PodcastUpdateStatus.BadRequest,
                     podcastChangeRequestWrapper.PodcastId,
                     Error: $"Invalid episode-match-regex: {episodeMatchRegexError}");
+            }
+
+            if (SocialHandle.ValidateHandles(
+                    podcastChangeRequestWrapper.Podcast.TwitterHandle,
+                    podcastChangeRequestWrapper.Podcast.BlueskyHandle) is { } handleError)
+            {
+                logger.LogWarning("{method}: Invalid social handle for podcast-id '{podcastId}': {error}",
+                    nameof(UpdateAsync), podcastChangeRequestWrapper.PodcastId, handleError);
+                return new PodcastUpdateResult(
+                    PodcastUpdateStatus.BadRequest,
+                    podcastChangeRequestWrapper.PodcastId,
+                    Error: handleError);
             }
 
             var podcast = await podcastRepository.GetBy(x => x.Id == podcastChangeRequestWrapper.PodcastId);
@@ -185,6 +204,7 @@ public class PodcastUpdateService(
             }
 
             var previousPodcastLanguage = podcast.Language;
+            var wasRemoved = podcast.Removed == true;
             podcastChangeApplier.Apply(podcast, podcastChangeRequestWrapper.Podcast);
             if (YouTubePlaylistOwnerChannel.DerivedOwnerIfChannelBlank(playlistCheck, podcast.YouTubeChannelId) is
                 { } derivedOwner)
@@ -221,6 +241,7 @@ public class PodcastUpdateService(
                 await episodeProjectionHelper.HydrateDetachedEpisodePodcastProjection(podcast, c);
             }
 
+            var restored = wasRemoved && podcastChangeRequestWrapper.Podcast.Removed == false;
             var failureDeletingFromIndex = false;
             var failureIndexingEpisodes = false;
             if (podcastChangeRequestWrapper.Podcast.Removed.HasValue &&
@@ -229,18 +250,25 @@ public class PodcastUpdateService(
                 failureDeletingFromIndex = !await DeleteEpisodesFromSearchIndex(c, podcast);
                 await DeleteEpisodesFromShortner(podcast, c);
             }
-            else if ((nameChanged || podcastChangeRequestWrapper.Podcast.SearchTerms != null)
-                     && !languagePropagated)
+            else if (restored
+                     || ((nameChanged || podcastChangeRequestWrapper.Podcast.SearchTerms != null)
+                         && !languagePropagated))
             {
                 // Search-terms (and rename) push-index immediately — same as language / rename parity (#1621).
-                // Removed-clear relies on the pull indexer re-add (ParentChangeCascade restore story).
+                // A restore (removed true to false) re-indexes too: removal deleted the episodes from Azure and D1
+                // (#1894), and IndexEpisodes upserts eligible ones to both, so they are back at once instead of
+                // waiting for the pull indexer (Azure) and the next hourly D1 drip.
                 // Language propagation already IndexEpisodes for episodes it saved.
                 var episodeIds = await episodeProjectionHelper.GetEpisodeIdsByPodcastId(podcast.Id, c);
                 if (episodeIds.Count > 0)
                 {
                     try
                     {
-                        await searchIndexerService.IndexEpisodes(episodeIds, c);
+                        // Bounded batches: a podcast can have thousands of episodes.
+                        foreach (var batch in episodeIds.Chunk(ReindexBatchSize))
+                        {
+                            await searchIndexerService.IndexEpisodes(batch, c);
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -331,9 +359,8 @@ public class PodcastUpdateService(
     private async Task<bool> DeleteEpisodesFromSearchIndex(CancellationToken c, DomainPodcast podcast)
     {
         var failure = false;
-        var episodeIds = (await episodeProjectionHelper.GetEpisodeIdsByPodcastId(podcast.Id, c))
-            .Select(x => x.ToString())
-            .ToArray();
+        var episodeGuids = (await episodeProjectionHelper.GetEpisodeIdsByPodcastId(podcast.Id, c)).ToArray();
+        var episodeIds = episodeGuids.Select(x => x.ToString()).ToArray();
 
         try
         {
@@ -362,6 +389,10 @@ public class PodcastUpdateService(
                 string.Join(",", episodeIds.Select(x => $"'{x}'")));
             failure = true;
         }
+
+        // D1 mirror: whatever the Azure outcome, best-effort, idempotent, never fails the removal (#1894).
+        await CatalogueD1Mirror.DeleteRemovedAsync(d1SearchSync, logger, nameof(DeleteEpisodesFromSearchIndex),
+            episodeGuids);
 
         return !failure;
     }

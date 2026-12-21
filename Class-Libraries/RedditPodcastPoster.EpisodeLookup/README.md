@@ -34,8 +34,7 @@ They contain no strategy logic.
    and logs one line per lookup:
    `Catalogue episode lookup: platform=… flow=… plan=… stage=… show-episodes=… pages-read=… candidates=… classified=… classify-ms=…`
    (`stage` is the strategy that found the episode, `miss`, `skipped-no-show`, or `skipped-unchanged`; `candidates` is what the executor handed
-   the subject classifier, summed over steps; `classified` is how many were handed to subject/guest classification — all of
-   them when enriching a YouTube-discovered episode, none otherwise; the classifier may serve some from its per-scope memo;
+   the subject classifier, summed over steps; `classified` is how many were handed to subject/guest classification — when enriching a YouTube-discovered episode, only candidates inside the submit match band of the lookup's release (`EpisodeReleaseTolerance.GetSubmitMatchBand`; every candidate when the lookup is undated; #1865: classification is ~400 ms each), none otherwise; the classifier may serve some from its per-scope memo;
    `classify-ms` is the time spent inside `ClassifyAsync`, measured with the injected `TimeProvider`, and includes the
    ignore-list lookup for `classified=0` lookups; the line is not logged if the classifier throws).
    The three trailing fields are the measure for #1557: they show how much of a slow `enrich` is classification.
@@ -43,7 +42,12 @@ They contain no strategy logic.
    via scoped `ICatalogueLookupMisses` (fingerprint = newest page-0 id + show total; retry window
    `missMemory.missRetryAfter`, default 24 h). `PodcastUpdater` upserts or deletes that document separately from
    the podcast save.
-5. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
+5. **Submit step timing (#1865).** `SlowStepTimer` (`PodcastServices.Abstractions`) wraps each awaited submit step
+   (`catalogue-owner-check`, `categorise`, `episodes-load`, `youtube-resolve-url`, `youtube-video-details`,
+   `youtube-channel`, `youtube-load-match-candidates`, `youtube-find-matching-video`, `spotify-match-other-service`,
+   `apple-match-other-service`, `process-categorised-item`, …) and logs a Warning only when a step takes at least 2 s:
+   `Submit step slow: step='…' elapsed-ms=… threshold-ms=…`. Fast steps log nothing.
+6. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
    `Catalogue request timeout guard fired:` and the lookup moves on (clean miss, never an exception).
 
 ## Spotify non-playable (free-episode) filtering (#1795)

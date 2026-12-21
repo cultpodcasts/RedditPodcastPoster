@@ -1,0 +1,93 @@
+# Removed-content detection (#1935)
+
+Slice A: a **read-only** report of episodes the publisher has removed. It writes nothing: no Cosmos, search, D1, short
+link or post. A removal stays a curator decision made later through the existing route (slice B).
+
+## Run it (read-only)
+
+```powershell
+dotnet run --project Console-Apps/RemovedContentReport -- --podcast "Jenesis Productions"
+# or: --podcast-id <guid> | --podcast jenesis_productions (file key)
+# options: --max-quota-units 50 (default) · --max-thumbnail-probes 200 · --skip-thumbnails · --include-all
+```
+
+Needs the shared console user-secrets / `RedditPodcastPoster_` env vars: `cosmosdb:*` (read) and one
+`youtube:Applications` entry with `Usage` `Cli`. Logs go to stderr, the report to stdout. Exit 0 = report printed,
+2 = podcast not found or ambiguous.
+
+## What it checks
+
+| Signal | Source | Strength |
+|---|---|---|
+| YouTube video not returned / private / deleted / rejected | batched `videos.list?part=status`, 50 ids a call, 1 quota unit a call, counted and printed, capped by `--max-quota-units` | strong |
+| Spotify / Apple not found | **not in v1** (see gap below); the verdict rules already accept it, counted only when the lookup says not-found, never on error or rate limit | strong |
+| Stored YouTube thumbnail serves no real image | `IYouTubeThumbnailResolver.IsStoredImageUsableAsync` (no quota); a timeout is a failed check, never "unusable" | weak: corroborates, never decides |
+| Series pattern | more than half of the conclusive episodes LikelyRemoved (gone from every held service; PartiallyUnavailable never counts), at least 5 conclusive, and not more Unknown than conclusive. The report also prints the YouTube-side share (LikelyRemoved + PartiallyUnavailable) separately, labelled as such | corroborates every candidate (confidence to High) |
+
+Rules (pure, `Console-Apps/RemovedContentReport/Detection/RemovedContentAssessor.cs`, tests `RemovedContentAssessorRules`):
+an episode is **Available** if any held service (a YouTube upload including an `additionalYouTube` alternate, Spotify, Apple) has it;
+**LikelyRemoved** only when every held service says gone; **PartiallyUnavailable** when one is gone and the rest were not checked
+(for example YouTube gone, Spotify id held); **Unknown** on any error, quota stop, budget stop or missing id. Confidence: Medium for a
+not-returned or private video; High for a deleted/rejected upload, two services gone, a failing thumbnail alongside, or a purge series.
+`videos.list` with an API key gives no reason for an absent video, so "deleted", "private" and "channel terminated" are reported as
+*not returned* unless YouTube returns the item with a `deleted` / `rejected` / `private` status.
+
+### Documented gap: Spotify and Apple
+
+The EpisodeLookup clearing-house (`Class-Libraries/RedditPodcastPoster.EpisodeLookup/README.md`) has no side-effect-free
+existence check. `SpotifyEpisodeResolver.FindEpisode` with a known id falls through to the show walk and a title search on a
+miss (`SpotifyEpisodeResolver.cs:53-72`), which can match a different item; `CatalogueRequestGuard.Run` turns a timeout into a
+clean miss (`CatalogueRequestGuard.cs:36-53`), so a miss cannot be told from an error; only a Spotify 404 on the direct fetch
+throws `EpisodeNotFoundException` (`SpotifyClientWrapper.cs:286-294`). A new Spotify/Apple path is out of scope, so a held id is
+`NotChecked`. Closing the gap needs a business-rules-first change to the clearing-house (an exists-by-id use case that never
+falls through and distinguishes not-found from error).
+
+## Trace: what exists today (file:line at `98a38b21`)
+
+**Flags**
+- `Playable.Removed` `Models/Catalogue/Playable.cs:150`, `Ignored` `:146`, denormalised `ParentRemoved` `:210`, `IsRemoved()` `:229`.
+- `Publisher.Removed` `Models/Catalogue/Publisher.cs:41` (podcast, TV show, news org), `IndexRemoved` `:51`, `IsRemoved()` `:94`.
+- `podcast.Removed` is the removal flag: `Episode.cs:186` re-syncs `ParentRemoved` from the live podcast; posters read `podcast.Removed`
+  (`SocialPosting/Episodes/PodcastEpisodeFilter.cs:41`) and filter episodes `Removed: false, Ignored: false` (`:54`).
+- Episode-level `Removed` is also read by the YouTube URL resolver (`PodcastServices.YouTube/Resolvers/YouTubeUrlResolver.cs:221`).
+
+**Availability checks that exist**
+- YouTube members-only: `VideoExtensions.IsMembersOnly` (`PodcastServices.YouTube/Extensions/VideoExtensions.cs:31`), used by `YouTubeEpisodeProvider.cs:328`. Nothing checks deleted/private.
+- Spotify non-playable (`restrictions.reason`, #1795; EpisodeLookup README); 404 on a direct fetch throws `EpisodeNotFoundException` (`SpotifyClientWrapper.cs:294`). Apple: none.
+- Existing `videos.list` wrapper `YouTubeVideoService.GetVideoContentDetails` (`PodcastServices.YouTube/Video/YouTubeVideoService.cs`) batches **5** ids, needs an `IndexingContext`, and records quota through the tracker (which persists to Cosmos); the report therefore has its own 50-id reader and does not use the tracker.
+
+**Thumbnails**
+- `YouTubeThumbnailResolver` (`Thumbnails/YouTubeThumbnailResolver.cs`, `IsStoredImageUsableAsync` `:77`) chooses and probes images; never clears one.
+- Indexer `YouTubeThumbnailRecheck`: `PodcastServices/Thumbnails/RecentYouTubeThumbnailRechecker.cs` (window `:49`, re-resolve cap `:112`, probe `:92`); only recent `maxresdefault`/`hq720` images, and it re-resolves rather than removes (docs/youtube-thumbnails.md).
+
+**Cleanup tooling**
+- `RemoveEpisodes` console (`Console-Apps/RemoveEpisodes/Processor.cs`): search-query driven, sets `episode.Removed = true` (dry-run unless `-r`) and deletes the Azure Search documents; does not touch D1 or short links.
+- `FindDuplicateEpisodes` console: duplicates only, dry-run by default (`-n` to apply). Not a removal detector.
+- No existing tool detects publisher-removed content.
+
+**Existing removal route and what a removal does**
+- `PATCH episode/{podcastId}/{episodeId}` (`Cloud/Api/Controllers/EpisodeController.cs:149`) with `removed=true`: `EpisodeChangeApplier.cs:96` sets the flag; `EpisodeUpdateService.cs:267-270` then calls `searchIndexCleanup.DeleteSearchEntry` (Azure Search, then D1 via `CatalogueD1Mirror.DeleteRemovedAsync`, `Api/Services/Episodes/EpisodeSearchIndexCleanup.cs:14,46`) and `shortnerService.Delete` (`UrlShortening/Services/IShortnerService.cs:11`).
+- Search/D1 eligibility already excludes removed episodes and removed parents: `EntitySearchIndexer/EpisodeSearchIndexEligibility.cs:16`, `D1Search/D1SearchEligibility.cs:22`, `D1SearchCatalogue.cs:131-134`.
+- Social post state: removal keeps the episode row, so `posted` / `tweeted` / `bluesky` flags stay on it. `PostStateCarry.Carry` (`Models/Catalogue/PostStateCarry.cs:20`) only matters for routes that hard-delete a row; a removal flag is not one.
+- Short link: a removal deletes the short link (above); there is no 301 to a replacement. Whether a removed item's short URL should redirect is a slice B decision.
+
+## Slice B (not built; comment on #1935, no ticket)
+
+Curator apply / UI: list candidates from this report, confirm per episode, set `removed` through the PATCH route above,
+keep short-link behaviour and D1 delete as the route does them, backup first (fresh full CosmosDbDownloader dump) and
+Jon's typed approval. Also: scheduled spot checks (random sample, budgeted quota, stable Warning-level log prefixes), and the
+Spotify/Apple exists-by-id lookup.
+
+## Zero-writes guarantee: how it is held
+
+`AddRepositories()` registers write-capable Cosmos repositories, so the guarantee is not that writing is impossible: it is that the
+processor has no write path, backed by structure rules (`RemovedContentReportStructureRules`): the console's real
+`AddRemovedContentReportConsoleServices()` registrations contain no search, D1, shortener, posting, EpisodeLookup, Spotify, Apple,
+content-publisher or Cloudflare namespace, and the processor's constructor dependencies are pinned by reflection, so adding a
+writer fails a test. A read-only repository wrapper would make it structural; it is a follow-up, not in this slice.
+
+## Thumbnail probe bounds
+
+Stored images are probed newest first, at most `--max-thumbnail-probes` (default 200), 4 at a time; the rest are NotChecked.
+`IsStoredImageUsableAsync` treats any non-2xx answer, 429 and 5xx included, as unusable (a failed check at worst: the signal is weak
+and never decides); a timeout is a failed check.

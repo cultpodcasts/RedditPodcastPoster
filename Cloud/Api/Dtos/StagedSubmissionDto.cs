@@ -6,8 +6,8 @@ using RedditPodcastPoster.Models.StagedSubmissions;
 namespace Api.Dtos;
 
 /// <summary>
-/// Read model for a staged submit (#1685 / S8, read slice). GET and list return this shape only; the submitter's
-/// subject, supervisor subjects, decision, commit and claims stay server-side. <c>guess</c>, <c>scraped</c>, <c>owner</c> and
+/// Read model for a staged submit (#1685 / S8, read slice). GET and list return this shape only; the supervisor
+/// subjects, decision, commit and claims stay server-side. <c>guess</c>, <c>scraped</c>, <c>owner</c> and
 /// <c>proposedParent</c> are exposed for the curator's Add dialog and pending page (#1845).
 /// </summary>
 [ExportContract]
@@ -77,9 +77,30 @@ public sealed class StagedSubmissionDto
     [JsonPropertyName("returns")]
     public required StagedSubmissionReturnDto[] Returns { get; init; }
 
-    /// <summary>Maps a stored item. List items pass <c>includeScrapedDescription: false</c> (full text stays on the single GET).</summary>
-    public static StagedSubmissionDto From(StagedSubmission submission, bool includeScrapedDescription = true) => new()
+    /// <summary>
+    /// Who submitted the item (#1867): the opaque Auth0 subject and the permission it was submitted under. Curators, supervised
+    /// curators and supervisors only; omitted for a Submitter-only caller. No name or email is stored or exposed.
+    /// </summary>
+    [JsonPropertyName("submittedBy")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionSubmittedByDto? SubmittedBy { get; init; }
+
+    /// <summary>
+    /// Maps a stored item. List items pass <c>includeScrapedDescription: false</c> (full text stays on the single GET).
+    /// <c>includeSubmittedBy</c> is true only for a caller who reads any subject's items (curator or supervisor).
+    /// </summary>
+    public static StagedSubmissionDto From(
+        StagedSubmission submission,
+        bool includeScrapedDescription = true,
+        bool includeSubmittedBy = false) => new()
     {
+        SubmittedBy = includeSubmittedBy
+            ? new StagedSubmissionSubmittedByDto
+            {
+                Subject = submission.Submitter.Subject,
+                Permission = submission.Submitter.Permission
+            }
+            : null,
         Id = submission.Id,
         State = submission.State.ToString(),
         Source = submission.Source.ToString(),
@@ -115,4 +136,17 @@ public sealed class StagedSubmissionReturnDto
 
     [JsonPropertyName("reason")]
     public required string Reason { get; init; }
+}
+
+/// <summary>The submitter of a staged item as a curator or supervisor sees it (#1867): subject and permission only.</summary>
+[ExportContract]
+public sealed class StagedSubmissionSubmittedByDto
+{
+    /// <summary>Opaque Auth0 subject of the submitter (a stable identifier, not a name or email).</summary>
+    [JsonPropertyName("subject")]
+    public required string Subject { get; init; }
+
+    /// <summary>The permission the submit was made under: <c>curate</c>, <c>curate:supervised</c> or <c>submit</c>.</summary>
+    [JsonPropertyName("permission")]
+    public required string Permission { get; init; }
 }

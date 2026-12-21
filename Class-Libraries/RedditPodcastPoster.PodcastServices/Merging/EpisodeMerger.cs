@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Episodes.Matching;
 using RedditPodcastPoster.Episodes.Merging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.PodcastServices.Abstractions;
@@ -98,6 +99,7 @@ public class EpisodeMerger(
             if (existingEpisode == null)
             {
                 episodeToMerge.Id = Guid.NewGuid();
+                CatalogueCreated.Stamp(episodeToMerge);
                 episodeToMerge.SetPodcastProperties(podcast, inheritLanguageIfUnset: true);
                 addedEpisodes.Add(episodeToMerge);
                 episodesToSave.Add(episodeToMerge);
