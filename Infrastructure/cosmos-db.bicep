@@ -40,6 +40,14 @@ resource cosmosDbAccount 'Microsoft.DocumentDB/databaseAccounts@2025-05-01-previ
     diagnosticLogSettings: {
       enableFullTextQuery: 'None'
     }
+    // #1952: Continuous 7-day (no backup-storage charge). Periodic -> Continuous is one-way.
+    // Continuous30Days is billed and is the default if tier is omitted, so the tier stays explicit.
+    backupPolicy: {
+      type: 'Continuous'
+      continuousModeProperties: {
+        tier: 'Continuous7Days'
+      }
+    }
     consistencyPolicy: {
       defaultConsistencyLevel: 'Session'
       maxIntervalInSeconds: 5
