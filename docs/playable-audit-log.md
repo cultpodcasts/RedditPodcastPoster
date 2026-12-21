@@ -194,7 +194,7 @@ Assumptions:
 - A5. A person's PATCH is one entry; a system pass is one entry per changed playable.
 
 | Scenario | W per day | Entry RU / month | RU cost / month (£0.19 per 1M) | Entries stored (365 d ttl) | Storage | Storage cost / month (£0.19 per GB) | Total / month at steady state |
-|----------|-----------|------------------|------------------|-----------------------------|---------|
+|----------|-----------|------------------|------------------|-----------------------------|---------|---------|---------|
 | Quiet (a few curator edits, a few new episodes per hour) | 300 | about 45k | about £0.01 | about 110k | about 0.07 GB | about £0.01 | about £0.02 |
 | Typical (hourly indexer touches several hundred rows a day) | 3,000 | about 450k | about £0.09 | about 1.1M | about 0.7 GB | about £0.13 | about £0.22 |
 | Heavy (every pass rewrites changed rows across hundreds of podcasts) | 30,000 | about 4.5M | about £0.86 | about 11M | about 6.6 GB | about £1.25 | about £2.11 |
