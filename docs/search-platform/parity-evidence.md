@@ -80,7 +80,7 @@ Azure does not fold; D1 does.
 
 ## JSON shape
 
-Envelope and document keys match for apihost swap modulo SP-0.2 nits (`podcastName`
+Envelope and document keys match for the `searchPrimaryEngine` azure -> d1 flip modulo SP-0.2 nits (`podcastName`
 extra, release `.000Z`, highlights). Forwarding D1 JSON through the api Worker works
 today for browse/filter paths.
 
