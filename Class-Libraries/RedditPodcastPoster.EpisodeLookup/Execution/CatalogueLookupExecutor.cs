@@ -283,10 +283,12 @@ public sealed class CatalogueLookupExecutor(
     }
 
     /// <summary>
-    /// Runs the classifier and tallies what the lookup line reports: candidates handed over, candidates handed to
-    /// subject/guest classification (only when enriching a YouTube-discovered episode; otherwise the classifier returns
-    /// the ignore list and does no subject/guest work; a candidate served from the classifier's per-scope memo still
-    /// counts) and the time spent inside the call, measured with the injected <see cref="TimeProvider"/>.
+    /// Runs the classifier and tallies what the lookup line reports: <c>candidates</c> = every candidate handed over
+    /// (counted BEFORE the band filter below, so it stays the number of candidates the lookup saw), <c>classified</c> =
+    /// candidates actually handed to subject/guest classification (only when enriching a YouTube-discovered episode;
+    /// otherwise the classifier returns the ignore list and does no subject/guest work; a candidate served from the
+    /// classifier's per-scope memo still counts), and the time spent inside the call, measured with the injected
+    /// <see cref="TimeProvider"/>. A gap between the two is the band filter at work (#1865).
     /// The tally is only logged when the lookup completes: if the classifier throws, the exception propagates and no
     /// lookup line (and so no tally) is written.
     /// </summary>
@@ -301,6 +303,17 @@ public sealed class CatalogueLookupExecutor(
         // This condition must match the one in CatalogueSubjectClassifier.ClassifyAsync, so step 2 does not drift from it.
         if (lookup.EnrichingYouTubeDiscoveredEpisode)
         {
+            // Classification costs ~400 ms a candidate (Forbes Breaking News: 50 candidates, 21 s, #1865), and the matcher
+            // can only match a candidate whose release is inside the submit match band (day alignment / release scoring
+            // are at most that wide), so classify only those. Out-of-band candidates are still offered to the matcher,
+            // unclassified, as before; the classifier is still called (with possibly no candidates) because it also
+            // classifies the probe and returns the ignored subjects the matcher needs.
+            // Undated lookup (Released null): there is no band, so every candidate is classified, exactly as before. That is
+            // the least risky fallback: a submit is always dated in practice (YouTube publish), so the undated path is rare
+            // and keeping it unchanged cannot drop a match; a title pre-filter or cap would be a new, unproven rule.
+            candidates = lookup.Released is { } released
+                ? candidates.Where(x => EpisodeReleaseTolerance.IsInSubmitMatchBand(x.ReleaseUtc, released)).ToList()
+                : candidates;
             tally.Classified += candidates.Count;
         }
 
