@@ -42,8 +42,11 @@ public class CatalogueLanguageEvidenceRules
         "Words of one or two letters carry no weight, because they match in every language.")]
     public void two_letter_words_carry_no_weight()
     {
+        // Arrange
+        var texts = Texts("de la en", "de la en el de");
+
         // Act
-        var evidence = CatalogueLanguageEvidenceScorer.Score(Texts("de la en", "de la en el de"), "es");
+        var evidence = CatalogueLanguageEvidenceScorer.Score(texts, "es");
 
         // Assert
         evidence.WeightedWords.Should().Be(0);
@@ -54,8 +57,11 @@ public class CatalogueLanguageEvidenceRules
         "A word listed for more than one language carries half weight, so Spanish text scored as Portuguese on shared words is weak.")]
     public void shared_words_carry_half_weight()
     {
-        // Act: para and que are in the Spanish, Portuguese and French lists.
-        var evidence = CatalogueLanguageEvidenceScorer.Score(Texts("Hola", "para que sirve esto"), "pt");
+        // Arrange: para and que are in the Spanish, Portuguese and French lists.
+        var texts = Texts("Hola", "para que sirve esto");
+
+        // Act
+        var evidence = CatalogueLanguageEvidenceScorer.Score(texts, "pt");
 
         // Assert
         evidence.Score.Should().Be(1);
@@ -95,8 +101,11 @@ public class CatalogueLanguageEvidenceRules
         "A script detection or a language with no function-word list is not scored down, because there are no function words to weigh.")]
     public void script_or_unlisted_language_is_strong()
     {
+        // Arrange
+        var texts = Texts("x", "y");
+
         // Act
-        var evidence = CatalogueLanguageEvidenceScorer.Score(Texts("x", "y"), "ko");
+        var evidence = CatalogueLanguageEvidenceScorer.Score(texts, "ko");
 
         // Assert
         evidence.WordBased.Should().BeFalse();
@@ -111,11 +120,14 @@ public class CatalogueLanguageEvidenceRules
     [InlineData("it", "Una storia nuova", "Questo racconto che sono la parte della storia non è per il gruppo con una donna del paese e della famiglia")]
     public void real_foreign_rows_still_detect_with_strong_evidence(string expected, string title, string description)
     {
+        // Arrange
+        var expectedCode = expected;
+
         // Act
         var (code, evidence) = Graded(title, description);
 
         // Assert
-        code.Should().Be(expected);
+        code.Should().Be(expectedCode);
         evidence.Strength.Should().Be(LanguageEvidenceStrength.Strong);
     }
 
@@ -123,8 +135,11 @@ public class CatalogueLanguageEvidenceRules
         "The detector still ignores a title or description with too little evidence, because scoring must not change what Detect returns.")]
     public void detect_is_unchanged_for_thin_text()
     {
+        // Arrange
+        var texts = Texts("We do", "Read it");
+
         // Act
-        var detection = _detector.Detect(Texts("We do", "Read it"));
+        var detection = _detector.Detect(texts);
 
         // Assert
         detection.Code.Should().BeNull();
