@@ -1,7 +1,7 @@
 # Search platform — docs index
 
 **Replace Azure AI Search Free tier with a Cloudflare D1 FTS5 engine**, drop-in behind
-the existing api Worker `/search` proxy (`env.apihost` swap).
+the existing api Worker `/search` proxy (production api Worker `searchPrimaryEngine` flip azure -> d1).
 
 | Doc | Use when |
 |-----|----------|
@@ -22,7 +22,7 @@ the existing api Worker `/search` proxy (`env.apihost` swap).
   (13,070 shapes) → **0 in-corpus misses**. Details in [parity-evidence.md](./parity-evidence.md).
 - **Tickets:** epic `SP-E` = RedditPodcastPoster#1312; label `epic:search-platform`; board
   [cultpodcasts/projects/1](https://github.com/users/cultpodcasts/projects/1)
-- **Not done:** production sync path, service binding, apihost cutover, Azure retirement,
+- **Not done:** production sync path, service binding, `searchPrimaryEngine` azure -> d1 flip, Azure retirement,
   title/AKA phrase-first ranking (SP-1.8, required before cutover).
 
 ## Decisions (16 November 2026, 10:14 GMT, Europe/London)

@@ -58,7 +58,7 @@ Epic PRs (context, not merge requirements for every ticket):
 
 | Concern | Repo |
 |---------|------|
-| Search Worker, D1 schema, admin upsert, service binding, apihost | `cultpodcasts/Api` |
+| Search Worker, D1 schema, admin upsert, service binding, `searchPrimaryEngine` flip | `cultpodcasts/Api` |
 | `/search` proxy error forwarding (`src/search.ts`) | `cultpodcasts/Api` |
 | `SearchIndexerService` dual-write, reconcile timer, retire Azure indexer | `cultpodcasts/RedditPodcastPoster` |
 | legacyName latch / empty-body 400 heuristic | `cultpodcasts/website` |
