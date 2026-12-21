@@ -13,7 +13,7 @@ public abstract class ServiceIdsDto : PublisherFieldsDto
     public string YouTubePlaylistId { get; set; } = "";
 
     [JsonPropertyName("youTubePlaylistIdHistory")]
-    public YouTubePlaylistIdHistoryEntry[]? YouTubePlaylistIdHistory { get; set; }
+    public YouTubePlaylistIdHistoryEntryDto[]? YouTubePlaylistIdHistory { get; set; }
 
     /// <summary>
     /// From <c>indexing.youTubeIndexingHints</c> (read-only). Null when none, or when the stored
@@ -22,7 +22,7 @@ public abstract class ServiceIdsDto : PublisherFieldsDto
     /// </summary>
     [JsonPropertyName("youTubeIndexingHints")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public YouTubeIndexingHints? YouTubeIndexingHints { get; set; }
+    public YouTubeIndexingHintsDto? YouTubeIndexingHints { get; set; }
 
     [JsonPropertyName("spotifyId")]
     public string SpotifyId { get; set; } = "";
@@ -67,7 +67,7 @@ public abstract class ServiceIdsDto : PublisherFieldsDto
 
     [JsonPropertyName("releaseAuthority")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
-    public Service? ReleaseAuthority { get; set; }
+    public ServiceDto? ReleaseAuthority { get; set; }
 
     /// <summary>From <c>indexing.youTubePublicationOffset</c>, as the podcast DTO: <c>TimeSpan</c> "g" format, <c>""</c> when unset.</summary>
     [JsonPropertyName("youTubePublicationDelay")]
