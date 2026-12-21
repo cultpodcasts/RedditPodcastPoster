@@ -8,7 +8,8 @@ namespace CultPodcasts.DatabasePublisher.Consistency;
 /// so that a file changed while the publish was being prepared can be noticed.
 /// <paramref name="Releases"/> are the <c>release</c> texts of the file's episodes or reports, read once with the
 /// file, so that a release that has not changed keeps its text (see <see cref="Mapping.BaselineReleaseText"/>);
-/// null means none.
+/// null means none. <paramref name="PublishedChildIds"/> are the ids of every episode or report in the file (any kind
+/// of file), read so that a child that disappears from a file that is still published can be listed.
 /// </summary>
 public sealed record BaselineFile(
     string FileKey,
@@ -16,4 +17,9 @@ public sealed record BaselineFile(
     IReadOnlyList<Guid> ChildIds,
     long Length = 0,
     long LastWriteUtcTicks = 0,
-    Mapping.BaselineReleaseText? Releases = null);
+    Mapping.BaselineReleaseText? Releases = null,
+    IReadOnlyList<Guid>? PublishedChildIds = null)
+{
+    /// <summary>The ids of the episodes (podcast, TV show) or reports in the file, of every kind of file; empty when none.</summary>
+    public IReadOnlyList<Guid> PublishedChildIds { get; } = PublishedChildIds ?? [];
+}

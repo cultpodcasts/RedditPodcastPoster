@@ -118,11 +118,12 @@ public class PublicDatabasePublisher(
             return new PublicationReport(plan, Applied: false);
         }
 
-        await StageAsync(plan, candidates, baseline);
+        var stagedChildren = await StageAsync(plan, candidates, baseline);
         var migrationsFile = await WriteMigrationsAsync(options, plan);
         Apply(plan);
 
-        return new PublicationReport(plan, Applied: true, migrationsFile);
+        var (vanished, counts) = VanishedChildren.Find(baseline, plan, stagedChildren);
+        return new PublicationReport(plan, Applied: true, migrationsFile, vanished, counts);
     }
 
     /// <summary>
@@ -152,13 +153,14 @@ public class PublicDatabasePublisher(
     /// Builds every planned file from Cosmos into its staged file. Nothing but staged files is written; they are
     /// all discarded again if anything fails, including the folder having changed in the meantime.
     /// </summary>
-    private async Task StageAsync(
+    private async Task<IReadOnlyDictionary<string, IReadOnlyList<Guid>>> StageAsync(
         PublicationPlan plan,
         IReadOnlyCollection<Candidate> candidates,
         IReadOnlyCollection<BaselineFile> baseline)
     {
         var candidatesByKey = candidates.ToDictionary(c => c.Item.FileKey, StringComparer.OrdinalIgnoreCase);
         var baselineByKey = baseline.ToDictionary(b => b.FileKey, StringComparer.Ordinal);
+        var stagedChildIds = new System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<Guid>>(StringComparer.Ordinal);
         try
         {
             await CreateProgress().StartAsync(async ctx =>
@@ -176,11 +178,13 @@ public class PublicDatabasePublisher(
                     {
                         var data = await candidatesByKey[file.Item.FileKey].Build(PreviousReleases(file, baselineByKey));
                         await folder.StageAsync(data);
+                        stagedChildIds[file.Item.FileKey] = ChildIdsOf(data);
                         progress.Increment(1);
                     });
                 progress.StopTask();
             });
             folder.EnsureUnchanged(baseline);
+            return stagedChildIds;
         }
         catch
         {
@@ -188,6 +192,16 @@ public class PublicDatabasePublisher(
             throw;
         }
     }
+
+    private static IReadOnlyList<Guid> ChildIdsOf(IFileKeyed data) =>
+        data switch
+        {
+            PublicPodcast p => p.Episodes.Select(e => e.Id).ToList(),
+            PublicTvShow t => t.Episodes.Select(e => e.Id).ToList(),
+            PublicNewsOrganisation o => o.Reports.Select(r => r.Id).ToList(),
+            PublicNewsShow s => s.Reports.Select(r => r.Id).ToList(),
+            _ => []
+        };
 
     /// <summary>
     /// The release texts a planned file may keep: those of the file it replaces, or of the file it is moved from,
