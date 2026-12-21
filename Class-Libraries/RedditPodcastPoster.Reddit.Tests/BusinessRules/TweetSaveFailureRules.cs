@@ -31,6 +31,10 @@ public class TweetSaveFailureRules
 
     public TweetSaveFailureRules()
     {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _tweet = _fixture.Create<string>();
         _tweetId = _fixture.Create<long>().ToString();
         _mocker.Use(Options.Create(new TwitterOptions {MaxPosts = 5, MaxFailures = 5}));
