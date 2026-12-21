@@ -156,6 +156,7 @@ Landing order: S5/S6 (readers) first, then S1-S4 (writers), then S7, then S8, so
 8. **Names that decode as a short id:** refuse them at attach (recommended) or leave the existing edge?
 9. **Sitemap:** list only the canonical nested hub for an attached podcast (recommended)?
 10. **Migration of the three podcasts:** confirm one podcast at a time, with a backup and your OK per batch, after the readers (S5, S6) are deployed.
+11. **Rename key for an attached podcast:** organisation-independent `newspodcast/{old}` with a global refusal on a clash (recommended: survives an organisation rename, mirrors `newsshow/`), or an organisation-qualified key that every organisation rename must also rewrite.
 
 ## Consequences
 
