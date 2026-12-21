@@ -245,12 +245,39 @@ public class PublicationFolder
                 fileKey,
                 guid,
                 PublicKindExtensions.FromFileKey(fileKey) == PublicKind.Podcast ? ChildIds(root) : [],
-                Releases: BaselineReleaseText.FromDocument(root));
+                Releases: BaselineReleaseText.FromDocument(root),
+                PublishedChildIds: AllChildIds(root));
         }
         catch (JsonException)
         {
             return new BaselineFile(fileKey, null, []);
         }
+    }
+
+    /// <summary>The ids of every child (<c>episodes</c> or <c>reports</c>) of a file of any kind.</summary>
+    private static List<Guid> AllChildIds(JsonElement root)
+    {
+        var ids = new List<Guid>();
+        foreach (var name in new[] { "episodes", "reports" })
+        {
+            if (!root.TryGetProperty(name, out var children) || children.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var child in children.EnumerateArray())
+            {
+                if (child.ValueKind == JsonValueKind.Object &&
+                    child.TryGetProperty("id", out var id) &&
+                    id.ValueKind == JsonValueKind.String &&
+                    id.TryGetGuid(out var guid))
+                {
+                    ids.Add(guid);
+                }
+            }
+        }
+
+        return ids;
     }
 
     private static List<Guid> ChildIds(JsonElement root)
