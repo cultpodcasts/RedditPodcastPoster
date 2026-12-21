@@ -1,8 +1,8 @@
 # Staged submissions (entry doc)
 
-Epic #1211 (option A, phase 1), rollout ticket #1687. Decision record: [ADR 0007](adr/0007-staged-submissions-container-and-lifecycle.md).
+Epic #1211 (option A, phase 1), rollout docs #1687 (flag flip #1954). Decision record: [ADR 0007](adr/0007-staged-submissions-container-and-lifecycle.md).
 Staging sits behind the Function app setting `submitStaging__Enabled` (config key `submitStaging:Enabled`), **off by default**. With it off, staging itself does not run and the read routes (GET, list) and supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404, as does a supervised curator's Add (#1849). A full curator's **commit** and **discard** of an already-pending item are flag-independent (#1844). Nothing else, including reads of one's own items, works with the flag off.
-This page describes what is on `main`; items still open are listed under [Pending](#pending-not-shipped-yet) and are not described as shipped.
+This page describes what is on `main`; items still open are listed under [Rollout status](#rollout-status-20-dec-2026) and are not described as shipped.
 
 ## What it is
 
@@ -142,18 +142,33 @@ The controller reads the header and sets a server-only `StageRequested` on the d
 - **Forced for non-curate callers (#1864, Jon 17 Dec 2026).** With `submitStaging:Enabled` on, the server stages every `POST api/SubmitUrl` from a caller **without the `curate` scope** (a `submit`-only caller, or `curate:supervised`), whatever the header says (absent, `0` or `1`): `PostSubmitUrlHandler` sets `StageRequested` for them, so the header is never trusted to opt a non-curator out. A caller holding `curate` keeps the opt-in: header `1` stages, no header is the immediate submit. A forced caller whose token has no subject is refused with the existing 400 ("Staging a submit needs the submitting caller's subject."), never submitted immediately. With the flag off nothing is forced and the submit is as before. The staged `{ staged }` response and the 409 shapes are unchanged. Other direct-ingest entries: `POST DiscoveryCuration` needs `curate` and already stages when the flag is on (a supervised curator's call is held, not ingested); `SubmitUrl/prepare`, `SubmitUrl/extract` and the lookup `GET` write nothing to the catalogue. Nothing else is left bypassing staging.
 - Pre-submit validation (parent target, podcast name lookup and its 409 candidates, BBC rejection) runs before staging, exactly as for an immediate submit.
 
-## Pending (not shipped yet)
+## Rollout status (20 Dec 2026)
 
-| Item | Ticket | Status |
+Jon, 20 Dec 2026 (option A on #1687): #1687 delivers the docs; the flag flip is the separate ticket #1954 (draft PR, Jon merges); the smoke checklist is on epic #1211 and Jon runs it.
+
+| Slice | Ticket | State on `main` |
 | --- | --- | --- |
-| Worker routes for the staged endpoints | Api#351 | Merged on the Api side, **not deployed**. |
-| Worker passthrough for the submit header and outcome | Api#352 | Open. The server forces staging for non-curate callers (#1864), so the Worker header is only a curator opt-in. |
-| Website Add dialog and pending page | website #756, #757 | Open. |
-| Follow-ups that may gate the flip (Jon decides) | RPP #1803, #1805 | Open. |
+| RPP model, container, service, commit, routes, discovery staging, bulk approve (S1 to S9) | #1678 to #1686, #1802, #1803, #1805 | Merged (children closed). |
+| Worker staged routes (`/staged-submissions` GET, list, commit, discard, approve, return, commit-high-confidence) | Api#351 (PR 386), Api#406 | Merged. The Worker has **no** `bulk-approve` route (the Azure route `StagedSubmissions/bulk-approve` has no Worker proxy in `registerOpenApiRoutes.ts`). |
+| Worker `POST /submit` header passthrough and lookup `staged`/`owner` | Api#352 (PR 391) | Merged. |
+| Website Add dialog, pending page, discovery links | website #756, #757 (and #755) | Merged. |
+| Flag flip `submitStaging__Enabled` | #1954 | Open. `submitStaging` is not in `Infrastructure/functions.bicep` yet, so the flag is off everywhere. |
+| Phase 2: signed-out D1 queue promote | Api#353 | Open (not part of this rollout). |
 
-Cross-repo docs (`submit-url-flows.md`, the Auth0 map) are updated in the website repo, not here.
+"Merged" is the state of `main`. Whether each repo is **deployed** was not checked for these docs; the deploy order is RPP, then Api, then website ([deployment.md](deployment.md#submit-staging-rollout-1687)).
 
 ## Smoke test
 
-Jon runs it, or names it explicitly; agents run none and flip nothing (#1687, option A). There is no preview Function app: the flip is a production change. Steps are in the flip PR and on #1211:
-stage and commit each kind, R2 steer, close and resume, discard, Submitter review, SupervisedCurator review, discovery staged, and a backup run that includes `StagedSubmissions` and excludes the claims container.
+Jon runs it (agents run none and flip nothing). The checklist is posted on epic #1211. It needs the flag **on** for the app under test, which is the #1954 change (or an app setting Jon sets by hand on a non-production app); with the flag off only a pending item's commit and discard work, by design. Order: RPP, Api, website deployed first.
+
+1. **Stage and commit each kind.** As a Curator submit a link for each of Episode, TvShowEpisode, Film, NewsReport (`X-Submit-Staging: 1`, which the website sends). Expect `200 { staged: { id, kind, confidence } }` and nothing in the catalogue. Commit each in the Add dialog; a Film takes no parent. Expect 202 `Committed` and the item in the catalogue.
+2. **R2 steer.** Stage an unrecognised YouTube channel link, steer to a new news organisation or TV show, commit. Expect a new parent with index-all-episodes **off**, no include-title regex, channel claimed with no playlist. Repeat with a Spotify or Apple link of an unknown owner: preselected kind is podcast episode. A link whose owner a podcast already holds is refused 422 with `claimantId`.
+3. **Close and resume.** Close the Add dialog; expect "Saved as pending" with Resume and the item on `/pending` (14-day expiry). Resume reopens the same item with a fresh ETag.
+4. **Discard.** Discard with a reason; expect an empty 202 and the item gone from `/pending`.
+5. **Submitter.** A `submit`-only user submits (staged whatever the header says, #1864): "Submitted for review"; sees only their own items, with no `submittedBy`; cannot commit. A second Submitter staging the same link gets 409 "This link is already awaiting review."
+6. **SupervisedCurator.** Sign in as a user with `curate` + `curate:supervised`, Add an item: it must end `AwaitingSupervisorReview`, **not** `Committed`. (The website's commit call requests scope `curate` only, `staged-submission.service.ts`; confirm the token Azure sees decides this correctly.) Then as Supervisor approve one item and return another with a reason; a stale ETag gives 412.
+7. **Discovery staged.** Submit from Discovery: the result says `Staged` with a staged id, the snackbar offers Resume or Pending, and "Add all high-confidence" commits only High-confidence Discovery items (Curator only).
+8. **Backup.** Run CosmosDbDownloader (default, or `--only stagedsubmissions`): `StagedSubmissions` is downloaded; `StagedSubmissionClaims` is not.
+9. **Flag off.** Turn the flag off again: GET and list answer 404, a pending item can still be committed (full curator, `If-Match`) and discarded, a supervised Add is refused 404 `Disabled`.
+
+After the flip watch App Insights for the fail-closed 400 ([Flag-flip monitoring](#flag-flip-monitoring)).
