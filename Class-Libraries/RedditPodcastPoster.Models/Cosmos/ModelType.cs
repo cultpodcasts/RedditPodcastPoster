@@ -131,5 +131,8 @@ public enum ModelType
     BacklogConfirmJob = 42,
 
     [JsonPropertyName(nameof(DiscoveryIdentityHold))]
-    DiscoveryIdentityHold = 43
+    DiscoveryIdentityHold = 43,
+
+    [JsonPropertyName(nameof(XDailyPostSpend))]
+    XDailyPostSpend = 44
 }

@@ -47,6 +47,26 @@ public class TwitterOptionsValidator : IValidateOptions<TwitterOptions>
                 $"(config key: {TwitterOptions.SectionName}__{nameof(TwitterOptions.MaxFailures)}).");
         }
 
+        if (options.UrlPostCostDollars <= 0)
+        {
+            failures.Add(
+                $"{nameof(TwitterOptions)}.{nameof(TwitterOptions.UrlPostCostDollars)} must be > 0 " +
+                $"(config key: {TwitterOptions.SectionName}__{nameof(TwitterOptions.UrlPostCostDollars)}).");
+        }
+
+        if (options.DailyBudgetDollars < 0)
+        {
+            failures.Add(
+                $"{nameof(TwitterOptions)}.{nameof(TwitterOptions.DailyBudgetDollars)} must be >= 0 " +
+                $"(config key: {TwitterOptions.SectionName}__{nameof(TwitterOptions.DailyBudgetDollars)}).");
+        }
+        else if (options.DailyBudgetDollars > TwitterOptions.DailyBudgetDollarsLimit)
+        {
+            failures.Add(
+                $"{nameof(TwitterOptions)}.{nameof(TwitterOptions.DailyBudgetDollars)} must be <= {TwitterOptions.DailyBudgetDollarsLimit} " +
+                $"(config key: {TwitterOptions.SectionName}__{nameof(TwitterOptions.DailyBudgetDollars)}).");
+        }
+
         if (options.ApiBaseAddress is not { IsAbsoluteUri: true })
         {
             failures.Add(
