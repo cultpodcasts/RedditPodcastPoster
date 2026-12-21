@@ -312,7 +312,7 @@ public class CatalogueLookupExecutorRules
         // Assert
         logger.Entries.Should().ContainSingle(x =>
             x.Message.StartsWith(CatalogueLookupExecutor.LogMessagePrefix) &&
-            x.Message.EndsWith("pages-read=1 candidates=50 classified=50 classify-ms=100."));
+            x.Message.EndsWith("pages-read=1 candidates=50 classified=18 classify-ms=36."));
     }
 
     [Fact(DisplayName =
@@ -362,7 +362,127 @@ public class CatalogueLookupExecutorRules
         source.SearchCalls.Should().Be(1, "the title search is the second step that classifies candidates");
         logger.Entries.Should().ContainSingle(x =>
             x.Message.StartsWith(CatalogueLookupExecutor.LogMessagePrefix) &&
-            x.Message.EndsWith("pages-read=1 candidates=52 classified=52 classify-ms=104."));
+            x.Message.EndsWith("pages-read=1 candidates=52 classified=7 classify-ms=14."));
+    }
+
+    /// <summary>Records the releases of every candidate handed to classification (the band filter's observable effect).</summary>
+    private sealed class RecordingClassifier : ICatalogueSubjectClassifier
+    {
+        public List<DateTime> ClassifiedReleases { get; } = [];
+
+        public Task<IReadOnlyList<string>?> ClassifyAsync(Episode probe, IReadOnlyList<Episode> candidates,
+            CatalogueLookup lookup, CancellationToken cancellationToken)
+        {
+            ClassifiedReleases.AddRange(candidates.Select(x => x.ReleaseUtc));
+            return Task.FromResult(lookup.IgnoredSubjects);
+        }
+    }
+
+    private static CatalogueLookupExecutor SutRecording(RecordingClassifier classifier) =>
+        CatalogueTestServices.CreateExecutor(subjectClassifier: classifier, timeProvider: new FixedTimeProvider(Now));
+
+    [Fact(DisplayName =
+        "A submit enriching a YouTube-discovered episode classifies only candidates released inside the submit match band " +
+        "of the lookup's release; candidates outside it are never classified (#1865).")]
+    public async Task Candidates_outside_the_band_are_not_classified()
+    {
+        // Arrange
+        var classifier = new RecordingClassifier();
+        var source = new FakeSource(Show(50));
+        var lookup = Lookup(EpisodeLookupFlow.Submit, 2, storedCount: 600) with { EnrichingYouTubeDiscoveredEpisode = true };
+        var band = EpisodeReleaseTolerance.GetSubmitMatchBand(lookup.Released!.Value);
+
+        // Act
+        await SutRecording(classifier).FindMatch(lookup, source);
+
+        // Assert
+        classifier.ClassifiedReleases.Should().NotBeEmpty();
+        classifier.ClassifiedReleases.Should().HaveCountLessThan(50);
+        classifier.ClassifiedReleases.Should().OnlyContain(x => x.Date >= band.Start && x.Date <= band.End);
+    }
+
+    [Fact(DisplayName =
+        "The first and last days of the submit match band are classified, and the day before the start and the day after " +
+        "the end are not, so the pre-filter is exactly as wide as the planner's band and drops nothing the matcher could match.")]
+    public async Task Band_edges_are_classified_and_one_day_beyond_is_not()
+    {
+        // Arrange
+        var classifier = new RecordingClassifier();
+        var lookup = Lookup(EpisodeLookupFlow.Submit, 30, storedCount: 600) with { EnrichingYouTubeDiscoveredEpisode = true };
+        var band = EpisodeReleaseTolerance.GetSubmitMatchBand(lookup.Released!.Value);
+        var releases = new[] { band.End.AddDays(1), band.End, band.Start, band.Start.AddDays(-1) };
+        var items = releases.Select((x, i) => new Item($"edge{i}", $"Unrelated Edge Episode {i} About Moss Gardens", x)).ToList();
+
+        // Act
+        await SutRecording(classifier).FindMatch(lookup, new FakeSource(items));
+
+        // Assert
+        classifier.ClassifiedReleases.Should().BeEquivalentTo([band.End, band.Start]);
+    }
+
+    [Fact(DisplayName =
+        "An undated lookup has no band, so it keeps today's behaviour and classifies every candidate (the least risky fallback: " +
+        "nothing the matcher could match is dropped).")]
+    public async Task Undated_lookup_classifies_every_candidate()
+    {
+        // Arrange
+        var classifier = new RecordingClassifier();
+        var lookup = Lookup(EpisodeLookupFlow.Submit, 2, storedCount: 600) with
+        {
+            EnrichingYouTubeDiscoveredEpisode = true,
+            Released = null
+        };
+
+        // Act
+        await SutRecording(classifier).FindMatch(lookup, new FakeSource(Show(50)));
+
+        // Assert
+        classifier.ClassifiedReleases.Should().HaveCount(50);
+    }
+
+    [Fact(DisplayName =
+        "A Forbes-shaped submit (a page of 50 candidates, a handful in the band, no match) reports classified well below " +
+        "candidates on the lookup line, and classify-ms for the classified ones only; candidates still counts the whole page.")]
+    public async Task Forbes_shaped_lookup_reports_classified_below_candidates()
+    {
+        // Arrange
+        var logger = new RecordingLogger<CatalogueLookupExecutor>();
+        var clock = new ManualTimeProvider(Now);
+        var classifier = new PerCandidateCostClassifier(clock, TimeSpan.FromMilliseconds(425));
+        var source = new FakeSource(Show(50));
+        var lookup = Lookup(EpisodeLookupFlow.Submit, 2, storedCount: 600) with
+        {
+            EnrichingYouTubeDiscoveredEpisode = true,
+            Title = "A Title Nothing In The Show Contains",
+            Length = TimeSpan.FromMinutes(5)
+        };
+
+        // Act
+        var result = await SutWithClock(clock, logger, classifier).FindMatch(lookup, source);
+
+        // Assert
+        result.Match.Should().BeNull();
+        // Days 0..16 of the daily page are inside [lookup-14d, lookup+14d]: 17 of 50.
+        logger.Entries.Should().ContainSingle(x =>
+            x.Message.StartsWith(CatalogueLookupExecutor.LogMessagePrefix) &&
+            x.Message.Contains("stage='miss'") &&
+            x.Message.EndsWith("pages-read=1 candidates=50 classified=17 classify-ms=7225."));
+    }
+
+    [Fact(DisplayName =
+        "An in-band episode is still found when the band filter has dropped the out-of-band candidates from classification.")]
+    public async Task In_band_match_is_still_found()
+    {
+        // Arrange
+        var classifier = new RecordingClassifier();
+        var lookup = Lookup(EpisodeLookupFlow.Submit, 3, storedCount: 600) with { EnrichingYouTubeDiscoveredEpisode = true };
+
+        // Act
+        var result = await SutRecording(classifier).FindMatch(lookup, new FakeSource(Show(600, targetIndex: 3)));
+
+        // Assert
+        result.Match!.Id.Should().Be("id3");
+        classifier.ClassifiedReleases.Should().HaveCountLessThan(50);
     }
 
     [Fact(DisplayName =
