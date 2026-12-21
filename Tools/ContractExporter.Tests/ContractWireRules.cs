@@ -51,6 +51,9 @@ public class ContractWireRules
                 "FilmTrailerChangeRequest",
                 "FilmTrailerDto",
                 "PersonDto",
+                "NewsReportNewsShowMoveRequest",
+                "NewsReportNewsShowMoveResponse",
+                "NewsShowDto",
                 "PodcastChangeRequest",
                 "PublicEpisodeDto",
                 "SearchIndexerState",
@@ -85,7 +88,9 @@ public class ContractWireRules
                 "TweetDeleteFailure",
                 "TvShowTrailerChangeRequest",
                 "TvShowTrailerDto",
-                "YouTubeAlternateDto"
+                "YouTubeAlternateDto",
+                "YouTubeIndexingHintsDto",
+                "YouTubePlaylistIdHistoryEntryDto"
             };
 
         // Act

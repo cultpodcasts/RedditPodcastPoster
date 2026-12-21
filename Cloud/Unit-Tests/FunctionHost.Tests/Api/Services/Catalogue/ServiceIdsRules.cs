@@ -382,7 +382,7 @@ public class ServiceIdsRules
         dto.AlwaysPromoteAsHero.Should().BeTrue();
         dto.SkipEnrichingFromYouTube.Should().BeTrue();
         dto.MinimumDuration.Should().Be("00:02:30");
-        dto.ReleaseAuthority.Should().Be(RedditPodcastPoster.Models.Podcasts.Service.YouTube);
+        dto.ReleaseAuthority.Should().Be(global::Api.Dtos.ServiceDto.YouTube);
         dto.YouTubePublicationDelay.Should().Be("-1:00:00");
     }
 
