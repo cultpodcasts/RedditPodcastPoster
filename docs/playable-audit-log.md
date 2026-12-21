@@ -15,7 +15,7 @@ Jon, 20 Dec 2026: every update to a playable (episode, TV episode, news report, 
 | D5 | Unattributed writes (no actor set by the host): refuse, or record `system:unattributed` and warn | Record and warn; a business-rules test fails the build for any known host that does not set an actor |
 | D6 | Backup: include the audit container in CosmosDbDownloader dumps, or exclude with a reason | Exclude, with the reason below (derived history, 365 day window, continuous backup covers 7 days) |
 | D7 | Before/after policy: values stored inline up to a limit, field name only above it | 256 chars per value, 4 KB per entry (see Details) |
-| D8 | Read surface in slice 3: per-playable history endpoint only, or also a cross-playable "recent activity" feed | Per-playable first; the feed later, on a separate partitioned-by-day projection if wanted |
+| D8 | Read surface in slice 4: per-playable history endpoint only, or also a cross-playable "recent activity" feed | Per-playable first; the feed later, on a separate partitioned-by-day projection if wanted |
 | D9 | The no-op skip is part of the same persistence change, or lands first as its own slice | First, on its own (it saves RU with no audit dependency; see Slices) |
 | D10 | Whether `PATCH` by a curator whose request changes nothing returns the same 202 (recommended) or a distinct outcome | Same 202, no write |
 | D11 | The stable task-name set (below) | As listed; Jon edits the set |
@@ -136,7 +136,7 @@ Mechanism per repository:
 - `EpisodeRepository.Save`: the before-image is already read (`GetEpisode`); compare it, skip the upsert, and still evaluate the homepage-count and podcast latest-release side effects only if the stored state differs (they already depend on the before/after state).
 - TV episode, news report, film `Save`: today a blind upsert with no before-image. Adding the point read costs about 1 RU per KB read (rule of thumb, unverified here), versus about 5.5 RU per KB for a write (rule of thumb); a skipped no-op therefore saves roughly 4 RU per KB, and the read is paid on every save. It nets positive when more than about a fifth of the saves are no-ops (read cost / write cost, with the document size cancelling). The trace below measures that fraction; if it is low for TV and news, keep their read-modify-write callers on `TryReplace` with the ETag they already hold and skip the extra read.
 - ETag-guarded: compare against the document read for the ETag; on a no-op skip, return the same success. A 412 on a real write is unchanged.
-- The comparison ignores `ParentMetadataVersion` only if the parent `_ts` did not change; it does not, since it is a real stored field. See risks.
+- `ParentMetadataVersion` is a real stored field, so it takes part in the comparison. A child is rewritten when the parent's `_ts` moved since the child last recorded it; if the parent write is itself skipped as a no-op, the parent's `_ts` does not move and the child is left alone. See risks.
 
 ### Trace of which paths can save an unchanged playable
 
@@ -188,22 +188,22 @@ No production data was read for this note. Everything below is a stated-assumpti
 Assumptions:
 
 - A1. Entry about 0.6 KB; indexing policy trimmed to two paths. Write cost about 5 RU per entry (rule of thumb: roughly 5.5 RU for a 1 KB item with default indexing; a trimmed policy is lower, 5 is conservative).
-- A2. Serverless, so cost is RU consumed plus storage. The repo's own observation (`docs/post-migration/cost-analysis.md`): Cosmos RU line about £3 per 1M RU. List price is about $0.25 per 1M RU and $0.25 per GB-month (not verified in this repo); the table uses the repo figure so it is an upper bound.
+- A2. Serverless, so cost is RU consumed plus storage. The repo's own observation (`docs/post-migration/cost-analysis.md`): the "1M RUs: about £3/month" line is the meter's monthly cost for the account's actual consumption, not a price per RU, so it is not used as a rate. Rates used are Azure's published serverless list prices as I recall them (not verified in this repo, as of Dec 2026): about $0.25 per 1M RU, about £0.19 per 1M RU, and about £0.19 per GB-month of storage.
 - A3. `W` = real updates that write an entry per day (after no-op skipping). The no-op skip is separate and only reduces `W`.
 - A4. Continuous-7-day backup storage is free (cost-analysis note, unverified until billed).
 - A5. A person's PATCH is one entry; a system pass is one entry per changed playable.
 
-| Scenario | W per day | Entry RU / month | At £3 per 1M RU | Entries stored (365 d ttl) | Storage |
+| Scenario | W per day | Entry RU / month | RU cost / month (£0.19 per 1M) | Entries stored (365 d ttl) | Storage | Storage cost / month (£0.19 per GB) | Total / month at steady state |
 |----------|-----------|------------------|------------------|-----------------------------|---------|
-| Quiet (a few curator edits, a few new episodes per hour) | 300 | about 45k | about £0.14 | about 110k | about 0.07 GB |
-| Typical (hourly indexer touches several hundred rows a day) | 3,000 | about 450k | about £1.35 | about 1.1M | about 0.7 GB |
-| Heavy (every pass rewrites changed rows across hundreds of podcasts) | 30,000 | about 4.5M | about £13.50 | about 11M | about 6.6 GB |
+| Quiet (a few curator edits, a few new episodes per hour) | 300 | about 45k | about £0.01 | about 110k | about 0.07 GB | about £0.01 | about £0.02 |
+| Typical (hourly indexer touches several hundred rows a day) | 3,000 | about 450k | about £0.09 | about 1.1M | about 0.7 GB | about £0.13 | about £0.22 |
+| Heavy (every pass rewrites changed rows across hundreds of podcasts) | 30,000 | about 4.5M | about £0.86 | about 11M | about 6.6 GB | about £1.25 | about £2.11 |
 
-Per-save overhead (not per entry): the before-image point read on TV, news and film saves is about 1 RU per KB of document (a typical row of 2 to 4 KB is 2 to 4 RU), paid on every save, even skipped ones; the Episode save already pays it. At 30,000 saves a day that is up to about 100k RU a day (3M RU a month) and is why D9 puts the no-op skip first, so it pays for its own read before any entry is written.
+Per-save overhead (not per entry): the before-image point read on TV, news and film saves is about 1 RU per KB of document (a typical row of 2 to 4 KB is 2 to 4 RU), paid on every save, even skipped ones; the Episode save already pays it. At 30,000 saves a day that is up to about 100k RU a day (3M RU a month, about £0.57 at the list rate) and is why D9 puts the no-op skip first, so it pays for its own read before any entry is written.
 
-What the table says: at the typical volume the log costs about the price of a coffee a month; the heavy scenario is the one to avoid by (1) the no-op skip (it removes entries that would have been written for nothing), (2) coalescing a pass's changes into one entry, (3) the trimmed index policy. Per-host split (Indexer, Api, Discovery, consoles) comes from the probe, per task name.
+What the table says: at the typical volume the log costs pennies a month (about £0.22 with a full year of storage); the heavy scenario is the one to keep from happening by (1) the no-op skip (it removes entries that would have been written for nothing), (2) coalescing a pass's changes into one entry, (3) the trimmed index policy. Per-host split (Indexer, Api, Discovery, consoles) comes from the probe, per task name.
 
-Compare with the standing cost: Cosmos is about £10 of a £22.68 monthly bill (cost-analysis.md), so the typical scenario is a few percent of the Cosmos line and the heavy scenario would more than double it, which is why the probe comes before the entries.
+Compare with the standing cost: Cosmos is about £10 of a £22.68 monthly bill (cost-analysis.md), so the typical scenario adds about 2% and the heavy scenario about 21% (£2.11 on £10.02, storage at its one-year steady state; the first months are lower). Even the heavy case is small in money terms, so the main reasons for the probe and the no-op skip first are measuring what actually writes and avoiding pointless rewrites, not the entry bill.
 
 ## Read surface (D8)
 
@@ -215,15 +215,15 @@ Compare with the standing cost: Cosmos is about £10 of a £22.68 monthly bill (
 
 0. **Probe (read-only):** `PlayableWriteProbe` at the persistence layer: saves, no-op candidates and RU per task, Warning-level, prefix stable. No behaviour change. Output feeds the cost-analysis note.
 1. **No-op skip (D9):** the shared compare-and-skip in the four repositories (and the parent writes that cascade through `ParentMetadataVersion`), with business-rules tests whose `DisplayName` states the rule ("a save that changes nothing does not write and does not move _ts"). Risk list above is re-checked here, including a grep of refresh-by-resave callers.
-2. **Actor plumbing:** `IAuditActorAccessor`, the task-name constants, every host sets its actor; a test that every host registers one. No container yet.
-3. **Container and writer:** bicep + `CosmosDbSettings` + factory + `CosmosContainerBackupCatalogue` exclusion + `PlayableAuditEntry` + the writer in the four repositories, behind a config flag (default off; absent = off, no provision needed to ship dark, as `indexer__ParallelPasses`). Tests first. An ADR (0008) recording D1 to D11 as signed.
+2. **Actor plumbing:** `IAuditActorAccessor`, the task-name constants, every host sets its actor; a test that every host registers one. No container yet. Confirm that the M2M client id claim (`azp` / `client_id`) is present on a machine token: `ClientPrincipal` has no accessor for it today (only `Subject` and `HasScope`), so this slice adds one and a test with a real-shaped M2M token.
+3. **Container and writer:** bicep + `CosmosDbSettings` + factory + `CosmosContainerBackupCatalogue` exclusion + `PlayableAuditEntry` + the writer in the four repositories, behind a config flag (default off; absent = off, no provision needed to ship dark, as `indexer__ParallelPasses`). Tests first. An ADR (0008) recording D1 to D11 as signed. This is the largest slice: split it when the tickets are cut into (3a) infra, being bicep, `CosmosDbSettings`, factory, backup-catalogue exclusion and the ADR, and (3b) the writer in the four repositories behind the flag.
 4. **Read API + `ExportContract` DTO** for per-playable history.
 5. **Retention trim and coalescing** (only if the probe shows a hot playable).
 6. **Curator view** (website repo; companion ticket).
 
-Provisioning slice 3 uses the normal `run_provision` flow; do not bypass the provision latch (AGENTS.md).
+Provisioning in slice 3 uses the normal `run_provision` flow; do not bypass the provision latch (AGENTS.md).
 
-## Tests to write first (slice 2 and 3)
+## Tests to write first (slices 2 and 3)
 
 - A save that changes nothing does not write, does not move `_ts`, writes no entry.
 - A curator PATCH writes exactly one entry with the token subject; an Indexer enrichment writes one with the task name and no subject.
@@ -238,5 +238,5 @@ Provisioning slice 3 uses the normal `run_provision` flow; do not bypass the pro
 
 - RU figures are rules of thumb and the repo's own bill line, not measurements.
 - Whether each of `ChangedPlayables`, `MergedEpisodes` and `UpdatedEpisodes` includes unchanged rows (static reading only; the probe settles it).
-- That the Azure indexer data sources key off `_ts` as assumed (standard for Cosmos pull indexers; confirm in the search-platform docs before slice 1).
+- The Azure pull indexers' use of the `_ts` watermark is stated in [search-platform/sync-and-replication.md](search-platform/sync-and-replication.md) (hourly pull, `_ts` watermark; D1 drip window on `_ts`); the data-source definitions themselves were not inspected.
 - The exact list of console hosts and Function activities that write playables (the caller table is from a grep, not a proof of completeness).
