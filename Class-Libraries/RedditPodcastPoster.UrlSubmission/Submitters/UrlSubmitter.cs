@@ -42,7 +42,8 @@ public class UrlSubmitter(
             // An item moved out of a podcast (to a film, film trailer, TV episode or news report) keeps its
             // YouTube / Spotify / Apple URL there, and its episode row is gone. Re-submitting that URL must not
             // re-create the podcast episode (#1089). Same ownership rule as the indexer and discovery.
-            var catalogueOwner = await catalogueOwnershipGuard.FindOwner(url, CancellationToken.None);
+            var catalogueOwner = await SlowStepTimer.Run(logger, "catalogue-owner-check",
+                () => catalogueOwnershipGuard.FindOwner(url, CancellationToken.None));
             if (catalogueOwner is { AlwaysStopsSubmit: true })
             {
                 // Films and trailers (film or TV show) have no podcast-platform resubmit path, so such an owner always stops here.
@@ -160,13 +161,13 @@ public class UrlSubmitter(
             // The owner-routed branch reuses the caller's categorisation when it has one (#1697): the same podcast input.
             var categorisedItem = ownerRouted && precomputedCategorised is not null
                 ? precomputedCategorised
-                : await urlCategoriser.Categorise(
+                : await SlowStepTimer.Run(logger, "categorise", () => urlCategoriser.Categorise(
                     podcast,
                     url,
                     indexingContext,
                     submitOptions.MatchOtherServices,
                     submitOptions.PrefetchedMeta,
-                    forceMetaExtract: submitOptions.RefreshMeta);
+                    forceMetaExtract: submitOptions.RefreshMeta));
 
             if (submitContentTypes?.Value?.Enabled == true && submitOptions.ClassificationSignals is null)
             {
@@ -176,7 +177,8 @@ public class UrlSubmitter(
                 };
             }
 
-            var submitResult = await categorisedItemProcessor.ProcessCategorisedItem(categorisedItem, submitOptions);
+            var submitResult = await SlowStepTimer.Run(logger, "process-categorised-item",
+                () => categorisedItemProcessor.ProcessCategorisedItem(categorisedItem, submitOptions));
 
             if (submitResult.EpisodeResult is SubmitResultState.Created or SubmitResultState.Enriched)
             {

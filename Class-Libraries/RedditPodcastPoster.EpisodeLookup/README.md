@@ -42,7 +42,12 @@ They contain no strategy logic.
    via scoped `ICatalogueLookupMisses` (fingerprint = newest page-0 id + show total; retry window
    `missMemory.missRetryAfter`, default 24 h). `PodcastUpdater` upserts or deletes that document separately from
    the podcast save.
-5. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
+5. **Submit step timing (#1865).** `SlowStepTimer` (`PodcastServices.Abstractions`) wraps each awaited submit step
+   (`catalogue-owner-check`, `categorise`, `episodes-load`, `youtube-resolve-url`, `youtube-video-details`,
+   `youtube-channel`, `youtube-load-match-candidates`, `youtube-find-matching-video`, `spotify-match-other-service`,
+   `apple-match-other-service`, `process-categorised-item`, …) and logs a Warning only when a step takes at least 2 s:
+   `Submit step slow: step='…' elapsed-ms=… threshold-ms=…`. Fast steps log nothing.
+6. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
    `Catalogue request timeout guard fired:` and the lookup moves on (clean miss, never an exception).
 
 ## Spotify non-playable (free-episode) filtering (#1795)

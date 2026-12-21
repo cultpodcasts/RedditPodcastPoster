@@ -22,9 +22,7 @@ public class UrlCategoriser(
     IEpisodeRepository episodeRepository,
     INonPodcastServiceCategoriser nonPodcastServiceCategoriser,
     INonPodcastServiceAdapterResolver nonPodcastServiceAdapterResolver,
-#pragma warning disable CS9113 // Parameter is unread.
     ILogger<UrlCategoriser> logger)
-#pragma warning restore CS9113 // Parameter is unread.
     : IUrlCategoriser
 {
     public Task<CategorisedItem> Categorise(
@@ -71,13 +69,15 @@ public class UrlCategoriser(
         }
         else if (podcast != null)
         {
-            episodes = await episodeRepository.GetByPodcastId(podcast.Id).ToListAsync();
+            episodes = await SlowStepTimer.Run(logger, "episodes-load",
+                () => episodeRepository.GetByPodcastId(podcast.Id).ToListAsync().AsTask());
         }
 
         if (SpotifyPodcastServiceMatcher.IsMatch(url))
         {
             resolvedSpotifyItem = PlatformResolvedItemMappers.FromPlatform(
-                await spotifyUrlCategoriser.Resolve(podcast, episodes, url, indexingContext));
+                await SlowStepTimer.Run(logger, "spotify-resolve-url",
+                    () => spotifyUrlCategoriser.Resolve(podcast, episodes, url, indexingContext)));
             matchingEpisode = episodes.SingleOrDefault(x =>
                 EpisodeServicePresence.TryGetUrl(x, ServiceKeys.Spotify) == url ||
                 EpisodeServicePresence.SpotifyEpisodeId(x) == resolvedSpotifyItem.EpisodeId);
@@ -87,7 +87,8 @@ public class UrlCategoriser(
         else if (ApplePodcastServiceMatcher.IsMatch(url))
         {
             resolvedAppleItem = PlatformResolvedItemMappers.FromPlatform(
-                await appleUrlCategoriser.Resolve(podcast, episodes, url, indexingContext));
+                await SlowStepTimer.Run(logger, "apple-resolve-url",
+                    () => appleUrlCategoriser.Resolve(podcast, episodes, url, indexingContext)));
             criteria = resolvedAppleItem.ToPodcastServiceSearchCriteria();
             matchingEpisode =
                 episodes.SingleOrDefault(x =>
@@ -97,7 +98,8 @@ public class UrlCategoriser(
         }
         else if (YouTubePodcastServiceMatcher.IsMatch(url))
         {
-            var youTubePlatform = await youTubeUrlCategoriser.Resolve(podcast, episodes, url, indexingContext);
+            var youTubePlatform = await SlowStepTimer.Run(logger, "youtube-resolve-url",
+                () => youTubeUrlCategoriser.Resolve(podcast, episodes, url, indexingContext));
             if (youTubePlatform != null)
             {
                 resolvedYouTubeItem = PlatformResolvedItemMappers.FromPlatform(youTubePlatform);
@@ -111,12 +113,13 @@ public class UrlCategoriser(
         else if (nonPodcastServiceAdapterResolver.ForSubmit(url) != null)
         {
             resolvedNonPodcastServiceItem =
-                await nonPodcastServiceCategoriser.Resolve(
-                    podcast,
-                    url,
-                    indexingContext,
-                    prefetchedMeta,
-                    forceMetaExtract);
+                await SlowStepTimer.Run(logger, "non-podcast-resolve-url", () =>
+                    nonPodcastServiceCategoriser.Resolve(
+                        podcast,
+                        url,
+                        indexingContext,
+                        prefetchedMeta,
+                        forceMetaExtract));
             if (resolvedNonPodcastServiceItem != null)
             {
                 authority = Service.Other;
@@ -147,7 +150,8 @@ public class UrlCategoriser(
                     }
 
                     var spotifyPlatform =
-                        await spotifyUrlCategoriser.Resolve(criteria, podcast, indexingContext);
+                        await SlowStepTimer.Run(logger, "spotify-match-other-service",
+                            () => spotifyUrlCategoriser.Resolve(criteria, podcast, indexingContext));
                     if (spotifyPlatform != null)
                     {
                         resolvedSpotifyItem = PlatformResolvedItemMappers.FromPlatform(spotifyPlatform);
@@ -180,7 +184,8 @@ public class UrlCategoriser(
                         indexingContext = WithYouTubeAudioReleasedSince(indexingContext, podcast, criteria.Release);
                     }
 
-                    var applePlatform = await appleUrlCategoriser.Resolve(criteria, podcast, indexingContext);
+                    var applePlatform = await SlowStepTimer.Run(logger, "apple-match-other-service",
+                        () => appleUrlCategoriser.Resolve(criteria, podcast, indexingContext));
                     if (applePlatform != null)
                     {
                         resolvedAppleItem = PlatformResolvedItemMappers.FromPlatform(applePlatform);
@@ -203,7 +208,8 @@ public class UrlCategoriser(
                     }
 
                     var youTubePlatform =
-                        await youTubeUrlCategoriser.Resolve(criteria, podcast, episodes, indexingContext);
+                        await SlowStepTimer.Run(logger, "youtube-match-other-service",
+                            () => youTubeUrlCategoriser.Resolve(criteria, podcast, episodes, indexingContext));
                     if (youTubePlatform != null)
                     {
                         resolvedYouTubeItem = PlatformResolvedItemMappers.FromPlatform(youTubePlatform);
