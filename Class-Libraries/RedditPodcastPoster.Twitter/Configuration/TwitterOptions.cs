@@ -69,6 +69,26 @@ public class TwitterOptions
     /// matching Bluesky. Must be between 1 and <see cref="MaxFailuresLimit"/> inclusive.
     /// </summary>
     public int MaxFailures { get; set; } = 5;
+
+    /// <summary>
+    /// Dollars per UTC day the X daily spend guard allows for URL posts (#1203). Default 2.00, which is
+    /// <see cref="DailyUrlPostCap"/> = 10 posts at <see cref="UrlPostCostDollars"/>. Production Functions set this
+    /// with <c>twitter__DailyBudgetDollars</c>. Counts per UTC day across all runs, unlike per-run <see cref="MaxPosts"/>.
+    /// </summary>
+    public decimal DailyBudgetDollars { get; set; } = 2.00m;
+
+    /// <summary>
+    /// What X charges for one Create post that carries a URL (every X post here does). Default 0.20.
+    /// <c>twitter__UrlPostCostDollars</c>. Must be greater than 0.
+    /// </summary>
+    public decimal UrlPostCostDollars { get; set; } = 0.20m;
+
+    /// <summary>Inclusive upper bound for <see cref="DailyBudgetDollars"/>: a typo must not lift the guard.</summary>
+    public const decimal DailyBudgetDollarsLimit = 20.00m;
+
+    /// <summary>URL posts allowed per UTC day: floor(<see cref="DailyBudgetDollars"/> / <see cref="UrlPostCostDollars"/>).</summary>
+    public int DailyUrlPostCap =>
+        UrlPostCostDollars > 0 ? (int)Math.Floor(DailyBudgetDollars / UrlPostCostDollars) : 0;
 }
 
 public enum TwitterAuthMode
