@@ -861,3 +861,33 @@ test('workflow: least privilege and SHA-pinned actions', () => {
 test('workflow: push runs have their own concurrency group', () => {
   assert.match(code, /group:.*github\.event\.action == 'synchronize' && 'push' \|\| 'eval'/);
 });
+
+// #2004: main and the PR both edited docs/x.md; the PR's own diff is unchanged by the merge.
+function overlapCarryGraph({ resolved }) {
+  const graph = createRepo();
+  const doc = (edits) => ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'].map((l, i) => edits[i + 1] || l).join('\n');
+  const root = graph.root({ 'docs/x.md': doc({}) });
+  const anchor = graph.commit(root, { 'docs/x.md': doc({ 2: 'l2-pr' }) });
+  const main1 = graph.commit(root, { 'docs/x.md': doc({ 7: 'l7-main' }) });
+  graph.branches.main = main1;
+  const head = graph.merge(anchor, main1, { 'docs/x.md': doc(resolved) });
+  return { graph, anchor, head };
+}
+
+test('run (real walker, #2004): main and the PR both edited a path, PR own diff unchanged => carries, label kept', async () => {
+  const scenario = overlapCarryGraph({ resolved: { 2: 'l2-pr', 7: 'l7-main' } });
+  const { github, calls } = realCarry(scenario);
+  const r = await g.run({ github, core, context: pushCtx() });
+  assert.equal(r.state, 'success');
+  assert.deepEqual(calls.removed, []);
+  assert.match(calls.statuses[0].description, /Carried acceptable from/);
+});
+
+test('run (real walker, #2004): a conflict resolution that alters the PR own line removes the label and fails', async () => {
+  const scenario = overlapCarryGraph({ resolved: { 2: 'l2-resolved', 7: 'l7-main' } });
+  const { github, calls } = realCarry(scenario);
+  const r = await g.run({ github, core, context: pushCtx() });
+  assert.equal(r.state, 'failure');
+  assert.deepEqual(calls.removed, ['review-acceptable']);
+  assert.match(calls.statuses[0].description, /not carried/);
+});
