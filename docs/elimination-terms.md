@@ -1,4 +1,4 @@
-# Elimination terms (curator routes, #1975)
+# Elimination terms (admin routes, #1975)
 
 Elimination terms are words or phrases that make the indexer drop a candidate episode: `PodcastFilter.Filter` skips an episode when its title or description (lower-cased) contains a term. They are one singleton document in Cosmos container `LookUps` (type `EliminationTerms`, id `D7B683EC-4948-44C4-B7BD-FB382CD3B1B6`, `terms: string[]`), read through `IEliminationTermsRepository`.
 
@@ -8,7 +8,7 @@ Elimination terms are words or phrases that make the indexer drop a candidate ep
 - Each host reads the list once (cached `IAsyncInstance<IEliminationTermsProvider>`), so Indexer / Api instances pick up a change when they next start.
 - `PodcastFilter` compares `title.ToLower()` with the stored term **as stored**. A mixed-case stored term can therefore never match. Every write through these routes stores terms trimmed and lower-cased, de-duplicated case-insensitively, and re-normalises any legacy mixed-case entries already in the list.
 
-## Routes (all `curate`)
+## Routes (all `admin`)
 
 | Route | Kind | Result |
 |-------|------|--------|
@@ -16,7 +16,7 @@ Elimination terms are words or phrases that make the indexer drop a candidate ep
 | `POST elimination-terms` body `{ "term": "Bible Study" }` | Command | empty `202`; `400` `{ "error" }` for a bad term |
 | `DELETE elimination-terms/{term}` | Command | empty `202` (a missing term is a no-op `202`); `400` for a bad term |
 
-Commands never return the list: the client GETs it after the `202`. `409` means other curators changed the list concurrently on every attempt (nothing saved; retry).
+Commands never return the list: the client GETs it after the `202`. `409` means other admins changed the list concurrently on every attempt (nothing saved; retry).
 
 Term rules on **add**: trimmed, **3 to 100 characters** (the 3-character floor is a safety default, because a 1-2 letter term would remove most episodes; Jon can change `EliminationTermsRules.MinTermLength`), not `.` or `..`, no `/`, `\` or control characters (the term is a route segment on `DELETE`; clients must URL-encode it). The list holds at most 500 terms; re-adding an existing term is still accepted at or over the limit.
 
@@ -28,10 +28,10 @@ Term rules on **add**: trimmed, **3 to 100 characters** (the 3-character floor i
 
 ## Permissions
 
-`curate` for the three routes, as for other curator edits (subjects, podcasts). `curate:supervised` only supervises discovery submits and does not gate this; a caller holding neither `curate` nor `admin`-via-roles gets `401`.
+`admin` for all three routes (Jon: admin, not curator). A caller holding only `curate` or `curate:supervised` gets `401`; `admin` is the JWT permission (or a configured `UserRoles` entry), checked through `ClientPrincipal.HasScope`. Pinned by `EliminationTermsControllerAuthTests`.
 
 ## Concurrency
 
-Writes are read-modify-write guarded by the Cosmos ETag (`IEliminationTermsRepository.Change`, up to 5 attempts, mutation re-run on each fresh read), so two curators adding at once keep both terms. The first write creates the document if it does not exist.
+Writes are read-modify-write guarded by the Cosmos ETag (`IEliminationTermsRepository.Change`, up to 5 attempts, mutation re-run on each fresh read), so two admins adding at once keep both terms. The first write creates the document if it does not exist.
 
 TypeScript contracts: `EliminationTermsResponse`, `AddEliminationTermRequest` (`[ExportContract]`).
