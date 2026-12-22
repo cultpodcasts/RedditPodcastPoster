@@ -101,6 +101,7 @@ public static class Ioc
             .AddApiSubmitUrl()
             .AddApiDiscovery()
             .AddApiDiscoverySchedule()
+            .AddApiXPostOrder()
             .AddApiSupportedLanguages()
             .AddApiEliminationTerms()
             .AddApiTitleCasingRules()

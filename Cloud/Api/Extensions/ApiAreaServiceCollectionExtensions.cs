@@ -26,6 +26,7 @@ using Api.Handlers.SubmitUrl;
 using Api.Handlers.SupportedLanguages;
 using Api.Handlers.EliminationTerms;
 using Api.Handlers.TitleCasingRules;
+using Api.Handlers.XPostOrder;
 using Api.Handlers.News;
 using Api.Handlers.TvShows;
 using Api.Resolvers;
@@ -43,6 +44,7 @@ using Api.Services.Subjects;
 using Api.Services.SubmitUrl;
 using Api.Services.SupportedLanguages;
 using Api.Services.TitleCasingRules;
+using Api.Services.XPostOrder;
 using Api.Services.News;
 using Api.Services.TvShows;
 
@@ -293,6 +295,14 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostDiscoverySubmissionReleaseHandler, PostDiscoverySubmissionReleaseHandler>()
             .AddScoped<IPostDiscoveryReportReleaseHandler, PostDiscoveryReportReleaseHandler>()
             .AddScoped<IPostDiscoverySubmissionStateHandler, PostDiscoverySubmissionStateHandler>()
+            .AddTimeProviderIfMissing();
+
+    public static IServiceCollection AddApiXPostOrder(this IServiceCollection services) =>
+        services
+            .AddScoped<IXPostOrderGetService, XPostOrderGetService>()
+            .AddScoped<IXPostOrderUpdateService, XPostOrderUpdateService>()
+            .AddScoped<IGetXPostOrderHandler, GetXPostOrderHandler>()
+            .AddScoped<IPutXPostOrderHandler, PutXPostOrderHandler>()
             .AddTimeProviderIfMissing();
 
     public static IServiceCollection AddApiDiscoverySchedule(this IServiceCollection services) =>
