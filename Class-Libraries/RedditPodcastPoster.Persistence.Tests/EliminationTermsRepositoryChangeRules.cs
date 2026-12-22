@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Azure.Cosmos;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Models.Subjects;
@@ -90,5 +91,24 @@ public class EliminationTermsRepositoryChangeRules
         unchanged.Status.Should().Be(EliminationTermsChangeStatus.Unchanged);
         rejected.Status.Should().Be(EliminationTermsChangeStatus.Rejected);
         lookups.Verify(l => l.TrySaveEliminationTerms(It.IsAny<EliminationTerms>(), It.IsAny<string?>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the document was deleted between the read and a replace (404), then the save reports a lost race instead of throwing, because the change re-reads and recreates it rather than answering 500.")]
+    public async Task replace_of_a_deleted_document_is_a_lost_race()
+    {
+        // Arrange
+        var mocker = new AutoMocker();
+        mocker.GetMock<Container>()
+            .Setup(c => c.ReplaceItemAsync(It.IsAny<EliminationTerms>(), It.IsAny<string>(), It.IsAny<PartitionKey?>(),
+                It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new CosmosException("synthetic", System.Net.HttpStatusCode.NotFound, 0, string.Empty, 0));
+        var sut = mocker.CreateInstance<LookupRepository>();
+
+        // Act
+        var saved = await sut.TrySaveEliminationTerms(new EliminationTerms(), "etag");
+
+        // Assert
+        saved.Should().BeFalse();
     }
 }

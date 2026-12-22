@@ -10,15 +10,32 @@ namespace Api.Services.EliminationTerms;
 /// </summary>
 public static class EliminationTermsRules
 {
+    /// <summary>Safety default (a 1-2 letter term would remove most episodes); enforced on add only. Jon can change it.</summary>
+    public const int MinTermLength = 3;
+
     public const int MaxTermLength = 100;
     public const int MaxTerms = 500;
 
-    public static string? Validate(string? term)
+    /// <summary>Removal only needs a non-empty term, so legacy short or odd terms can still be removed.</summary>
+    public static string? ValidateForRemove(string? term) =>
+        string.IsNullOrWhiteSpace(term) ? "Term is required." : null;
+
+    public static string? ValidateForAdd(string? term)
     {
         var trimmed = term?.Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
             return "Term is required.";
+        }
+
+        if (trimmed.Length < MinTermLength)
+        {
+            return $"Term must be at least {MinTermLength} characters.";
+        }
+
+        if (trimmed is "." or "..")
+        {
+            return "Term must not be . or .. .";
         }
 
         if (trimmed.Length > MaxTermLength)
@@ -48,7 +65,7 @@ public static class EliminationTermsRules
     public static EliminationTermsChange Add(IReadOnlyList<string> stored, string term)
     {
         var next = NormaliseList(stored.Append(term));
-        if (next.Count > MaxTerms)
+        if (next.Count > MaxTerms && next.Count > NormaliseList(stored).Count)
         {
             return EliminationTermsChange.Reject($"At most {MaxTerms} elimination terms are allowed.");
         }

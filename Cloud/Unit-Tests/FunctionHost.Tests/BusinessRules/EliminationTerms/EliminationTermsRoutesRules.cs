@@ -174,6 +174,9 @@ public class EliminationTermsRoutesRules
     [InlineData("   ")]
     [InlineData("a/b")]
     [InlineData("a\\b")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("ab\tc")]
     public async Task invalid_term_is_refused_with_400(string term)
     {
         // Arrange
@@ -185,6 +188,76 @@ public class EliminationTermsRoutesRules
         _lookups.Stored.Should().BeNull();
     }
 
+    [Theory(DisplayName =
+        "When a term is shorter than 3 characters after trimming, then add answers 400 with an error and a 3-letter term is accepted, because a 1-2 letter term would remove most episodes (safety default, Jon can change the floor).")]
+    [InlineData("a", false)]
+    [InlineData(" ab ", false)]
+    [InlineData("abc", true)]
+    public async Task add_enforces_the_minimum_length(string term, bool accepted)
+    {
+        // Arrange
+        // Act
+        var response = await Add(term);
+
+        // Assert
+        response.StatusCode.Should().Be(accepted ? HttpStatusCode.Accepted : HttpStatusCode.BadRequest);
+        if (!accepted)
+        {
+            (await BodyOf(response)).Should().Contain("error");
+        }
+    }
+
+    [Fact(DisplayName =
+        "When a legacy mixed-case or short term is stored, then DELETE removes it, because removal must always work and only checks the term is non-empty.")]
+    public async Task delete_removes_legacy_and_short_terms()
+    {
+        // Arrange
+        _lookups.Seed(["Legacy Term", "ab", "keep"]);
+
+        // Act
+        var first = await Remove("legacy term");
+        var second = await Remove("AB");
+
+        // Assert
+        first.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        second.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _lookups.Stored!.Terms.Should().Equal("keep");
+    }
+
+    [Fact(DisplayName =
+        "When the stored list already exceeds the maximum, then re-adding an existing term is an accepted no-op and removal still works, because the cap must never block cleanup.")]
+    public async Task over_cap_list_allows_readd_and_removal()
+    {
+        // Arrange
+        _lookups.Seed(Enumerable.Range(0, global::Api.Services.EliminationTerms.EliminationTermsRules.MaxTerms + 5)
+            .Select(i => $"term{i:D4}"));
+
+        // Act
+        var readd = await Add("term0001");
+        var added = await Add("brand-new");
+        var removed = await Remove("term0001");
+
+        // Assert
+        readd.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        added.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        removed.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _lookups.Stored!.Terms.Should().NotContain("term0001");
+    }
+
+    [Fact(DisplayName =
+        "When a unicode term is added, then it is stored lower-cased with ToLowerInvariant (CAFE-with-acute becomes cafe-with-acute and a dotless-i-sensitive I becomes i), because the repo is culture-invariant; PodcastFilter uses culture ToLower, a documented follow-up.")]
+    public async Task unicode_terms_use_invariant_lower_casing()
+    {
+        // Arrange
+        // Act
+        await Add("CAF\u00C9 TITLE");
+        await Add("TITLE ISLAND");
+
+        // Assert
+        _lookups.Stored!.Terms.Should().BeEquivalentTo(
+            "caf\u00E9 title".ToLowerInvariant(), "title island");
+        _lookups.Stored.Terms.Should().NotContain(t => t.Contains('\u0131'));
+    }
     [Fact(DisplayName =
         "When the term is longer than the maximum length, then add answers 400, because the list is bounded.")]
     public async Task over_long_term_is_refused()

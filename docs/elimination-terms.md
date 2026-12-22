@@ -18,7 +18,13 @@ Elimination terms are words or phrases that make the indexer drop a candidate ep
 
 Commands never return the list: the client GETs it after the `202`. `409` means other curators changed the list concurrently on every attempt (nothing saved; retry).
 
-Term rules: trimmed, 1 to 100 characters, no `/`, `\` or control characters (the term is a route segment on `DELETE`; clients must URL-encode it). The list holds at most 500 terms (re-adding an existing term is still accepted at the limit).
+Term rules on **add**: trimmed, **3 to 100 characters** (the 3-character floor is a safety default, because a 1-2 letter term would remove most episodes; Jon can change `EliminationTermsRules.MinTermLength`), not `.` or `..`, no `/`, `\` or control characters (the term is a route segment on `DELETE`; clients must URL-encode it). The list holds at most 500 terms; re-adding an existing term is still accepted at or over the limit.
+
+**Remove** only requires a non-empty term, so legacy short terms can be removed. A legacy term that cannot be written in a path segment (contains `/` or `\`, control characters, or is `.` / `..`) cannot be removed through `DELETE` and needs a direct data fix.
+
+**Legacy mixed-case terms are inert today** (`PodcastFilter` never matches them). They switch ON at the first write through these routes, which rewrites the whole list lower-cased, so review the list (GET) before the first add or remove.
+
+**Follow-up (not in this PR):** the routes lower-case with `ToLowerInvariant`, while `PodcastFilter` lower-cases titles with culture-sensitive `ToLower()`. They can differ for some Unicode (for example Turkish dotted/dotless i). `PodcastFilter` is deliberately unchanged here.
 
 ## Permissions
 

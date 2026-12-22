@@ -54,7 +54,8 @@ public class LookupRepository(
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is System.Net.HttpStatusCode.PreconditionFailed
-                                             or System.Net.HttpStatusCode.Conflict)
+                                             or System.Net.HttpStatusCode.Conflict
+                                             or System.Net.HttpStatusCode.NotFound)
         {
             return false;
         }

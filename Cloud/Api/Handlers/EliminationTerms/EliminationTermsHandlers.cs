@@ -39,7 +39,7 @@ public class PostEliminationTermHandler(
 {
     public async Task<HttpResponseData> Handle(IHandlerContext ctx, AddEliminationTermRequest body, CancellationToken c)
     {
-        var invalid = EliminationTermsRules.Validate(body.Term);
+        var invalid = EliminationTermsRules.ValidateForAdd(body.Term);
         if (invalid is not null)
         {
             return await ctx.BadRequest(ApiErrorResponse.Failure(invalid), c);
@@ -67,7 +67,7 @@ public class DeleteEliminationTermHandler(
 {
     public async Task<HttpResponseData> Handle(IHandlerContext ctx, string term, CancellationToken c)
     {
-        var invalid = EliminationTermsRules.Validate(term);
+        var invalid = EliminationTermsRules.ValidateForRemove(term);
         if (invalid is not null)
         {
             return await ctx.BadRequest(ApiErrorResponse.Failure(invalid), c);
