@@ -34,6 +34,10 @@ Set `twitter__DailyBudgetDollars` / `twitter__UrlPostCostDollars` as Function ap
 section like `twitter__MaxPosts`). Nothing is set in `Infrastructure/functions.bicep` by this change, so the default of
 2.00 dollars (10 posts) applies until it is set. Also set the spend cap in the X developer console.
 
+## Hero reserve (#1993)
+
+`twitter__HeroReserveSlots` (default 0) keeps the last K of the day's slots for hero items: non-heroes reserve against `cap - K`. It adds no stored counter; `XDailyPostSpend` is unchanged. See [budgeted-x-posting.md](budgeted-x-posting.md#s6-hero-reserve-1993).
+
 ## Not here
 
 Choosing which items use the day's posts (a ranked daily list / top N) is a separate design ticket (#1947).

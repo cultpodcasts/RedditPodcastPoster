@@ -83,6 +83,15 @@ public class TwitterOptions
     /// </summary>
     public decimal UrlPostCostDollars { get; set; } = 0.20m;
 
+    /// <summary>
+    /// Hero reserve K (#1993, docs/budgeted-x-posting.md D3b): of the day's <see cref="DailyUrlPostCap"/> slots, the last
+    /// K may only be spent on hero items. A non-hero is refused once the day's count reaches
+    /// <c>DailyUrlPostCap - K</c>; a hero may use any free slot. Default 0 (no reserve, identical to greedy posting).
+    /// <c>twitter__HeroReserveSlots</c>. A negative value is treated as 0 with a Warning; a value at or above the cap
+    /// leaves only heroes posting.
+    /// </summary>
+    public int HeroReserveSlots { get; set; }
+
     /// <summary>Inclusive upper bound for <see cref="DailyBudgetDollars"/>: a typo must not lift the guard.</summary>
     public const decimal DailyBudgetDollarsLimit = 20.00m;
 

@@ -82,7 +82,7 @@ A skipped item is simply left untweeted (`Tweeted` false), as the guard already 
 | State | Where | Day key / lifetime |
 | --- | --- | --- |
 | Daily URL-post counter | exists: `XDailyPostSpend` `{ day: "yyyy-MM-dd", posts }`, a `LookUps` singleton, etag-guarded | the UTC date from `TimeProvider`; overwritten when the day rolls |
-| Hero-reserve counter (only if D3 option b) | proposed: a second field on the same singleton (for example `heroPosts`), same etag write | same UTC `day`; reset with `posts` |
+| Hero-reserve counter (only if D3 option b) | **not needed, not added (#1993).** The rule reads only `posts`: a non-hero reserves against `cap - K`, a hero against `cap`. `XDailyPostSpend` is unchanged | n/a |
 | Curator order | proposed: one ordered list of item references `{ id, kind, rank }` with `updatedUtc`; a new item in `LookUps` (type `XPostOrder`) or a small container. Not in `XDailyPostSpend`. It is operational state: keep it out of search and decide backup per `CosmosContainerBackupCatalogue` rules | no day key; entries are dropped when the item is tweeted or leaves the window; a stale entry (item missing, tweeted, ineligible) is ignored at read |
 | Hero membership | lives in the Worker hero list, **not readable from this repo today** (only `AppendHeroEpisodes`) | read per run |
 
@@ -132,7 +132,7 @@ Per the split rule, no slice depends on another being merged first:
 | S3 | **Implemented RPP side (#1991).** Hero read: a Worker route (companion cultpodcasts/Api#428) plus `IApiClient.GetHeroEpisodeIds`; `Tweeter` passes heroes to the ranker. See [S3 hero read](#s3-hero-read-1991). | Absent route degrades to "no heroes". |
 | S4 | Website curator ordering UI (website repo). | Needs S2's route; a separate repo ticket that reaches RFR against a stub or after S2 merges. Split further if it cannot. |
 | S5 | Manual paths: document the exclusion, or count them (D6). | Independent of the ranker. |
-| S6 | Optional hero reserve K (D3b). | Counter field plus rule, default K = 0. |
+| S6 | **Implemented (#1993).** Optional hero reserve K (D3b). See [S6 hero reserve](#s6-hero-reserve-1993). | Rule only, default K = 0 (no behaviour change); no counter field was needed. |
 
 No slice changes Reddit, Twitter (X) request construction, or Bluesky. This PR itself is docs-only.
 
@@ -182,3 +182,11 @@ RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Ab
 **Assumed contract for the Worker route (to be matched by cultpodcasts/Api#428):** `GET {api:endpoint}hero-curation/episodes` (the same path as the existing append `POST`), `Authorization: Bearer <M2M token>`, answering 200 with `{ "episodeIds": ["<episode guid>", ...] }` (the current hero list; order not significant, unknown ids tolerated). `404` is read as "no heroes".
 
 Failure rules (all leave the run going; ranking then equals the recency-only order of #1996): no reader registered (a host without `AddEdgeApiClient`, for example the Poster console), a `404`, any other non-success status, a malformed body, or a read slower than 10 seconds all give an empty hero list. Every case except "no reader" and `404` logs a Warning starting `X post ranking`. A hero id that is not among the eligible items is ignored by the ranker, so a hero never widens eligibility. D9 rule 1b (parents with `alwaysPromoteAsHero`) stays deferred. **Curator order is not wired by S3:** the design assigns it to no slice (S3 says only "passes heroes"; S2 says nothing reads the order until the ranker is given it), so `GetCuratorRanks` stays empty pending Jon's decision on which ticket wires `IXPostCuratorOrderStore` / `XPostCuratorOrderRanks.ToRanks`.
+
+## S6 hero reserve (#1993)
+
+Setting: `twitter__HeroReserveSlots` (`TwitterOptions.HeroReserveSlots`, an integer, **default 0**, bound with the other `twitter` settings). With K = 0 posting is exactly as before. Nothing sets it in `Infrastructure/functions.bicep`; turning it on is a configuration change for Jon, not part of this slice.
+
+Rule: of the day's `DailyUrlPostCap` slots (10 at 2.00 dollars / 0.20 dollars), the last K may only be spent on heroes. `Tweeter` asks the daily store to reserve against `DailyUrlPostCap` for a hero (an item in the hero list the ranker already received) and against `DailyUrlPostCap - K` for any other item. Because heroes rank first, the first refused non-hero ends the run; the item stays untweeted and carries over within the window (D4). No second counter is stored: the persisted `posts` count is enough, so `XDailyPostSpend`, `ModelType` and the container are unchanged (the earlier "counter field" idea in section 4 was not required by the rule).
+
+Logging (stable prefix `X post budget`): Information when a non-hero is stopped at the reserve line (or the day is full; with K > 0 this replaces the `X daily spend guard` Warning for non-heroes, so a full day is still visible through the hero path and the next run); Warning once per run when K is negative, which is then treated as 0. K at or above the cap leaves only heroes posting. Hero identity is the existing hero list only: eligibility is not widened and D9 rule 1b stays deferred.
