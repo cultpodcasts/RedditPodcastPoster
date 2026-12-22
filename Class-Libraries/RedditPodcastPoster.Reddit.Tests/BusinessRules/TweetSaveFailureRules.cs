@@ -26,6 +26,11 @@ public class TweetSaveFailureRules
 {
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
+
+    private int _releaseOffset;
+
+    /// <summary>Each episode created is older than the one before, so recency ranking keeps creation order (#1989).</summary>
+    private DateTime NextRelease() => DomainTestFixture.UtcToday.AddHours(-1 - _releaseOffset++);
     private readonly string _tweet;
     private readonly string _tweetId;
 
@@ -49,13 +54,13 @@ public class TweetSaveFailureRules
     private PodcastEpisode CreateCandidate()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
     }
 
     private PodcastEpisode CreateCatalogueCandidate()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast))
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()))
         {
             ContentKind = nameof(ContentKind.Film)
         };
@@ -181,6 +186,6 @@ public class TweetSaveFailureRules
         // Assert
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(first, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(second, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Never);
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 }

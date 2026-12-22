@@ -25,6 +25,11 @@ public class TweeterMaxPostsRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
 
+    private int _releaseOffset;
+
+    /// <summary>Each episode created is older than the one before, so recency ranking keeps creation order (#1989).</summary>
+    private DateTime NextRelease() => DomainTestFixture.UtcToday.AddHours(-1 - _releaseOffset++);
+
     public TweeterMaxPostsRules()
     {
         // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
@@ -53,13 +58,13 @@ public class TweeterMaxPostsRules
     private PodcastEpisode CreatePodcastEpisode()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
     }
 
     private PodcastEpisode CreateCatalogueEpisode()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast))
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()))
         {
             ContentKind = nameof(ContentKind.Film)
         };
@@ -164,11 +169,11 @@ public class TweeterMaxPostsRules
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Never());
         VerifyPosted(catalogueItem, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
-        "When MaxPosts is N and more than N podcast episodes are waiting, then only N tweets are sent and catalogue items are not looked up, because podcast episodes use the whole budget first.")]
+        "When MaxPosts is N and more than N podcast episodes are waiting, then only N tweets are sent and no catalogue item is tried, because with no hero or curator input the newest items rank first and the budget is spent on them.")]
     public async Task max_posts_caps_the_run_at_n()
     {
         // Arrange
@@ -193,7 +198,7 @@ public class TweeterMaxPostsRules
         VerifyPosted(second, Times.Once());
         VerifyPosted(third, Times.Once());
         VerifyPosted(fourth, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -218,7 +223,7 @@ public class TweeterMaxPostsRules
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Once());
         VerifyPosted(third, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -267,7 +272,7 @@ public class TweeterMaxPostsRules
         // Assert
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -317,7 +322,7 @@ public class TweeterMaxPostsRules
         // Assert
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Theory(DisplayName =
