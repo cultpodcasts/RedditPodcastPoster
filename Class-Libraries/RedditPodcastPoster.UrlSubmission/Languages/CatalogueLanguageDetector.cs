@@ -261,7 +261,7 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
         _ => "ru"
     };
 
-    private static IEnumerable<string> Tokens(string text)
+    internal static IEnumerable<string> Tokens(string text)
     {
         var current = new StringBuilder();
         foreach (var ch in text.ToLowerInvariant())
