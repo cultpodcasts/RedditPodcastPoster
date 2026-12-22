@@ -143,7 +143,8 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
             return false;
         }
 
-        if (resolvedTitle == episodeTitle || resolvedTitle.Contains(episodeTitle) ||
+        if (string.Equals(resolvedTitle, episodeTitle, StringComparison.OrdinalIgnoreCase) ||
+            resolvedTitle.Contains(episodeTitle) ||
             episodeTitle.Contains(resolvedTitle))
         {
             return true;
@@ -340,7 +341,7 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
             return false;
         }
 
-        return authority.Title == episodeTitle ||
+        return string.Equals(authority.Title, episodeTitle, StringComparison.OrdinalIgnoreCase) ||
                authority.Title.Contains(episodeTitle) ||
                episodeTitle.Contains(authority.Title) ||
                FuzzyMatcher.Score(authority.Title, episodeTitle) >= MinCrossPlatformFuzzyTitleMatch;
