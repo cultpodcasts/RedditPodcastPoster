@@ -10,6 +10,46 @@ const crypto = require('node:crypto');
 const COMPARE_FILES_CAP = 300;
 const sha1 = (s) => crypto.createHash('sha1').update(String(s)).digest('hex');
 
+// A unified-diff patch of two file contents (lines split on \n; null = absent) with one line of
+// context, built from an LCS line diff. Like GitHub's compare `patch`: '@@ -a,b +c,d @@' headers,
+// then ' ', '-' and '+' lines.
+function makePatch(from, to) {
+  const a = from === undefined || from === null ? [] : String(from).split('\n');
+  const b = to === undefined || to === null ? [] : String(to).split('\n');
+  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { ops.push({ t: ' ', l: a[i], i, j }); i++; j++; }
+    else if (j < b.length && (i >= a.length || dp[i][j + 1] >= dp[i + 1][j])) { ops.push({ t: '+', l: b[j], i, j }); j++; }
+    else { ops.push({ t: '-', l: a[i], i, j }); i++; }
+  }
+  const keep = new Array(ops.length).fill(false);
+  ops.forEach((o, k) => {
+    if (o.t === ' ') return;
+    for (let x = Math.max(0, k - 1); x <= Math.min(ops.length - 1, k + 1); x++) keep[x] = true;
+  });
+  const out = [];
+  let k = 0;
+  while (k < ops.length) {
+    if (!keep[k]) { k++; continue; }
+    const start = k;
+    while (k < ops.length && keep[k]) k++;
+    const hunk = ops.slice(start, k);
+    const oldN = hunk.filter((o) => o.t !== '+').length;
+    const newN = hunk.filter((o) => o.t !== '-').length;
+    out.push(`@@ -${hunk[0].i + 1},${oldN} +${hunk[0].j + 1},${newN} @@`);
+    for (const o of hunk) out.push(o.t + o.l);
+  }
+  return out.join('\n');
+}
+
 function createRepo() {
   const commits = new Map();
   const branches = {};
@@ -39,9 +79,10 @@ function createRepo() {
     const files = [];
     for (const p of new Set([...Object.keys(from), ...Object.keys(to)]).values()) {
       if (from[p] === to[p]) continue;
-      if (to[p] === undefined) files.push({ filename: p, status: 'removed', sha: sha1(from[p]) });
-      else if (from[p] === undefined) files.push({ filename: p, status: 'added', sha: sha1(to[p]) });
-      else files.push({ filename: p, status: 'modified', sha: sha1(to[p]) });
+      const patch = makePatch(from[p], to[p]);
+      if (to[p] === undefined) files.push({ filename: p, status: 'removed', sha: sha1(from[p]), patch });
+      else if (from[p] === undefined) files.push({ filename: p, status: 'added', sha: sha1(to[p]), patch });
+      else files.push({ filename: p, status: 'modified', sha: sha1(to[p]), patch });
     }
     return files.sort((a, b) => a.filename.localeCompare(b.filename));
   };
@@ -106,4 +147,4 @@ function createRepo() {
   return repo;
 }
 
-module.exports = { createRepo, sha1, COMPARE_FILES_CAP };
+module.exports = { createRepo, sha1, makePatch, COMPARE_FILES_CAP };

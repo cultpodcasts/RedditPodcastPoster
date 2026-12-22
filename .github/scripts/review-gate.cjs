@@ -43,7 +43,9 @@
 // most MAX_HOPS hops, and stops at the nearest commit with a trusted verdict: `acceptable`
 // carries, `changes-requested` blocks. The label is kept in that case (no human re-mark).
 // Filename overlap with main is allowed when the tip absorbs main cleanly (delta subset of the
-// base side and tip matches main on every main-touched path). Rebases, feature commits, evil or
+// base side and tip matches main on every main-touched path), or, when main and the PR both
+// edited the same path, when the PR's own diff (its '+'/'-' lines against main) is unchanged by
+// the merge (#2004; own-diff rule in merge-only-tip.cjs). Rebases, feature commits, evil or
 // divergent merges, an unverifiable listing or an API error do not carry: the label is removed
 // on a push as before (an API error keeps the label but fails the status, so a re-run can heal
 // it). The chain is recomputed from live PR state on every run; no extra marker is written.
@@ -411,7 +413,7 @@ async function resolveCarry({ github, owner, repo, baseRef, headSha, labels, ent
     if (v === 'changes-requested') return 'block';
     return null;
   };
-  return walk({ github, owner, repo, baseRef, headSha, classify });
+  return walk({ github, owner, repo, baseRef, headSha, classify, allowOwnDiff: true });
 }
 
 function prNumberFromContext(context) {
