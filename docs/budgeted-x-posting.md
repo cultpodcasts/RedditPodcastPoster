@@ -103,11 +103,11 @@ Cross-repo: the order UI and the hero read are Api / website / Worker work (comp
 
 Decision D6 (Jon, 22 Dec 2026): **exclude the two manual paths from the daily spend and document it now; count them in a separate follow-on ticket.** This section is the documentation. Nothing in this slice changes behaviour: neither path records spend.
 
-The daily spend (`IXDailyPostSpendStore`, [x-daily-spend-guard.md](x-daily-spend-guard.md)) is reserved in exactly one place: `Tweeter.TryTweet` (`Class-Libraries/RedditPodcastPoster.Twitter/Posters/Tweeter.cs`, `TryReserveAsync` line 143, `ReleaseAsync` line 245, send line 186). `TweetPoster.PostTweet` (`Class-Libraries/RedditPodcastPoster.Twitter/Posters/TweetPoster.cs`) takes no spend store and records nothing. Verified on origin/main: `ITweetPoster.PostTweet` has exactly three production callers, one counted and two not.
+The daily spend (`IXDailyPostSpendStore`, [x-daily-spend-guard.md](x-daily-spend-guard.md)) is reserved in exactly one place: `Tweeter.TryTweet` (`Class-Libraries/RedditPodcastPoster.Twitter/Posters/Tweeter.cs`, `TryReserveAsync` line 169, `ReleaseAsync` line 271, send line 212). `TweetPoster.PostTweet` (`Class-Libraries/RedditPodcastPoster.Twitter/Posters/TweetPoster.cs`) takes no spend store and records nothing. Verified on origin/main: `ITweetPoster.PostTweet` has exactly three production callers, one counted and two not.
 
 | Path | Counted? | Call site |
 | --- | --- | --- |
-| Automatic run: `Tweeter.TryTweet` (Indexer / Poster `tweeter.Tweet(...)`, including `PostProcessor` line 164 `tweeter.Tweet(true)`) | Yes: reserves a slot before the send, releases it when no billed post went out | `Tweeter.cs` line 186 |
+| Automatic run: `Tweeter.TryTweet` (Indexer / Poster `tweeter.Tweet(...)`, including `PostProcessor` line 164 `tweeter.Tweet(true)`) | Yes: reserves a slot before the send, releases it when no billed post went out | `Tweeter.cs` line 212 |
 | 1. Api curator publish: `EpisodePublishService` when `EpisodePublishRequest.Tweet` is true (`POST /episode/publish` and the kind-scoped `film`, `newsreport`, `tvshowepisode` `/{id}/publish` routes) | **No** | `Cloud/Api/Services/Episodes/EpisodePublishService.cs` line 100 (`tweetPoster.PostTweet`); it does not depend on `IXDailyPostSpendStore` |
 | 2. Poster console `PostProcessor` targeted posts: a request naming an episode id (`TweetEpisode` at line 79), or a podcast name / id, which tweets that podcast's most recent untweeted episode (`TweetEpisode` at line 138) | **No** | `Console-Apps/Poster/PostProcessor.cs` lines 79 and 138, both through `TweetEpisode` whose send is line 186 (`tweetPoster.PostTweet`); it does not depend on `IXDailyPostSpendStore` |
 
