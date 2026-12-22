@@ -22,6 +22,45 @@ public class LookupRepository(
         return GetBy<EliminationTerms>(x => x.Id == EliminationTerms._Id && x.ModelType == ModelType.EliminationTerms);
     }
 
+    public async Task<(EliminationTerms? Terms, string? ETag)> GetEliminationTermsWithETag()
+    {
+        var id = EliminationTerms._Id.ToString();
+        try
+        {
+            var response = await lookupContainer.ReadItemAsync<EliminationTerms>(id, new PartitionKey(id));
+            return (response.Resource, response.ETag);
+        }
+        catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return (null, null);
+        }
+    }
+
+    public async Task<bool> TrySaveEliminationTerms(EliminationTerms eliminationTerms, string? etag)
+    {
+        var id = eliminationTerms.Id.ToString();
+        try
+        {
+            if (etag is null)
+            {
+                await lookupContainer.CreateItemAsync(eliminationTerms, new PartitionKey(id));
+            }
+            else
+            {
+                await lookupContainer.ReplaceItemAsync(eliminationTerms, id, new PartitionKey(id),
+                    new ItemRequestOptions { IfMatchEtag = etag });
+            }
+
+            return true;
+        }
+        catch (CosmosException ex) when (ex.StatusCode is System.Net.HttpStatusCode.PreconditionFailed
+                                             or System.Net.HttpStatusCode.Conflict
+                                             or System.Net.HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+    }
+
     public Task<DiscoveryScheduleConfig?> GetDiscoveryScheduleConfig()
     {
         return GetById<DiscoveryScheduleConfig>(DiscoveryScheduleConfig._Id);

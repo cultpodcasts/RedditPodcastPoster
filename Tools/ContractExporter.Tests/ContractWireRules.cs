@@ -26,9 +26,11 @@ public class ContractWireRules
             new[]
             {
                 "AdditionalYouTubeChannelDto",
+                "AddEliminationTermRequest",
                 "ApprovalStatusDto",
                 "ContentKindDto",
                 "EpisodeDto",
+                "EliminationTermsResponse",
                 "DiscoveryIdentityHoldCandidateDto",
                 "DiscoveryIdentityHoldDto",
                 "DiscoveryIdentityHoldResolveRequest",

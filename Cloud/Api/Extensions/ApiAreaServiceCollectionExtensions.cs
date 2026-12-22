@@ -24,6 +24,7 @@ using Api.Handlers.SearchIndex;
 using Api.Handlers.Subjects;
 using Api.Handlers.SubmitUrl;
 using Api.Handlers.SupportedLanguages;
+using Api.Handlers.EliminationTerms;
 using Api.Handlers.TitleCasingRules;
 using Api.Handlers.News;
 using Api.Handlers.TvShows;
@@ -311,6 +312,12 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IDeleteSupportedLanguagesHandler, DeleteSupportedLanguagesHandler>()
             .AddScoped<IGetNeutralCulturesHandler, GetNeutralCulturesHandler>()
             .AddScoped<RedditPodcastPoster.UrlSubmission.Languages.ISupportedLanguageRegistrar, SupportedLanguageRegistrar>();
+
+    public static IServiceCollection AddApiEliminationTerms(this IServiceCollection services) =>
+        services
+            .AddScoped<IGetEliminationTermsHandler, GetEliminationTermsHandler>()
+            .AddScoped<IPostEliminationTermHandler, PostEliminationTermHandler>()
+            .AddScoped<IDeleteEliminationTermHandler, DeleteEliminationTermHandler>();
 
     public static IServiceCollection AddApiTitleCasingRules(this IServiceCollection services) =>
         services
