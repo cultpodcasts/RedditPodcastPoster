@@ -10,8 +10,8 @@ using Microsoft.Extensions.Options;
 namespace Api.Controllers;
 
 /// <summary>
-/// Curator-managed elimination terms (#1975): list (query), add and remove (commands, empty 202). Docs:
-/// docs/elimination-terms.md. All routes need <c>curate</c>.
+/// Admin-managed elimination terms (#1975): list (query), add and remove (commands, empty 202). Docs:
+/// docs/elimination-terms.md. All routes need <c>admin</c>.
 /// </summary>
 public class EliminationTermsController(
     IGetEliminationTermsHandler getHandler,
@@ -32,7 +32,7 @@ public class EliminationTermsController(
         HttpRequestData req,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], getHandler.Handle, Unauthorised, ct);
+        HandleRequest(req, ["admin"], getHandler.Handle, Unauthorised, ct);
 
     [Function("EliminationTermsPost")]
     public Task<HttpResponseData> Post(
@@ -41,7 +41,7 @@ public class EliminationTermsController(
         FunctionContext _,
         [FromBody] Dtos.AddEliminationTermRequest body,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], body, postHandler.Handle, Unauthorised, ct);
+        HandleRequest(req, ["admin"], body, postHandler.Handle, Unauthorised, ct);
 
     [Function("EliminationTermsDelete")]
     public Task<HttpResponseData> Delete(
@@ -50,5 +50,5 @@ public class EliminationTermsController(
         string term,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], term, deleteHandler.Handle, Unauthorised, ct);
+        HandleRequest(req, ["admin"], term, deleteHandler.Handle, Unauthorised, ct);
 }
