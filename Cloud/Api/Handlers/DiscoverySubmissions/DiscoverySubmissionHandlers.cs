@@ -23,6 +23,11 @@ public interface IPutDiscoverySubmissionReviewHandler
         DiscoverySubmissionReviewRoute<DiscoverySubmissionReviewRequest> model, CancellationToken c);
 }
 
+public interface IDeleteDiscoverySubjectSuggestionHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, DiscoverySubjectSuggestionRoute model, CancellationToken c);
+}
+
 public interface IPostDiscoverySubmissionApplyHandler
 {
     Task<HttpResponseData> Handle(IHandlerContext ctx,
@@ -153,6 +158,38 @@ public class PutDiscoverySubmissionReviewHandler(IDiscoverySubmissionReviewServi
 
         var result = await service.SaveReview(model.SubmissionId, model.Request, caller, c);
         return await SupervisionCallerFactory.Command(ctx, model.SubmissionId, result, HttpStatusCode.Accepted, c);
+    }
+}
+
+/// <summary>CQRS command: empty 202 on success (also when the suggestion is already gone); never the submission.</summary>
+public class DeleteDiscoverySubjectSuggestionHandler(IDiscoverySubmissionReviewService service)
+    : IDeleteDiscoverySubjectSuggestionHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, DiscoverySubjectSuggestionRoute model,
+        CancellationToken c)
+    {
+        var caller = SupervisionCallerFactory.From(ctx);
+        if (caller == null)
+        {
+            return await SupervisionCallerFactory.MissingSubject(ctx, c);
+        }
+
+        if (!caller.CanSuperviseAny)
+        {
+            return await SupervisionCallerFactory.Forbidden(ctx, c);
+        }
+
+        var result = await service.RemoveSubjectSuggestion(model.SubmissionId, model.SuggestionId, caller, c);
+        return result.Status switch
+        {
+            DiscoverySubmissionCommandStatus.Ok => ctx.Accepted(),
+            DiscoverySubmissionCommandStatus.NotFound => await ctx.NotFound(
+                new DiscoveryErrorResponse { Message = "Not found" }, c),
+            DiscoverySubmissionCommandStatus.Forbidden => await SupervisionCallerFactory.Forbidden(ctx, c),
+            DiscoverySubmissionCommandStatus.Conflict => await ctx.Conflict(
+                new DiscoveryErrorResponse { Message = result.Message ?? "Conflict" }, c),
+            _ => await ctx.InternalError(new DiscoveryErrorResponse { Message = "Failure" }, c)
+        };
     }
 }
 
