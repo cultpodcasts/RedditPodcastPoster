@@ -89,3 +89,11 @@ titles, Ágora class), and an unattended index run has no curator intent. Not us
 enrichers (`CatalogueEpisodeMatcher`). Follow-up for the indexer: #1889.
 
 The stored side must be a single match: when several stored episodes qualify, the existing fuzzy pick in `PodcastProcessor` chooses.
+
+## Title equality is case-insensitive (#1973)
+
+Submit matching (`EpisodeHelper.IsMatchingEpisode`, the cross-platform and republished-audio title checks) and the indexer
+title heuristics (`EpisodePlatformMatcher`) compare titles for equality (not containment, which #1888 keeps case-sensitive: a short or numbered stem must not attach by case alone) with `StringComparison.OrdinalIgnoreCase`:
+ a YouTube title "...Inside a Trans Death Cult" and a Spotify title "...Inside a trans death cult" are the same title. The
+fuzzy bar (95 title-only, 70 cross-platform) and the release and duration evidence are unchanged. Pinned by
+`SubmitTitleCaseInsensitiveMatchRules`.

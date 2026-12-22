@@ -77,7 +77,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     {
         if (episodeMatchRegex == null)
         {
-            if (incomingEpisode.Title == existingEpisode.Title)
+            if (string.Equals(incomingEpisode.Title, existingEpisode.Title, StringComparison.OrdinalIgnoreCase))
             {
                 // Offset confidence model: title is never alone. Exact title Certain only when
                 // duration and the release-strategy chain also align — otherwise months-late
@@ -118,7 +118,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         {
             var incomingTitle = incomingMatch.Groups["title"].Value;
             var existingTitle = existingMatch.Groups["title"].Value;
-            if (incomingTitle == existingTitle ||
+            if (string.Equals(incomingTitle, existingTitle, StringComparison.OrdinalIgnoreCase) ||
                 _compareInfo.Compare(incomingTitle, existingTitle, CompareOptions.IgnoreSymbols) == 0)
             {
                 return EpisodeMatchKind.Certain;
