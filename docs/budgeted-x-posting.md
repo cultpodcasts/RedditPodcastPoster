@@ -149,7 +149,7 @@ Per the split rule, no slice depends on another being merged first:
 | --- | --- | --- |
 | S1 | Pure ranker `rank(...)` plus `BusinessRules` tests; `Tweeter` consumes it with empty hero and empty curator order, so output equals today's order (apart from the D5 decision). | No inputs required; behaviour-preserving. |
 | S2 | **Implemented (#1990).** Curator order persistence plus Api command (202) and query routes, with tests. See [S2 routes](#s2-curator-order-routes-1990). | Nothing reads it until S1's ranker is given it; ships inert. |
-| S3 | Hero read: a Worker route plus an `IApiClient` read (companion Worker/website ticket); `Tweeter` passes heroes to the ranker. | Absent route degrades to "no heroes". |
+| S3 | **Implemented RPP side (#1991).** Hero read: a Worker route (companion cultpodcasts/Api#428) plus `IApiClient.GetHeroEpisodeIds`; `Tweeter` passes heroes to the ranker. See [S3 hero read](#s3-hero-read-1991). | Absent route degrades to "no heroes". |
 | S4 | Website curator ordering UI (website repo). | Needs S2's route; a separate repo ticket that reaches RFR against a stub or after S2 merges. Split further if it cannot. |
 | S5 | Manual paths: document the exclusion, or count them (D6). | Independent of the ranker. |
 | S6 | Optional hero reserve K (D3b). | Counter field plus rule, default K = 0. |
@@ -194,3 +194,11 @@ Stored as one `XPostCuratorOrder` singleton in `LookUps` (`ModelType.XPostCurato
 Scope is `admin`: the order decides which items spend the daily X budget, matching publish and the discovery schedule (curate-only is refused).
 
 Command rules: at most 100 items (the largest daily cap); a repeated id keeps its first position; every id must be in the current eligible set (the podcast-episode and catalogue-playable sets the Tweeter ranks) with a matching `kind` (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`), else 400 and nothing is stored; an empty list clears the order; a repeat of the same list stores the same order (last writer wins, no etag). Reading rules: a stale entry is ignored by the ranker (`XPostCuratorOrderRanks.ToRanks` skips empty ids and negative ranks, keeps the lowest rank for a repeated id); nothing reads the order yet, so posting is unchanged. S4 / website#815 (ordering UI) and a Worker route consume these; S1's `IXPostRankingInputs.GetCuratorRanks` will read the store in a later wiring.
+
+## S3 hero read (#1991)
+
+RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Abstractions/Heroes`), implemented by `EdgeHeroEpisodeReader` over `IApiClient.GetHeroEpisodeIds` (same `api:endpoint`, Auth0 M2M token and HttpClient as `AppendHeroEpisodes`; no new settings). `HeroListXPostRankingInputs` (registered by `AddTwitterServices`, scoped) is the `IXPostRankingInputs` the Tweeter reads: heroes come from the reader, the curator order is still empty.
+
+**Assumed contract for the Worker route (to be matched by cultpodcasts/Api#428):** `GET {api:endpoint}hero-curation/episodes` (the same path as the existing append `POST`), `Authorization: Bearer <M2M token>`, answering 200 with `{ "episodeIds": ["<episode guid>", ...] }` (the current hero list; order not significant, unknown ids tolerated). `404` is read as "no heroes".
+
+Failure rules (all leave the run going; ranking then equals the recency-only order of #1996): no reader registered (a host without `AddEdgeApiClient`, for example the Poster console), a `404`, any other non-success status, a malformed body, or a read slower than 10 seconds all give an empty hero list. Every case except "no reader" and `404` logs a Warning starting `X post ranking`. A hero id that is not among the eligible items is ignored by the ranker, so a hero never widens eligibility. D9 rule 1b (parents with `alwaysPromoteAsHero`) stays deferred. **Curator order is not wired by S3:** the design assigns it to no slice (S3 says only "passes heroes"; S2 says nothing reads the order until the ranker is given it), so `GetCuratorRanks` stays empty pending Jon's decision on which ticket wires `IXPostCuratorOrderStore` / `XPostCuratorOrderRanks.ToRanks`.
