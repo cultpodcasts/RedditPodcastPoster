@@ -134,5 +134,8 @@ public enum ModelType
     DiscoveryIdentityHold = 43,
 
     [JsonPropertyName(nameof(XDailyPostSpend))]
-    XDailyPostSpend = 44
+    XDailyPostSpend = 44,
+
+    [JsonPropertyName(nameof(XPostCuratorOrder))]
+    XPostCuratorOrder = 45
 }
