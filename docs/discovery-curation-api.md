@@ -727,7 +727,7 @@ No score columns → fall back to release-date sort (API still applies nulls-las
 
 - [interim-deployment.md](interim-deployment.md) — local Function deploy fallback when Actions is unavailable
 - [discovery-backfill.md](discovery-backfill.md) — local `Discover.exe` CLI (not this API)
-- [elimination-terms.md](elimination-terms.md) — curator list/add/remove routes for the index-time elimination terms (#1975)
+- [elimination-terms.md](elimination-terms.md) — admin list/add/remove routes for the index-time elimination terms (#1975)
 
 ## Source files (for agents patching the API)
 
