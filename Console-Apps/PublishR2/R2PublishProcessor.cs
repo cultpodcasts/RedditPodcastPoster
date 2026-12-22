@@ -9,6 +9,7 @@ public class R2PublishProcessor(
     IPeoplePublisher peoplePublisher,
     ISearchSuggestionsPublisher searchSuggestionsPublisher,
     ISubjectsPublisher subjectsPublisher,
+    ITvShowLinksPublisher tvShowLinksPublisher,
     IHomepagePublisher homepagePublisher,
     IApiCachePurgeCommandBuilder apiCachePurgeCommandBuilder,
     ILogger<R2PublishProcessor> logger)
@@ -44,6 +45,7 @@ public class R2PublishProcessor(
                 }
             }
 
+
             if (success && request.Target is R2PublishTarget.Subjects or R2PublishTarget.Lookups)
             {
                 await subjectsPublisher.PublishSubjects();
@@ -57,6 +59,12 @@ public class R2PublishProcessor(
                 {
                     published.Add(ApiCachedContent.Homepage);
                 }
+            }
+
+            // Last, so a failure here does not skip the other targets.
+            if (success && request.Target is R2PublishTarget.TvShowLinks or R2PublishTarget.Lookups or R2PublishTarget.All)
+            {
+                success = await tvShowLinksPublisher.PublishTvShowLinks();
             }
         }
         catch (Exception ex)

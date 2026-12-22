@@ -136,6 +136,18 @@ public class TvShowNewsShowMoveService(
                     Error: "The TV show has trailers; finish or drop them before moving to a news show");
             }
 
+            // A news show has nowhere to hold watch links, so the move would drop them (RPP #1895).
+            if (show.Services is { Count: > 0 })
+            {
+                logger.LogWarning(
+                    "{method}: Refused migrating TV show '{tvShowId}' because it still has watch links.",
+                    nameof(MoveAsync), show.Id);
+                return new TvShowNewsShowMoveResult(
+                    TvShowNewsShowMoveStatus.Conflict,
+                    show.Id,
+                    Error: "The TV show has watch links; remove them before moving to a news show");
+            }
+
             organisation = await newsOrganisationRepository.GetNewsOrganisation(command.NewsOrganisationId);
             if (organisation is null)
             {

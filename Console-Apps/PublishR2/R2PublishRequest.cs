@@ -12,8 +12,9 @@ public enum R2PublishTarget
     SearchSuggestions,
     Subjects,
     Homepage,
+    TvShowLinks,
     /// <summary>
-    /// Edge lookup JSON only: languages, people, search-suggestions, subjects.
+    /// Edge lookup JSON only: languages, people, search-suggestions, subjects, TV show watch links.
     /// Does not include homepage, homepage-ssr, feed, or discovery-info.
     /// </summary>
     Lookups,

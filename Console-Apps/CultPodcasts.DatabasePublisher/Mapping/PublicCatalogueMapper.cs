@@ -29,6 +29,7 @@ public static class PublicCatalogueMapper
             ImdbId = NullIfBlank(show.ImdbId),
             TvdbId = show.TvdbId,
             TmdbId = show.TmdbId,
+            Urls = ToUrls(show.Services) is { Count: > 0 } showUrls ? showUrls : null,
             Episodes = NewestFirst(episodes)
                 .Select(e => new PublicTvShowEpisode
                 {

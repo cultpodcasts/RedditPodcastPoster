@@ -1,3 +1,4 @@
+using Api.Dtos.Mapping;
 using RedditPodcastPoster.Models.TvShows;
 
 namespace Api.Dtos.Extensions;
@@ -10,6 +11,7 @@ public static class TvShowExtension
             ImdbId = show.ImdbId,
             TvdbId = show.TvdbId,
             TmdbId = show.TmdbId,
+            Services = show.Services is { Count: > 0 } services ? services.ToDtos() : null,
             Trailers = show.Trailers is { Count: > 0 } trailers
                 ? trailers.Select(trailer => new TvShowTrailerDto
                 {
