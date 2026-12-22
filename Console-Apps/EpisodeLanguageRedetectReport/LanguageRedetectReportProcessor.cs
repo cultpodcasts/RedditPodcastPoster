@@ -32,7 +32,10 @@ public class LanguageRedetectReportProcessor(
     public const int ExitOk = 0;
     public const int ExitNoPodcastResolved = 2;
 
-    private sealed record Row(Guid Id, string Title, string? Stored, string? Detected, LanguageVerdict Verdict, string Evidence);
+    private sealed record Row(Guid Id, string Title, string? Stored, string? Detected, LanguageVerdict Verdict, string Evidence)
+    {
+        public string Grade { get; init; } = string.Empty;
+    }
 
     private sealed class PodcastResult(Podcast podcast)
     {
@@ -109,6 +112,7 @@ public class LanguageRedetectReportProcessor(
         Podcast podcast, LanguageRedetectRequest request, IReadOnlySet<string> unreviewed, CancellationToken cancellationToken)
     {
         var result = new PodcastResult(podcast);
+        var evidence = new List<CatalogueLanguageEvidence?>();
         await foreach (var episode in episodeRepository.GetByPodcastId(
                            podcast.Id,
                            x => !x.Removed,
@@ -127,11 +131,45 @@ public class LanguageRedetectReportProcessor(
             // Episode text only: the parent's name and description would drag every episode toward the parent's language.
             var detection = detector.Detect(CatalogueLanguageTexts.From(null, null, episode.Title, episode.Description, "Podcast", "Episode"));
             var verdict = LanguageComparison.Compare(episode.Language, detection.Code, unreviewed);
-            var evidence = string.Join("; ", detection.Signals.Select(s => $"{s.Label}: {s.Reason}"));
-            result.Rows.Add(new Row(episode.Id, episode.Title, episode.Language, detection.Code, verdict, evidence));
+            var matched = string.Join("; ", detection.Signals.Select(s => $"{s.Label}: {s.Reason}"));
+            result.Rows.Add(new Row(episode.Id, episode.Title, episode.Language, detection.Code, verdict, matched));
+            var texts = CatalogueLanguageTexts.From(null, null, episode.Title, episode.Description, "Podcast", "Episode");
+            evidence.Add(detection.Code is null ? null : CatalogueLanguageEvidenceScorer.Score(texts, detection.Code));
         }
 
+        GradeDisagreements(result, evidence);
         return result;
+    }
+
+    /// <summary>
+    /// Scores each disagreement (#1972): word evidence, then podcast agreement. A reviewed-language disagreement whose final
+    /// strength is Weak becomes <see cref="LanguageVerdict.DisagreeWeak"/>; unreviewed stays unreviewed. Nothing is written.
+    /// </summary>
+    private static void GradeDisagreements(PodcastResult result, IReadOnlyList<CatalogueLanguageEvidence?> evidence)
+    {
+        var peers = result.Rows
+            .Select(r => (Stored: LanguageComparison.StoredCode(r.Stored), r.Detected,
+                Flagged: r.Verdict is LanguageVerdict.Disagree or LanguageVerdict.DisagreeUnreviewed))
+            .ToArray();
+        for (var i = 0; i < result.Rows.Count; i++)
+        {
+            var row = result.Rows[i];
+            if (row.Verdict is not (LanguageVerdict.Disagree or LanguageVerdict.DisagreeUnreviewed) || evidence[i] is not { } e)
+            {
+                continue;
+            }
+
+            var agreement = EvidenceGrading.Agreement(LanguageComparison.StoredCode(row.Stored), row.Detected!, peers);
+            var final = EvidenceGrading.Final(e.Strength, agreement);
+            var verdict = row.Verdict == LanguageVerdict.Disagree && final == LanguageEvidenceStrength.Weak
+                ? LanguageVerdict.DisagreeWeak
+                : row.Verdict;
+            result.Rows[i] = row with
+            {
+                Verdict = verdict,
+                Grade = $"{e.Describe()}; podcast agreement {agreement.ToString().ToLowerInvariant()}; final {final.ToString().ToLowerInvariant()}"
+            };
+        }
     }
 
     private static void Write(
@@ -144,7 +182,8 @@ public class LanguageRedetectReportProcessor(
             "Detected = CatalogueLanguageDetector on episode title and description; null means English or not confident " +
             "and is reported as 'undetected', never as a mismatch. YouTube's declared language is not used.");
         output.WriteLine(
-            "The detector exposes no numeric confidence; evidence is the matched words or script per field. " +
+            "The detector exposes no numeric confidence; evidence is the matched words or script per field, graded (#1972) by distinct matched words (short or common words carry no weight), word length, title match and podcast-level agreement. " +
+            "A disagreement graded weak is labelled 'disagree, weak evidence' and is not authoritative. " +
             $"Unreviewed languages (word lists lacking native review): {string.Join(", ", unreviewed.Order(StringComparer.Ordinal))}. " +
             "A disagreement on those is labelled unreviewed and is not authoritative.");
         output.WriteLine($"Podcasts: {results.Count}; episodes read: {results.Sum(r => r.Rows.Count)}; cap per podcast: {request.MaxEpisodesPerPodcast}.");
@@ -158,7 +197,8 @@ public class LanguageRedetectReportProcessor(
                 $"{r.Podcast.Name} ({r.Podcast.Id}); podcast default language: {LanguageComparison.StoredLabel(r.Podcast.Language)}; " +
                 $"episodes {r.Rows.Count}{(r.Truncated ? " (CAPPED, more exist)" : string.Empty)}; " +
                 $"agree {counts[LanguageVerdict.Agree]}; disagree {counts[LanguageVerdict.Disagree]}; " +
-                $"disagree-unreviewed {counts[LanguageVerdict.DisagreeUnreviewed]}; undetected {counts[LanguageVerdict.Undetected]}");
+                $"disagree-unreviewed {counts[LanguageVerdict.DisagreeUnreviewed]}; undetected {counts[LanguageVerdict.Undetected]}; " +
+                $"disagree-weak {counts[LanguageVerdict.DisagreeWeak]}");
             output.WriteLine("    stored: " + Tally(r.Rows.Select(x => LanguageComparison.StoredCode(x.Stored))));
             output.WriteLine("    detected: " + Tally(r.Rows.Where(x => x.Detected is not null).Select(x => x.Detected!)));
         }
@@ -173,17 +213,22 @@ public class LanguageRedetectReportProcessor(
         output.WriteLine();
         output.WriteLine("== Disagreements by stored -> detected pair (with sample rows) ==");
         var pairs = results
-            .SelectMany(r => r.Rows.Where(x => x.Verdict is LanguageVerdict.Disagree or LanguageVerdict.DisagreeUnreviewed)
+            .SelectMany(r => r.Rows.Where(x => x.Verdict is LanguageVerdict.Disagree or LanguageVerdict.DisagreeUnreviewed or LanguageVerdict.DisagreeWeak)
                 .Select(x => (r.Podcast, Row: x)))
             .GroupBy(x => (Stored: LanguageComparison.StoredCode(x.Row.Stored), x.Row.Detected, x.Row.Verdict))
             .OrderByDescending(g => g.Count());
         foreach (var pair in pairs)
         {
-            var label = pair.Key.Verdict == LanguageVerdict.DisagreeUnreviewed ? " [UNREVIEWED word list: not authoritative]" : string.Empty;
+            var label = pair.Key.Verdict switch
+            {
+                LanguageVerdict.DisagreeUnreviewed => " [UNREVIEWED word list: not authoritative]",
+                LanguageVerdict.DisagreeWeak => " [WEAK evidence: not authoritative]",
+                _ => string.Empty
+            };
             output.WriteLine($"{pair.Key.Stored} -> {pair.Key.Detected}: {pair.Count()}{label}");
             foreach (var sample in pair.Take(Math.Max(0, request.SampleRows)))
             {
-                output.WriteLine($"    {sample.Podcast.Name} | {sample.Row.Title} ({sample.Row.Id}) | {sample.Row.Evidence}");
+                output.WriteLine($"    {sample.Podcast.Name} | {sample.Row.Title} ({sample.Row.Id}) | {sample.Row.Evidence} | {sample.Row.Grade}");
             }
         }
 
@@ -191,15 +236,15 @@ public class LanguageRedetectReportProcessor(
         output.WriteLine(request.IncludeAll ? "== Episodes (all) ==" : "== Episodes (disagreements only; --include-all lists every episode) ==");
         foreach (var r in results)
         {
-            foreach (var row in r.Rows.Where(x => request.IncludeAll || x.Verdict is LanguageVerdict.Disagree or LanguageVerdict.DisagreeUnreviewed))
+            foreach (var row in r.Rows.Where(x => request.IncludeAll || x.Verdict is LanguageVerdict.Disagree or LanguageVerdict.DisagreeUnreviewed or LanguageVerdict.DisagreeWeak))
             {
-                var label = row.Verdict switch { LanguageVerdict.DisagreeUnreviewed => "disagree, unreviewed", _ => row.Verdict.ToString().ToLowerInvariant() };
+                var label = row.Verdict switch { LanguageVerdict.DisagreeUnreviewed => "disagree, unreviewed", LanguageVerdict.DisagreeWeak => "disagree, weak evidence", _ => row.Verdict.ToString().ToLowerInvariant() };
                 output.WriteLine(string.Format(
                     inv,
-                    "[{0}] {1} | podcast default {2} | stored {3} | detected {4} | {5} ({6}) | {7}",
+                    "[{0}] {1} | podcast default {2} | stored {3} | detected {4} | {5} ({6}) | {7} | {8}",
                     label, r.Podcast.Name,
                     LanguageComparison.StoredLabel(r.Podcast.Language), LanguageComparison.StoredLabel(row.Stored),
-                    row.Detected ?? "undetected", row.Title, row.Id, row.Evidence));
+                    row.Detected ?? "undetected", row.Title, row.Id, row.Evidence, row.Grade));
             }
         }
 

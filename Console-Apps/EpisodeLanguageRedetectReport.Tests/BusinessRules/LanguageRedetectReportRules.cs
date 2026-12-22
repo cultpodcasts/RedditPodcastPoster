@@ -42,8 +42,11 @@ public class LanguageRedetectReportRules
             .Returns(new CatalogueLanguageDetection(code, code,
                 code is null ? [] : [new CatalogueLanguageSignal("episodeTitle", "Episode title", "x", $"Matched {code} words: a, b")]));
 
-    private static EpisodeLanguageRow Row(string? language) =>
-        new() { Id = Guid.NewGuid(), Title = "Title " + Guid.NewGuid(), Description = "d", Language = language };
+    // Synthetic Swahili function words, so real evidence scoring (#1972) sees strong evidence for a mocked "sw" detection.
+    private const string StrongSwahili = "kwa katika hiyo yake lakini hii";
+
+    private static EpisodeLanguageRow Row(string? language, string description = StrongSwahili) =>
+        new() { Id = Guid.NewGuid(), Title = "Title " + Guid.NewGuid(), Description = description, Language = language };
 
     private async Task<(int Exit, string Report)> Run(Action<LanguageRedetectRequest>? customise = null)
     {
@@ -240,5 +243,103 @@ public class LanguageRedetectReportRules
             typeof(IPodcastRepository), typeof(IEpisodeRepository), typeof(ICatalogueLanguageDetector),
             typeof(ILogger<LanguageRedetectReportProcessor>)
         ]);
+    }
+
+    [Fact(DisplayName =
+        "A disagreement whose matched words are only short common words is labelled weak evidence and not counted as a " +
+        "disagreement, because do, com and as in English text must not read as a Portuguese flag (#1972).")]
+    public async Task disagreement_on_common_short_words_is_weak_evidence()
+    {
+        // Arrange
+        GivenEpisodes(Row(null, "We do read as com"));
+        GivenDetection("pt");
+
+        // Act
+        var (_, report) = await Run();
+
+        // Assert
+        report.Should().Contain("[disagree, weak evidence]");
+        report.Should().Contain("disagree 0;");
+        report.Should().Contain("disagree-weak 1");
+        report.Should().Contain("WEAK evidence: not authoritative");
+    }
+
+    [Fact(DisplayName =
+        "A strong-evidence disagreement stays an authoritative disagreement and shows its evidence grade, because only weak flags are demoted.")]
+    public async Task strong_disagreement_stays_disagree_with_grade()
+    {
+        // Arrange
+        GivenEpisodes(Row(null));
+        GivenDetection("sw");
+
+        // Act
+        var (_, report) = await Run();
+
+        // Assert
+        report.Should().Contain("[disagree]");
+        report.Should().Contain("evidence strong");
+        report.Should().Contain("disagree-weak 0");
+    }
+
+    [Fact(DisplayName =
+        "A lone flag in a podcast whose other episodes agree drops one evidence tier, so a moderate lone flag is weak, " +
+        "because one stray episode in an agreeing podcast is probably the detector, not the podcast (#1972).")]
+    public async Task lone_flag_in_agreeing_podcast_is_demoted()
+    {
+        // Arrange: kwa hii hiyo scores 3, moderate on its own.
+        GivenEpisodes(Row(null, "kwa hii hiyo"), Row(null, "plain"), Row(null, "plain"), Row(null, "plain"));
+        _mocker.GetMock<ICatalogueLanguageDetector>()
+            .SetupSequence(d => d.Detect(It.IsAny<CatalogueLanguageTexts>()))
+            .Returns(new CatalogueLanguageDetection("sw", "sw", [new CatalogueLanguageSignal("episodeDescription", "Episode description", "x", "Matched sw words: a")]))
+            .Returns(new CatalogueLanguageDetection(null, null, []))
+            .Returns(new CatalogueLanguageDetection(null, null, []))
+            .Returns(new CatalogueLanguageDetection(null, null, []));
+
+        // Act
+        var (_, report) = await Run();
+
+        // Assert
+        report.Should().Contain("podcast agreement lone");
+        report.Should().Contain("[disagree, weak evidence]");
+    }
+
+    [Fact(DisplayName =
+        "Several episodes flagged to the same language in one podcast are corroborated and keep their evidence, because " +
+        "the podcast itself agrees with the detector (#1972).")]
+    public async Task corroborated_flags_are_kept()
+    {
+        // Arrange
+        GivenEpisodes(Row(null, "kwa katika hii hiyo"), Row(null, "kwa katika hii hiyo"), Row(null, "plain"));
+        var swahili = new CatalogueLanguageDetection("sw", "sw", [new CatalogueLanguageSignal("episodeDescription", "Episode description", "x", "Matched sw words: a")]);
+        _mocker.GetMock<ICatalogueLanguageDetector>()
+            .SetupSequence(d => d.Detect(It.IsAny<CatalogueLanguageTexts>()))
+            .Returns(swahili)
+            .Returns(swahili)
+            .Returns(new CatalogueLanguageDetection(null, null, []));
+
+        // Act
+        var (_, report) = await Run();
+
+        // Assert
+        report.Should().Contain("podcast agreement corroborated");
+        report.Should().NotContain("[disagree, weak evidence]");
+    }
+
+    [Fact(DisplayName =
+        "Podcast agreement is judged on stored codes (null stored is English), and a lone flag drops one tier while a " +
+        "weak flag never rises, because the podcast default must not be read in.")]
+    public void agreement_grading_uses_stored_codes_only()
+    {
+        // Arrange
+        (string Stored, string? Detected, bool Flagged)[] peers = [("en", "pt", true), ("en", null, false), ("en", null, false)];
+
+        // Act
+        var agreement = EvidenceGrading.Agreement("en", "pt",
+            peers);
+
+        // Assert
+        agreement.Should().Be(PodcastAgreement.Lone);
+        EvidenceGrading.Final(LanguageEvidenceStrength.Strong, PodcastAgreement.Lone).Should().Be(LanguageEvidenceStrength.Moderate);
+        EvidenceGrading.Final(LanguageEvidenceStrength.Weak, PodcastAgreement.Corroborated).Should().Be(LanguageEvidenceStrength.Weak);
     }
 }
