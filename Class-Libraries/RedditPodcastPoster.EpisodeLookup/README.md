@@ -68,6 +68,15 @@ The Indexer path admits them too: `EpisodeProvider` -> `SpotifyEpisodeRetrievalH
 `SpotifyNonPlayableSkipLogger.IsKeptDespiteMarket`, no second log) -> `SpotifyPodcastEpisodesProvider`. Submit/enrich/resolver use the resolver
 and enrichers above. `SpotifySearcher` (title/discovery search) still drops every non-playable episode, by design unchanged.
 
+## Apple show resolution on submit (#1980)
+
+Before an Apple episode lookup, `AppleUrlCategoriser.Resolve` finds the Apple **show**: the stored `AppleId` first, else a
+name search by the stored podcast name (a YouTube-first podcast's name is often the channel title). When that finds no show
+and the source show name (for a Spotify submit, the Spotify show name) differs from the stored name, it retries once by the
+source show name and publisher, logged at Information with the prefix `Apple show lookup retry:`. A show found this way
+back-fills `podcast.AppleId`; title and release gates apply unchanged. The Warning `Could not find podcast with name`
+fires only if the retry also finds nothing.
+
 ## Late YouTube upload of a numbered audio episode (#1806)
 
 The lookups above resolve Spotify and Apple items. Matching an incoming **YouTube video** to a stored **audio episode**
