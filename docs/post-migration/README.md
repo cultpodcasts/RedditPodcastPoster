@@ -3,4 +3,4 @@
 Historical Cosmos / indexing notes after the split-container migration.
 
 - [cost-analysis.md](cost-analysis.md) — hourly Indexer cost / wall-clock, parallel-passes soak (#1560)
-- [../playable-audit-log.md](../playable-audit-log.md) — playable audit log design + cost note, open decisions (#1937)
+- [../playable-audit-log.md](../playable-audit-log.md) — playable audit log design (embedded `auditLog` member, revised #1988) + cost note, open decisions (#1937)
