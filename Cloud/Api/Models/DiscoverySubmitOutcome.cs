@@ -25,7 +25,18 @@ public record DiscoverySubmitOutcome(
     EntitySearchIndexerResponse SearchIndexer,
     IReadOnlyList<CatalogueLanguageHold>? LanguageDecisionsRequired = null,
     IReadOnlyList<CatalogueIdentityHold>? IdentityDecisionsRequired = null,
-    IReadOnlyList<DiscoveryKindHold>? KindDecisionsRequired = null);
+    IReadOnlyList<DiscoveryKindHold>? KindDecisionsRequired = null,
+    string? Conflict = null);
+
+/// <summary>
+/// <see cref="DiscoverySubmitOutcome.Conflict"/> values: why an outcome is a 409. Tells the outcome 409 apart from the
+/// unavailable-reports 409 (<c>{ message, documentIds }</c>), which never carries the property (#1920).
+/// </summary>
+public static class DiscoverySubmitConflicts
+{
+    /// <summary>A selected film already holds a different link for that service (#1909).</summary>
+    public const string KindTargetConflict = "KindTargetConflict";
+}
 
 public static class DiscoverySubmitItemOutcomeMessages
 {
