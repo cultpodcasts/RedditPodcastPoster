@@ -44,7 +44,7 @@
 // carries, `changes-requested` blocks. The label is kept in that case (no human re-mark).
 // Filename overlap with main is allowed when the tip absorbs main cleanly (delta subset of the
 // base side and tip matches main on every main-touched path), or, when main and the PR both
-// edited the same path, when the PR's own diff (its '+'/'-' lines against main) is unchanged by
+// edited the same path, when the PR's own diff (its patch, context included, against main) is unchanged by
 // the merge (#2004; own-diff rule in merge-only-tip.cjs). Rebases, feature commits, evil or
 // divergent merges, an unverifiable listing or an API error do not carry: the label is removed
 // on a push as before (an API error keeps the label but fails the status, so a re-run can heal

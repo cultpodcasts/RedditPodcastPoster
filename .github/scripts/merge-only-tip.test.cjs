@@ -637,17 +637,100 @@ test('own diff (d): a missing patch (large or binary file) on a changed file fai
   assert.match(r.reason, /patch/);
 });
 
-test('ownDiffKeys / ownDiffEqual: hunk offsets and context are ignored, +/- lines and hunk count are not', () => {
+test('ownDiffEqual: hunk offsets are ignored; +/- lines, context and hunk count are not', () => {
   const f = (patch, extra = {}) => ({ filename: 'a', status: 'modified', sha: 's', patch, ...extra });
   const p1 = '@@ -1,3 +1,3 @@\n c\n-x\n+y\n d';
-  const p2 = '@@ -40,3 +41,3 @@\n e\n-x\n+y\n f';
-  assert.equal(m.ownDiffEqual([f(p1)], [f(p2)]).equal, true);
+  assert.equal(m.ownDiffEqual([f(p1)], [f('@@ -40,3 +41,3 @@\n c\n-x\n+y\n d')]).equal, true);
+  assert.equal(m.ownDiffEqual([f(p1)], [f('@@ -40,3 +41,3 @@\n e\n-x\n+y\n f')]).equal, false);
   assert.equal(m.ownDiffEqual([f(p1)], [f('@@ -1,3 +1,3 @@\n c\n-x\n+z\n d')]).equal, false);
   assert.equal(m.ownDiffEqual([f(p1)], [f(p1 + '\n@@ -9,1 +9,1 @@\n-q\n+r')]).equal, false);
   assert.equal(m.ownDiffEqual([f(p1)], [f(p1), f(p1, { filename: 'b' })]).equal, false);
   assert.equal(m.ownDiffEqual([f(p1)], [f(p1, { status: 'added' })]).equal, false);
   assert.equal(m.ownDiffEqual([f(undefined, { changes: 3 })], [f(undefined, { changes: 3 })]).equal, false);
   assert.equal(m.ownDiffEqual([], []).equal, true);
+});
+
+test('ownDiffEqual: a line-ending change on a PR line is a difference (no CR stripping)', () => {
+  const f = (patch) => ({ filename: 'a', status: 'modified', sha: 's', patch });
+  assert.equal(m.ownDiffEqual([f('@@ -1,1 +1,1 @@\n-x\n+y')], [f('@@ -1,1 +1,1 @@\n-x\n+y\r')]).equal, false);
+});
+
+test('ownDiffEqual: a patch whose +/- line counts disagree with additions/deletions (clipped) fails closed', () => {
+  const f = (extra) => ({ filename: 'a', status: 'modified', sha: 's', patch: '@@ -1,1 +1,1 @@\n-x\n+y', ...extra });
+  assert.equal(m.ownDiffEqual([f({ additions: 1, deletions: 1 })], [f({ additions: 1, deletions: 1 })]).equal, true);
+  assert.equal(m.ownDiffEqual([f({ additions: 2, deletions: 1 })], [f({ additions: 2, deletions: 1 })]).equal, false);
+});
+
+// Reviewer reproductions on PR #2005 (position and context must count).
+const LONG = (edits) => Array.from({ length: 16 }, (_, i) => (edits[i + 1] !== undefined ? edits[i + 1] : `n${i + 1}`)).join('\n');
+function insertScenario(prEdits, mainEdits, base) {
+  const repo = createRepo();
+  const root = repo.root({ 'src/f.txt': base });
+  const pr = repo.commit(root, { 'src/f.txt': prEdits });
+  const main1 = repo.commit(root, { 'src/f.txt': mainEdits });
+  repo.branches.main = main1;
+  return { repo, pr, main1 };
+}
+
+for (const [name, order] of [['PR line before the new main guard', 'DEL\nGUARD'], ['PR line after the new main guard', 'GUARD\nDEL']]) {
+  test(`own diff reproduction 1: conflict resolved with the ${name} does not carry`, async () => {
+    const base = LONG({});
+    const withAt = (ins) => base.replace('n3\nn4', `n3\n${ins}\nn4`);
+    const { repo, pr, main1 } = insertScenario(withAt('DEL'), withAt('GUARD'), base);
+    const merge = repo.merge(pr, main1, { 'src/f.txt': withAt(order) });
+    const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+    assert.equal(r.ok, false);
+  });
+}
+
+test('own diff reproduction 2: a PR line moved out of a block to later in the file does not carry', async () => {
+  const base = ['x', 'if (c) {', '  A;', '  B;', '}', 'y', 'z', 'w', 'v', 'u', 't', 's', 'r', 'q', 'p'].join('\n');
+  const pr = base.replace('  B;', '  B;\n  P;');
+  const main = base.replace('p', 'p-main');
+  const { repo, pr: prSha, main1 } = insertScenario(pr, main, base);
+  const moved = base.replace('p', 'p-main').replace('y\nz', 'y\n  P;\nz');
+  const merge = repo.merge(prSha, main1, { 'src/f.txt': moved });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff reproduction 3: a PR line moved from one hunk to another does not carry', async () => {
+  const base = LONG({});
+  const pr = base.replace('n2\nn3', 'n2\nP\nQ\nn3').replace('n12\nn13', 'n12\nR\nn13');
+  const main = base.replace('n16', 'n16-main');
+  const { repo, pr: prSha, main1 } = insertScenario(pr, main, base);
+  const moved = base.replace('n16', 'n16-main').replace('n2\nn3', 'n2\nP\nn3').replace('n12\nn13', 'n12\nQ\nR\nn13');
+  const merge = repo.merge(prSha, main1, { 'src/f.txt': moved });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff: a main edit far from the PR hunks (outside its context) still carries', async () => {
+  const base = LONG({});
+  const pr = base.replace('n2\nn3', 'n2\nP\nn3');
+  const main = base.replace('n15', 'n15-main');
+  const { repo, pr: prSha, main1 } = insertScenario(pr, main, base);
+  const merge = repo.merge(prSha, main1, { 'src/f.txt': base.replace('n2\nn3', 'n2\nP\nn3').replace('n15', 'n15-main') });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, true);
+  assert.equal(r.viaOwnDiff, true);
+});
+
+test('own diff: a main edit inside the context window of a PR hunk requires re-review (fail closed)', async () => {
+  const base = LONG({});
+  const pr = base.replace('n2\nn3', 'n2\nP\nn3');
+  const main = base.replace('n3', 'n3-main');
+  const { repo, pr: prSha, main1 } = insertScenario(pr, main, base);
+  const merge = repo.merge(prSha, main1, { 'src/f.txt': base.replace('n2\nn3', 'n2\nP\nn3').replace('n3', 'n3-main') });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff: a PR line-ending change by the resolution does not carry', async () => {
+  const { repo, pr, main1 } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 2: 'l2-pr\r', 7: 'l7-main' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
 });
 
 test('ownDiffEqual: a pure rename (no patch, no changes) matches only with the same blob', () => {

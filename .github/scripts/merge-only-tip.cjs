@@ -31,16 +31,20 @@
 //   after  = compare P2...M   (M contains P2, so this is M against current main: exactly what
 //                              the merge result still carries on top of main)
 // The hop carries only when every file of before and after matches by (status, path, previous
-// path) and by the sequence of '+' and '-' patch lines plus the hunk count; hunk offsets and
-// context lines are ignored because main legitimately moves and rewrites them. Why this is sound:
-// M differs from main (P2) ONLY in the files and lines of after, so equality means M = main plus
-// exactly the PR's reviewed added/removed lines: no extra file, no altered or dropped PR line, no
-// reverted main change (that would add a hunk to after). It FAILS CLOSED when a conflict
-// resolution changes a PR line, adds a line, drops a PR change or touches a path the PR did not,
-// when any file has no patch (binary, too large, mode only), when any listing reaches 300 files,
-// and on any API error. Residual: a PR line moved to a different place inside the same file with
-// the same +/- lines and hunk count would pass (the position is not compared); the reviewer's
-// text and the base side being main bound this to relocation of already reviewed lines.
+// path) and by the WHOLE patch text: added/removed lines AND context lines, in order, with only
+// the '@@ -a,b +c,d @@' offset numbers blanked (lines compared byte for byte, CR kept). Why this is
+// sound: M differs from main (P2) ONLY in the files and hunks of after, so equal text means M is
+// main plus the PR's reviewed edits with the same surrounding code: no extra file, no altered,
+// added or dropped PR line, no reverted main hunk, and no PR line reordered against the code
+// around it (a conflict resolved with the PR line before or after main's new line changes the
+// context, so it does not carry). It FAILS CLOSED when a resolution changes anything of that, when
+// a file has no patch (binary, too large, mode only) or its +/- counts disagree with its
+// additions/deletions (clipped), when any listing reaches 300 files, and on any API error.
+// TRADE-OFF: a base change within the 3 context lines of a PR hunk changes that hunk's context, so
+// it needs a re-review (fail closed); main edits away from every PR hunk still carry.
+// RESIDUALS (accepted): a PR line moved between two places with identical surrounding context
+// (repeated blocks) would pass; a mode-only or symlink swap on a file in the own diff keeps the
+// existing residual (compare entries carry no mode).
 // In allowOwnDiff mode the strict path also rejects a merge that silently DROPS a PR change on a
 // path main changed too (result = main's blob; the strict rules cannot see that), unless the PR's
 // own listing is truncated, where it keeps the strict-only behaviour so large PRs still carry.
@@ -103,20 +107,23 @@ function deltaSubsetOfBaseSide(deltaFiles, baseFiles) {
   return fileKeys(deltaFiles).every((k) => base.has(k));
 }
 
-// What a compare file contributes to the own diff: its shape plus the '+'/'-' patch lines in order
-// and the hunk count (offsets and context ignored). null when the entry cannot be verified: no
+// What a compare file contributes to the own diff: its shape plus the whole patch (context lines
+// included, hunk offsets blanked). null when the entry cannot be verified: no
 // patch (binary, too large, mode only) unless it is a pure rename or copy (no changes), which is
 // keyed by its blob.
 function ownDiffKey(f) {
   const head = `${f.status}|${f.filename}|${f.previous_filename || ''}`;
   if (typeof f.patch === 'string' && f.patch.length > 0) {
-    let hunks = 0;
-    const lines = [];
-    for (const line of f.patch.split('\n')) {
-      if (line.startsWith('@@')) hunks++;
-      else if (line.startsWith('+') || line.startsWith('-')) lines.push(line.replace(/\r$/, ''));
+    const lines = f.patch.split('\n');
+    // A clipped patch can never pass: its +/- counts must match the listing's own totals.
+    if (Number.isInteger(f.additions) && Number.isInteger(f.deletions)) {
+      const plus = lines.filter((l) => l.startsWith('+')).length;
+      const minus = lines.filter((l) => l.startsWith('-')).length;
+      if (plus !== f.additions || minus !== f.deletions) return null;
     }
-    return `${head}|h${hunks}|${lines.join('\n')}`;
+    // The whole patch, context included, with only the hunk offsets blanked (kept: the text after
+    // the second '@@', GitHub's enclosing-function heading). Lines are compared as they are (CR kept).
+    return `${head}|${lines.map((l) => l.replace(/^@@ [^@]*@@/, '@@')).join('\n')}`;
   }
   if ((f.status === 'renamed' || f.status === 'copied') && f.changes === 0) return `${head}|blob:${f.sha || ''}`;
   return null;
