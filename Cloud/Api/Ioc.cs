@@ -102,6 +102,7 @@ public static class Ioc
             .AddApiDiscovery()
             .AddApiDiscoverySchedule()
             .AddApiSupportedLanguages()
+            .AddApiEliminationTerms()
             .AddApiTitleCasingRules()
             .BindConfiguration<HostingOptions>("hosting")
             .AddApiDiscoveryReviewNotifications()
