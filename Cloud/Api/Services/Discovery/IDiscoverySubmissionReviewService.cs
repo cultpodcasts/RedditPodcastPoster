@@ -11,6 +11,13 @@ public interface IDiscoverySubmissionReviewService
     Task<DiscoverySubmissionQueryResult<DiscoverySubmissionDetail>> Get(Guid submissionId, SupervisionCaller caller,
         CancellationToken c);
 
+    /// <summary>
+    /// Removes one advisory subject suggestion (#1995). Idempotent: an already-absent suggestion is Ok. Never touches
+    /// subjects, the accepted set or the held reports.
+    /// </summary>
+    Task<DiscoverySubmissionCommandResult> RemoveSubjectSuggestion(Guid submissionId, Guid suggestionId,
+        SupervisionCaller caller, CancellationToken c);
+
     Task<DiscoverySubmissionCommandResult> SaveReview(Guid submissionId, DiscoverySubmissionReviewRequest request,
         SupervisionCaller caller, CancellationToken c);
 

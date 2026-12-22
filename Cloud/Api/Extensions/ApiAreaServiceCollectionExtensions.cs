@@ -290,6 +290,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IGetDiscoverySubmissionsHandler, GetDiscoverySubmissionsHandler>()
             .AddScoped<IGetDiscoverySubmissionHandler, GetDiscoverySubmissionHandler>()
             .AddScoped<IPutDiscoverySubmissionReviewHandler, PutDiscoverySubmissionReviewHandler>()
+            .AddScoped<IDeleteDiscoverySubjectSuggestionHandler, DeleteDiscoverySubjectSuggestionHandler>()
             .AddScoped<IPostDiscoverySubmissionApplyHandler, PostDiscoverySubmissionApplyHandler>()
             .AddScoped<IPostDiscoverySubmissionRetryHandler, PostDiscoverySubmissionRetryHandler>()
             .AddScoped<IPostDiscoverySubmissionReleaseHandler, PostDiscoverySubmissionReleaseHandler>()

@@ -56,6 +56,15 @@ public class DiscoverySubmissionHoldService(
                     UnknownResultIds: unknownResultIds);
             }
 
+            var suggestionErrors = DiscoverySubjectSuggestionRules.Validate(request.SubjectSuggestions, knownResultIds);
+            if (suggestionErrors.Count > 0)
+            {
+                logger.LogWarning("Supervised discovery submit refused; invalid subject suggestions: {Errors}.",
+                    string.Join(" ", suggestionErrors));
+                return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.InvalidSubjectSuggestions,
+                    SubjectSuggestionErrors: suggestionErrors);
+            }
+
             var now = timeProvider.GetUtcNow().UtcDateTime;
             var submission = new DiscoverySubmission
             {
@@ -65,6 +74,7 @@ public class DiscoverySubmissionHoldService(
                 SubmittedAt = now,
                 DiscoveryResultsDocumentIds = documentIds,
                 SubmitterAcceptedResultIds = acceptedResultIds,
+                SubjectSuggestions = DiscoverySubjectSuggestionRules.ToStored(request.SubjectSuggestions),
                 SupervisorSubjects = supervisorSubjects.Count > 0 ? supervisorSubjects.ToArray() : null,
                 History = [new DiscoverySubmissionHistoryEntry { At = now, ActorSubject = submitterSubject, Action = SubmittedAction }]
             };

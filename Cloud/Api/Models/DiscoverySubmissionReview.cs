@@ -75,6 +75,8 @@ public sealed class DiscoveryReportReleaseRequest
     public string? Reason { get; init; }
 }
 
+public sealed record DiscoverySubjectSuggestionRoute(Guid SubmissionId, Guid SuggestionId);
+
 public sealed record DiscoverySubmissionReviewRoute<T>(Guid SubmissionId, T Request);
 
 public enum DiscoverySubmissionCommandStatus
