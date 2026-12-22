@@ -409,3 +409,351 @@ test('walkMergeOnlyChain: classify is never asked about the head itself', async 
   await m.walkMergeOnlyChain(walkArgs(repo, merge, (s) => { seen.push(s); return 'stop'; }));
   assert.ok(!seen.includes(merge));
 });
+
+// ---- own-diff carry (#2004) -------------------------------------------------------------------
+// main and the PR both edit the same file (different hunks), so the legacy rule fails on overlap.
+// With allowOwnDiff the hop still carries when the PR's own +/- lines are identical before and
+// after the merge. `merged` is what git's auto-merge would produce for the shared file.
+const DOC = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'];
+const docWith = (edits) => DOC.map((l, i) => (edits[i + 1] !== undefined ? edits[i + 1] : l)).join('\n');
+function overlapScenario() {
+  const repo = createRepo();
+  const root = repo.root({ 'docs/x.md': docWith({}), 'src/a.txt': 'a0' });
+  const pr = repo.commit(root, { 'docs/x.md': docWith({ 2: 'l2-pr' }) });
+  const main1 = repo.commit(root, { 'docs/x.md': docWith({ 7: 'l7-main' }) });
+  repo.branches.main = main1;
+  const merged = docWith({ 2: 'l2-pr', 7: 'l7-main' });
+  return { repo, root, pr, main1, merged };
+}
+const ownArgs = (repo, sha) => ({ ...hopArgs(repo, sha), allowOwnDiff: true });
+
+test('own diff: the legacy rule still fails on overlap, and fails by default even with identical own diff', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged });
+  const r = await m.assessMergeOnlyHop(hopArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff (a): main and the PR both edited the same path but the PR own diff is unchanged => carries', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, true);
+  assert.equal(r.viaOwnDiff, true);
+  assert.equal(r.firstParent, pr);
+  assert.equal(r.secondParent, main1);
+});
+
+test('own diff (a): carries through the walk to the reviewed anchor', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged });
+  const r = await m.walkMergeOnlyChain(walkArgs(repo, merge, (s) => (s === pr ? 'stop' : null), { allowOwnDiff: true }));
+  assert.equal(r.ok, true);
+  assert.equal(r.anchor, pr);
+  const off = await m.walkMergeOnlyChain(walkArgs(repo, merge, (s) => (s === pr ? 'stop' : null)));
+  assert.equal(off.ok, false);
+});
+
+test('own diff (a): a clean merge with no overlap still takes the legacy path (viaOwnDiff unset)', async () => {
+  const { repo, feature, main1 } = scenario();
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, repo.merge(feature, main1)));
+  assert.equal(r.ok, true);
+  assert.equal(r.viaOwnDiff, undefined);
+});
+
+test('own diff (a): extra unrelated main-only paths in the same merge still carry', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const main2 = repo.commit(main1, { 'src/a.txt': 'a1', 'docs/new.md': 'n' });
+  repo.branches.main = main2;
+  const merge = repo.merge(pr, main2, { 'docs/x.md': merged });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, true);
+  assert.equal(r.viaOwnDiff, true);
+});
+
+test('own diff (a): a PR that added a file main did not touch plus overlapping edits carries', async () => {
+  const { repo, root, main1, merged } = overlapScenario();
+  const pr = repo.commit(root, { 'docs/x.md': docWith({ 2: 'l2-pr' }), 'docs/pr-new.md': 'p' });
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, true);
+});
+
+test('own diff (b): a conflict resolution that alters the PR own line does not carry', async () => {
+  const { repo, pr, main1 } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 2: 'l2-resolved', 7: 'l7-main' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /PR's own diff/);
+});
+
+test('own diff (b): a resolution that drops the PR own change does not carry', async () => {
+  const { repo, pr, main1 } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 7: 'l7-main' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff (b): a resolution that drops main change (reverts main hunk) does not carry', async () => {
+  const { repo, pr, main1 } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 2: 'l2-pr' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff (b): an evil merge that edits an extra file does not carry', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged, 'src/sneaky.txt': 'payload' });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff (b): an evil merge that alters a main-only file does not carry', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const main2 = repo.commit(main1, { 'src/a.txt': 'a1' });
+  repo.branches.main = main2;
+  const merge = repo.merge(pr, main2, { 'docs/x.md': merged, 'src/a.txt': 'tampered' });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff (b): the PR own edit duplicated into a second place does not carry', async () => {
+  const { repo, pr, main1 } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 2: 'l2-pr', 7: 'l7-main', 5: 'l2-pr' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff: both sides touching the same line with a conflict marker resolution does not carry', async () => {
+  const repo = createRepo();
+  const root = repo.root({ 'docs/x.md': docWith({}) });
+  const pr = repo.commit(root, { 'docs/x.md': docWith({ 2: 'l2-pr' }) });
+  const main1 = repo.commit(root, { 'docs/x.md': docWith({ 2: 'l2-main' }) });
+  repo.branches.main = main1;
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 2: 'l2-pr-and-main' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff (c): a feature commit on top of an own-diff merge does not carry', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged });
+  const tip = repo.commit(merge, { 'src/new.txt': 'n' });
+  const r = await m.walkMergeOnlyChain(walkArgs(repo, tip, () => 'stop', { allowOwnDiff: true }));
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /two-parent/);
+});
+
+test('own diff (c): a feature commit between the merge and the anchor does not carry', async () => {
+  const { repo, pr, main1 } = overlapScenario();
+  const work = repo.commit(pr, { 'src/more.txt': 'm' });
+  const merge = repo.merge(work, main1, { 'docs/x.md': docWith({ 2: 'l2-pr', 7: 'l7-main' }) });
+  const r = await m.walkMergeOnlyChain(walkArgs(repo, merge, (s) => (s === pr ? 'stop' : null), { allowOwnDiff: true }));
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /two-parent/);
+});
+
+test('own diff (d): second parent not on the base branch does not carry', async () => {
+  const { repo, root, pr } = overlapScenario();
+  const sibling = repo.commit(root, { 'docs/x.md': docWith({ 7: 'l7-sib' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, repo.merge(pr, sibling, { 'docs/x.md': docWith({ 2: 'l2-pr', 7: 'l7-sib' }) })));
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /second parent is not on main/);
+});
+
+test('own diff (d): a non-merge commit, an octopus and base-in-first-slot do not carry', async () => {
+  const { repo, pr, main1, root } = overlapScenario();
+  assert.equal((await m.assessMergeOnlyHop(ownArgs(repo, repo.commit(pr, { 'src/x.txt': 'x' })))).ok, false);
+  const other = repo.commit(root, { 'src/o.txt': 'o' });
+  assert.equal((await m.assessMergeOnlyHop(ownArgs(repo, repo.octopus(pr, main1, other)))).ok, false);
+  assert.equal((await m.assessMergeOnlyHop(ownArgs(repo, repo.merge(main1, pr)))).ok, false);
+});
+
+test('own diff (d): the 10 hop limit still applies', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  let tip = repo.merge(pr, main1, { 'docs/x.md': merged });
+  let main = main1;
+  for (let i = 0; i < m.MAX_HOPS; i++) {
+    main = repo.commit(main, { 'src/a.txt': `a${i + 10}` });
+    repo.branches.main = main;
+    tip = repo.merge(tip, main);
+  }
+  const r = await m.walkMergeOnlyChain(walkArgs(repo, tip, (s) => (s === pr ? 'stop' : null), { allowOwnDiff: true }));
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /no anchor within 10/);
+});
+
+test('own diff (d): a changes-requested anchor blocks the carry', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged });
+  const r = await m.walkMergeOnlyChain(walkArgs(repo, merge, () => 'block', { allowOwnDiff: true }));
+  assert.equal(r.ok, false);
+  assert.equal(r.blocked, true);
+});
+
+test('own diff (d): an API error fails closed, on the commit read and on the own-diff listing', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged });
+  repo.failGetCommit = true;
+  const r = await m.walkMergeOnlyChain(walkArgs(repo, merge, () => 'stop', { allowOwnDiff: true }));
+  assert.equal(r.ok, false);
+  assert.equal(r.apiError, true);
+  repo.failGetCommit = false;
+  const real = repo.github.rest.repos.compareCommitsWithBasehead;
+  repo.github.rest.repos.compareCommitsWithBasehead = async (a) => {
+    if (a.basehead === `${main1}...${pr}`) throw new Error('compare 500');
+    return real(a);
+  };
+  const r2 = await m.walkMergeOnlyChain(walkArgs(repo, merge, () => 'stop', { allowOwnDiff: true }));
+  assert.equal(r2.ok, false);
+  assert.equal(r2.apiError, true);
+  assert.match(r2.reason, /compare 500/);
+});
+
+test('own diff (d): a truncated listing (300 files) on the own diff or the tip diff fails closed', async () => {
+  const repo = createRepo();
+  const bulk = {};
+  for (let i = 0; i < 300; i++) bulk[`gen/f${String(i).padStart(4, '0')}.txt`] = `v${i}`;
+  const root = repo.root({ 'docs/x.md': docWith({}) });
+  const pr = repo.commit(root, { 'docs/x.md': docWith({ 2: 'l2-pr' }), ...bulk });
+  const main1 = repo.commit(root, { 'docs/x.md': docWith({ 7: 'l7-main' }) });
+  repo.branches.main = main1;
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 2: 'l2-pr', 7: 'l7-main' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /truncated/);
+});
+
+test('own diff (d): a missing patch (large or binary file) on a changed file fails closed', async () => {
+  const { repo, pr, main1, merged } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': merged });
+  const real = repo.github.rest.repos.compareCommitsWithBasehead;
+  repo.github.rest.repos.compareCommitsWithBasehead = async (a) => {
+    const res = await real(a);
+    return { data: { ...res.data, files: (res.data.files || []).map(({ patch, ...f }) => f) } };
+  };
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /patch/);
+});
+
+test('ownDiffEqual: hunk offsets are ignored; +/- lines, context and hunk count are not', () => {
+  const f = (patch, extra = {}) => ({ filename: 'a', status: 'modified', sha: 's', patch, ...extra });
+  const p1 = '@@ -1,3 +1,3 @@\n c\n-x\n+y\n d';
+  assert.equal(m.ownDiffEqual([f(p1)], [f('@@ -40,3 +41,3 @@\n c\n-x\n+y\n d')]).equal, true);
+  assert.equal(m.ownDiffEqual([f(p1)], [f('@@ -40,3 +41,3 @@\n e\n-x\n+y\n f')]).equal, false);
+  assert.equal(m.ownDiffEqual([f(p1)], [f('@@ -1,3 +1,3 @@\n c\n-x\n+z\n d')]).equal, false);
+  assert.equal(m.ownDiffEqual([f(p1)], [f(p1 + '\n@@ -9,1 +9,1 @@\n-q\n+r')]).equal, false);
+  assert.equal(m.ownDiffEqual([f(p1)], [f(p1), f(p1, { filename: 'b' })]).equal, false);
+  assert.equal(m.ownDiffEqual([f(p1)], [f(p1, { status: 'added' })]).equal, false);
+  assert.equal(m.ownDiffEqual([f(undefined, { changes: 3 })], [f(undefined, { changes: 3 })]).equal, false);
+  assert.equal(m.ownDiffEqual([], []).equal, true);
+});
+
+test('ownDiffEqual: a line-ending change on a PR line is a difference (no CR stripping)', () => {
+  const f = (patch) => ({ filename: 'a', status: 'modified', sha: 's', patch });
+  assert.equal(m.ownDiffEqual([f('@@ -1,1 +1,1 @@\n-x\n+y')], [f('@@ -1,1 +1,1 @@\n-x\n+y\r')]).equal, false);
+});
+
+test('ownDiffEqual: a patch whose +/- line counts disagree with additions/deletions (clipped) fails closed', () => {
+  const f = (extra) => ({ filename: 'a', status: 'modified', sha: 's', patch: '@@ -1,1 +1,1 @@\n-x\n+y', ...extra });
+  assert.equal(m.ownDiffEqual([f({ additions: 1, deletions: 1 })], [f({ additions: 1, deletions: 1 })]).equal, true);
+  assert.equal(m.ownDiffEqual([f({ additions: 2, deletions: 1 })], [f({ additions: 2, deletions: 1 })]).equal, false);
+});
+
+// Reviewer reproductions on PR #2005 (position and context must count).
+const LONG = (edits) => Array.from({ length: 16 }, (_, i) => (edits[i + 1] !== undefined ? edits[i + 1] : `n${i + 1}`)).join('\n');
+function insertScenario(prEdits, mainEdits, base) {
+  const repo = createRepo();
+  const root = repo.root({ 'src/f.txt': base });
+  const pr = repo.commit(root, { 'src/f.txt': prEdits });
+  const main1 = repo.commit(root, { 'src/f.txt': mainEdits });
+  repo.branches.main = main1;
+  return { repo, pr, main1 };
+}
+
+for (const [name, order] of [['PR line before the new main guard', 'DEL\nGUARD'], ['PR line after the new main guard', 'GUARD\nDEL']]) {
+  test(`own diff reproduction 1: conflict resolved with the ${name} does not carry`, async () => {
+    const base = LONG({});
+    const withAt = (ins) => base.replace('n3\nn4', `n3\n${ins}\nn4`);
+    const { repo, pr, main1 } = insertScenario(withAt('DEL'), withAt('GUARD'), base);
+    const merge = repo.merge(pr, main1, { 'src/f.txt': withAt(order) });
+    const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+    assert.equal(r.ok, false);
+  });
+}
+
+test('own diff reproduction 2: a PR line moved out of a block to later in the file does not carry', async () => {
+  const base = ['x', 'if (c) {', '  A;', '  B;', '}', 'y', 'z', 'w', 'v', 'u', 't', 's', 'r', 'q', 'p'].join('\n');
+  const pr = base.replace('  B;', '  B;\n  P;');
+  const main = base.replace('p', 'p-main');
+  const { repo, pr: prSha, main1 } = insertScenario(pr, main, base);
+  const moved = base.replace('p', 'p-main').replace('y\nz', 'y\n  P;\nz');
+  const merge = repo.merge(prSha, main1, { 'src/f.txt': moved });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff reproduction 3: a PR line moved from one hunk to another does not carry', async () => {
+  const base = LONG({});
+  const pr = base.replace('n2\nn3', 'n2\nP\nQ\nn3').replace('n12\nn13', 'n12\nR\nn13');
+  const main = base.replace('n16', 'n16-main');
+  const { repo, pr: prSha, main1 } = insertScenario(pr, main, base);
+  const moved = base.replace('n16', 'n16-main').replace('n2\nn3', 'n2\nP\nn3').replace('n12\nn13', 'n12\nQ\nR\nn13');
+  const merge = repo.merge(prSha, main1, { 'src/f.txt': moved });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff: a main edit far from the PR hunks (outside its context) still carries', async () => {
+  const base = LONG({});
+  const pr = base.replace('n2\nn3', 'n2\nP\nn3');
+  const main = base.replace('n15', 'n15-main');
+  const { repo, pr: prSha, main1 } = insertScenario(pr, main, base);
+  const merge = repo.merge(prSha, main1, { 'src/f.txt': base.replace('n2\nn3', 'n2\nP\nn3').replace('n15', 'n15-main') });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, true);
+  assert.equal(r.viaOwnDiff, true);
+});
+
+test('own diff: a main edit inside the context window of a PR hunk requires re-review (fail closed)', async () => {
+  const base = LONG({});
+  const pr = base.replace('n2\nn3', 'n2\nP\nn3');
+  const main = base.replace('n3', 'n3-main');
+  const { repo, pr: prSha, main1 } = insertScenario(pr, main, base);
+  const merge = repo.merge(prSha, main1, { 'src/f.txt': base.replace('n2\nn3', 'n2\nP\nn3').replace('n3', 'n3-main') });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('own diff: a PR line-ending change by the resolution does not carry', async () => {
+  const { repo, pr, main1 } = overlapScenario();
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 2: 'l2-pr\r', 7: 'l7-main' }) });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+});
+
+test('ownDiffEqual: a pure rename (no patch, no changes) matches only with the same blob', () => {
+  const r = { filename: 'n', previous_filename: 'o', status: 'renamed', sha: 's1', changes: 0 };
+  assert.equal(m.ownDiffEqual([r], [{ ...r }]).equal, true);
+  assert.equal(m.ownDiffEqual([r], [{ ...r, sha: 's2' }]).equal, false);
+  assert.equal(m.ownDiffEqual([r], [{ ...r, previous_filename: 'p' }]).equal, false);
+});
+
+test('own diff: a merge that silently drops the PR change on a path main also changed does not carry', async () => {
+  const { repo, pr, main1 } = overlapScenario();
+  // The tip equals main's blob: the strict rules see main's side only, own-diff mode sees the loss.
+  const merge = repo.merge(pr, main1, { 'docs/x.md': docWith({ 7: 'l7-main' }) });
+  assert.equal((await m.assessMergeOnlyHop(hopArgs(repo, merge))).ok, true);
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, merge));
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /dropped the PR's own change on docs\/x.md/);
+});
+
+test('own diff: both sides making the identical change (cherry-pick) still carries in own-diff mode', async () => {
+  const { repo, root } = scenario();
+  const pr = repo.commit(root, { 'src/a.txt': 'a1' });
+  const r = await m.assessMergeOnlyHop(ownArgs(repo, repo.merge(pr, repo.branches.main)));
+  assert.equal(r.ok, true);
+  assert.equal(r.viaOwnDiff, undefined);
+});
