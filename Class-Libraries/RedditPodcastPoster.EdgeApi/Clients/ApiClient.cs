@@ -83,6 +83,29 @@ public class ApiClient(
             episodeIdList);
     }
 
+    public async Task<IReadOnlyList<Guid>> GetHeroEpisodeIds(CancellationToken cancellationToken = default)
+    {
+        var token = await auth0Client.GetClientToken();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_apiOptions.Endpoint, "hero-curation/episodes"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            // The Worker route may not be deployed yet (cultpodcasts/Api#428): that is "no heroes", not a failure.
+            logger.LogInformation("Hero list read: hero-curation/episodes not found; treating as no heroes.");
+            return [];
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            InvalidateTokenOnUnauthorized(response.StatusCode, token);
+            response.EnsureSuccessStatusCode();
+        }
+
+        var body = await response.Content.ReadFromJsonAsync<HeroEpisodesResponse>(cancellationToken);
+        return body?.EpisodeIds ?? [];
+    }
+
     private void InvalidateTokenOnUnauthorized(HttpStatusCode statusCode, string rejectedToken)
     {
         if (statusCode == HttpStatusCode.Unauthorized)
@@ -93,6 +116,12 @@ public class ApiClient(
     }
 
     private sealed class AppendHeroEpisodesRequest
+    {
+        [JsonPropertyName("episodeIds")]
+        public Guid[] EpisodeIds { get; init; } = [];
+    }
+
+    private sealed class HeroEpisodesResponse
     {
         [JsonPropertyName("episodeIds")]
         public Guid[] EpisodeIds { get; init; } = [];

@@ -19,6 +19,7 @@ public static class ServiceCollectionExtensions
         services.BindConfiguration<ApiOptions>("api");
         services.AddScoped<IApiClient, ApiClient>();
         services.AddScoped<IHeroEpisodePromoter, EdgeHeroEpisodePromoter>();
+        services.AddScoped<IHeroEpisodeReader, EdgeHeroEpisodeReader>();
         if (bypassCertificateValidation)
         {
             services.AddHttpClient<IApiClient, ApiClient>()
