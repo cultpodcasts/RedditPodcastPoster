@@ -38,4 +38,11 @@ public class DiscoverySubmitRequest
 
     [JsonPropertyName("selectedKindKeys")]
     public Dictionary<Guid, string>? SelectedKindKeys { get; set; }
+
+    /// <summary>
+    /// Advisory subject suggestions per result (#1995). Used only by a <c>curate:supervised</c> submit; stored on the held
+    /// submission and shown to the supervisor, never applied to subjects or the subject matcher.
+    /// </summary>
+    [JsonPropertyName("subjectSuggestions")]
+    public DiscoverySubjectSuggestionRequest[]? SubjectSuggestions { get; set; }
 }

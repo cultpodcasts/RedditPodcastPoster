@@ -176,6 +176,50 @@ public class DiscoverySubmissionReviewService(
             Diff: CurrentDiff(submission));
     }
 
+    public const string SubjectSuggestionRemovedAction = "SubjectSuggestionRemoved";
+    private const int MaxRemoveSuggestionAttempts = 3;
+
+    public async Task<DiscoverySubmissionCommandResult> RemoveSubjectSuggestion(Guid submissionId, Guid suggestionId,
+        SupervisionCaller caller, CancellationToken c)
+    {
+        // No etag from the client: removal is idempotent and independent of other edits, so it re-reads on a 412.
+        for (var attempt = 1; attempt <= MaxRemoveSuggestionAttempts; attempt++)
+        {
+            var submission = await discoverySubmissionsRepository.GetById(submissionId, c);
+            if (submission == null)
+            {
+                return new(DiscoverySubmissionCommandStatus.NotFound);
+            }
+
+            if (!DiscoverySubmissionRules.CanReview(caller, submission))
+            {
+                return new(DiscoverySubmissionCommandStatus.Forbidden);
+            }
+
+            if (!DiscoverySubmissionRules.IsReviewable(submission))
+            {
+                return new(DiscoverySubmissionCommandStatus.Conflict, $"Submission is {submission.Status}.");
+            }
+
+            if (submission.SubjectSuggestions?.Any(x => x.Id == suggestionId) != true)
+            {
+                return new(DiscoverySubmissionCommandStatus.Ok, ETag: submission.ETag,
+                    SubmissionStatus: submission.Status);
+            }
+
+            var remaining = submission.SubjectSuggestions.Where(x => x.Id != suggestionId).ToArray();
+            submission.SubjectSuggestions = remaining.Length > 0 ? remaining : null;
+            AppendHistory(submission, caller.Subject, SubjectSuggestionRemovedAction);
+            var etag = await discoverySubmissionsRepository.TryReplace(submission, submission.ETag ?? "", c);
+            if (etag != null)
+            {
+                return new(DiscoverySubmissionCommandStatus.Ok, ETag: etag, SubmissionStatus: submission.Status);
+            }
+        }
+
+        return new(DiscoverySubmissionCommandStatus.Conflict, "Submission changed; retry.");
+    }
+
     public async Task<DiscoverySubmissionCommandResult> Apply(Guid submissionId,
         DiscoverySubmissionApplyRequest request, SupervisionCaller caller, CancellationToken c)
     {
