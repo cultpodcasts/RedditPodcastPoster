@@ -280,7 +280,7 @@ HTTP **500** on catastrophic failure with `{ "message": "Failure" }`.
 
 HTTP **409** `{ "message": "...", "documentIds": [...] }` when any report cannot be claimed (held for supervisor review, already processed, or changed concurrently). Nothing is submitted.
 
-HTTP **409** with the submit outcome (`{ "message", "errorsOccurred": true, "results": [{ "discoveryItemId", "message": "KindTargetConflict", "error": "Film '<name>' already has a different spotify link (<url>). ..." }] }`) when a kind `select` names a film holding a different Spotify / Apple link (#1909). Nothing is claimed or written. Discriminate from the unavailable-reports 409 by `results` present (versus `documentIds`).
+HTTP **409** with the submit outcome (`{ "conflict": "KindTargetConflict", "message", "errorsOccurred": true, "results": [{ "discoveryItemId", "message": "KindTargetConflict", "error": "Film '<name>' already has a different spotify link (<url>). ..." }] }`) when a kind `select` names a film holding a different Spotify / Apple link (#1909). Nothing is claimed or written. Discriminate from the unavailable-reports 409 by `conflict`, which only the outcome 409 carries (#1920); clients should show each `results[].error`.
 
 #### Claim before submit
 
@@ -538,8 +538,9 @@ status, history `KindTargetConflict`, and the response carries the new `etag`). 
 retry) fails that item with the same message and writes nothing. YouTube keeps its own rule (a different upload is an
 alternate). There is no new DTO: the conflicting link travels in the existing `error` string. But `POST DiscoveryCuration` now has
 **two 409 bodies** (see the route's 409 list): `{ message, documentIds }` (reports not claimable) and the submit outcome
-(`results[].error`, from this conflict). Tell them apart by the presence of `results` (the outcome) versus `documentIds`.
-A distinct discriminator, and the website / Worker handling of the outcome 409, are a follow-up (#1920).
+(`results[].error`, from this conflict). The outcome carries `"conflict": "KindTargetConflict"` (#1920; omitted on every
+other outcome, and never present on the reports 409). Apply and retry carry it as `outcome.conflict`. The Worker
+forwards both bodies unchanged and the website shows the item `error` text.
 'Different' compares Spotify by episode id and Apple by its `i=` episode id (so a storefront, title slug, `?si=` or
 `/intl-xx/` spelling never conflicts), falling back to the whole url when an id cannot be read; Move to film shares this
 comparison (`ServiceLinkMerge.SameLink`).
