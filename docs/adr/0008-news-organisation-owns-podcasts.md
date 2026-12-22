@@ -1,12 +1,21 @@
 # ADR 0008: A news organisation owns podcasts, as a NewsPodcast entity
 
-- **Status:** Proposed, revised 22 Dec 2026, awaiting Jon's approval (design only; nothing implemented, nothing written to production)
+- **Status:** Proposed, revised 22 Dec 2026 (second revision, converged model), awaiting Jon's approval (design only; nothing implemented, nothing written to production)
 - **Date:** 2026-12-21; revised 2026-12-22 (#1986)
 - **Related:** #1672 (this design), #1986 (this revision), #1616 (NewsShow epic), #1652 (nested NewsShow routes), #1414 (NewsShow rename and redirect), #1761 (TvShow-owned-by-org removed), #1665 (kind-transfer job), #1898 (post state goes with the item), #1370 / #1615 (additional YouTube channels), #1765 (backup catalogue), [ADR 0002](0002-separate-catalogue-content-containers.md), [ADR 0003](0003-unified-playable-search-document.md)
 
-## Superseded: M1 (nullable `Podcast.NewsOrganisationId`)
+## Options considered, and what is superseded
 
-The first version of this ADR (21 Dec 2026) recommended **M1**: a nullable `NewsOrganisationId` and `NewsOrganisationName` on `Podcast`, no new container, episodes untouched. **That model is withdrawn.** Jon's direction, 22 Dec 2026 (side chat): "it makes sense to have a news-podcast as news-show is a tv-show belonging to a news-org" and "there can be inheritance and/or interface shared by concrete types. new entity, new container". Decision D1 is now: a new first-class **NewsPodcast** entity in its own Cosmos container, owned by a `NewsOrganisation`, parallel to `NewsShow`. It is not a nullable parent link on `Podcast` and it is not a `NewsShow` conversion. The routes, redirect and short-link mechanics from the first version carry over (adapted below), because the reader side does not care how the owner is stored.
+| Option | Shape | Outcome |
+|--------|-------|---------|
+| **M1.** Nullable `NewsOrganisationId` / `NewsOrganisationName` on `Podcast` | One container, no episode change | **Withdrawn** (Jon, 22 Dec). A news podcast is a distinct concrete type, as a news show is a TV show belonging to a news organisation. |
+| **M3.** Convert to a `NewsShow` | Episodes become `NewsReport`s | Rejected: loses Spotify / Apple ids and the podcast pipeline; stays right for video-only programmes. |
+| **N1.** New `NewsPodcast` entity and container, episodes carry a nullable `newsOrganisationId` / `newsPodcastId` / `newsPodcastName`, with `podcastId` / `podcastName` nullable and "either podcastId+podcastName or the news group" | Jon's intermediate variant | Rejected by Jon: `Episode.PodcastId` is the `Episodes` container's partition key (`/podcastId`, `Infrastructure/cosmos-db.bicep`; `EpisodeRepository` builds every partition key from it and refuses an empty one), a non-nullable `Guid` on `Episode` (`Class-Libraries/RedditPodcastPoster.Models/Episodes/Episode.cs`) set by `SetPodcastProperties`, so making it nullable changes the key and every reader, and a null partition key value is not a usable key. |
+| **N2 (this ADR).** New `NewsPodcast` entity and container; `Episode.PodcastId` / `PodcastName` stay non-null and are **reused** (they hold the NewsPodcast's id and name); two new nullable members `newsOrganisationId` + `newsOrganisationName` on `Episode`, both null or both set; when set, the parent is a NewsPodcast | Jon's final direction | **Recommended.** Partition key and every existing reader are unaffected. |
+
+Jon's words, 22 Dec 2026 (side chat): "it makes sense to have a news-podcast as news-show is a tv-show belonging to a news-org"; "there can be inheritance and/or interface shared by concrete types. new entity, new container"; "i think Episode CAN have a nullable news-org id & news-podcast id & news-podcast-name members"; "podcastId will now be nullable, same podcastName but there must be either a podcastId+podcastName OR newsOrgName+newsOrgId+newsPodcastId+newsPodcastName"; and finally "ok. maybe we should reuse podcastId and podcastName on Episode. we can handle the entity differently if newsOrgId+newsOrgName are non-null".
+
+The first version of this ADR (21 Dec) recommended M1 and is superseded. Its routes, redirect and short-link mechanics carry over (adapted below), because the reader side does not care how the owner is stored.
 
 ## Context
 
@@ -54,7 +63,7 @@ What the concrete types already share is `Publisher`. Proposed minimal contract,
 - **What stays separate:** `TvShow` (own container, TV episodes, never news-parented), `NewsShow` (video news programme, `NewsReport` playables), `NewsOrganisation`, `Film`. NewsPodcast is not a NewsShow, not a TvShow, and not a nullable link on `Podcast`.
 - **`CatalogueParentKind`** gains `NewsPodcast` as a submit / routing / transfer target (JSON name `NewsPodcast`; no integer values), alongside the existing `TvShow`, `NewsOrganisation`, `NewsShow`. A kind transfer to it needs an organisation (see section 4).
 
-Risk stated plainly: `IPodcastRepository` is `Podcasts`-only. With NewsPodcast in its own container, every place that resolves a parent by `podcastId` (submit, enrich, indexing, posting, episode get, public pages) must find a NewsPodcast too. The recommendation is a **composite read path** behind the existing abstraction (`IPodcastRepository.GetPodcast(id)` reads `Podcasts` then `NewsPodcasts`; `GetAll` unions, `Save` routes by runtime type) so the 88 consumers do not change. The cost is that the Podcast-only queries (by name, by file key, by channel id, all-ids for the indexer) each need a second container read; this is the main implementation risk and slice S2 isolates it. Whether any consumer binds to the concrete `PodcastRepository` or the `Podcasts` container directly is unverified and is the first check in S2.
+Risk stated plainly: `IPodcastRepository` is `Podcasts`-only. With NewsPodcast in its own container, every place that resolves a parent by `podcastId` (submit, enrich, indexing, posting, episode get, public pages) must find a NewsPodcast too. The recommendation is a **composite read path** behind the existing abstraction (`IPodcastRepository.GetPodcast(id)` reads `Podcasts` then `NewsPodcasts`; `GetAll` unions, `Save` routes by runtime type) so the 88 consumers do not change. The cost is that the Podcast-only queries (by name, by file key, by channel id, all-ids for the indexer) each need a second container read; this is the main implementation risk and slice S3 isolates it. Whether any consumer binds to the concrete `PodcastRepository` or the `Podcasts` container directly is unverified and is the first check in S3a.
 
 ### 2. The new container
 
@@ -73,39 +82,31 @@ Follows the AGENTS.md container conventions and mirrors `NewsShows`:
 | Search | Included: NewsPodcast episodes are `Episode` documents (section 3) and the new organisation fields on the D1 document describe their parent. The Azure AI Search data source reads `Episodes`, which does not change, so no new Azure data source is needed (the Free tier's three are full) and Azure is untouched. |
 | File keys | `FileKeyClaims` is shared across catalogue types; the NewsPodcast keeps its existing file key (a transfer carries it) and `Acknowledge` is called on save as for `NewsShow`. Committed claims are permanent (ADR 0005); never purged. |
 
-### 3. Episodes stay podcast-style `Episode`s (recommended: yes)
+### 3. Episodes: still `Episode`s in `Episodes`, with two nullable org members
 
-NewsPodcast episodes remain `Episode` rows in the existing `Episodes` container (partition `/podcastId`), keyed by the NewsPodcast's id. They are not `NewsReport`s and not a new episode container.
+NewsPodcast episodes remain `Episode` rows in the existing `Episodes` container (partition `/podcastId`). They are not `NewsReport`s and not a new episode container.
 
-Why:
+- **`PodcastId` and `PodcastName` stay non-null and unchanged in meaning:** for a NewsPodcast episode they hold the NewsPodcast's id and name. The partition key, `EpisodeRepository` (`Replace` requires `PodcastId`), `GetByPodcastId`, counts, the Azure `Episodes` data source and every existing reader are untouched.
+- **Two new nullable members on `Episode`:** `NewsOrganisationId` (`newsOrganisationId`) and `NewsOrganisationName` (`newsOrganisationName`), omitted from JSON when null (`WhenWritingNull`), so existing documents are unchanged. **Both null or both set**, enforced in **one** validator (`EpisodeParentLink.Validate(episode)`, called from `EpisodeRepository` save / replace and from `SetPodcastProperties`) with a `BusinessRules` test whose `DisplayName` states the rule. Set when the parent is a NewsPodcast; null for a Podcast.
+- **Parent resolution routes on `NewsOrganisationId`:** non-null means the parent identified by `PodcastId` is a `NewsPodcast` (read from `NewsPodcasts`); null means a `Podcast` (read from `Podcasts`). `SetPodcastProperties(Podcast)` keeps working because `NewsPodcast : Podcast`, and gains an overload (or sets the two fields when the argument is a `NewsPodcast`).
+- **The same id never exists in both containers.** Enforced by: (a) `PodcastRepository.Save` and `NewsPodcastRepository.Save` each do a point read of the other container (both partition `/id`, one cheap read) and refuse when the id exists there; (b) the transfer (section 4) is the only writer that creates a NewsPodcast from a Podcast id and does so under the single-flight `ParentKindTransferLock`, deleting the old row in the same job right after the verified copy (the backup holds the old row); (c) a `BusinessRules` test for the guard and a read-only audit query (NewsPodcast ids not in `Podcasts`) in the S10 preflight and after each batch. The composite read (section 1) prefers the container the episode's `NewsOrganisationId` names, so a stray duplicate cannot silently win.
+- **Podcast semantics unchanged:** `Episode.Language` null = English (`EpisodeLanguageResolution`; a default-language change goes through `ApplyPodcastDefaultLanguageChange(previous, new)`); posting eligibility stays the **podcast** rule through `IPodcastEpisodeFilter`, never the `...CataloguePlayables` methods (`docs/catalogue-social-posting.md`); `contentKind` stays `Episode`; `podcast.Removed` stays the removal flag (same for `NewsPodcast.Removed`).
+- **Surface of the member addition (every place that serializes or maps `Episode`):** `Episode` model and the Cosmos serializer; `Cloud/Api/Dtos/EpisodeDto.cs` and the other `[ExportContract]` episode DTOs, so `Tools/ContractExporter` regenerates the TypeScript, JSON Schema and Zod (major.minor line in `contracts/package.json` decides the release); the Api OpenAPI / Worker types in the Api repo; the website's episode types and pages; the public publisher record (`Console-Apps/CultPodcasts.DatabasePublisher`); the search records (`Class-Libraries/RedditPodcastPoster.Search/Models/EpisodeSearchRecord.cs`, `.../EntitySearchIndexer/D1Search/D1SearchDocument.cs`, `.../Search/Indexing/PlayableSearchSql.cs`). The exact list of DTOs and Worker types is unverified beyond these paths and is the first check in S1 and S5.
 
-- The content is audio-first podcasts with Spotify, Apple and YouTube ids. `Episode` already models those ids and the podcast pipeline (lookups, enrichment, the `EpisodeLookup` clearing-house) is written against it. A `NewsReport` has none of them (it is a news playable with a URL), so a conversion is lossy (the first version of this ADR rejected M3 for the same reason).
-- `Episode.Language` null = English is unchanged (AGENTS.md; `EpisodeLanguageResolution`). No read-time coalescing to the parent's language; a parent default-language change still goes through `ApplyPodcastDefaultLanguageChange(previous, new)`.
-- Posting eligibility stays the **podcast** rule: a podcast episode is postable to X / Bluesky only with a YouTube or Spotify URL (YouTube only for a YouTube release-authority parent). NewsPodcast must use the `IPodcastEpisodeFilter` podcast path, never the `...CataloguePlayables` methods (the two must not be conflated, AGENTS.md; `docs/catalogue-social-posting.md`). A test states it.
-- Episode ids are globally unique and short ids are the unprefixed form, so the short-link and redirect machinery is unchanged.
-- Search `contentKind` stays `Episode` (no new kind), and the Azure `Episodes` data source keeps working.
-- `podcast.Removed` stays the removal flag; the same rule holds for `NewsPodcast.Removed`.
+### 4. Migration of the three podcasts: the parent row moves, the episodes get two fields
 
-The cost is the dual-container parent lookup in section 1; it is accepted to avoid an episode migration.
+The move is a **new target on the kind-transfer service** (`CatalogueParentKind.NewsPodcast`, `ParentKindTransferJobs` for status, #1665), which requires a `newsOrganisationId`. **The NewsPodcast keeps the podcast's `Id` and `FileKey`.**
 
-### 4. Kind transfer to NewsPodcast is a data move
-
-Podcast to NewsPodcast is a move of the parent row between containers. The existing `ParentKindTransferJobs` machinery (#1665) and its single-flight lock are reused for status; the transfer is a **new target on the kind-transfer service** (`CatalogueParentKind.NewsPodcast`) that **requires** a `newsOrganisationId` (the existing transfer cannot supply one for a NewsShow, which is why that target is excluded; a NewsPodcast target takes the id in the request).
-
-**Recommended: the NewsPodcast keeps the podcast's `Id` (Guid) and `FileKey`.** Consequences:
-
-- **No episode row moves, none is deleted, so no post state is lost.** Episodes stay in `Episodes` under the same `podcastId`; posted / tweeted / Bluesky flags and ids are untouched. `PostStateCarry.Carry` is not reached on this path; a test states "a transfer never changes an episode's post state or id". If Jon instead wants a new id (Decision 4), every episode row is re-created under the new `podcastId` (partition change, so a delete and create) and `PostStateCarry.Carry` runs in the same write for each (#1898); that is a much larger, riskier move and is not recommended.
-- Short-link keys (episode GUIDs) and episode ids never change.
-- A `Podcast` id held in the shortener's default value `{podcastSafeName}/{episodeId}` still resolves through the redirect below.
+Consequences: `Episode.PodcastId` is **not rewritten** (no partition change, no row re-created or deleted), so short ids, shortener keys (episode GUIDs), episode ids and posted / tweeted / Bluesky state are untouched. #1898 is satisfied by construction (`PostStateCarry.Carry` is not reached because no episode row is deleted); a test states "a transfer never changes an episode's id, post state or `podcastId`". Only the two org fields are set on each episode (a single-field patch so indexer state is not overwritten; this bumps `_ts`, so the search drip sees it).
 
 Procedure, **one podcast at a time**, dry run first, **Jon's OK per batch** (as #1646):
 
-1. **Read-only preflight (no writes):** podcast id, name, file key, episode count, KV redirect keys (by name and as a value), shortener sample values, the target organisation (id, name, removed, same-named NewsShow), name that decodes as a short id, existing redirect source for `news/{org}/{name}`, `removed`.
-2. **Backup first:** a verified CosmosDbDownloader backup of `Podcasts`, `Episodes`, `NewsOrganisations`, plus the KV namespace listing and the shortener keys of the podcast's episodes. Do not modify backup files.
-3. **Copy, verify, then retire:** write the `NewsPodcast` row (same id, file key, all podcast fields, plus `newsOrganisationId` / `newsOrganisationName`) with `NewsPodcastRepository.Save`; read it back and compare; only then mark the old `Podcasts` row `removed` (it is **not hard-deleted** in this ticket; hard delete is a later, separately approved step after the soak). While both rows exist, the composite read prefers `NewsPodcasts` for an id found in both, and the indexer excludes the `removed` podcast row.
-4. **Redirects and short links** (section 6): write the KV redirect, repoint earlier renames, repoint each episode's short link at the nested path. Resumable and idempotent.
-5. **Verify:** old hub and one old episode 301 once; one short link in one hop; org hub Podcasts strip; sitemap entry; D1 document org fields; no episode id or short id changed; the hourly indexer still runs the podcast.
-6. **Rollback:** reverse the redirect, restore short-link values (`Restore`), re-activate the `Podcasts` row (clear `removed`), delete the `NewsPodcast` row. Nothing is destroyed until the later hard-delete step; before that step the backup also holds the old rows.
+1. **Read-only preflight (no writes):** podcast id, name, file key, episode count, KV redirect keys (by name and as a value), shortener sample values, target organisation (id, name, removed, same-named NewsShow), a name that decodes as a short id, an existing redirect source for `news/{org}/{name}`, `removed`, and the duplicate-id audit.
+2. **Backup first:** a verified CosmosDbDownloader backup of `Podcasts`, `Episodes`, `NewsOrganisations`, plus the KV listing and the shortener keys of the podcast's episodes. Backup files are never modified.
+3. **Move the parent:** write the `NewsPodcast` row (same id), read it back and compare, then delete the `Podcasts` row, under `ParentKindTransferLock`, so the id is in one container only. A crash between the two steps is resumed by the job (the composite read prefers the container named by the episode's org field, and the S9 audit catches a leftover).
+4. **Set the two org fields on every episode** of the podcast (resumable, idempotent batches). Until finished, an episode with null org fields under a NewsPodcast id is read as a Podcast child and resolves to the NewsPodcast by id (the composite read also falls back by id); the audit lists any left.
+5. **Redirects and short links** (section 6), then verify: old hub and one old episode 301 once, one short link in one hop, the org hub strip, the sitemap, the D1 org fields, no id or short id changed, the hourly indexer still runs the parent.
+6. **Rollback** is the reverse move with the same machinery: set the episodes' org fields back to null, move the row back (`NewsPodcasts` to `Podcasts`, same id), reverse the redirect, restore short-link values (`Restore`). The backup is the last resort.
 
 ### 5. Routes (unchanged from Jon's 19 Dec direction) and the same-name chooser
 
@@ -125,12 +126,12 @@ Procedure, **one podcast at a time**, dry run first, **Jon's OK per batch** (as 
 
 ### 6. Old links, short links and tweets
 
-Principle: **no old URL and no posted link stops working; nothing is deleted** (the old row is only deactivated, section 4).
+Principle: **no old URL and no posted link stops working; the only row deleted is the old `Podcasts` row, after a verified copy (section 4)**.
 
 1. **KV redirects.** The transfer writes one redirect for the hub: key = the bare podcast name (existing podcast redirect key space), value `news/{org}/{name}`. A podcast name cannot contain `/`, so the value is unambiguous against today's bare values. The website's `/podcast/` branch of `renamedSeriesRedirect` is extended (not `movedToNews`): a value of the form `news/{org}/{name}` sends `/podcast/{name}` to `/news/{org}/{name}` and `/podcast/{name}/{id}` to `/news/{org}/{name}/{id}` with the **same unprefixed short id**, query kept. A new `CatalogueRedirectKind` builds it, with the loop guard (refused when `news/{org}/{name}` is already a redirect source).
 2. **Earlier renames are repointed in the same step** (the `RepointTvRedirects` shape, #1774): every key whose bare value is the old name is repointed to the nested value in one KV pass, so `/podcast/A`, `/podcast/A/{id}`, `/podcast/B`, `/podcast/B/{id}` are all one hop. Inherited limits: the KV `GetAll` page limit and the 10,000-pair bulk cap.
 3. **Short links (what tweets and posts carry).** The key is the episode GUID in base64 and never changes, so every posted short link keeps resolving. The transfer repoints each episode's key at `/news/{org}/{name}/{shortId}` via the existing `Redirect(podcastEpisode, sitePath)` shape so a click is one hop. `IShortnerService.Redirect` writes one key per call, so a bulk, resumable, idempotent path is added (batches under the KV cap). Until a batch finishes a click still works through the redirect (two hops). Rollback restores each default value (`Restore`).
-4. **Posted state.** Episodes are not moved (section 4), so state stays exactly as it is; the guard test is above. A path that re-creates rows must call `PostStateCarry.Carry` in the same write (#1898).
+4. **Posted state.** Episode rows are neither moved nor deleted (section 4; `podcastId` is not rewritten), so state stays exactly as it is; the guard test is above. A path that re-creates rows must call `PostStateCarry.Carry` in the same write (#1898).
 5. **Renames.** The stored values carry names, so they are repointed in the same pass:
    - NewsPodcast renamed (A to B in organisation O): an organisation-independent key `newspodcast/{A}` with the bare new name `B`, like `newsshow/`, read by the website for a non-id second segment alongside `newsshow/`; refused (409) when the key exists or another podcast already has the old name in any organisation (global guard, as for shows). Redirect values `news/O/A` become `news/O/B` and short-link values `/news/O/A/{id}` become `/news/O/B/{id}` (resumable batches).
    - Organisation renamed (O to P): the website already rewrites the organisation segment of a visited URL; the organisation rename also rewrites each attached NewsPodcast's redirect value `news/O/{name}` to `news/P/{name}` (one bulk write) and its short-link values in resumable batches, and cascades `NewsOrganisationName` through `INewsOrganisationChild` (a single-field patch so indexer state is not overwritten), so every old URL stays one hop.
@@ -150,9 +151,9 @@ A command returns an empty 202 or a command outcome, never the resource; the cli
 
 ### 8. Search
 
-- `contentKind` stays `Episode`. Add nullable `newsOrganisationId` and `newsOrganisationName` to the D1 document, set only for episodes whose parent is a NewsPodcast (the "null is omitted" convention of `newsShowId`). The org page Podcasts strip and an "in {org}" filter use them.
-- **Azure unchanged** (a filterable field needs an index schema update and Jon's OK). Until `searchPrimaryEngine` flips to D1, an Azure result for a transferred podcast builds the legacy `/podcast/{name}/{id}` link, which 301s. No production Worker deploy or engine flip is part of this design.
-- The transfer must refresh each episode's document. The D1 drip watches episode `_ts` (`docs/search-platform/sync-and-replication.md`); a parent-container change alone may not reach it (unverified), so the slice either touches the episodes or pushes directly and tests it.
+- `contentKind` stays `Episode`. The D1 document gains nullable `newsOrganisationId` and `newsOrganisationName`, copied from the episode's two new members (the "null is omitted" convention of `newsShowId` / `newsShowName`). The org page Podcasts strip and an "in {org}" filter use them. `seriesName` / `podcastName` still come from `Episode.PodcastName`.
+- **Azure unchanged** (a filterable field needs an index schema update and Jon's OK). The Azure data source still reads `Episodes`, so transferred episodes stay searchable; until `searchPrimaryEngine` flips to D1 an Azure result builds the legacy `/podcast/{name}/{id}` link, which 301s. No production Worker deploy or engine flip is part of this design.
+- The org-field patch on each episode bumps `_ts`, which the D1 drip watches (`docs/search-platform/sync-and-replication.md`), so a refresh needs no extra push; this is tested in S4.
 
 ## Slices (each its own ticket with `Closes`; none filed)
 
@@ -160,31 +161,31 @@ Order is readers first, writers last (as #1652); deploy order within a feature i
 
 | Slice | Repo | Scope (one PR, ticket-sized) | Reaches RFR alone? | Depends on |
 |-------|------|------------------------------|--------------------|------------|
-| S1 | RPP | `NewsPodcast : Podcast` (ModelType 45), `INewsOrganisationChild` on `NewsShow` and `NewsPodcast`, `CatalogueParentKind.NewsPodcast`, serialization guard tests. **Plus** the container plumbing in the same PR so nothing is half-wired: bicep `NewsPodcasts`, `CosmosDbSettings` / factory / validator, `NewsPodcastRepository`, DI, `CosmosContainerBackupCatalogue` and `DownloadContainerSelection` entry. No behaviour change; **ships bicep, so it needs an Actions provision run before any package-only deploy (provision latch)** | yes, but must be provisioned before S2 deploys | none |
-| S2 | RPP | **Composite parent read path** for `IPodcastRepository` (get by id / name / file key / channel, all ids for the indexer, save by runtime type), YouTube channel ownership and uniqueness arm, indexer and posting use the podcast path for a NewsPodcast. **Split recommended:** S2a read and index path; S2b submit / enrich / posting path, because 88 consumers make one PR too large to review. S2b needs S2a merged first (shared repository seam). | S2a yes; S2b after S2a | S1 |
-| S3 | RPP | `CatalogueShortId` nested builders; redirect kinds (`news/{org}/{name}` value, `newspodcast/`) with loop and same-name guards and repoint of earlier renames; short-link bulk repoint and restore; sitemap | yes (independent of S2 up to the command wiring) | S1 |
-| S4 | RPP + Api repo | DatabasePublisher `PublicKind.NewsPodcast` and public record shape; PublishR2 read-only check; D1 document org fields and the transfer refresh; D1 column and migration in the Api repo. **Split recommended:** S4a RPP (publisher + D1 document fields), S4b Api repo (D1 column), S4b first or together since the column must exist before S4a writes | S4b alone; S4a after S4b deploys | S1, Decision 7 |
-| S5 | Api repo | Worker page-details and hub resolution for `/news/{org}/{name}[/{id}]` over the typed lookups, chooser data, org Podcasts strip data | yes, against fixtures | S1 contract shape only |
-| S6 | website | Routes, Podcasts strip, chooser, `kv-redirect.ts` nested-podcast value and `newspodcast/` key, canonical links | yes, against fixtures | S5 contract shape only |
-| S7 | RPP (Api) | Kind transfer target `NewsPodcast` with required organisation, name / redirect guards, `HasPodcasts` delete guard, `GET newsorganisation/{id}/podcasts`, organisation-rename cascade with redirect and short-link repoint, NewsPodcast rename path, contracts export | after S1, S2a, S3 merge | S1, S2a, S3 |
-| S8 | website | Admin transfer UI and org-podcast list | after the S7 contract | S7 |
-| S9 | RPP data | The move: preflight, backup, one podcast at a time, Jon's OK per batch, then (separately approved) hard delete of the old rows. A checklist ticket, not code | n/a | S1 to S7 deployed (provisioned), S5 and S6 deployed, Jon's OK |
+| S1 | RPP | `Episode.NewsOrganisationId` / `NewsOrganisationName` (omitted when null), the one `EpisodeParentLink` validator and its business-rules test, DTO members on `Cloud/Api/Dtos/EpisodeDto.cs` and other `[ExportContract]` episode DTOs (contract line bump), search record fields. No behaviour. | yes | none |
+| S2 | RPP | `NewsPodcast : Podcast` (ModelType 45), `INewsOrganisationChild` on `NewsShow` and `NewsPodcast`, `CatalogueParentKind.NewsPodcast`, container plumbing (bicep, settings, factory, validator, `NewsPodcastRepository`, DI, `CosmosContainerBackupCatalogue` and `DownloadContainerSelection`), cross-container duplicate-id guard. **Ships bicep: needs an Actions provision run before any package-only deploy (provision latch).** | yes | none (parallel to S1) |
+| S3 | RPP | Composite parent resolver routing on `Episode.NewsOrganisationId`, behind `IPodcastRepository` / the episode paths. **Split:** S3a read and index path; S3b submit, enrich and posting path (88 `IPodcastRepository` consumers make one PR too large). S3b needs S3a merged. | S3a yes; S3b after S3a | S1, S2 |
+| S4 | RPP + Api repo | DatabasePublisher `PublicKind.NewsPodcast` and public record; PublishR2 read-only check; D1 document org fields. **Split:** S4b Api repo D1 column and migration first (reader), then S4a RPP writer. | S4b alone; S4a after S4b deploys | S1, S2 |
+| S5 | Api repo | Worker page-details and hub resolution for `/news/{org}/{name}[/{id}]` over typed lookups, chooser data, Podcasts strip data, OpenAPI / types for the new episode members | yes, against fixtures | S1 contract shape only |
+| S6 | website | Routes, Podcasts strip, chooser, episode types, `kv-redirect.ts` nested-podcast value and `newspodcast/` key, canonical links | yes, against fixtures | S5 contract shape only |
+| S7 | RPP | `CatalogueShortId` nested builders, redirect kinds with loop and same-name guards, short-link bulk repoint and restore, sitemap (independent of the command) | yes | S2 |
+| S8 | RPP (Api) | Transfer target `NewsPodcast` with required organisation (parent move + episode patch + resume + rollback), `HasPodcasts` delete guard, `GET newsorganisation/{id}/podcasts`, organisation-rename cascade, NewsPodcast rename path, contracts export | after S1, S2, S3a, S7 merge | S1, S2, S3a, S7 |
+| S9 | website | Admin transfer UI and org-podcast list | after the S8 contract | S8 |
+| S10 | RPP data | The move: preflight, backup, one podcast at a time, Jon's OK per batch. A checklist ticket, not code. | n/a | S1 to S8 deployed (provisioned), S5 and S6 deployed, Jon's OK |
 
-Landing order: S5 and S6 (readers) can merge first, then S1, then S2a, S2b, S3, S4, then S7, S8, then S9. The first version had eight slices (S1 to S8); this model adds the container plumbing to S1, the composite read path (S2, split into S2a and S2b), and splits S4; the old S8 (the data move) is now S9.
+Landing order: S5 and S6 (readers) and S1 and S2 first, then S3a, S3b, S4b, S4a, S7, then S8, S9, then S10. The first version had eight slices (S1 to S8) for M1; this model adds the `Episode` member slice (S1), the container plumbing (S2), the composite resolver (S3, split) and splits S4.
 
 ## Decisions for Jon
 
-1. **Approve NewsPodcast as a new entity in its own `NewsPodcasts` container** (the M1 nullable link is withdrawn), owned by a NewsOrganisation, with its episodes staying podcast-style `Episode`s in `Episodes` (language null = English, podcast posting rule unchanged).
-2. **Shape:** `NewsPodcast : Podcast` (sealed) plus `INewsOrganisationChild` shared with `NewsShow` (recommended, smallest change), or an intermediate abstract base with `Podcast` and `NewsPodcast` as siblings (cleaner, much larger refactor).
-3. **Composite parent read path** behind `IPodcastRepository` (recommended; the 88 consumers stay unchanged) or an explicit `INewsPodcastRepository` that every consumer adopts.
-4. **Id on transfer:** the NewsPodcast keeps the podcast's id and file key (recommended; no episode moves, no post-state risk) or gets a new id (every episode re-created, `PostStateCarry` per row).
-5. **Reversibility:** transfer back to a standalone podcast offered as a curator action (recommended) or kept only as the migration rollback; and moving between organisations allowed.
-6. **Old row retirement:** deactivate the `Podcasts` row first and hard-delete only after a soak and your OK (recommended).
-7. **Search and Azure:** D1 org fields only, Azure unchanged so Azure results link flat and 301 until the D1 flip (recommended), or approve an Azure index schema update.
-8. **Same name for a podcast and a show in one organisation:** P1 chooser (recommended), P2 show wins, or P3 podcast wins.
-9. **Names that decode as a short id:** refuse at transfer (recommended) or leave the existing edge.
-10. **Rename key for a NewsPodcast:** organisation-independent `newspodcast/{old}` with a global clash refusal (recommended) or an organisation-qualified key.
-11. **Migration of the three podcasts:** one at a time, with a backup and your OK per batch, after the readers (S5, S6) are deployed, and after an Actions provision run has created the container.
+1. **Approve N2:** a new `NewsPodcast` entity in its own `NewsPodcasts` container; `Episode.PodcastId` / `PodcastName` reused and non-null; two nullable `newsOrganisationId` + `newsOrganisationName` members on `Episode`, both-or-neither.
+2. **Shape:** `NewsPodcast : Podcast` (sealed) plus `INewsOrganisationChild` shared with `NewsShow` (recommended), or an intermediate abstract base.
+3. **Parent lookup:** composite resolver behind `IPodcastRepository` routing on the org field (recommended), or an explicit repository every consumer adopts.
+4. **Duplicate-id invariant:** cross-container guard plus delete-after-verified-copy under the transfer lock (recommended), or keep the old `Podcasts` row deactivated through a soak (breaks "never in both").
+5. **Reversibility:** transfer back and moving between organisations as curator actions (recommended), or rollback only.
+6. **Search:** D1 org fields only, Azure unchanged (recommended), or approve an Azure schema update.
+7. **Same name for a podcast and a show in one organisation:** P1 chooser (recommended), P2 show wins, P3 podcast wins.
+8. **Names that decode as a short id:** refuse at transfer (recommended) or leave the edge.
+9. **Rename key:** organisation-independent `newspodcast/{old}` with a global clash refusal (recommended) or organisation-qualified.
+10. **Migration of the three podcasts:** one at a time, backup and your OK per batch, after readers are deployed and the container is provisioned.
 
 ## Consequences
 
