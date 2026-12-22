@@ -17,6 +17,7 @@ public class Tweeter(
     IShortnerService shortnerService,
     ICataloguePlayableSocialPosts cataloguePlayableSocialPosts,
     IXDailyPostSpendStore dailyPostSpendStore,
+    IXPostRankingInputs rankingInputs,
     TimeProvider timeProvider,
     IOptions<TwitterOptions> options,
     ILogger<Tweeter> logger)
@@ -24,6 +25,9 @@ public class Tweeter(
 {
     /// <summary>Stable log prefix for the daily spend guard (#1203); App Insights keys off it. Do not reword.</summary>
     public const string DailySpendGuardLogPrefix = "X daily spend guard";
+
+    /// <summary>Stable log prefix for ranking-input read failures (#1989); App Insights keys off it. Do not reword.</summary>
+    public const string RankingInputsLogPrefix = "X post ranking";
 
     private readonly TwitterOptions _options = options.Value;
 
@@ -46,50 +50,44 @@ public class Tweeter(
 
         var podcastCandidates = untweeted.ToArray();
         var run = new SocialPostRunBudget(_options.MaxPosts, _options.MaxFailures, "tweet run", logger);
-        if (podcastCandidates.Length > 0)
-        {
-            // Warning (same as Bluesky): Information is often adaptive-sampled away in App Insights, which
-            // made Dec 2026 usage-cap recovery look like a silent no-op (#1631).
-            logger.LogWarning(
-                "Tweet posting run started with {candidateCount} candidate episodes. Max-posts: {maxPosts}, Max-failures: {maxFailures}.",
-                podcastCandidates.Length,
-                _options.MaxPosts,
-                _options.MaxFailures);
-
-            foreach (var podcastEpisode in podcastCandidates)
-            {
-                if (!await TryTweet(podcastEpisode, run))
-                {
-                    break;
-                }
-            }
-        }
-        else
+        if (podcastCandidates.Length == 0)
         {
             logger.LogWarning(
                 "Tweet posting skipped podcast episodes because no candidates were returned from the provider. youTubeRefreshed: {youTubeRefreshed}.",
                 youTubeRefreshed);
         }
 
-        // Podcast episodes go first. TV episodes, news reports and films fill any remaining
-        // slots in the same max-posts and failure budget.
-        var catalogueCount = 0;
-        if (run.HasCapacity)
+        // Podcast episodes and catalogue playables (TV episodes, news reports, films) are ranked together (#1989, D5)
+        // and share the same max-posts, failure and daily-spend budgets. The catalogue is read on every run so that
+        // a newer catalogue item can outrank an older podcast episode.
+        IReadOnlyList<PodcastEpisode> catalogueUntweeted;
+        try
         {
-            IReadOnlyList<PodcastEpisode> catalogueUntweeted;
-            try
-            {
-                catalogueUntweeted = await cataloguePlayableSocialPosts.GetUntweeted();
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Failure to find untweeted TV episodes, news reports or films.");
-                LogTweetRunCompleted(run, podcastCandidates.Length, catalogueCount: 0);
-                return;
-            }
+            catalogueUntweeted = await cataloguePlayableSocialPosts.GetUntweeted() ?? [];
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failure to find untweeted TV episodes, news reports or films.");
+            catalogueUntweeted = [];
+        }
 
-            catalogueCount = catalogueUntweeted.Count;
-            foreach (var item in catalogueUntweeted)
+        var catalogueCount = catalogueUntweeted.Count;
+        var ranked = XPostRanker.Rank(
+            podcastCandidates.Concat(catalogueUntweeted),
+            await ReadHeroEpisodeIds(),
+            await ReadCuratorRanks());
+
+        if (ranked.Count > 0)
+        {
+            // Warning (same as Bluesky): Information is often adaptive-sampled away in App Insights, which
+            // made Dec 2026 usage-cap recovery look like a silent no-op (#1631).
+            logger.LogWarning(
+                "Tweet posting run started with {candidateCount} candidate episodes. Max-posts: {maxPosts}, Max-failures: {maxFailures}.",
+                ranked.Count,
+                _options.MaxPosts,
+                _options.MaxFailures);
+
+            foreach (var item in ranked)
             {
                 if (!await TryTweet(item, run))
                 {
@@ -99,6 +97,34 @@ public class Tweeter(
         }
 
         LogTweetRunCompleted(run, podcastCandidates.Length, catalogueCount);
+    }
+
+    private async Task<IReadOnlySet<Guid>> ReadHeroEpisodeIds()
+    {
+        try
+        {
+            return await rankingInputs.GetHeroEpisodeIds() ?? new HashSet<Guid>();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "{Prefix}: unable to read the hero list; ranking without heroes.",
+                RankingInputsLogPrefix);
+            return new HashSet<Guid>();
+        }
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, int>> ReadCuratorRanks()
+    {
+        try
+        {
+            return await rankingInputs.GetCuratorRanks() ?? new Dictionary<Guid, int>();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "{Prefix}: unable to read the curator order; ranking without it.",
+                RankingInputsLogPrefix);
+            return new Dictionary<Guid, int>();
+        }
     }
 
     private void LogTweetRunCompleted(SocialPostRunBudget run, int podcastCandidateCount, int catalogueCount)
