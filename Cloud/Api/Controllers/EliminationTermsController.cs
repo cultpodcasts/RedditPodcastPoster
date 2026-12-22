@@ -1,0 +1,54 @@
+using Api.Configuration;
+using Api.Factories;
+using Api.Handlers.EliminationTerms;
+using Azure.Diagnostics;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Api.Controllers;
+
+/// <summary>
+/// Curator-managed elimination terms (#1975): list (query), add and remove (commands, empty 202). Docs:
+/// docs/elimination-terms.md. All routes need <c>curate</c>.
+/// </summary>
+public class EliminationTermsController(
+    IGetEliminationTermsHandler getHandler,
+    IPostEliminationTermHandler postHandler,
+    IDeleteEliminationTermHandler deleteHandler,
+    IClientPrincipalFactory clientPrincipalFactory,
+    ILogger<EliminationTermsController> logger,
+    IOptions<HostingOptions> hostingOptions,
+    IMemoryProbeOrchestrator memoryProbeOrchestrator)
+    : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
+{
+    private const string CollectionRoute = "elimination-terms";
+    private const string ItemRoute = "elimination-terms/{term}";
+
+    [Function("EliminationTermsGet")]
+    public Task<HttpResponseData> Get(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = CollectionRoute)]
+        HttpRequestData req,
+        FunctionContext _,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate"], getHandler.Handle, Unauthorised, ct);
+
+    [Function("EliminationTermsPost")]
+    public Task<HttpResponseData> Post(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = CollectionRoute)]
+        HttpRequestData req,
+        FunctionContext _,
+        [FromBody] Dtos.AddEliminationTermRequest body,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate"], body, postHandler.Handle, Unauthorised, ct);
+
+    [Function("EliminationTermsDelete")]
+    public Task<HttpResponseData> Delete(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = ItemRoute)]
+        HttpRequestData req,
+        string term,
+        FunctionContext _,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate"], term, deleteHandler.Handle, Unauthorised, ct);
+}
