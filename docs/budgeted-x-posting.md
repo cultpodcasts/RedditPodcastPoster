@@ -148,7 +148,7 @@ Per the split rule, no slice depends on another being merged first:
 | Slice | Content | Stands alone because |
 | --- | --- | --- |
 | S1 | Pure ranker `rank(...)` plus `BusinessRules` tests; `Tweeter` consumes it with empty hero and empty curator order, so output equals today's order (apart from the D5 decision). | No inputs required; behaviour-preserving. |
-| S2 | Curator order persistence plus Api command (202) and query routes, with tests. | Nothing reads it until S1's ranker is given it; ships inert. |
+| S2 | **Implemented (#1990).** Curator order persistence plus Api command (202) and query routes, with tests. See [S2 routes](#s2-curator-order-routes-1990). | Nothing reads it until S1's ranker is given it; ships inert. |
 | S3 | Hero read: a Worker route plus an `IApiClient` read (companion Worker/website ticket); `Tweeter` passes heroes to the ranker. | Absent route degrades to "no heroes". |
 | S4 | Website curator ordering UI (website repo). | Needs S2's route; a separate repo ticket that reaches RFR against a stub or after S2 merges. Split further if it cannot. |
 | S5 | Manual paths: document the exclusion, or count them (D6). | Independent of the ranker. |
@@ -181,3 +181,16 @@ Each behaviour change ships a `BusinessRules/**` test whose `DisplayName` states
 - X's current prices (only the repo's $0.20 default and the issue-quoted $0.015 are used).
 - Whether the :03 and :08 orchestration triggers can both run the Tweet activity in one hour (the $9.60 figure is an upper bound).
 - Whether Bluesky posting has any cost.
+
+## S2 curator order routes (#1990)
+
+Stored as one `XPostCuratorOrder` singleton in `LookUps` (`ModelType.XPostCuratorOrder`, fixed id, partition = its id, like `XDailyPostSpend`; no new container, not in search, not `IFileKeyed`). Store: `IXPostCuratorOrderStore` (`Get`, `Replace`). Items are `{ id, kind, rank }` with `updatedUtc`; ranks are the zero-based list position.
+
+| Route | Kind | Scope | Result |
+| --- | --- | --- | --- |
+| `GET x-post-order` | query | `admin` | `XPostOrderResponse { items: [{ id, kind, rank }], updatedUtc? }`; empty list when nothing is stored |
+| `PUT x-post-order` | command | `admin` | empty 202; body `XPostOrderUpdateRequest { items: [{ id, kind }] }`, first item posts first |
+
+Scope is `admin`: the order decides which items spend the daily X budget, matching publish and the discovery schedule (curate-only is refused).
+
+Command rules: at most 100 items (the largest daily cap); a repeated id keeps its first position; every id must be in the current eligible set (the podcast-episode and catalogue-playable sets the Tweeter ranks) with a matching `kind` (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`), else 400 and nothing is stored; an empty list clears the order; a repeat of the same list stores the same order (last writer wins, no etag). Reading rules: a stale entry is ignored by the ranker (`XPostCuratorOrderRanks.ToRanks` skips empty ids and negative ranks, keeps the lowest rank for a repeated id); nothing reads the order yet, so posting is unchanged. S4 / website#815 (ordering UI) and a Worker route consume these; S1's `IXPostRankingInputs.GetCuratorRanks` will read the store in a later wiring.
