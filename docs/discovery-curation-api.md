@@ -302,6 +302,28 @@ The same request body is **held, not applied**:
 
 **Nothing is ingested**: no episode/podcast creation, no search indexing, no result states. Only a supervisor applying the submission moves held reports to `Processed` and ingests.
 
+#### Subject suggestions (advisory, supervised submit only; #1995 / #1984)
+
+A `curate:supervised` submit may also carry `subjectSuggestions`: subjects the agent thinks match a result (for example when the group is named only in the podcast, so the subject matcher found none).
+
+```json
+{ "ids": ["…"], "resultIds": ["…"],
+  "subjectSuggestions": [{ "resultId": "<guid>", "subject": "Flat Earth", "reason": "The show is about it.", "matchedTerms": ["flat earth", "globe"] }] }
+```
+
+One validator (`DiscoverySubjectSuggestionRules`) runs before anything is held; any failure is **400** `{ message }` listing every problem, and nothing is held or saved:
+
+| Rule | Cap |
+|------|-----|
+| `resultId` | must be a result in the submitted reports (accepted or not) |
+| `subject` | required, non-blank, max **200** characters (trimmed) |
+| `reason` | required, non-blank, max **1000** characters (trimmed) |
+| `matchedTerms` | required array (`[]` allowed), max **20** terms, each non-blank and max **200** characters; stored trimmed and de-duplicated (case-insensitive) |
+| count | max **10** per result, max **100** per submission |
+| duplicates | the same subject (case-insensitive) twice for one result is refused |
+
+Stored on the `DiscoverySubmission` as `subjectSuggestions[]` `{ id, resultId, subject, reason, matchedTerms }` (`id` is assigned by the server). Suggestions are **advisory only**: they are never applied to a result's `subjects` / `subjectMatches`, never reach the subject matcher and never change an episode. They are shown on the held submission and a supervisor can remove one (below). Ignored on a non-supervised submit.
+
 ---
 
 ## Supervised discovery (held submissions and supervisor review)
@@ -397,7 +419,22 @@ Query. Submitter or an allowed supervisor; otherwise 403; unknown id 404.
 }
 ```
 
-History actions: `Submitted`, `ReviewSaved`, `ApplyStarted`, `Applied`, `PartiallyApplied`, `ApplyFailed`, `ApplyConflict`, `RetryStarted`, `ItemsAbandoned`, `ReleaseStarted`, `Released`, `StateChanged` (admin override; also carries `fromStatus`, `toStatus`, `reason`; those fields are `null`/absent on other entries).
+History actions: `Submitted`, `ReviewSaved`, `ApplyStarted`, `Applied`, `PartiallyApplied`, `ApplyFailed`, `ApplyConflict`, `RetryStarted`, `ItemsAbandoned`, `ReleaseStarted`, `Released`, `SubjectSuggestionRemoved`, `StateChanged` (admin override; also carries `fromStatus`, `toStatus`, `reason`; those fields are `null`/absent on other entries).
+
+Each result in `reports[].results[]` carries `subjectSuggestions` `[{ "id", "subject", "reason", "matchedTerms": [] }]` when the submitting agent suggested subjects for it (omitted otherwise). It sits beside, never inside, `subjects` / `subjectMatches`.
+
+### DELETE `DiscoverySubmissions/{submissionId}/subject-suggestions/{suggestionId}`
+
+Command (`supervise`/`admin`, same gate as review/apply; `curate` and `curate:supervised` are 401). Removes one advisory subject suggestion (`id` from the detail GET). Body: none.
+
+| Status | When |
+|--------|------|
+| **202** (empty body) | Removed, or already absent (idempotent). Re-GET the submission to rebind. |
+| 404 | Unknown submission |
+| 403 | Caller may not review this submission (supervisor mapping, own submission) |
+| 409 | Submission is no longer reviewable (applied, applying, released, ...) |
+
+No etag is needed: the removal re-reads and retries on a concurrent write. It changes nothing but `subjectSuggestions` (and appends a `SubjectSuggestionRemoved` history entry).
 
 ### PUT `DiscoverySubmissions/{submissionId}/review`
 

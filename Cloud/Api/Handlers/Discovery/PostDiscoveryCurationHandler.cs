@@ -89,6 +89,11 @@ public class PostDiscoveryCurationHandler(
                     Message = "Result ids are not in the submitted reports.",
                     ResultIds = (held.UnknownResultIds ?? []).ToArray()
                 }, c),
+            DiscoverySubmissionHoldStatus.InvalidSubjectSuggestions => await ctx.BadRequest(
+                new DiscoveryErrorResponse
+                {
+                    Message = "Invalid subject suggestions: " + string.Join(" ", held.SubjectSuggestionErrors ?? [])
+                }, c),
             _ => await ctx.InternalError(new DiscoveryErrorResponse { Message = "Failure" }, c)
         };
     }
