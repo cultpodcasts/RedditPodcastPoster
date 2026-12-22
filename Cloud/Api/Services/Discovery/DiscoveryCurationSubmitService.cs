@@ -542,7 +542,8 @@ public class DiscoveryCurationSubmitService(
                         null,
                         "KindTargetConflict",
                         x.Conflict?.Message)).ToArray(),
-                    new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+                    new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse(),
+                    Conflict: DiscoverySubmitConflicts.KindTargetConflict));
         }
 
         var kindHolds = new List<DiscoveryKindHold>();

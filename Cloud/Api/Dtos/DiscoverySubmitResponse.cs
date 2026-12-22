@@ -17,6 +17,14 @@ public class DiscoverySubmitResponse
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public required SearchIndexerState SearchIndexerState { get; set; }
 
+    /// <summary>
+    /// Why this outcome is a 409: <c>KindTargetConflict</c> (a selected film holds a different link; each item's
+    /// <see cref="Item.Error"/> says which). Omitted otherwise. The unavailable-reports 409 never carries it (#1920).
+    /// </summary>
+    [JsonPropertyName("conflict")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Conflict { get; set; }
+
     /// <summary>Items that must be answered before anything is created. Empty results accompany this.</summary>
     [JsonPropertyName("languageDecisionsRequired")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
