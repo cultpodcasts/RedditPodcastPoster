@@ -1,6 +1,6 @@
 # Budgeted X posting: rank eligible items, post the top N within the daily spend (design, #1947)
 
-Status: **design only, no code.** Several decisions are open (see [Decisions for Jon](#decisions-for-jon)); nothing here changes X, Reddit or Bluesky behaviour. Written against `origin/main` at `b1c0f2887` (21 Dec 2026). Claims marked **(unverified)** were not confirmed in this repo.
+Status: **approved by Jon, 22 Dec 2026 ("approve all recommendations")**: every recommendation in [Decisions for Jon](#decisions-for-jon) (D1 to D10) is accepted. Slice S1 (the pure ranker, #1989) is implemented in `RedditPodcastPoster.Twitter` (`XPostRanker`, consumed by `Tweeter` with an empty hero list and curator order via `IXPostRankingInputs`); the other slices are not. Nothing here changes Reddit, X request construction or Bluesky behaviour. Written against `origin/main` at `b1c0f2887` (21 Dec 2026). Claims marked **(unverified)** were not confirmed in this repo.
 
 Inputs from Jon (20 Dec 2026, relayed on #1947, binding): budget **$2/day by default, configurable**; "top" is **curator-ordered**; automation rules apply before curator order: (1) a **heroed** item is automatically eligible and prioritised inside the daily budget, (2) curator order next, (3) tie-break / fallback for un-ordered items is OPEN (default proposal: recency), (4) other rules such as parents with `alwaysPromoteAsHero` are OPEN.
 

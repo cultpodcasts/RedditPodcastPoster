@@ -866,16 +866,21 @@ public class CatalogueSocialPostRules
     }
 
     [Fact(DisplayName =
-        "When a podcast episode is tweeted, then catalogue items are not looked up in that run, because the run still sends one tweet.")]
+        "When a podcast episode is newer than every catalogue item and the run sends one tweet, then the catalogue is still read but only the podcast episode is tweeted, because podcast episodes and catalogue playables are ranked together (D5, #1989).")]
     public async Task tweeter_prefers_podcast_episodes()
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        var podcastItem = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        var podcastItem = new PodcastEpisode(podcast,
+            _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = DomainTestFixture.UtcToday.AddHours(-1)));
+        var olderFilm = new PodcastEpisode(podcast,
+                _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = DomainTestFixture.UtcToday.AddHours(-5)))
+            { ContentKind = nameof(RedditPodcastPoster.Models.ContentKinds.ContentKind.Film) };
         _mocker.GetMock<IPodcastEpisodeProvider>()
             .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([podcastItem]);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Setup(x => x.GetUntweeted()).ReturnsAsync([olderFilm]);
         _mocker.GetMock<IShortnerService>()
             .Setup(x => x.Write(podcastItem, It.IsAny<bool>()))
             .ReturnsAsync(new Cloudflare.Models.WriteResult(true, new Uri("https://s.cultpodcasts.com/abc")));
@@ -888,7 +893,9 @@ public class CatalogueSocialPostRules
         await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
+        _mocker.GetMock<ITweetPoster>()
+            .Verify(x => x.PostTweet(olderFilm, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact(DisplayName =
