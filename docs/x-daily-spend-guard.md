@@ -38,6 +38,10 @@ section like `twitter__MaxPosts`). Nothing is set in `Infrastructure/functions.b
 
 `twitter__HeroReserveSlots` (default 0) keeps the last K of the day's slots for hero items: non-heroes reserve against `cap - K`. It adds no stored counter; `XDailyPostSpend` is unchanged. See [budgeted-x-posting.md](budgeted-x-posting.md#s6-hero-reserve-1993).
 
+## Manual posts are not counted (D6, #1992)
+
+Only Tweeter.TryTweet reserves a slot. Two manual paths post through ITweetPoster.PostTweet directly and are **not** counted: the Api curator publish with the Tweet flag (EpisodePublishService) and the Poster console's targeted tweets (PostProcessor.TweetEpisode). They are never refused for budget and do not shrink the automatic cap, so true daily spend can exceed the budget by 0.20 dollars per manual post; the X console spend cap is the backstop. Counting them is a follow-on ticket. Detail: [budgeted-x-posting.md](budgeted-x-posting.md) section 6.
+
 ## Not here
 
 Choosing which items use the day's posts (a ranked daily list / top N) is a separate design ticket (#1947).

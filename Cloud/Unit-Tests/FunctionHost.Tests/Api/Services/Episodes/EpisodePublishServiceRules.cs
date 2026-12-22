@@ -148,6 +148,30 @@ public class EpisodePublishServiceRules
         _clearedCatalogue.Should().BeNull();
     }
 
+    [Fact(DisplayName =
+        "When a curator publishes with the Tweet flag, then the tweet is sent through ITweetPoster without reserving or recording any daily X spend, because manual publish is deliberately uncounted (D6, #1992).")]
+    public async Task manual_publish_tweet_does_not_record_daily_spend()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcastResolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
+        var spend = _mocker.GetMock<IXDailyPostSpendStore>();
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Outcome!.Tweeted.Should().BeTrue();
+        _tweeted.Should().NotBeNull();
+        spend.Verify(s => s.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        spend.Verify(s => s.ReleaseAsync(It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Theory(DisplayName =
         "When X holds the content already (duplicate refused) or accepted it but the save failed, then the publish outcome reports Tweeted=true without a failed-tweet payload, because the content is on X and Tweeted=false would invite a double post (#1205).")]
     [InlineData(TweetSendStatus.DuplicateForbidden)]

@@ -99,23 +99,43 @@ Cross-repo: the order UI and the hero read are Api / website / Worker work (comp
 - **Curator order changes mid-run:** the run uses the snapshot it read; the next run picks up the change.
 - **Order write is a command** (CQRS): `PUT`/`POST` answers an empty 202; the UI GETs the order to display it. Concurrent edits use an etag; the loser re-reads.
 
-## 6. The two uncounted tweet paths (#1203 follow-on)
+## 6. The two uncounted tweet paths (#1203 follow-on; D6 decided, #1992)
 
-PR #1960's reviewer noted that two callers post through `ITweetPoster.PostTweet` directly, **bypassing** `Tweeter.TryTweet` and so not counted against the daily budget (verified):
+Decision D6 (Jon, 22 Dec 2026): **exclude the two manual paths from the daily spend and document it now; count them in a separate follow-on ticket.** This section is the documentation. Nothing in this slice changes behaviour: neither path records spend.
 
-| Path | Evidence |
-| --- | --- |
-| Api manual publish (`EpisodePublishService` with the `Tweet` flag, a curator action) | `Cloud/Api/Services/Episodes/EpisodePublishService.cs` line 100 |
-| Poster console `PostProcessor`, direct `TweetEpisode` calls | `Console-Apps/Poster/PostProcessor.cs` lines 79 and 138 (via `TweetEpisode`, line 184) |
+The daily spend (`IXDailyPostSpendStore`, [x-daily-spend-guard.md](x-daily-spend-guard.md)) is reserved in exactly one place: `Tweeter.TryTweet` (`Class-Libraries/RedditPodcastPoster.Twitter/Posters/Tweeter.cs`, `TryReserveAsync` line 169, `ReleaseAsync` line 271, send line 212). `TweetPoster.PostTweet` (`Class-Libraries/RedditPodcastPoster.Twitter/Posters/TweetPoster.cs`) takes no spend store and records nothing. Verified on origin/main: `ITweetPoster.PostTweet` has exactly three production callers, one counted and two not.
 
-Correction for anyone reading `PostProcessor`: its line 164 calls `tweeter.Tweet(true)`, which **is** counted. Only the two `TweetEpisode` call sites are not.
+| Path | Counted? | Call site |
+| --- | --- | --- |
+| Automatic run: `Tweeter.TryTweet` (Indexer / Poster `tweeter.Tweet(...)`, including `PostProcessor` line 164 `tweeter.Tweet(true)`) | Yes: reserves a slot before the send, releases it when no billed post went out | `Tweeter.cs` line 212 |
+| 1. Api curator publish: `EpisodePublishService` when `EpisodePublishRequest.Tweet` is true (`POST /episode/publish` and the kind-scoped `film`, `newsreport`, `tvshowepisode` `/{id}/publish` routes) | **No** | `Cloud/Api/Services/Episodes/EpisodePublishService.cs` line 100 (`tweetPoster.PostTweet`); it does not depend on `IXDailyPostSpendStore` |
+| 2. Poster console `PostProcessor` targeted posts: a request naming an episode id (`TweetEpisode` at line 79), or a podcast name / id, which tweets that podcast's most recent untweeted episode (`TweetEpisode` at line 138) | **No** | `Console-Apps/Poster/PostProcessor.cs` lines 79 and 138, both through `TweetEpisode` whose send is line 186 (`tweetPoster.PostTweet`); it does not depend on `IXDailyPostSpendStore` |
 
-`docs/x-daily-spend-guard.md` does not state this exclusion (verified: no mention), and **no follow-on ticket exists**: #1203 is closed and a search of issues found only #1203 and #1947 on this topic. Both options below are therefore for Jon (D6), and either should be a ticket:
+The section as first drafted put the `TweetEpisode` send at line 184 (that is the method declaration; the send is line 186). Everything else in the first draft was confirmed. The Poster path with neither an episode id nor a podcast filter calls `tweeter.Tweet(true)` (line 164), which **is** counted.
 
-1. **Deliberately exclude**, and say so in x-daily-spend-guard.md: they are manual, curator-initiated, and bounded by hand; true daily X spend can exceed $2.00 by that amount; the X console spend cap is the backstop.
-2. **Count them** without blocking them: reserve a slot (so the day's autopost budget shrinks) but never refuse a manual post; or count and refuse. Moving the reservation into `TweetPoster` would cover every caller, but changes the release rules and is posting behaviour, so it is a separate ticket.
+### Behaviour and budget consequences
 
-Ranking is unaffected either way; if manual posts are counted, they reduce N for the automatic run.
+- A manual publish (path 1) or targeted Poster tweet (path 2) always sends, whatever the day's count: it is never refused when the budget is spent, and it never reads the store.
+- It does not take a slot, so it does not shrink the automatic run's cap. With the default `twitter__DailyBudgetDollars` 2.00 and `twitter__UrlPostCostDollars` 0.20 (10 posts per UTC day), the automatic run can still post 10 and manual posts add to that: **true X spend per day can exceed the budget by 0.20 dollars per manual post** (every post carries a URL and is billed at the Create-with-URL price).
+- The excess is bounded by hand: path 1 is a curator action on one item per request, and path 2 is an operator running the console for one item. Neither loops. The backstop for the worst case is the spend cap set in the X developer console.
+- The budgeted ranking (sections 3 and 5) is unaffected: it ranks the automatic run's candidates only. A manually published item drops out of automatic selection because `Tweeted` is set (post state is saved by the poster, and carried with the item on attach).
+- Every other rule of the manual paths is unchanged (`SentNotSaved` recovery, 402 handling, duplicate handling).
+
+### Follow-on ticket (text; not filed by this slice)
+
+**Title:** Count manual X posts against the daily spend (#1203 / #1947 follow-on)
+
+**Scope:** decide and implement how `EpisodePublishService` (Tweet flag) and `PostProcessor.TweetEpisode` are counted. Options: (a) reserve a slot without ever refusing a manual post (the day's automatic cap shrinks by the manual posts already sent; the count may exceed the cap), or (b) count and refuse once the cap is spent (a curator would get a clear refusal reason). Either could be built by moving the reserve/release into `TweetPoster.PostTweet` so every caller is covered, but that changes the release rules (`ReleasesDailySlot`) and is posting behaviour, so it needs Jon's decision on (a) or (b) first. Must keep `X daily spend guard` log prefixes stable, fail-closed semantics for the automatic run, Reddit, X request construction and Bluesky unchanged.
+
+**Acceptance:** `BusinessRules` tests whose DisplayName states the rule for each path (counted; refused or not at the cap; slot released when no billed post went out); the characterisation tests added with this slice (manual paths do not record spend) are replaced by the new rule; `x-daily-spend-guard.md` and this section updated; D2's N reflects manual posts.
+
+### Characterisation tests (pin today's behaviour)
+
+- `EpisodePublishServiceRules`: a publish with `Tweet` sends through `ITweetPoster` and never touches `IXDailyPostSpendStore`.
+- `ManualTweetPathsUncountedRules` (Twitter.Tests): `TweetPoster` (the shared sender both manual paths use) takes no `IXDailyPostSpendStore`; `Tweeter` does.
+
+These pin the exclusion; the follow-on ticket replaces them.
+
 
 ## 7. Bluesky
 
