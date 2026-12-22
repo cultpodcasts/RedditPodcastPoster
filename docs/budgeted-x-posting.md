@@ -1,6 +1,6 @@
 # Budgeted X posting: rank eligible items, post the top N within the daily spend (design, #1947)
 
-Status: **design only, no code.** Several decisions are open (see [Decisions for Jon](#decisions-for-jon)); nothing here changes X, Reddit or Bluesky behaviour. Written against `origin/main` at `b1c0f2887` (21 Dec 2026). Claims marked **(unverified)** were not confirmed in this repo.
+Status: **approved by Jon, 22 Dec 2026 ("approve all recommendations")**: every recommendation in [Decisions for Jon](#decisions-for-jon) (D1 to D10) is accepted. Slice S1 (the pure ranker, #1989) is implemented in `RedditPodcastPoster.Twitter` (`XPostRanker`, consumed by `Tweeter` with an empty hero list and curator order via `IXPostRankingInputs`); the other slices are not. Nothing here changes Reddit, X request construction or Bluesky behaviour. Written against `origin/main` at `b1c0f2887` (21 Dec 2026). Claims marked **(unverified)** were not confirmed in this repo.
 
 Inputs from Jon (20 Dec 2026, relayed on #1947, binding): budget **$2/day by default, configurable**; "top" is **curator-ordered**; automation rules apply before curator order: (1) a **heroed** item is automatically eligible and prioritised inside the daily budget, (2) curator order next, (3) tie-break / fallback for un-ordered items is OPEN (default proposal: recency), (4) other rules such as parents with `alwaysPromoteAsHero` are OPEN.
 
@@ -54,7 +54,7 @@ The ranker receives exactly the items the existing providers return today; it do
 1. **Hero first.** An eligible item that is in the Worker hero list ranks above all others, automatically, with no curator action.
 2. **Curator order.** Remaining items that have a stored curator rank, ascending by rank.
 3. **Fallback for un-ordered items.** Newest release first (`ReleaseUtc` descending), the same order used today. OPEN: Jon may want another rule.
-4. **Final tie-break (deterministic).** Equal on all of the above: earlier release first, then item id ascending, so two runs never disagree about the order.
+4. **Final tie-break (deterministic).** Equal on all of the above (same release time): item id ascending, so two runs never disagree about the order. The full key is: hero, curator rank, release time newest first, episode id.
 
 Heroes are ordered among themselves by the same rules 2 to 4 (curator order if present, else newest first). OPEN rules to add later: parents with `alwaysPromoteAsHero` (note: that flag already causes an episode to be appended to the hero list within 7 days of release, so for those items rule 1 may already cover it, once the hero list can be read).
 
@@ -151,7 +151,7 @@ Each behaviour change ships a `BusinessRules/**` test whose `DisplayName` states
 | D5 | Podcasts-before-catalogue | Keep it, or rank podcasts and catalogue together | Rank together |
 | D6 | The two uncounted manual paths | Exclude and document, or count (non-blocking or blocking) | Exclude and document now; ticket the count |
 | D7 | Bluesky | Unchanged, or follow the same ranking | Unchanged |
-| D8 | Tie-break and fallback for un-ordered items | Recency (proposed), or another rule | Recency, then earlier release, then id |
+| D8 | Tie-break and fallback for un-ordered items | Recency (proposed), or another rule | Curator rank, then release time newest first, then episode id |
 | D9 | Other rules | Include parents with `alwaysPromoteAsHero` as rule 1b, others | Defer until the hero list is readable |
 | D10 | Per-day vs rolling budget | Per UTC day (matches the guard), or a rolling 24h | Per UTC day |
 

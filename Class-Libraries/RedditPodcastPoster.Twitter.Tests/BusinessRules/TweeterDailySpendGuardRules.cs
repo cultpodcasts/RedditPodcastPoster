@@ -24,6 +24,11 @@ public class TweeterDailySpendGuardRules
 {
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
+
+    private int _releaseOffset;
+
+    /// <summary>Each episode created is older than the one before, so recency ranking keeps creation order (#1989).</summary>
+    private DateTime NextRelease() => DomainTestFixture.UtcToday.AddHours(-1 - _releaseOffset++);
     private readonly FakeTimeProvider _time;
 
     public TweeterDailySpendGuardRules()
@@ -53,7 +58,7 @@ public class TweeterDailySpendGuardRules
     private PodcastEpisode CreateEpisode()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
     }
 
     private void SetupPodcasts(params PodcastEpisode[] items) =>
@@ -99,7 +104,7 @@ public class TweeterDailySpendGuardRules
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Never());
         VerifyPosted(third, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
         _mocker.GetMock<ILogger<Tweeter>>().Verify(
             x => x.Log(
                 LogLevel.Warning,
