@@ -205,7 +205,7 @@ public class D1SearchSharedTokenRules
         // Assert
         _mocker.GetMock<ILogger<D1SearchTokenSource>>().Invocations
             .Where(i => i.Method.Name == nameof(ILogger.Log))
-            .Select(i => (LogLevel)i.Arguments[0])
+            .Select(i => (LogLevel)i.Arguments[0]!)
             .Should().Equal(LogLevel.Warning);
     }
 
