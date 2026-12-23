@@ -63,8 +63,8 @@ public sealed partial class D1SearchIndexWriter(
 
     /// <summary>
     /// Every body this writer sends is serialised here, so the #1706 podcast id keys are gated in one place: they are
-    /// written only while <see cref="D1SearchConnection.SendPodcastIds"/> is on (default off), because the Worker
-    /// rejects unknown keys until Api migration 0007 and the Worker that accepts them are live.
+    /// written only while <see cref="D1SearchConnection.SendPodcastIds"/> is on (default on), and off for a Worker that
+    /// does not accept them: a Worker without Api migration 0007 rejects unknown keys.
     /// </summary>
     private readonly JsonSerializerOptions _json = CreateJson(connection);
     private int _loggedUnusable;

@@ -152,25 +152,15 @@ flowchart LR
   returned unchanged.
 - **One index:** the Functions write the **production** D1 index only (there are no preview Functions; Jon,
   17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`. With an `api://` `entra:Scope` (#1918) only `d1Search:Enabled` and `api:Endpoint` are needed.
-- **Podcast ids (#1706):** `d1Search:SendPodcastIds` (bicep `d1SearchSendPodcastIds`, **false** by default) gates the
-  `podcastSpotifyId` and `podcastYouTubeId` keys on episode documents, in the one writer that serialises every request
-  (drip, reconcile, push mirror, episode move, rebuild load). The Worker rejects unknown keys with a 400, so switch it
-  on only after Api migration `0007_podcast_ids.sql` is applied to production and the Worker from Api PR #384 is live.
-  While it is off, the keys are never sent and existing rows stay NULL.
-  - **Durable flip:** `param d1SearchSendPodcastIds = true` in `Infrastructure/functions.bicepparam` (next to
-    `d1SearchProductionEnabled`), by a later PR. That is an `Infrastructure/**` change, so it runs a full provision (mind
-    `PROVISION_LATCH`). A hand-set app setting `d1Search__SendPodcastIds=true` is only a stop-gap: `deploy.yml` re-applies
-    the bicep default `false` on every provision and silently turns it off again.
-  - **Order after the flag is on:** run `HydrateEpisodePodcastProjections` (dry-run, then apply), then an incremental
-    reconcile. Run both only after the flag is on, or the re-sent documents carry no ids. A console run needs
-    `d1Search:SendPodcastIds=true` in its own settings too: an upsert without the keys writes NULL over them.
-  - **Rows the hydrate misses:** an episode saved after this code shipped but before the flag was on already has the ids
-    in its projection, so the hydrate skips it, and a reconcile (`--full` too) does not re-send a row whose `modifiedAt`
-    is unchanged. Its D1 row stays NULL until the episode is next saved, or until a rebuild load re-sends every
-    document. Switch the flag on soon after the merge to keep this set small.
-  - **Churn while off:** until episodes are hydrated, every episode of a changed podcast that has a Spotify or YouTube id
-    is `IsBehind` and is re-sent as `ParentChanged`. With the flag off the wire body is identical, so this is D1 write
-    churn with no effect; it stops once the episodes are hydrated or re-saved.
+- **Podcast ids (#1706):** episode documents carry the parent podcast's `podcastSpotifyId` and `podcastYouTubeId`.
+  `d1Search:SendPodcastIds` gates the two keys in the one writer that serialises every request (drip, reconcile, push
+  mirror, episode move, rebuild load). It is **on**: production sets `param d1SearchSendPodcastIds = true` in
+  `Infrastructure/functions.bicepparam`, and the code default is true, so a console needs no setting. It needs Api
+  migration `0007_podcast_ids.sql` and the Worker from Api PR #384 (a Worker without them answers 400).
+  - **The keys must not be left out:** the Worker's upsert writes every column, so a writer without them writes NULL
+    over stored ids. Do not run a D1 writer built from a checkout older than #1706, and do not set the flag to false.
+  - **Backfill:** run `HydrateEpisodePodcastProjections` (dry run, then `--apply`), then `D1SearchReconcile` (dry run,
+    then `--write`; expect drift above the threshold, so it needs `--allow-drift`). Both before the search engine flip.
 - **Switch:** `d1Search:Enabled` (bicep `d1SearchProductionEnabled`, **false** until Jon's OK). Enabled without
   endpoint or credentials is skipped with one warning. Other console apps have no D1 writer settings, so they never
   write D1. The one exception is `D1SearchReconcile` (SP-2.2): it reuses `api:Endpoint` and `auth0client:Domain` /

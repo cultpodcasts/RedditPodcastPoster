@@ -361,12 +361,12 @@ public class D1SearchIndexWriterTests
     }
 
     [Fact(DisplayName =
-        "With d1Search:SendPodcastIds off (the default), neither podcast id key is sent even when the document has " +
-        "them, because the search Worker rejects unknown keys until Api migration 0007 and its Worker are live (#1706).")]
+        "With d1Search:SendPodcastIds off, neither podcast id key is sent even when the document has them, so the writer " +
+        "can be used against a search Worker that rejects unknown keys (#1706).")]
     public async Task sends_no_podcast_id_keys_when_the_flag_is_off()
     {
         // Arrange
-        _options.SendPodcastIds.Should().BeFalse("the flag defaults to off");
+        _options.SendPodcastIds = false;
         var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
         var document = DocumentWithPodcastIds("4mhwtKjyV3b5JgS2Ck7yqB", "UCabcdefghijklmnopqrstuv");
 
@@ -387,6 +387,7 @@ public class D1SearchIndexWriterTests
     public async Task rebuild_load_sends_no_podcast_id_keys_when_the_flag_is_off()
     {
         // Arrange
+        _options.SendPodcastIds = false;
         var sut = _mocker.CreateInstance<D1SearchIndexWriter>();
         var document = DocumentWithPodcastIds("4mhwtKjyV3b5JgS2Ck7yqB", "UCabcdefghijklmnopqrstuv");
 
@@ -397,6 +398,21 @@ public class D1SearchIndexWriterTests
         var sent = _handler.Bodies.Single().GetProperty("upserts")[0];
         sent.TryGetProperty("podcastSpotifyId", out _).Should().BeFalse();
         sent.TryGetProperty("podcastYouTubeId", out _).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A writer with no SendPodcastIds setting of its own sends the podcast ids, because the search Worker's upsert " +
+        "writes every column and an omitted key would write NULL over a stored id (#1706).")]
+    public void sends_podcast_ids_unless_switched_off()
+    {
+        // Arrange
+        var sut = new D1SearchOptions();
+
+        // Act
+        var sends = sut.SendPodcastIds;
+
+        // Assert
+        sends.Should().BeTrue();
     }
 
     private D1SearchOptions Configured() => new()
