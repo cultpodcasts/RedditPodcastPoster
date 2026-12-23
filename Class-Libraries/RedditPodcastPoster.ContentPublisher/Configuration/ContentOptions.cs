@@ -2,6 +2,7 @@ namespace RedditPodcastPoster.ContentPublisher.Configuration;
 
 public class ContentOptions
 {
+    public const string DefaultTvShowLinksKey = "tvshow-links";
     public const string DefaultSitemapKeyPrefix = "sitemap";
     public const string DefaultSitemapSiteOrigin = "https://cultpodcasts.com";
 
@@ -14,6 +15,12 @@ public class ContentOptions
     public required string LanguagesKey { get; set; }
     public required string DiscoveryInfoKey { get; set; }
     public required string SearchSuggestionsKey { get; set; }
+
+    /// <summary>
+    /// R2 key of the public TV show watch links (RPP #1895), served by the Api Worker <c>GET /tvshow-links</c>.
+    /// Defaulted, not <c>required</c>, so a host with no <c>content:TvShowLinksKey</c> setting still works.
+    /// </summary>
+    public string TvShowLinksKey { get; set; } = DefaultTvShowLinksKey;
 
     /// <summary>
     /// R2 key prefix (folder) of the hubs-only sitemap files in <see cref="BucketName"/>: <c>{prefix}/sitemap.xml</c>

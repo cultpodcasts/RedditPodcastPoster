@@ -139,10 +139,11 @@ SubmitUrl -r `
 | `people` | `R2PublishProcessor` — People register to R2 |
 | `search-suggestions` | `R2PublishProcessor` — typeahead match index to R2 (subjects, podcasts, TV shows, news organisations, films; films carry `id`) |
 | `subjects` | `R2PublishProcessor` — subjects name list to R2 |
+| `tvshow-links` | `R2PublishProcessor` — TV show watch links to R2 ([docs/tv-show-watch-links.md](../docs/tv-show-watch-links.md)) |
 | `homepage` | `R2PublishProcessor` — homepage JSON to R2 |
-| `lookups` | languages + people + search-suggestions + subjects, then flairs (**not** homepage / feed) |
+| `lookups` | languages + people + search-suggestions + subjects + tvshow-links, then flairs (**not** homepage / feed) |
 | `flairs` | `FlairPublishProcessor` — subject flairs to R2 (from Cosmos) |
-| `all` | R2 languages+people+search-suggestions+homepage, then flairs |
+| `all` | R2 languages+people+search-suggestions+homepage+tvshow-links, then flairs |
 
 ```text
 PublishR2
@@ -150,6 +151,7 @@ PublishR2 people
 PublishR2 homepage
 PublishR2 search-suggestions
 PublishR2 subjects
+PublishR2 tvshow-links
 PublishR2 lookups
 PublishR2 flairs
 PublishR2 all

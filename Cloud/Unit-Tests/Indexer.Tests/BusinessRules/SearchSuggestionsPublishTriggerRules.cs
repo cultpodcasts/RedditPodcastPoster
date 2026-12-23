@@ -50,6 +50,28 @@ public class SearchSuggestionsPublishTriggerRules
         VerifyPurgeLogged(Times.Once());
     }
 
+    [Theory(DisplayName =
+        "The weekly timer publishes the TV show watch links, even when the search-suggestions publish then fails, because it is their backstop (RPP #1895).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Timer_PublishesTvShowLinks(bool suggestionsFail)
+    {
+        // Arrange
+        if (suggestionsFail)
+        {
+            _mocker.GetMock<ISearchSuggestionsPublisher>()
+                .Setup(x => x.PublishSearchSuggestions(It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("synthetic failure"));
+        }
+
+        // Act
+        await Record.ExceptionAsync(Run);
+
+        // Assert
+        _mocker.GetMock<ITvShowLinksPublisher>()
+            .Verify(x => x.PublishTvShowLinks(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact(DisplayName = "When the weekly publish throws, then the failure propagates and no purge command is logged.")]
     public async Task Failure_NoPurgeCommand()
     {
