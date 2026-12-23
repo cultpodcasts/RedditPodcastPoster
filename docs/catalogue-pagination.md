@@ -330,9 +330,11 @@ unchanged (even hours → passes 1–2, odd → 3–4).
 **Expensive Spotify (2b):** hours `0/6/12/18` (lower pair) and `3/9/15/21` (upper pair); within the
 pair, `(hour / 6) % 2` picks which pass gets the turn — each batch twice a day.
 
-**Expensive YouTube (2c):** still once a day (same quota as before), rotating by `DayOfYear % 4`:
-pass 1 at hour 0, pass 2 at hour 0, pass 3 at hour 3, pass 4 at hour 3. Each batch gets a turn every
-4 days, always on a YouTube-resolving hour.
+**Expensive YouTube (2c):** still once a day (same quota as before), rotating by
+`(whole days since 31 Dec 2025) % 4` (`ExpensiveYouTubeRotationOriginUtc`): pass 1 at hour 0, pass 2
+at hour 0, pass 3 at hour 3, pass 4 at hour 3. Each batch gets a turn every 4 days, always on a
+YouTube-resolving hour. The count is continuous across year ends; the former day-of-year count
+restarted at 1 each January and repeated or skipped a batch (#2011).
 
 **Uploads-head still covers skip-expensive hours.** Batches that are not on today's expensive-YouTube
 turn keep `SkipExpensiveYouTubeQueries` set. The hourly indexer still sets `UseYouTubeIndexingHints`

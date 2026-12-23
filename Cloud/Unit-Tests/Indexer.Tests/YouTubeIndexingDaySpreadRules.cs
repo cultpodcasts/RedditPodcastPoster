@@ -1,6 +1,5 @@
 using FluentAssertions;
 using Indexer.Services;
-using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using Xunit;
 
 namespace Indexer.Tests;
@@ -9,7 +8,7 @@ public class YouTubeIndexingDaySpreadRules
 {
     private const int IndexPasses = 4;
 
-    private static DateTime DayOrigin => DomainTestFixture.UtcToday;
+    private static DateTime DayOrigin => HourlyIndexingSchedule.ExpensiveYouTubeRotationOriginUtc;
 
     [Theory(DisplayName =
         "A podcast in a given indexer pass receives YouTube resolving on exactly four UTC hours per day at the expected slots for its batch half.")]
