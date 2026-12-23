@@ -34,7 +34,7 @@ After a command the client GETs the item. With the flag off the **read** routes 
 | `POST StagedSubmissions/{id}/approve` | Command | `supervise`, `admin` | Needs `If-Match`. Runs the normal commit with the stored decision. |
 | `POST StagedSubmissions/{id}/return` | Command | `supervise`, `admin` | Needs `If-Match` and a non-blank `reason`. Back to `Staged`, decision cleared. |
 | `POST StagedSubmissions/bulk-approve` | Command | `supervise`, `admin` | Up to 50 distinct items, each with its own ETag; 200 with one outcome per item. See [staged-submission-bulk-approve.md](staged-submission-bulk-approve.md). |
-| `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | 403 for `curate:supervised`. "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. 200 with one outcome per item. |
+| `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. 200 with one outcome per item. |
 
 Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`, which decides even alongside `curate`) never commits ([below](#supervised-curators-never-commit-2021));
 **Supervisor** is `supervise` or `admin` (admin implies supervise, Jon 12 Dec 2026), and a caller holding `curate:supervised` is never a supervisor, even with `supervise`.

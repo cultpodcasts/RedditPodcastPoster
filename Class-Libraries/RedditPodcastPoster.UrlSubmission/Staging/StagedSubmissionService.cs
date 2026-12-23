@@ -34,10 +34,6 @@ public sealed class StagedSubmissionService(
     IStagedSubmissionClaimStore claimStore,
     IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
 {
-    /// <summary>A supervised curator's submit that cannot be staged: nothing is written (#2021).</summary>
-    public const string SupervisedNotStagedMessage =
-        "Nothing was submitted: this link is already in the catalogue or would change it, and a supervised curator cannot.";
-
     public Task<StageOutcome> Stage(
         Uri url,
         StagedSubmissionSubmitter submitter,
@@ -65,6 +61,10 @@ public sealed class StagedSubmissionService(
         return StageCore(urls[0], urls, StagedSubmissionSource.Discovery, discoveryResultId, submitter,
             indexingContext, submitOptions, cancellationToken);
     }
+
+    /// <summary>A supervised curator's submit that cannot be staged: nothing is written (#2021).</summary>
+    public const string SupervisedNotStagedMessage =
+        "Nothing was submitted: this link is already in the catalogue or would change it, and a supervised curator cannot.";
 
     private async Task<StageOutcome> StageCore(
         Uri url,
