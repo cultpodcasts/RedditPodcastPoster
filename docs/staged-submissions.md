@@ -122,7 +122,7 @@ A signed-out submit lands in the Worker's D1 `submissions` queue. `POST api/Stag
 
 Jon's decisions, 23 Dec 2026: a dedicated route that is 404 with the flag off and never submits immediately; a link already in the catalogue writes nothing, even where a submit would enrich it; anyone with `curate` may promote, supervised curators included.
 
-**Supervised curators are staged for a supervisor** (Jon, 23 Dec 2026). A caller who also holds `curate:supervised` is recorded as `permission: curate:supervised`, supervised, so no direct commit takes the item, by them or anyone else; only a supervisor's approval of a reviewed item commits it. Promote itself only stages. Their Add goes to supervisor review from #2021 (PR #2022); until that is merged the existing `commit` route refuses it (403), and the item waits or expires.
+**Supervised curators are staged for a supervisor** (Jon, 23 Dec 2026). A caller who also holds `curate:supervised` is recorded as `permission: curate:supervised`, supervised, so no direct commit takes the item, by them or anyone else; only a supervisor's approval of a reviewed item commits it. Promote itself only stages. Their Add sends the item to supervisor review ([below](#supervised-curators-never-commit-2021)).
 
 The answer is a command outcome `{ outcome, staged?, message? }`, never the document:
 
