@@ -28,6 +28,15 @@ For `--help` on CommandLineParser apps, pass `-- --help` after `dotnet run` (or 
 
 ## Core pipeline
 
+### Hero promotion sign-in (Index, SubmitUrl)
+
+`Index` and `SubmitUrl` promote hero episodes through the api Worker with **your own** Entra token from the Azure CLI ([#2023](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2023)). No secret is stored, and they do not use Auth0 for this.
+
+1. `az login --tenant <tenant id>`
+2. In the shared user secrets: `entra:Scope` (`api://<appId>/.default`, the api Worker's app registration) and `entra:TenantId`. Remove `auth0client:ClientId` and `auth0client:ClientSecret`; keep `auth0client:Domain` and `auth0client:Audience`, which the search writer still uses.
+
+The api Worker must accept a person's token on `POST /hero-curation/episodes`, and your account needs the `HeroCuration.Write` app role (#2023; Api change and Entra set-up). Without any of these the run still processes its episodes, logs `Hero auto-promote: failed posting` and does not promote them. Search writes keep their own Auth0 client (`d1Search:ClientId` / `ClientSecret`).
+
 ### Index
 
 **Purpose:** Index episodes for one or more podcasts (local equivalent of indexer work).

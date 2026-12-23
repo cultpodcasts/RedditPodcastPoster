@@ -449,6 +449,8 @@ Local console override (Bot Fight testing only): `dotnet user-secrets set "api:E
 
 **Long-term:** upgrade the zone to Pro and add a WAF skip for Bearer on `/hero-curation`, then set `Api-Endpoint` back to `https://api.cultpodcasts.com`. Detail: Api repo `docs/hero-curation-m2m-edge.md`.
 
+**Consoles (#2023):** `Index` and `SubmitUrl` send the developer's own Azure CLI Entra token for hero curation, never an Auth0 token; see [Console-Apps/README.md](../Console-Apps/README.md#hero-promotion-sign-in-index-submiturl).
+
 **Edge M2M token cache (#1917):** the `auth0client` token is cached process-wide (`Auth0ClientTokenCache`, singleton) until `expires_in` minus 60 s, single-flight, and dropped on a 401 from the Edge API. Auth0 Free caps M2M tokens at 1,000, and the uncached client minted about 18 a day (one per hero-promote). The fix takes effect on the next deploy; each fresh host process still mints one.
 
 **Managed identity (#1918):** when `entra__Scope` is an `api://` scope (Key Vault secret `Entra-ApiScope`, required by provision), the api and indexer apps send their user-assigned identity's Entra token on the hero-curation `POST` and `GET` (and the D1 search writer) instead of the Auth0 token. Any other value, such as `off`, means Auth0. The `az keyvault secret set` command, switch-on order, verification and rollback: [search-platform/sync-and-replication.md](search-platform/sync-and-replication.md#managed-identity-instead-of-auth0-1918).
