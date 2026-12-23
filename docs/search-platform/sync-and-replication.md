@@ -162,7 +162,12 @@ flowchart LR
     `PROVISION_LATCH`). A hand-set app setting `d1Search__SendPodcastIds=true` is only a stop-gap: `deploy.yml` re-applies
     the bicep default `false` on every provision and silently turns it off again.
   - **Order after the flag is on:** run `HydrateEpisodePodcastProjections` (dry-run, then apply), then an incremental
-    reconcile. Run both only after the flag is on, or the re-sent documents carry no ids.
+    reconcile. Run both only after the flag is on, or the re-sent documents carry no ids. A console run needs
+    `d1Search:SendPodcastIds=true` in its own settings too: an upsert without the keys writes NULL over them.
+  - **Rows the hydrate misses:** an episode saved after this code shipped but before the flag was on already has the ids
+    in its projection, so the hydrate skips it, and a reconcile (`--full` too) does not re-send a row whose `modifiedAt`
+    is unchanged. Its D1 row stays NULL until the episode is next saved, or until a rebuild load re-sends every
+    document. Switch the flag on soon after the merge to keep this set small.
   - **Churn while off:** until episodes are hydrated, every episode of a changed podcast that has a Spotify or YouTube id
     is `IsBehind` and is re-sent as `ParentChanged`. With the flag off the wire body is identical, so this is D1 write
     churn with no effect; it stops once the episodes are hydrated or re-saved.
