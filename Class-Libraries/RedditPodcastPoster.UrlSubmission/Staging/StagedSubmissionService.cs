@@ -77,6 +77,10 @@ public sealed class StagedSubmissionService(
             indexingContext, submitOptions, cancellationToken);
     }
 
+    /// <summary>A supervised curator's submit that cannot be staged: nothing is written (#2021).</summary>
+    public const string SupervisedNotStagedMessage =
+        "Nothing was submitted: this link is already in the catalogue or would change it, and a supervised curator cannot.";
+
     private async Task<StageOutcome> StageCore(
         Uri url,
         IReadOnlyList<Uri> allUrls,
@@ -91,9 +95,15 @@ public sealed class StagedSubmissionService(
         ArgumentNullException.ThrowIfNull(submitter);
         ArgumentNullException.ThrowIfNull(submitOptions);
 
+        // #2021: a supervised curator's website submit never runs the persisting submit. A discovery stage is left as
+        // it is: with a supervised submitter it only runs when a supervisor applies their submission.
+        var mayNotPersist = submitter.Supervised && source == StagedSubmissionSource.Website;
+
         if (!options.Value.Enabled)
         {
-            return StageOutcome.Immediate(await urlSubmitter.Submit(url, indexingContext, submitOptions));
+            return mayNotPersist
+                ? StageOutcome.Rejected(SupervisedNotStagedMessage)
+                : StageOutcome.Immediate(await urlSubmitter.Submit(url, indexingContext, submitOptions));
         }
 
         if (BbcNewsSubmitRejection.Applies(url))
@@ -218,6 +228,11 @@ public sealed class StagedSubmissionService(
         else if (!hasPlan && !hasGateHold)
         {
             // Enrich, already-exists or removed: no plan, so the persisting submit runs as today.
+            if (mayNotPersist)
+            {
+                return StageOutcome.Rejected(SupervisedNotStagedMessage);
+            }
+
             return StageOutcome.Immediate(await urlSubmitter.Submit(
                 url,
                 indexingContext,

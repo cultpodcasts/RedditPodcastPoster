@@ -668,8 +668,25 @@ public class StagedSubmissionCommitterRules
         _writeCalls.Should().Be(0);
     }
 
-    [Fact(DisplayName = "only the supervised curator who staged the item may send it for review")]
-    public async Task OnlyTheSupervisedSubmitterMayAdd()
+    [Fact(DisplayName = "a supervised curator may not send someone else's staged item to review, and nothing changes")]
+    public async Task OnlyTheSubmitterMayAdd()
+    {
+        // Arrange
+        _document = Staged(supervised: true);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.SubmitForSupervisorReview(_document.Id, null, _fixture.Create<string>(), PodcastEpisode(), null);
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotPermitted);
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "a supervised curator's own staged item goes to review even if it was not recorded as supervised, and is recorded so")]
+    public async Task OwnUnflaggedItemGoesToReview()
     {
         // Arrange
         _document = Staged(supervised: false);
@@ -679,8 +696,10 @@ public class StagedSubmissionCommitterRules
         var outcome = await sut.SubmitForSupervisorReview(_document.Id, null, _document.Submitter.Subject, PodcastEpisode(), null);
 
         // Assert
-        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotPermitted);
-        _document.State.Should().Be(StagedSubmissionState.Staged);
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.AwaitingSupervisorReview);
+        _document.Submitter.Supervised.Should().BeTrue();
+        _document.Submitter.Permission.Should().Be("curate:supervised");
+        _writeCalls.Should().Be(0);
     }
 
     [Fact(DisplayName = "a supervisor outside the captured supervisor list may not approve, and nothing is committed")]

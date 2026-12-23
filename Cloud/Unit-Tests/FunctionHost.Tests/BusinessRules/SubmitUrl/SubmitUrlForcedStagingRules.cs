@@ -88,6 +88,41 @@ public class SubmitUrlForcedStagingRules
         _seen.StagingSubmitter.Should().NotBeNull();
     }
 
+    [Theory(DisplayName =
+        "Flag on: a supervised curator who also holds curate is always staged, recorded as supervised, whatever the header says (#2021).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task supervised_curator_with_curate_is_always_staged(bool header)
+    {
+        // Arrange
+        var subject = _fixture.CreateTitle();
+
+        // Act
+        await Handle(Principal(subject, "curate", "curate:supervised"), header, flagOn: true);
+
+        // Assert
+        _seen!.StageRequested.Should().BeTrue();
+        _seen.CanResolveServiceLinkConflict.Should().BeFalse();
+        _seen.StagingSubmitter!.Permission.Should().Be("curate:supervised");
+        _seen.StagingSubmitter.Supervised.Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "Flag off: a supervised curator's submit is refused and nothing is submitted (#2021).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task supervised_curator_is_refused_with_staging_off(bool header)
+    {
+        // Arrange
+        var subject = _fixture.CreateTitle();
+
+        // Act
+        await Handle(Principal(subject, "curate", "curate:supervised"), header, flagOn: false);
+
+        // Assert
+        _mocker.GetMock<ISubmitUrlService>().Verify(
+            s => s.SubmitAsync(It.IsAny<SubmitUrlRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact(DisplayName =
         "Flag on: a curate caller without the header keeps the existing immediate submit (no staging requested, no submitter) (#1864).")]
     public async Task curate_without_header_is_unchanged()

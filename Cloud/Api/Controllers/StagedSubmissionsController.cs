@@ -28,7 +28,7 @@ namespace Api.Controllers;
 /// committable and discardable when it is off. A supervised Add is rejected with the flag off (committer <c>Disabled</c>, 404, #1849).
 /// Provisional rules until the proposal's open points are settled: another subject's item is 404 for a submitter
 /// (never 403); a curator's list defaults to every item (mine off), and a submitter's list is always their own.
-/// Curators (<c>curate</c>, <c>curate:supervised</c>) and supervisors (<c>supervise</c>) read any item. A supervised-only commit moves the item to
+/// Curators (<c>curate</c>, <c>curate:supervised</c>) and supervisors (<c>supervise</c>) read any item. A supervised curator's commit (curate:supervised, with or without curate) moves their own item to
 /// AwaitingSupervisorReview rather than committing it.
 /// </summary>
 public class StagedSubmissionsController(
@@ -175,6 +175,12 @@ public class StagedSubmissionsController(
                 if (string.IsNullOrWhiteSpace(ctx.Subject))
                 {
                     return await Unauthorised(ctx, c);
+                }
+
+                if (ctx.HasScope(SupervisedCuratorScope))
+                {
+                    return await ctx.Json(HttpStatusCode.Forbidden,
+                        new { Message = "A supervised curator cannot commit: send your own items to supervisor review." }, c);
                 }
 
                 var items = await stagedSubmissionBulkCommitter.CommitHighConfidence(
@@ -537,7 +543,8 @@ public class StagedSubmissionsController(
 
         var indexingContext = CuratorIndexingContext.Create(indexerOptions.Value);
         // Only a full curator (curate) commits directly; a supervised-only curator's Add goes to supervisor review.
-        var outcome = ctx.HasScope(CuratorScope)
+        // A supervised curator also holds curate, so curate:supervised decides: their Add only goes to review (#2021).
+        var outcome = ctx.HasScope(CuratorScope) && !ctx.HasScope(SupervisedCuratorScope)
             ? await stagedSubmissionCommitter.Commit(stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
             : await stagedSubmissionCommitter.SubmitForSupervisorReview(
                 stagedSubmissionId, ifMatch, ctx.Subject, decision, null, ct);

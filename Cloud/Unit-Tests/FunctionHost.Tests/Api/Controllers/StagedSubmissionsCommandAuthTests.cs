@@ -267,6 +267,46 @@ public class StagedSubmissionsCommandAuthTests
             Times.Never);
     }
 
+    [Fact(DisplayName =
+        "A supervised curator's Add never commits, even though they also hold curate: the item goes to supervisor review (#2021).")]
+    public async Task supervised_curator_with_curate_never_commits()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        _mocker.GetMock<IStagedSubmissionCommitter>()
+            .Setup(c => c.SubmitForSupervisorReview(id, ETag, Curator, It.IsAny<StagedSubmissionDecision>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(StagedCommitOutcome.Of(StagedCommitOutcomeKind.AwaitingSupervisorReview));
+        var sut = Build(enabled: true, scopes: ["curate", "curate:supervised"], subject: Curator, principalPresent: true);
+        var (req, _) = RequestWithIfMatch();
+
+        // Act
+        var result = await sut.Commit(req.Object, id, ValidBody(), req.Object.FunctionContext,
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(
+            c => c.Commit(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<StagedSubmissionDecision?>(),
+                It.IsAny<string>(), It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName = "A supervised curator cannot use Add all high-confidence: 403 and nothing is committed (#2021).")]
+    public async Task supervised_curator_cannot_commit_high_confidence()
+    {
+        // Arrange
+        var sut = Build(enabled: true, scopes: ["curate", "curate:supervised"], subject: Curator, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var result = await sut.CommitHighConfidence(req.Object, req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        _mocker.GetMock<IStagedSubmissionBulkCommitter>().VerifyNoOtherCalls();
+    }
+
     [Theory(DisplayName =
         "A commit outcome maps to its HTTP status: not found 404, stale ETag 412, lease held 409, not permitted 403.")]
     [InlineData(StagedCommitOutcomeKind.NotFound, HttpStatusCode.NotFound)]
