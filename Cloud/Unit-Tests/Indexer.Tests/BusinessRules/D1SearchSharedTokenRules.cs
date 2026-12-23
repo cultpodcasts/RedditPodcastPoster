@@ -192,6 +192,46 @@ public class D1SearchSharedTokenRules
     }
 
     [Fact(DisplayName =
+        "When Auth0 issues a token, then it is logged once at Warning, and a reused token is not, because production " +
+        "drops Information here and these lines count the metered issues.")]
+    public async Task issued_token_is_logged_at_warning()
+    {
+        // Arrange
+        await NewProcess().GetToken(CancellationToken.None);
+
+        // Act
+        await NewProcess().GetToken(CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<ILogger<D1SearchTokenSource>>().Invocations
+            .Where(i => i.Method.Name == nameof(ILogger.Log))
+            .Select(i => (LogLevel)i.Arguments[0])
+            .Should().Equal(LogLevel.Warning);
+    }
+
+    [Fact(DisplayName =
+        "When the token store does not answer, then it is abandoned after ten seconds and a token is obtained from " +
+        "Auth0, because a slow store must not stall indexing.")]
+    public async Task slow_store_falls_back_to_requesting_a_token()
+    {
+        // Arrange
+        _mocker.GetMock<ID1SearchWriterTokenStore>()
+            .Setup(x => x.GetAsync(It.IsAny<CancellationToken>()))
+            .Returns<CancellationToken>(async ct =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return null;
+            });
+        var sut = NewProcess();
+
+        // Act
+        var token = await sut.GetToken(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(60));
+
+        // Assert
+        token.Should().Be(_issuer.Issued.Single());
+    }
+
+    [Fact(DisplayName =
         "When the token is stored, read back and the store fails, then no log message contains the token or the " +
         "client secret, because both are credentials.")]
     public async Task token_and_secret_are_never_logged()

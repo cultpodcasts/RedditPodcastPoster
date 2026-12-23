@@ -105,8 +105,10 @@ flowchart LR
   or Api process, a deploy or the `D1SearchReconcile` console reads it before asking Auth0. A 401 drops it, and that
   process does not take the rejected token from the store again; the token it then gets replaces the stored one. A
   store failure or a slow store (10 s) only means a token is requested from Auth0, logged at Warning. Processes that
-  find no usable token at the same moment may each request one (there is no lease); the last write wins. Each request
-  is logged at Information (`Auth0 issued a new token`), so the logs count them.
+  find no usable token at the same moment may each request one (there is no lease); the last write wins. Each issued token
+  is logged at Warning (`Auth0 issued a new token`; production drops Information for this namespace), so the logs count
+  them. A 403 does not drop the token: after a missing grant or scope is fixed, a restart or deploy reuses the stored
+  token until it expires, so delete the `D1SearchWriterToken` document in `LookUps` to force a new one.
 - **Token exposure:** the stored token is a credential (up to a day of `write:search-index` on the api Worker), held
   in plain text in `LookUps`, like the X OAuth 2.0 tokens. Anyone who can read the Cosmos account can read it, and
   Azure's own account backups include it. It is not `IFileKeyed`, so CosmosDbDownloader, DatabasePublisher, PublishR2

@@ -88,7 +88,9 @@ public sealed class D1SearchTokenSource(
 
             var expires = timeProvider.GetUtcNow().AddSeconds(Math.Max(0, issued.ExpiresIn));
             _token = new CachedToken(issued.AccessToken, expires);
-            logger.LogInformation(
+            // Warning, not Information: production filters RedditPodcastPoster to Warning, and these lines (about one a
+            // day) are how Auth0's metered issues are counted (#1918).
+            logger.LogWarning(
                 "D1 search writer: Auth0 issued a new token, expiring {ExpiresUtc:O}.", expires);
             await SaveShared(issued.AccessToken, expires, cancellationToken);
             return issued.AccessToken;
