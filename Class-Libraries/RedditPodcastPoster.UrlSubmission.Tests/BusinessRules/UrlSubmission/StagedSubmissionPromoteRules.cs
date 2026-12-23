@@ -5,6 +5,12 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.Episodes.TestSupport.Fakes;
+using RedditPodcastPoster.Models.Films;
+using RedditPodcastPoster.Models.Services;
+using RedditPodcastPoster.PodcastServices.Abstractions.Categorisers;
+using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
+using RedditPodcastPoster.UrlSubmission.Tests.Support;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.Episodes;
@@ -137,21 +143,102 @@ public class StagedSubmissionPromoteRules
     }
 
     [Fact(DisplayName =
-        "when a film, TV episode or news report already stores the promoted link, then the link is already in the catalogue and no submit runs")]
-    public async Task promoted_link_owned_by_a_catalogue_item_is_already_in_catalogue()
+        "when a film stores the promoted streaming link and submit content types are off, then the link is already in the catalogue and no submit runs")]
+    public async Task promoted_streaming_link_held_by_a_film_is_already_in_catalogue()
     {
         // Arrange
-        _mocker.GetMock<ICatalogueOwnershipGuard>()
-            .Setup(x => x.FindOwner(Url, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CatalogueServiceUrlOwner(SubmitClassification.Film, null, _fixture.Create<Guid>()));
+        var url = IplayerUrl();
+        var film = new Film(_fixture.Create<string>()) { Services = Links(url) };
+        var lookup = RealLookup(new InMemoryEpisodeRepository());
+        lookup.GetMock<IFilmRepository>()
+            .Setup(x => x.GetBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .ReturnsAsync((Expression<Func<Film, bool>> predicate) => predicate.Compile()(film) ? film : null);
 
         // Act
-        var outcome = await Promote(Submitter());
+        var outcome = await Sut().StagePromoted(url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
 
         // Assert
         outcome.Kind.Should().Be(StageOutcomeKind.AlreadyInCatalogue);
         _saved.Should().BeEmpty();
         _submitCalls.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "when a podcast episode stores the promoted streaming link, then the link is already in the catalogue, because a streaming link has no channel owner to find it by")]
+    public async Task promoted_streaming_link_held_by_a_podcast_episode_is_already_in_catalogue()
+    {
+        // Arrange
+        var url = IplayerUrl();
+        var episodes = new InMemoryEpisodeRepository();
+        var episode = _fixture.Create<Episode>();
+        episode.Services = Links(url);
+        episodes.Seed(episode);
+        RealLookup(episodes);
+
+        // Act
+        var outcome = await Sut().StagePromoted(url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.AlreadyInCatalogue);
+        _saved.Should().BeEmpty();
+        _submitCalls.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "when nothing stores the promoted streaming link, then it is staged")]
+    public async Task promoted_unstored_streaming_link_is_staged()
+    {
+        // Arrange
+        RealLookup(new InMemoryEpisodeRepository());
+        _planned = NewItem();
+
+        // Act
+        var outcome = await Sut()
+            .StagePromoted(IplayerUrl(), Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        _saved.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "when a language hold hides that the link matches a stored item on another platform, then it is already in the catalogue and not staged")]
+    public async Task promoted_held_link_matching_a_stored_item_is_already_in_catalogue()
+    {
+        // Arrange
+        var held = LanguageHeld();
+        var matched = new SubmitResult(SubmitResultState.EpisodeAlreadyExists, SubmitResultState.None);
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .Callback<Uri, IndexingContext, SubmitOptions>((_, _, options) => _submitCalls.Add(options))
+            .ReturnsAsync((Uri _, IndexingContext _, SubmitOptions options) =>
+                options.EnforceLanguageGate ? held : matched);
+
+        // Act
+        var outcome = await Sut().StagePromoted(Url, Submitter(), new IndexingContext(),
+            new SubmitOptions(null, true, EnforceLanguageGate: true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.AlreadyInCatalogue);
+        _saved.Should().BeEmpty();
+        _submitCalls.Should().OnlyContain(x => x.PlanOnly);
+    }
+
+    private Uri IplayerUrl() => new($"https://www.bbc.co.uk/iplayer/episode/{_fixture.Create<Guid>():N}");
+
+    private static Dictionary<string, ServiceLink> Links(Uri url) => new(StringComparer.Ordinal)
+    {
+        [StreamingServiceWire.ToKey(StreamingService.BbcIplayer)] = new() { Url = url }
+    };
+
+    /// <summary>The real stored-URL lookup over fake repositories, with submit content types at their default (off).</summary>
+    private AutoMocker RealLookup(IEpisodeRepository episodes)
+    {
+        var lookup = new AutoMocker();
+        lookup.Use(Options.Create(new SubmitContentTypesOptions()));
+        lookup.Use(episodes);
+        lookup.Use<INonPodcastServiceAdapterResolver>(NonPodcastSubmitAdapterResolverSupport.Create());
+        _mocker.Use<IUrlMembershipLookup>(lookup.CreateInstance<UrlMembershipLookup>());
+        return lookup;
     }
 
     [Fact(DisplayName =

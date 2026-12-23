@@ -32,7 +32,7 @@ public sealed class StagedSubmissionService(
     ITvShowRepository tvShows,
     INewsOrganisationRepository newsOrganisations,
     IStagedSubmissionClaimStore claimStore,
-    ICatalogueOwnershipGuard catalogueOwnershipGuard,
+    IUrlMembershipLookup urlMembershipLookup,
     IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
 {
     private const string NothingToStageMessage =
@@ -122,7 +122,7 @@ public sealed class StagedSubmissionService(
 
         // A promote only ever creates a pending item (#2019), so it stops at anything the catalogue already stores.
         var promoting = source == StagedSubmissionSource.SignedOutQueue;
-        if (promoting && await catalogueOwnershipGuard.FindOwner(url, cancellationToken) != null)
+        if (promoting && await urlMembershipLookup.IsStored(url, cancellationToken))
         {
             return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
         }
@@ -191,8 +191,19 @@ public sealed class StagedSubmissionService(
         if (promoting)
         {
             // An enrich has a plan but changes a stored item, so the result state decides, not the plan.
-            if (planned.EpisodeResult is SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists
-                || planned.PodcastResult == SubmitResultState.PodcastRemoved)
+            var stored = planned;
+            if (planned.LanguageHold != null)
+            {
+                // A TV show or news parent gates the language before it matches its stored items, so look again without
+                // the gate (still plan-only) to see whether the link matches one on another platform.
+                stored = await urlSubmitter.Submit(
+                    url,
+                    indexingContext,
+                    submitOptions with { PlanOnly = true, Precomputed = precomputed, EnforceLanguageGate = false });
+            }
+
+            if (stored.EpisodeResult is SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists
+                || stored.PodcastResult == SubmitResultState.PodcastRemoved)
             {
                 return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
             }

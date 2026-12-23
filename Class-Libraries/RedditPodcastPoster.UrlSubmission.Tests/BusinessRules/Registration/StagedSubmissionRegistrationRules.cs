@@ -41,7 +41,7 @@ public class StagedSubmissionRegistrationRules
         services.AddSingleton(Mock.Of<IPodcastRepository>());
         services.AddSingleton(Mock.Of<ITvShowRepository>());
         services.AddSingleton(Mock.Of<INewsOrganisationRepository>());
-        services.AddSingleton(Mock.Of<ICatalogueOwnershipGuard>());
+        services.AddSingleton(Mock.Of<IUrlMembershipLookup>());
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
         // Act

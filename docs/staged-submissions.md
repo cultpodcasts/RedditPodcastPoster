@@ -123,7 +123,7 @@ The answer is a command outcome `{ outcome, staged?, message? }`, never the docu
 | `Rejected` | 422 | omitted | Refused (BBC News and other refusals), an ambiguous parent name, or nothing found to add: keep it; `message` says why. |
 | `InProgress` | 409 | omitted | Another request holds the staging claim: keep it and retry. |
 
-A body without a usable `url`, or a token without a subject, is 400 `{ message }`. Marking the row is the Worker's job (Api#353). A podcast episode that already holds the URL is found only through its channel or show owner, as for a website submit; the commit refuses a duplicate.
+A body without a usable `url`, or a token without a subject, is 400 `{ message }`. Marking the row is the Worker's job (Api#353). Stored links are checked under every recognised service key, streaming services included, on films (and film and TV show trailers), TV episodes, news reports and podcast episodes, whether or not `submitContentTypes:Enabled` is on.
 
 ## Flag-flip monitoring
 
