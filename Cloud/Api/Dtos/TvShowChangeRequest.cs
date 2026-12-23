@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using RedditPodcastPoster.Models.Services;
 
 namespace Api.Dtos;
 
@@ -16,6 +17,14 @@ public class TvShowChangeRequest : ServiceIdsChangeRequest
     /// <summary>TMDB series id. <c>0</c> clears; negative is a 400.</summary>
     [JsonPropertyName("tmdbId")]
     public int? TmdbId { get; set; }
+
+    /// <summary>
+    /// Watch links for the show (RPP #1895), a per-key patch like <c>FilmChangeRequest.services</c>: a blank
+    /// <c>url</c> and <c>image</c> removes the key; otherwise the key is resolved from the URL. A URL must be
+    /// absolute http(s). A URL on an unrecognised host is accepted under the key sent. Omitted = unchanged.
+    /// </summary>
+    [JsonPropertyName("services")]
+    public Dictionary<string, ServiceLink>? Services { get; set; }
 
     /// <summary>
     /// The trailers to keep, in display order, each with an optional new title. Trailers left out are removed;

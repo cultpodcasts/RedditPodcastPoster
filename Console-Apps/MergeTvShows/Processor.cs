@@ -167,6 +167,7 @@ public class Processor(
                 foreach (var source in sources)
                 {
                     latest.AdoptTrailersFrom(source);
+                    latest.AdoptServicesFrom(source);
                 }
 
                 return true;
@@ -217,9 +218,10 @@ public class Processor(
 
                 // A trailer attached to the source since it was read must move too: the source is about to go.
                 var latestSource = await tvShowRepository.GetTvShow(source.Id);
-                if (latestSource?.Trailers is { Count: > 0 })
+                if (latestSource?.Trailers is { Count: > 0 } || latestSource?.Services is { Count: > 0 })
                 {
-                    await tvShowRepository.Update(target.Id, latest => latest.AdoptTrailersFrom(latestSource).Count > 0);
+                    await tvShowRepository.Update(target.Id, latest =>
+                        latest.AdoptTrailersFrom(latestSource).Count > 0 | latest.AdoptServicesFrom(latestSource));
                 }
 
                 await tvShowRepository.Delete(source.Id);

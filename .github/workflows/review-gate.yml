@@ -34,7 +34,9 @@
 #     latest trusted verdict is a visible `acceptable` (walked via first parents, at most
 #     10 hops; a changes-requested verdict on the way blocks it). Filename overlap with
 #     main is allowed when those checks hold, so stacked PRs can sync main without a
-#     re-review. The `review-acceptable` label is kept. Rebases, feature commits, evil or
+#     re-review. When main and the PR both edited the same path, a merge still carries if the
+#     PR's own diff (its patch, context included, against main) is unchanged by the merge (#2004; own-diff
+#     rule in merge-only-tip.cjs). The `review-acceptable` label is kept. Rebases, feature commits, evil or
 #     divergent merges and unverifiable listings do not carry. An API error during the
 #     walk fails the status but keeps the label, so a re-run can heal it.
 # The label is removed on a new push (synchronize) unless it is carried, and on any run

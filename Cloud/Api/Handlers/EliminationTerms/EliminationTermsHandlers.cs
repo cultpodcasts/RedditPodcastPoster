@@ -1,0 +1,79 @@
+using Api.Dtos;
+using Api.Services.EliminationTerms;
+using Microsoft.Azure.Functions.Worker.Http;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+
+namespace Api.Handlers.EliminationTerms;
+
+/// <summary>Query: returns the term list, changes nothing.</summary>
+public interface IGetEliminationTermsHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c);
+}
+
+/// <summary>Command: adds a term (idempotent), acknowledges with an empty 202.</summary>
+public interface IPostEliminationTermHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, AddEliminationTermRequest body, CancellationToken c);
+}
+
+/// <summary>Command: removes a term (a missing term is a no-op), acknowledges with an empty 202.</summary>
+public interface IDeleteEliminationTermHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, string term, CancellationToken c);
+}
+
+public class GetEliminationTermsHandler(
+    IEliminationTermsRepository repository) : IGetEliminationTermsHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c)
+    {
+        var stored = await repository.Get();
+        var terms = EliminationTermsRules.NormaliseList(stored?.Terms ?? []);
+        return await ctx.Ok(new EliminationTermsResponse { Terms = terms.ToArray() }, c);
+    }
+}
+
+public class PostEliminationTermHandler(
+    IEliminationTermsRepository repository) : IPostEliminationTermHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, AddEliminationTermRequest body, CancellationToken c)
+    {
+        var invalid = EliminationTermsRules.ValidateForAdd(body.Term);
+        if (invalid is not null)
+        {
+            return await ctx.BadRequest(ApiErrorResponse.Failure(invalid), c);
+        }
+
+        var term = EliminationTermsRules.Normalise(body.Term);
+        var result = await repository.Change(stored => EliminationTermsRules.Add(stored, term), c);
+        return await ToResponse(ctx, result, c);
+    }
+
+    internal static async Task<HttpResponseData> ToResponse(
+        IHandlerContext ctx, EliminationTermsChangeResult result, CancellationToken c) =>
+        result.Status switch
+        {
+            EliminationTermsChangeStatus.Committed or EliminationTermsChangeStatus.Unchanged => ctx.Accepted(),
+            EliminationTermsChangeStatus.Rejected =>
+                await ctx.BadRequest(ApiErrorResponse.Failure(result.Rejection ?? "Bad request"), c),
+            _ => await ctx.Conflict(
+                ApiErrorResponse.Failure("The elimination terms were changed concurrently; retry."), c)
+        };
+}
+
+public class DeleteEliminationTermHandler(
+    IEliminationTermsRepository repository) : IDeleteEliminationTermHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, string term, CancellationToken c)
+    {
+        var invalid = EliminationTermsRules.ValidateForRemove(term);
+        if (invalid is not null)
+        {
+            return await ctx.BadRequest(ApiErrorResponse.Failure(invalid), c);
+        }
+
+        var result = await repository.Change(stored => EliminationTermsRules.Remove(stored, term), c);
+        return await PostEliminationTermHandler.ToResponse(ctx, result, c);
+    }
+}

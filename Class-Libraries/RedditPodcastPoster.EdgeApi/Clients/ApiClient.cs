@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Auth0.Clients;
 using RedditPodcastPoster.EdgeApi.Configuration;
+using RedditPodcastPoster.EdgeApi.Identity;
 using RedditPodcastPoster.PodcastServices.Abstractions.Heroes;
 
 namespace RedditPodcastPoster.EdgeApi.Clients;
@@ -14,25 +15,10 @@ public class ApiClient(
     HttpClient httpClient,
     IAuth0Client auth0Client,
     IOptions<ApiOptions> apiOptions,
+    IApiWorkerIdentityToken identityToken,
     ILogger<ApiClient> logger) : IApiClient
 {
     private readonly ApiOptions _apiOptions = apiOptions.Value;
-
-    public async Task Test()
-    {
-        var token = await auth0Client.GetClientToken();
-        httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        var response = await httpClient.GetAsync(new Uri(_apiOptions.Endpoint, "test"));
-        if (response.StatusCode != HttpStatusCode.OK)
-        {
-            InvalidateTokenOnUnauthorized(response.StatusCode, token);
-            logger.LogError("Edge API test endpoint failed with status {StatusCode}.", response.StatusCode);
-        }
-        else
-        {
-            logger.LogInformation("Edge API test endpoint succeeded.");
-        }
-    }
 
     public async Task AppendHeroEpisodes(IReadOnlyList<Guid> episodeIds, CancellationToken cancellationToken = default)
     {
@@ -41,7 +27,7 @@ public class ApiClient(
             return;
         }
 
-        var token = await auth0Client.GetClientToken();
+        var token = await GetToken(cancellationToken);
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_apiOptions.Endpoint, "hero-curation/episodes"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Content = JsonContent.Create(new AppendHeroEpisodesRequest
@@ -54,6 +40,7 @@ public class ApiClient(
         if (!response.IsSuccessStatusCode)
         {
             InvalidateTokenOnUnauthorized(response.StatusCode, token);
+
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (CloudflareChallengeResponse.LooksLikeBotChallenge(response.StatusCode, body))
             {
@@ -83,9 +70,36 @@ public class ApiClient(
             episodeIdList);
     }
 
+    public async Task<IReadOnlyList<Guid>> GetHeroEpisodeIds(CancellationToken cancellationToken = default)
+    {
+        var token = await GetToken(cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_apiOptions.Endpoint, "hero-curation/episodes"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            // The Worker route may not be deployed yet (cultpodcasts/Api#428): that is "no heroes", not a failure.
+            logger.LogInformation("Hero list read: hero-curation/episodes not found; treating as no heroes.");
+            return [];
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            InvalidateTokenOnUnauthorized(response.StatusCode, token);
+            response.EnsureSuccessStatusCode();
+        }
+
+        var body = await response.Content.ReadFromJsonAsync<HeroEpisodesResponse>(cancellationToken);
+        return body?.EpisodeIds ?? [];
+    }
+
+    /// <summary>#1918: the Functions send their managed-identity token when entra:Scope is set; otherwise Auth0.</summary>
+    private Task<string> GetToken(CancellationToken cancellationToken) =>
+        identityToken.IsEnabled ? identityToken.GetToken(cancellationToken) : auth0Client.GetClientToken();
+
     private void InvalidateTokenOnUnauthorized(HttpStatusCode statusCode, string rejectedToken)
     {
-        if (statusCode == HttpStatusCode.Unauthorized)
+        if (statusCode == HttpStatusCode.Unauthorized && !identityToken.IsEnabled)
         {
             // The cached M2M token was rejected (rotated secret, rebuilt client): the next call mints a fresh one.
             auth0Client.InvalidateClientToken(rejectedToken);
@@ -93,6 +107,12 @@ public class ApiClient(
     }
 
     private sealed class AppendHeroEpisodesRequest
+    {
+        [JsonPropertyName("episodeIds")]
+        public Guid[] EpisodeIds { get; init; } = [];
+    }
+
+    private sealed class HeroEpisodesResponse
     {
         [JsonPropertyName("episodeIds")]
         public Guid[] EpisodeIds { get; init; } = [];

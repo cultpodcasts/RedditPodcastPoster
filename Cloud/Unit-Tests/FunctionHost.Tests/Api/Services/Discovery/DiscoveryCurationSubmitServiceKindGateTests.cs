@@ -286,6 +286,7 @@ public class DiscoveryCurationSubmitServiceKindGateTests
         // Assert
         submitted.Status.Should().Be(DiscoveryCurationSubmitStatus.KindTargetConflict);
         submitted.Outcome!.ErrorsOccurred.Should().BeTrue();
+        submitted.Outcome.Conflict.Should().Be("KindTargetConflict");
         var item = submitted.Outcome.Results.Should().ContainSingle().Subject;
         item.DiscoveryItemId.Should().Be(result.Id);
         item.Error.Should().Contain(conflict.FilmUrl.ToString()).And.Contain(conflict.Service);

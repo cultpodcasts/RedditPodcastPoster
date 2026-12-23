@@ -16,6 +16,7 @@ using Api.Handlers.Subjects;
 using Api.Handlers.SubmitUrl;
 using Api.Handlers.SupportedLanguages;
 using Api.Handlers.TitleCasingRules;
+using Api.Handlers.XPostOrder;
 using FluentAssertions;
 using Xunit;
 
@@ -67,6 +68,8 @@ public class ApiIocTests
         [typeof(IPostDiscoveryCurationHandler)],
         [typeof(IGetDiscoveryScheduleHandler)],
         [typeof(IPutDiscoveryScheduleHandler)],
+        [typeof(IGetXPostOrderHandler)],
+        [typeof(IPutXPostOrderHandler)],
         [typeof(IGetSupportedLanguagesHandler)],
         [typeof(IPostSupportedLanguagesHandler)],
         [typeof(IDeleteSupportedLanguagesHandler)],

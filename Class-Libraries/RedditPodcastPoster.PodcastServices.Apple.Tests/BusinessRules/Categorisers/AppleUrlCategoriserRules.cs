@@ -85,4 +85,123 @@ public class AppleUrlCategoriserRules
         requests.Should().NotBeEmpty();
         requests[0].Released.Should().Be(criteria.Release - delay);
     }
+
+    private PodcastServiceSearchCriteria SpotifyCriteria(string showName, string publisher) =>
+        new(
+            ShowName: showName,
+            ShowDescription: _fixture.CreateTitle(),
+            Publisher: publisher,
+            EpisodeTitle: "The Zizians: Inside a trans death cult",
+            EpisodeDescription: _fixture.CreateTitle(),
+            Release: DomainTestFixture.UtcToday,
+            Duration: TimeSpan.FromMinutes(60))
+        {
+            SourceAuthority = Service.Spotify
+        };
+
+    private static AppleEpisode AppleEpisodeFor(long id) =>
+        new(id, "The Zizians: Inside a trans death cult", DomainTestFixture.UtcToday,
+            TimeSpan.FromMinutes(60), new Uri("https://podcasts.apple.com/us/podcast/x/id1504029211?i=" + id), string.Empty,
+            false);
+
+    [Fact(DisplayName =
+        "A Spotify-sourced Apple lookup for a podcast with no stored Apple id retries the Spotify show name " +
+        "when the stored podcast name finds no Apple show (#1980)")]
+    public async Task Resolve_retries_spotify_show_name_when_stored_name_finds_no_apple_show()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcast(
+            _fixture.CreateYouTubeChannelId(), TimeSpan.Zero.Ticks, _fixture.CreateSpotifyId());
+        podcast.AppleId = null;
+        podcast.Name = "Channel Title";
+        var criteria = SpotifyCriteria("The Zizians", "Some Publisher");
+        const long showId = 1504029211;
+        _mocker.GetMock<IApplePodcastResolver>()
+            .Setup(x => x.FindPodcast(It.Is<FindApplePodcastRequest>(r => r.PodcastName == "Channel Title")))
+            .ReturnsAsync((iTunesSearch.Library.Models.Podcast?)null);
+        _mocker.GetMock<IApplePodcastResolver>()
+            .Setup(x => x.FindPodcast(It.Is<FindApplePodcastRequest>(r => r.PodcastName == "The Zizians")))
+            .ReturnsAsync(new iTunesSearch.Library.Models.Podcast {Id = showId, Name = "The Zizians"});
+        _mocker.GetMock<IAppleEpisodeResolver>()
+            .Setup(x => x.FindEpisode(
+                It.IsAny<FindAppleEpisodeRequest>(),
+                It.IsAny<IndexingContext>(),
+                It.IsAny<Func<AppleEpisode, bool>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AppleEpisodeFor(1000808628702));
+        var sut = _mocker.CreateInstance<AppleUrlCategoriser>();
+
+        // Act
+        var result = await sut.Resolve(criteria, podcast, new IndexingContext());
+
+        // Assert
+        result.Should().NotBeNull();
+        result!.EpisodeId.Should().Be(1000808628702);
+        podcast.AppleId.Should().Be(showId);
+    }
+
+    [Fact(DisplayName =
+        "A Spotify-sourced Apple lookup attaches nothing and does not throw when neither the stored podcast name " +
+        "nor the Spotify show name finds an Apple show (#1980)")]
+    public async Task Resolve_does_not_attach_when_neither_name_finds_an_apple_show()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcast(
+            _fixture.CreateYouTubeChannelId(), TimeSpan.Zero.Ticks, _fixture.CreateSpotifyId());
+        podcast.AppleId = null;
+        podcast.Name = "Channel Title";
+        var criteria = SpotifyCriteria("The Zizians", "Some Publisher");
+        _mocker.GetMock<IApplePodcastResolver>()
+            .Setup(x => x.FindPodcast(It.IsAny<FindApplePodcastRequest>()))
+            .ReturnsAsync((iTunesSearch.Library.Models.Podcast?)null);
+        var sut = _mocker.CreateInstance<AppleUrlCategoriser>();
+
+        // Act
+        var result = await sut.Resolve(criteria, podcast, new IndexingContext());
+
+        // Assert
+        result.Should().BeNull();
+        podcast.AppleId.Should().BeNull();
+        _mocker.GetMock<IApplePodcastResolver>().Verify(
+            x => x.FindPodcast(It.IsAny<FindApplePodcastRequest>()), Times.Exactly(2));
+        _mocker.GetMock<IAppleEpisodeResolver>().Verify(
+            x => x.FindEpisode(
+                It.IsAny<FindAppleEpisodeRequest>(),
+                It.IsAny<IndexingContext>(),
+                It.IsAny<Func<AppleEpisode, bool>?>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A Spotify-sourced Apple lookup for a podcast with a stored Apple id that resolves does not search again " +
+        "by the Spotify show name (#1980)")]
+    public async Task Resolve_does_not_retry_when_stored_apple_id_finds_the_show()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcast(
+            _fixture.CreateYouTubeChannelId(), TimeSpan.Zero.Ticks, _fixture.CreateSpotifyId());
+        podcast.AppleId = _fixture.CreateAppleId();
+        podcast.Name = "Channel Title";
+        var criteria = SpotifyCriteria("The Zizians", "Some Publisher");
+        _mocker.GetMock<IApplePodcastResolver>()
+            .Setup(x => x.FindPodcast(It.Is<FindApplePodcastRequest>(r => r.PodcastAppleId == podcast.AppleId)))
+            .ReturnsAsync(new iTunesSearch.Library.Models.Podcast {Id = podcast.AppleId.Value, Name = "Channel Title"});
+        _mocker.GetMock<IAppleEpisodeResolver>()
+            .Setup(x => x.FindEpisode(
+                It.IsAny<FindAppleEpisodeRequest>(),
+                It.IsAny<IndexingContext>(),
+                It.IsAny<Func<AppleEpisode, bool>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AppleEpisodeFor(1000808628702));
+        var sut = _mocker.CreateInstance<AppleUrlCategoriser>();
+
+        // Act
+        var result = await sut.Resolve(criteria, podcast, new IndexingContext());
+
+        // Assert
+        result.Should().NotBeNull();
+        _mocker.GetMock<IApplePodcastResolver>().Verify(
+            x => x.FindPodcast(It.IsAny<FindApplePodcastRequest>()), Times.Once);
+    }
 }

@@ -24,7 +24,9 @@ using Api.Handlers.SearchIndex;
 using Api.Handlers.Subjects;
 using Api.Handlers.SubmitUrl;
 using Api.Handlers.SupportedLanguages;
+using Api.Handlers.EliminationTerms;
 using Api.Handlers.TitleCasingRules;
+using Api.Handlers.XPostOrder;
 using Api.Handlers.News;
 using Api.Handlers.TvShows;
 using Api.Resolvers;
@@ -42,6 +44,7 @@ using Api.Services.Subjects;
 using Api.Services.SubmitUrl;
 using Api.Services.SupportedLanguages;
 using Api.Services.TitleCasingRules;
+using Api.Services.XPostOrder;
 using Api.Services.News;
 using Api.Services.TvShows;
 
@@ -287,11 +290,20 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IGetDiscoverySubmissionsHandler, GetDiscoverySubmissionsHandler>()
             .AddScoped<IGetDiscoverySubmissionHandler, GetDiscoverySubmissionHandler>()
             .AddScoped<IPutDiscoverySubmissionReviewHandler, PutDiscoverySubmissionReviewHandler>()
+            .AddScoped<IDeleteDiscoverySubjectSuggestionHandler, DeleteDiscoverySubjectSuggestionHandler>()
             .AddScoped<IPostDiscoverySubmissionApplyHandler, PostDiscoverySubmissionApplyHandler>()
             .AddScoped<IPostDiscoverySubmissionRetryHandler, PostDiscoverySubmissionRetryHandler>()
             .AddScoped<IPostDiscoverySubmissionReleaseHandler, PostDiscoverySubmissionReleaseHandler>()
             .AddScoped<IPostDiscoveryReportReleaseHandler, PostDiscoveryReportReleaseHandler>()
             .AddScoped<IPostDiscoverySubmissionStateHandler, PostDiscoverySubmissionStateHandler>()
+            .AddTimeProviderIfMissing();
+
+    public static IServiceCollection AddApiXPostOrder(this IServiceCollection services) =>
+        services
+            .AddScoped<IXPostOrderGetService, XPostOrderGetService>()
+            .AddScoped<IXPostOrderUpdateService, XPostOrderUpdateService>()
+            .AddScoped<IGetXPostOrderHandler, GetXPostOrderHandler>()
+            .AddScoped<IPutXPostOrderHandler, PutXPostOrderHandler>()
             .AddTimeProviderIfMissing();
 
     public static IServiceCollection AddApiDiscoverySchedule(this IServiceCollection services) =>
@@ -311,6 +323,12 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IDeleteSupportedLanguagesHandler, DeleteSupportedLanguagesHandler>()
             .AddScoped<IGetNeutralCulturesHandler, GetNeutralCulturesHandler>()
             .AddScoped<RedditPodcastPoster.UrlSubmission.Languages.ISupportedLanguageRegistrar, SupportedLanguageRegistrar>();
+
+    public static IServiceCollection AddApiEliminationTerms(this IServiceCollection services) =>
+        services
+            .AddScoped<IGetEliminationTermsHandler, GetEliminationTermsHandler>()
+            .AddScoped<IPostEliminationTermHandler, PostEliminationTermHandler>()
+            .AddScoped<IDeleteEliminationTermHandler, DeleteEliminationTermHandler>();
 
     public static IServiceCollection AddApiTitleCasingRules(this IServiceCollection services) =>
         services

@@ -29,6 +29,7 @@ public static class ServiceCollectionExtensions
         services
             .AddPeopleServices()
             .AddScoped<ITweeter, Tweeter>()
+            .AddScoped<IXPostRankingInputs, HeroListXPostRankingInputs>()
             .AddScoped<ITweetBuilder, TweetBuilder>()
             .AddScoped<ITweetPoster, TweetPoster>()
             .AddSingleton<ITweetSaveBackoff, ExponentialTweetSaveBackoff>()

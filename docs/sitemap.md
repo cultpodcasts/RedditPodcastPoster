@@ -14,16 +14,14 @@ RPP publishes the sitemap as files in the R2 `content` bucket once a week. **The
 
 | Hub | URL | `lastmod` |
 | --- | --- | --- |
-| News organisation | `/news/{organisation}` | organisation `latestReleased` |
-| News show | `/news/{organisation}/{show}` (organisation = owning organisation's display name) | show `latestReleased` |
 | Podcast | `/podcast/{name}` | podcast `latestReleased` |
 
 Rules (all pinned by `SitemapBuilderRules` / `SitemapPublisherRules`):
 
-- **No item pages** (no `/podcast/{name}/{id}`, `/news/.../{id}`), **no TV show, film or subject hubs**: those are out of scope for this slice.
-- A parent that is `Removed`, has a blank name or has no `latestReleased` is not listed; a show whose organisation is removed or missing is not listed.
-- Names are display names, percent-encoded like the site's `encodeURIComponent` (`CatalogueShortId.PodcastHubPath` / `NewsOrganisationHubPath` / `NewsShowHubPath`, the same encoder as every other site link), then XML-escaped by `XmlWriter` (`&` becomes `&amp;`).
-- `lastmod` is the parent's latest release as a UTC **date** (`yyyy-MM-dd`), never the generation time. It is omitted when unknown.
+- **No item pages** (no `/podcast/{name}/{id}`), and **no TV show, film, news or subject hubs**. No metadata about TV shows, films or news is published to R2: it waits for D1 search ([#2013](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2013)). News organisation and news show hubs, listed until then, drop out at the next weekly publish.
+- A podcast that is `Removed`, has a blank name or has no `latestReleased` is not listed.
+- Names are display names, percent-encoded like the site's `encodeURIComponent` (`CatalogueShortId.PodcastHubPath`, the same encoder as every other site link), then XML-escaped by `XmlWriter` (`&` becomes `&amp;`).
+- `lastmod` is the podcast's latest release as a UTC **date** (`yyyy-MM-dd`), never the generation time. It is omitted when unknown.
 - URLs are deduplicated and ordered ordinally by `loc`, so an unchanged catalogue produces byte-identical files.
 - At most 10,000 URLs per chunk (sitemaps.org allows 50,000 URLs and 50 MB uncompressed per file).
 - The publisher throws, writing nothing, when there are zero hubs (a failed read must not wipe the live sitemap).

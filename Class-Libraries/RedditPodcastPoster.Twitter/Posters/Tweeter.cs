@@ -17,6 +17,7 @@ public class Tweeter(
     IShortnerService shortnerService,
     ICataloguePlayableSocialPosts cataloguePlayableSocialPosts,
     IXDailyPostSpendStore dailyPostSpendStore,
+    IXPostRankingInputs rankingInputs,
     TimeProvider timeProvider,
     IOptions<TwitterOptions> options,
     ILogger<Tweeter> logger)
@@ -24,6 +25,12 @@ public class Tweeter(
 {
     /// <summary>Stable log prefix for the daily spend guard (#1203); App Insights keys off it. Do not reword.</summary>
     public const string DailySpendGuardLogPrefix = "X daily spend guard";
+
+    /// <summary>Stable log prefix for ranking-input read failures (#1989); App Insights keys off it. Do not reword.</summary>
+    public const string RankingInputsLogPrefix = "X post ranking";
+
+    /// <summary>Stable log prefix for the hero-reserve rule (#1993); App Insights keys off it. Do not reword.</summary>
+    public const string BudgetLogPrefix = "X post budget";
 
     private readonly TwitterOptions _options = options.Value;
 
@@ -46,52 +53,48 @@ public class Tweeter(
 
         var podcastCandidates = untweeted.ToArray();
         var run = new SocialPostRunBudget(_options.MaxPosts, _options.MaxFailures, "tweet run", logger);
-        if (podcastCandidates.Length > 0)
-        {
-            // Warning (same as Bluesky): Information is often adaptive-sampled away in App Insights, which
-            // made Dec 2026 usage-cap recovery look like a silent no-op (#1631).
-            logger.LogWarning(
-                "Tweet posting run started with {candidateCount} candidate episodes. Max-posts: {maxPosts}, Max-failures: {maxFailures}.",
-                podcastCandidates.Length,
-                _options.MaxPosts,
-                _options.MaxFailures);
-
-            foreach (var podcastEpisode in podcastCandidates)
-            {
-                if (!await TryTweet(podcastEpisode, run))
-                {
-                    break;
-                }
-            }
-        }
-        else
+        if (podcastCandidates.Length == 0)
         {
             logger.LogWarning(
                 "Tweet posting skipped podcast episodes because no candidates were returned from the provider. youTubeRefreshed: {youTubeRefreshed}.",
                 youTubeRefreshed);
         }
 
-        // Podcast episodes go first. TV episodes, news reports and films fill any remaining
-        // slots in the same max-posts and failure budget.
-        var catalogueCount = 0;
-        if (run.HasCapacity)
+        // Podcast episodes and catalogue playables (TV episodes, news reports, films) are ranked together (#1989, D5)
+        // and share the same max-posts, failure and daily-spend budgets. The catalogue is read on every run so that
+        // a newer catalogue item can outrank an older podcast episode.
+        IReadOnlyList<PodcastEpisode> catalogueUntweeted;
+        try
         {
-            IReadOnlyList<PodcastEpisode> catalogueUntweeted;
-            try
-            {
-                catalogueUntweeted = await cataloguePlayableSocialPosts.GetUntweeted();
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Failure to find untweeted TV episodes, news reports or films.");
-                LogTweetRunCompleted(run, podcastCandidates.Length, catalogueCount: 0);
-                return;
-            }
+            catalogueUntweeted = await cataloguePlayableSocialPosts.GetUntweeted() ?? [];
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failure to find untweeted TV episodes, news reports or films.");
+            catalogueUntweeted = [];
+        }
 
-            catalogueCount = catalogueUntweeted.Count;
-            foreach (var item in catalogueUntweeted)
+        var catalogueCount = catalogueUntweeted.Count;
+        var heroEpisodeIds = await ReadHeroEpisodeIds();
+        var ranked = XPostRanker.Rank(
+            podcastCandidates.Concat(catalogueUntweeted),
+            heroEpisodeIds,
+            await ReadCuratorRanks());
+        var nonHeroCap = NonHeroDailyCap();
+
+        if (ranked.Count > 0)
+        {
+            // Warning (same as Bluesky): Information is often adaptive-sampled away in App Insights, which
+            // made Dec 2026 usage-cap recovery look like a silent no-op (#1631).
+            logger.LogWarning(
+                "Tweet posting run started with {candidateCount} candidate episodes. Max-posts: {maxPosts}, Max-failures: {maxFailures}.",
+                ranked.Count,
+                _options.MaxPosts,
+                _options.MaxFailures);
+
+            foreach (var item in ranked)
             {
-                if (!await TryTweet(item, run))
+                if (!await TryTweet(item, run, heroEpisodeIds.Contains(item.Episode.Id) ? _options.DailyUrlPostCap : nonHeroCap))
                 {
                     break;
                 }
@@ -99,6 +102,54 @@ public class Tweeter(
         }
 
         LogTweetRunCompleted(run, podcastCandidates.Length, catalogueCount);
+    }
+
+    /// <summary>
+    /// The daily cap a non-hero item reserves against: <c>DailyUrlPostCap - K</c> (#1993). With K = 0 (default) it is
+    /// the full cap, so nothing changes. The last K slots are therefore reachable only by heroes; the persisted count
+    /// is the only state needed, so no extra counter is stored.
+    /// </summary>
+    private int NonHeroDailyCap()
+    {
+        var cap = _options.DailyUrlPostCap;
+        var reserve = _options.HeroReserveSlots;
+        if (reserve < 0)
+        {
+            logger.LogWarning(
+                "{Prefix}: HeroReserveSlots is {HeroReserveSlots}, which is negative; treating it as 0 (no hero reserve).",
+                BudgetLogPrefix, reserve);
+            return cap;
+        }
+
+        return Math.Max(0, cap - reserve);
+    }
+
+    private async Task<IReadOnlySet<Guid>> ReadHeroEpisodeIds()
+    {
+        try
+        {
+            return await rankingInputs.GetHeroEpisodeIds() ?? new HashSet<Guid>();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "{Prefix}: unable to read the hero list; ranking without heroes.",
+                RankingInputsLogPrefix);
+            return new HashSet<Guid>();
+        }
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, int>> ReadCuratorRanks()
+    {
+        try
+        {
+            return await rankingInputs.GetCuratorRanks() ?? new Dictionary<Guid, int>();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "{Prefix}: unable to read the curator order; ranking without it.",
+                RankingInputsLogPrefix);
+            return new Dictionary<Guid, int>();
+        }
     }
 
     private void LogTweetRunCompleted(SocialPostRunBudget run, int podcastCandidateCount, int catalogueCount)
@@ -127,7 +178,7 @@ public class Tweeter(
     /// (rate limit, depleted credits, rejected credentials). A run-wide refusal leaves the
     /// candidate with <c>Tweeted=false</c> so it is tried again on the next run.
     /// </summary>
-    private async Task<bool> TryTweet(PodcastEpisode podcastEpisode, SocialPostRunBudget run)
+    private async Task<bool> TryTweet(PodcastEpisode podcastEpisode, SocialPostRunBudget run, int dailyCap)
     {
         if (!run.TryReserve())
         {
@@ -140,13 +191,25 @@ public class Tweeter(
         bool slotReserved;
         try
         {
-            slotReserved = await dailyPostSpendStore.TryReserveAsync(utcDay, _options.DailyUrlPostCap);
+            slotReserved = await dailyPostSpendStore.TryReserveAsync(utcDay, dailyCap);
         }
         catch (Exception ex)
         {
             logger.LogError(ex,
                 "{Prefix}: unable to read or write the daily post count; stopping tweet run without posting (fail closed).",
                 DailySpendGuardLogPrefix);
+            run.Stop();
+            return false;
+        }
+
+        if (!slotReserved && dailyCap < _options.DailyUrlPostCap)
+        {
+            // A non-hero stopped at the reserve line (or the day is full): the rest of the ranked list is non-hero too,
+            // because heroes rank first, so the run stops. The item stays untweeted and carries over (D4).
+            logger.LogInformation(
+                "{Prefix}: non-hero limit of {NonHeroCap} URL posts reached for UTC day {UtcDay} ({HeroReserveSlots} of {DailyUrlPostCap} slots are reserved for heroes); stopping tweet run. {ContentKind} with id '{EpisodeId}' is left untweeted and retried when the budget allows.",
+                BudgetLogPrefix, dailyCap, utcDay.ToString("yyyy-MM-dd"), _options.HeroReserveSlots,
+                _options.DailyUrlPostCap, podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id);
             run.Stop();
             return false;
         }

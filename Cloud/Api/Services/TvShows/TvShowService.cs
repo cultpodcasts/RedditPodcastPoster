@@ -97,6 +97,12 @@ public class TvShowService(
                 return StaleTrailers(show.Id, unexpectedOnRead);
             }
 
+            if (request.Change.Services is not null &&
+                !PlayableServicesChangeApplier.TryValidate(request.Change.Services, out var servicesError))
+            {
+                return new TvShowUpdateResult(TvShowUpdateStatus.BadRequest, servicesError);
+            }
+
             CanonicalIdChangeApplier.Apply(
                 show,
                 request.Change.ImdbId,
@@ -138,6 +144,11 @@ public class TvShowService(
                         claimConflict.Message,
                         Code: ChannelWideYouTubeClaimConflict.Code);
                 }
+            }
+
+            if (request.Change.Services is not null)
+            {
+                show.Services = PlayableServicesChangeApplier.Apply(show.Services, request.Change.Services);
             }
 
             PublisherChangeApplier.Apply(show, request.Change);

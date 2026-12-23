@@ -146,6 +146,7 @@ public static class RequestModelExtensions
             ImdbId = request.ImdbId,
             TvdbId = request.TvdbId,
             TmdbId = request.TmdbId,
+            Services = request.Services,
             Trailers = request.Trailers?
                 .Select(trailer => new Models.TvShowTrailerChange(trailer.Id, trailer.Title))
                 .ToArray(),
@@ -276,7 +277,10 @@ public static class RequestModelExtensions
         IdentityDecisions = request.IdentityDecisions,
         SelectedIdentityKeys = request.SelectedIdentityKeys,
         KindDecisions = request.KindDecisions,
-        SelectedKindKeys = request.SelectedKindKeys
+        SelectedKindKeys = request.SelectedKindKeys,
+        SubjectSuggestions = request.SubjectSuggestions?
+            .Select(s => new Models.DiscoverySubjectSuggestionInput(s.ResultId, s.Subject, s.Reason, s.MatchedTerms))
+            .ToArray()
     };
 
     public static Models.DiscoverySubmitOutcomeRequest ToModel(this DiscoverySubmitOutcomeRequest request) => new()

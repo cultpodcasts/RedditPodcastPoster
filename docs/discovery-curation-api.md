@@ -280,7 +280,7 @@ HTTP **500** on catastrophic failure with `{ "message": "Failure" }`.
 
 HTTP **409** `{ "message": "...", "documentIds": [...] }` when any report cannot be claimed (held for supervisor review, already processed, or changed concurrently). Nothing is submitted.
 
-HTTP **409** with the submit outcome (`{ "message", "errorsOccurred": true, "results": [{ "discoveryItemId", "message": "KindTargetConflict", "error": "Film '<name>' already has a different spotify link (<url>). ..." }] }`) when a kind `select` names a film holding a different Spotify / Apple link (#1909). Nothing is claimed or written. Discriminate from the unavailable-reports 409 by `results` present (versus `documentIds`).
+HTTP **409** with the submit outcome (`{ "conflict": "KindTargetConflict", "message", "errorsOccurred": true, "results": [{ "discoveryItemId", "message": "KindTargetConflict", "error": "Film '<name>' already has a different spotify link (<url>). ..." }] }`) when a kind `select` names a film holding a different Spotify / Apple link (#1909). Nothing is claimed or written. Discriminate from the unavailable-reports 409 by `conflict`, which only the outcome 409 carries (#1920); clients should show each `results[].error`.
 
 #### Claim before submit
 
@@ -301,6 +301,28 @@ The same request body is **held, not applied**:
 ```
 
 **Nothing is ingested**: no episode/podcast creation, no search indexing, no result states. Only a supervisor applying the submission moves held reports to `Processed` and ingests.
+
+#### Subject suggestions (advisory, supervised submit only; #1995 / #1984)
+
+A `curate:supervised` submit may also carry `subjectSuggestions`: subjects the agent thinks match a result (for example when the group is named only in the podcast, so the subject matcher found none).
+
+```json
+{ "ids": ["…"], "resultIds": ["…"],
+  "subjectSuggestions": [{ "resultId": "<guid>", "subject": "Flat Earth", "reason": "The show is about it.", "matchedTerms": ["flat earth", "globe"] }] }
+```
+
+One validator (`DiscoverySubjectSuggestionRules`) runs before anything is held; any failure is **400** `{ message }` listing every problem, and nothing is held or saved:
+
+| Rule | Cap |
+|------|-----|
+| `resultId` | must be a result in the submitted reports (accepted or not) |
+| `subject` | required, non-blank, max **200** characters (trimmed) |
+| `reason` | required, non-blank, max **1000** characters (trimmed) |
+| `matchedTerms` | required array (`[]` allowed), max **20** terms, each non-blank and max **200** characters; stored trimmed and de-duplicated (case-insensitive) |
+| count | max **10** per result, max **100** per submission |
+| duplicates | the same subject (case-insensitive) twice for one result is refused |
+
+Stored on the `DiscoverySubmission` as `subjectSuggestions[]` `{ id, resultId, subject, reason, matchedTerms }` (`id` is assigned by the server). Suggestions are **advisory only**: they are never applied to a result's `subjects` / `subjectMatches`, never reach the subject matcher and never change an episode. They are shown on the held submission and a supervisor can remove one (below). Ignored on a non-supervised submit.
 
 ---
 
@@ -397,7 +419,22 @@ Query. Submitter or an allowed supervisor; otherwise 403; unknown id 404.
 }
 ```
 
-History actions: `Submitted`, `ReviewSaved`, `ApplyStarted`, `Applied`, `PartiallyApplied`, `ApplyFailed`, `ApplyConflict`, `RetryStarted`, `ItemsAbandoned`, `ReleaseStarted`, `Released`, `StateChanged` (admin override; also carries `fromStatus`, `toStatus`, `reason`; those fields are `null`/absent on other entries).
+History actions: `Submitted`, `ReviewSaved`, `ApplyStarted`, `Applied`, `PartiallyApplied`, `ApplyFailed`, `ApplyConflict`, `RetryStarted`, `ItemsAbandoned`, `ReleaseStarted`, `Released`, `SubjectSuggestionRemoved`, `StateChanged` (admin override; also carries `fromStatus`, `toStatus`, `reason`; those fields are `null`/absent on other entries).
+
+Each result in `reports[].results[]` carries `subjectSuggestions` `[{ "id", "subject", "reason", "matchedTerms": [] }]` when the submitting agent suggested subjects for it (omitted otherwise). It sits beside, never inside, `subjects` / `subjectMatches`.
+
+### DELETE `DiscoverySubmissions/{submissionId}/subject-suggestions/{suggestionId}`
+
+Command (`supervise`/`admin`, same gate as review/apply; `curate` and `curate:supervised` are 401). Removes one advisory subject suggestion (`id` from the detail GET). Body: none.
+
+| Status | When |
+|--------|------|
+| **202** (empty body) | Removed, or already absent (idempotent). Re-GET the submission to rebind. |
+| 404 | Unknown submission |
+| 403 | Caller may not review this submission (supervisor mapping, own submission) |
+| 409 | Submission is no longer reviewable (applied, applying, released, ...) |
+
+No etag is needed: the removal re-reads and retries on a concurrent write. It changes nothing but `subjectSuggestions` (and appends a `SubjectSuggestionRemoved` history entry).
 
 ### PUT `DiscoverySubmissions/{submissionId}/review`
 
@@ -501,8 +538,9 @@ status, history `KindTargetConflict`, and the response carries the new `etag`). 
 retry) fails that item with the same message and writes nothing. YouTube keeps its own rule (a different upload is an
 alternate). There is no new DTO: the conflicting link travels in the existing `error` string. But `POST DiscoveryCuration` now has
 **two 409 bodies** (see the route's 409 list): `{ message, documentIds }` (reports not claimable) and the submit outcome
-(`results[].error`, from this conflict). Tell them apart by the presence of `results` (the outcome) versus `documentIds`.
-A distinct discriminator, and the website / Worker handling of the outcome 409, are a follow-up (#1920).
+(`results[].error`, from this conflict). The outcome carries `"conflict": "KindTargetConflict"` (#1920; omitted on every
+other outcome, and never present on the reports 409). Apply and retry carry it as `outcome.conflict`. The Worker
+forwards both bodies unchanged and the website shows the item `error` text.
 'Different' compares Spotify by episode id and Apple by its `i=` episode id (so a storefront, title slug, `?si=` or
 `/intl-xx/` spelling never conflicts), falling back to the whole url when an id cannot be read; Move to film shares this
 comparison (`ServiceLinkMerge.SameLink`).
@@ -727,6 +765,7 @@ No score columns → fall back to release-date sort (API still applies nulls-las
 
 - [interim-deployment.md](interim-deployment.md) — local Function deploy fallback when Actions is unavailable
 - [discovery-backfill.md](discovery-backfill.md) — local `Discover.exe` CLI (not this API)
+- [elimination-terms.md](elimination-terms.md) — admin list/add/remove routes for the index-time elimination terms (#1975)
 
 ## Source files (for agents patching the API)
 

@@ -21,6 +21,7 @@ public static class DiscoverySubmitResponseExtension
                 StagedSubmissionId = x.StagedSubmissionId
             }).ToArray(),
             SearchIndexerState = outcome.SearchIndexer.ToDto(),
+            Conflict = outcome.Conflict,
             LanguageDecisionsRequired = outcome.LanguageDecisionsRequired is { Count: > 0 } holds
                 ? holds.Select(x => new DiscoverySubmitResponse.LanguageDecision
                 {

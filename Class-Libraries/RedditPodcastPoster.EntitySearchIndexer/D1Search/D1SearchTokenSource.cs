@@ -1,26 +1,32 @@
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
+using RedditPodcastPoster.EdgeApi.Identity;
 
 namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 
 public interface ID1SearchTokenSource
 {
-    /// <summary>An Auth0 client_credentials token for the writer, reused until five minutes before it expires.</summary>
+    /// <summary>
+    /// The Entra managed-identity token when <c>entra:Scope</c> is set, otherwise an Auth0 client_credentials token
+    /// for the writer, reused until five minutes before it expires.
+    /// </summary>
     Task<string> GetToken(CancellationToken cancellationToken);
 
-    /// <summary>Drops the cached token (after a 401: rotated secret or a rebuilt client).</summary>
+    /// <summary>Drops the cached Auth0 token (after a 401: rotated secret or a rebuilt client).</summary>
     void Invalidate();
 }
 
 /// <summary>
-/// The Auth0 M2M token of the D1 search writer, cached (singleton). Auth0 meters M2M token issues, and a
+/// The D1 search writer's token. In the Functions with <c>entra:Scope</c> set it comes from
+/// <see cref="IApiWorkerIdentityToken"/> (#1918); otherwise it is the Auth0 M2M token, cached (singleton). Auth0 meters M2M token issues, and a
 /// token lasts a day by default, so one token serves every write until shortly before it expires.
 /// The secret is sent only to the configured Auth0 domain and never logged.
 /// </summary>
 public sealed class D1SearchTokenSource(
     IHttpClientFactory httpClientFactory,
     D1SearchConnection connection,
-    TimeProvider timeProvider) : ID1SearchTokenSource
+    TimeProvider timeProvider,
+    IApiWorkerIdentityToken identityToken) : ID1SearchTokenSource
 {
     public const string HttpClientName = "d1-search-auth0";
     private static readonly TimeSpan RefreshBeforeExpiry = TimeSpan.FromMinutes(5);
@@ -30,6 +36,12 @@ public sealed class D1SearchTokenSource(
 
     public async Task<string> GetToken(CancellationToken cancellationToken)
     {
+        // #1918: Azure.Identity does its own caching, so the Auth0 cache below is not used.
+        if (identityToken.IsEnabled)
+        {
+            return await identityToken.GetToken(cancellationToken);
+        }
+
         if (TryFresh(out var token))
         {
             return token;

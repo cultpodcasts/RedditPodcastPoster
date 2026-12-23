@@ -9,6 +9,9 @@ namespace Api.Services.Catalogue;
 /// <c>ServiceLink.Language</c> (<c>lang</c>) is not part of this PATCH surface — only <c>url</c> and <c>image</c>
 /// are applied; a lang-only payload (null/blank url and image) removes the key. Intentional film parity;
 /// extend Apply/TryValidate if Links ever edits language.
+/// Any absolute http(s) host is accepted: a URL that no streaming service recognises is stored under the key the
+/// client sent. A key therefore does not prove where its link goes, so a public surface must check the host before
+/// naming a service (the TV show page's buttons, RPP #1895).
 /// </summary>
 public static class PlayableServicesChangeApplier
 {

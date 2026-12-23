@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Models.Services;
 
 namespace RedditPodcastPoster.Models.TvShows;
 
@@ -53,6 +54,15 @@ public sealed class TvShow : Publisher, ITvCanonical, IHasYouTubeIndexingSetting
     public List<TvShowTrailer>? Trailers { get; set; }
 
     /// <summary>
+    /// Watch links for the whole programme (its Netflix or HBO Max title page, RPP #1895), keyed like
+    /// <c>Film.services</c>. Omitted when there are none. Not copied to episodes and not in search.
+    /// </summary>
+    [JsonPropertyName("services")]
+    [JsonPropertyOrder(154)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ServiceLink>? Services { get; set; }
+
+    /// <summary>
     /// Episode-discovery settings kept from the migrated podcast (JSON <c>indexing</c>). When
     /// <see cref="CatalogueIndexingSource.IsAutoIndexed"/>, the hourly indexer finds new playables.
     /// Omitted when unset.
@@ -83,6 +93,27 @@ public sealed class TvShow : Publisher, ITvCanonical, IHasYouTubeIndexingSetting
 
             (Trailers ??= []).Add(trailer);
             adopted.Add(trailer);
+        }
+
+        return adopted;
+    }
+
+    /// <summary>
+    /// Copies the watch links of <paramref name="source"/> under keys this show does not hold yet, so merging
+    /// <paramref name="source"/> into this show does not lose them (RPP #1895). This show's own link wins a key.
+    /// Returns true when a link was added.
+    /// </summary>
+    public bool AdoptServicesFrom(TvShow source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var adopted = false;
+        foreach (var (key, link) in ServiceLinkMap.CloneWithoutNulls(source.Services) ?? [])
+        {
+            if (Services?.GetValueOrDefault(key) is null)
+            {
+                (Services ??= new Dictionary<string, ServiceLink>(StringComparer.Ordinal))[key] = link;
+                adopted = true;
+            }
         }
 
         return adopted;

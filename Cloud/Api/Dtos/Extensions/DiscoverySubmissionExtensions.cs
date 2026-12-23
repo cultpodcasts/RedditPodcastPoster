@@ -109,7 +109,18 @@ public static class DiscoverySubmissionExtensions
                 Id = r.Id,
                 DiscoveryBegan = r.DiscoveryBegan,
                 State = r.State.ToString(),
-                Results = r.DiscoveryResults.Select(x => x.ToDiscoveryResponseItem(podcasts, detail.Podcasts)).ToArray()
+                Results = r.DiscoveryResults.Select(x =>
+                {
+                    var item = x.ToDiscoveryResponseItem(podcasts, detail.Podcasts);
+                    var suggestions = (s.SubjectSuggestions ?? []).Where(y => y.ResultId == x.Id).ToArray();
+                    item.SubjectSuggestions = suggestions.Length == 0
+                        ? null
+                        : suggestions.Select(y => new DiscoverySubjectSuggestionDto
+                        {
+                            Id = y.Id, Subject = y.Subject, Reason = y.Reason, MatchedTerms = y.MatchedTerms
+                        }).ToArray();
+                    return item;
+                }).ToArray()
             }).ToArray(),
             History = s.History.Select(h => new DiscoverySubmissionHistoryDto
             {
