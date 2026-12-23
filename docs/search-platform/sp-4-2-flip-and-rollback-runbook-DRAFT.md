@@ -16,6 +16,164 @@ Sources read: [README.md](./README.md), [agent-handoff.md](./agent-handoff.md),
 `docs/workers-builds-deploy.md` and `docs/search-shadow-soak.md`, and read-only `gh` / `cf`
 queries on 17 Dec 2026. The Api and RPP clones were not touched.
 
+## Current state, 23 Dec 2026 (read this first; it supersedes older text below where they differ)
+
+Production state in the first table was verified read-only by another agent session, **not** by the
+author of this section, unless the row names a `gh` check. No production query, write, deploy, merge
+or flag change was made to write this.
+
+| Item | State | Source |
+|------|-------|--------|
+| D1 migrations 0005, 0006, 0007 | Applied 17:01Z 23 Dec | Other session |
+| Production `search` Worker | Deployed 17:04:23Z, version `e7d19596` (commit `c6dd772`, includes the hedge) | Other session; `search-stack` run [51389083478](https://github.com/cultpodcasts/Api/actions/runs/51389083478) succeeded (`gh`) |
+| D1 reads and admin writes after the deploy | OK; `entra.accepted` and `search_admin.ok` on the 17:04 pushes | Other session |
+| [Api#441](https://github.com/cultpodcasts/Api/pull/441), [#318](https://github.com/cultpodcasts/Api/pull/318), [#440](https://github.com/cultpodcasts/Api/pull/440), [RPP#2016](https://github.com/cultpodcasts/RedditPodcastPoster/pull/2016) | Merged 23 Dec 16:33-16:56Z | `gh` |
+| `searchPrimaryEngine` | `azure` in production and preview (option B); `searchShadowSampleRate` 0.3 | Api `main` `wrangler.jsonc` |
+| Not re-checked | `d1_migrations` has 7 rows / `schema_version` 7 / row count unchanged; `search: request arrival` lines; one hourly run with no missing-column error | The phrase-first report prints `schema_version` |
+
+### Remaining steps (numbers from the 23 Dec go-live list on #1312)
+
+| Step | Who | What | State |
+|------|-----|------|-------|
+| 2-7 | | Option B refresh, hedge, #318 merge, migrations, Worker apply | Done (step 6 checks: see "Not re-checked") |
+| 1 | Jon | (a) OK a writing `D1SearchReconcile` before the flip; (b) SLO 4 for empty-`orderby` browse; (c) whether a preview soak is still wanted | Open |
+| 8 | Agent | Read arrival and `d1 read` lines and one hourly run (needs Jon's OK for the log read); then close #2000 | Part done |
+| 9 | Jon | Live phrase-first proof (below) | Open |
+| 10 | Agent review, Jon merges | RPP#1712 (podcast ids): hold condition met; PR conflicts with `main`; keep its provision out of the flip window | Open, does not gate the flip |
+| 11 | | #318 merged. `api-preview` was **not** switched to `d1`, and [Api#230](https://github.com/cultpodcasts/Api/issues/230) closed on the merge | Preview soak not run |
+| 12 | Jon (access), Agent (read) | Re-soak: **first full day 24 Dec 2026 UTC** | Running |
+| 13 | Agent | Export typed queries, run S1-S8 once, record Azure p95/p99 baselines | Needs Jon's OK for the log read |
+| 14 | Jon | `D1SearchReconcile --full` dry run, then `--write` if agreed | Open (timer dry run Sunday 27 Dec 04:30Z) |
+| 15 | Jon, or agent on a typed go | Typed replay (below) | Open |
+| 16 | Jon | Approve and merge this runbook | Open (draft) |
+| 17-25 | Jon / agent | Window, typed GO, freeze, record live `api` version, flip and revert PRs, verify, website#704, close out | Not started. The flip and revert PRs can now be prepared |
+
+### Re-soak rule and dates
+
+- At least 3 green days on the final code (Q8). Day 1 is **24 Dec**, so the earliest evaluation is
+  after **27 Dec 00:00Z** (24, 25, 26 Dec).
+- Availability: D1 unavailable at most **0.1% over a rolling 7 days** (Q-B, Q11/Q12); sample rate 0.3.
+- A green day meets SLOs 1-4 in Api `docs/search-shadow-soak.md` with at least 200 samples (50 browse
+  for overlap). SLO 5 (drift at most 0.5%) comes from the reconcile.
+- The dashboard still shows a 7-day target and a per-day availability cell; neither is this gate. Its
+  streak also counts days before 24 Dec, which do not count.
+- A rolling 7-day window ending before 30 Dec includes pre-deploy samples. Report that figure and the
+  figure for samples since 24 Dec.
+- Any Api merge redeploys production `api` during the soak; any `workers/search` deploy changes the
+  code under test.
+
+### Daily soak read (read-only; needs Jon)
+
+No agent runs this without Jon's typed go. It needs a token with **Account Analytics: Read** only.
+Alternative with no token: Jon opens <https://api.cultpodcasts.com/docs/search-shadow-soak> (admin
+sign-in). The SQL is cut down from `soakQueries` in Api `src/searchShadowSoak.ts`; the API call is the
+Analytics Engine SQL API. Not run.
+
+```powershell
+& {
+  $account = Read-Host 'Cloudflare account id'
+  $token = Read-Host 'API token (Account Analytics: Read)' -MaskInput
+  $sql = @"
+SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS bucket_day,
+ sum(_sample_interval) AS samples,
+ sumIf(_sample_interval, double3 = 1) AS unavailable,
+ sumIf(_sample_interval, double5 = 1) AS countSamples,
+ sumIf(_sample_interval, double5 = 1 AND double6 = 1) AS countWithin,
+ sumIf(_sample_interval, double9 = 1 AND double7 = 1) AS browseSamples,
+ sumIf(_sample_interval, double9 = 1 AND double7 = 1 AND double8 = 1) AS browseOk,
+ sumIf(_sample_interval, blob1 = 'text') AS textSamples,
+ sumIf(_sample_interval, blob9 != '') AS hedged
+FROM search_shadow
+WHERE timestamp >= toDateTime('2026-12-18 00:00:00')
+GROUP BY bucket_day ORDER BY bucket_day
+FORMAT JSON
+"@
+  $latency = @"
+SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS bucket_day,
+ quantileExactWeighted(0.95)(double1, _sample_interval) AS azureP95,
+ quantileExactWeighted(0.95)(double2, _sample_interval) AS d1P95
+FROM search_shadow
+WHERE double4 = 1 AND timestamp >= toDateTime('2026-12-18 00:00:00')
+GROUP BY bucket_day ORDER BY bucket_day
+FORMAT JSON
+"@
+  $uri = "https://api.cloudflare.com/client/v4/accounts/$account/analytics_engine/sql"
+  foreach ($q in $sql, $latency) {
+    (Invoke-RestMethod -Method Post -Uri $uri -Headers @{ Authorization = "Bearer $token" } -Body $q).data | Format-Table -AutoSize
+  }
+}
+```
+
+Per complete day: `unavailable/samples` (summed over 7 days) <= 0.001; `countWithin/countSamples` >=
+0.99; `browseOk/browseSamples` >= 0.95; `d1P95` <= `azureP95`. Today's row is partial.
+
+### Live phrase-first proof (step 9, Jon runs it)
+
+Checked against Api `main` `c6dd772`: `package.json` script `search:ranking:live`,
+`workers/search/harness/live-proof.live.ts` and `harness/live/{proof,rest-transport,read-only-d1}.ts`.
+The harness runs the search code **in the checkout** over production D1 through a read-only adapter,
+so the block switches the Api clone to `main` and refuses to run if the search Worker source differs
+from the deployed commit. It needs a **D1 read** token. Not run.
+
+```powershell
+& {
+  Set-Location C:\Users\jonbr\source\repos\Api
+  git switch main; if ($LASTEXITCODE) { throw 'git switch failed' }
+  git pull --ff-only; if ($LASTEXITCODE) { throw 'git pull failed' }
+  git diff --quiet c6dd772 -- workers/search/src; if ($LASTEXITCODE) { throw 'workers/search/src differs from deployed c6dd772' }
+  Remove-Item Env:SEARCH_LIVE_FILM_LIMIT, Env:SEARCH_REPLAY_INPUT -ErrorAction SilentlyContinue
+  $env:SEARCH_RANKING_LIVE = '1'
+  $env:CLOUDFLARE_ACCOUNT_ID = Read-Host 'Cloudflare account id'
+  $env:SEARCH_LIVE_D1_ID = 'f3d9b5b2-7cfd-4194-8a85-e22d36aab42d'
+  $env:SEARCH_LIVE_CONFIRM = $env:SEARCH_LIVE_D1_ID
+  $env:SEARCH_LIVE_WORKER_VERSION = 'e7d19596'
+  try {
+    $env:CLOUDFLARE_API_TOKEN = Read-Host 'API token (D1 read)' -MaskInput
+    npm run search:ranking:live
+  } finally { Remove-Item Env:CLOUDFLARE_API_TOKEN -ErrorAction SilentlyContinue }
+}
+```
+
+**Proof** (all of these, in `workers/search/harness/out/live-proof.md`; a zero exit alone is not
+evidence, because a missing variable skips the test and still exits 0):
+
+- the file's `Generated:` time is this run;
+- `Search schema_version: 7`;
+- `Verdict: no failing case (N to review)`;
+- `Film cases: X of X films run` with X above 0;
+- each `review` row looked at by a person.
+
+Post the result on #1317 and Api#225. It proves the engine code over production data, not the
+deployed Worker's bytes, so the post-flip smoke (V3) still applies.
+
+### Typed replay input (steps 13 and 15)
+
+- **Smoke input (committed):** [`sp-4-2-replay-smoke-input.jsonl`](./sp-4-2-replay-smoke-input.jsonl),
+  70 catalogue queries from Api `workers/search/harness/cases.ts`. It has no Azure ids, so its verdict
+  is `INCONCLUSIVE` and it is **never a pass**; it only shows the token and harness work.
+- **Real input (not prepared):** it needs the production log export. In Workers Observability, Worker
+  `api`, filter `message = "search shadow"` and `queryKind = "text"`, from 24 Dec; export as
+  `export.json` into the private notes folder, then run the conversion below there. Tried on made-up
+  events only; the real export shape is not verified. Input and report hold real typed text: never
+  git or GitHub.
+
+```powershell
+Get-Content export.json -Raw | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object {
+  $e = $_.source ?? $_
+  if ($e.message -eq 'search shadow' -and $e.queryKind -eq 'text' -and $e.azure.status -eq 200 -and -not $e.azure.error) {
+    $o = [ordered]@{ query = $e.queryText }
+    if ($e.filter) { $o.filter = $e.filter }
+    $o.expectedTopIds = @($e.azure.topIds | Where-Object { $_ })
+    $o | ConvertTo-Json -Compress -Depth 4
+  }
+} | Set-Content replay-input.jsonl
+```
+
+To run either file, use the proof block above with these two changes: set
+`$env:SEARCH_REPLAY_INPUT = '<full path to the .jsonl>'` after the `Remove-Item` line, and run
+`npm run search:replay:live`. The report is `harness/out/replay-report.md`; only `no divergence`
+passes.
+
 ## 0. How a production `api` change reaches production (read this first)
 
 1. **Production `api` auto-deploys on every merge to Api `main`** (Workers Builds; Api
@@ -52,7 +210,7 @@ queries on 17 Dec 2026. The Api and RPP clones were not touched.
    `@search.engine: d1`. The shadow sampler is skipped when primary is D1. The `SEARCH` service
    binding to the production `search` Worker is required. Whether to reword the epic and Api#231:
    Q1.
-3. **Production search D1 is still at migration 0004** (re-read 17 Dec: `d1_migrations` ids 1-4,
+3. **(17 Dec, superseded: see "Current state" above.)** **Production search D1 is still at migration 0004** (re-read 17 Dec: `d1_migrations` ids 1-4,
    `schema_version` 4) and the production `search` Worker is still **1c9c9f28 (3 Dec 10:52)**.
    Nothing from migrations 0005-0007, the #346 retry work, SP-3.3 read reliability or Api#393
    tracing is in production. The soak Jon accepted measured the 3 Dec Worker, hence the re-soak
@@ -60,19 +218,19 @@ queries on 17 Dec 2026. The Api and RPP clones were not touched.
 
 ## 1. Preconditions checklist
 
-Nothing below is ticked on Jon's behalf; "Status" is the evidence on 17 Dec 2026.
+Nothing below is ticked on Jon's behalf. "Status" is the evidence on 17 Dec 2026, except P4, P6, P7 and P9 (23 Dec).
 
 | # | Precondition | Status | Evidence / what is unmet |
 |---|--------------|--------|---------------------------|
 | P1 | **G0 parity baseline** | Met (historical) | [parity-evidence.md](./parity-evidence.md): 0.01% residual miss; 13,070 real shapes, 0 in-corpus misses (8 Nov 2026) |
 | P2 | **G1 production engine / G2 sync content** | Met on read-only evidence | Production D1 (read-only SELECTs, 17 Dec): Episode 79,507; NewsReport 10,064; TvShowEpisode 633; Film 72 (34 with `alternative_titles`); guests on 1,522 rows; descriptions over 200 characters on 64,409 episodes (full descriptions stored); columns include `imdb_id`, `tmdb_id`, `tvdb_id`, `series_*_id`, `alternative_titles`, `alternative_titles_norm`, `title_norm`, `youtube_alternates`. Total 90,276. G1/G2 ticket comment history not read (UNVERIFIED). Cosmos per-kind and film counts versus D1 are UNVERIFIED |
 | P3 | **`d1SearchProductionEnabled`** | On | `d1Search__Enabled = True` on `api-infra` and `indexer-infra` (one key read, 17 Dec); `true` in `Infrastructure/functions.bicepparam`. History since November UNVERIFIED. Weekly `D1SearchReconcile` outcomes and current drift UNVERIFIED (the App Insights query returned nothing) |
-| P4 | **G3 soak (#1316)** | **Closed** (17 Dec 16:56) | Jon accepted option A on 16 Dec: dashboard "Soak passed: 8 green days in a row". That soak ran on the **3 Dec Worker**; a re-soak on the new Worker is required (section 4) |
+| P4 | **G3 soak (#1316)** | **Closed** (17 Dec 16:56); re-soak running | The 16 Dec pass ran on the 3 Dec Worker. The re-soak on the new Worker has 24 Dec as its first full day |
 | P5 | **Typed-search sample caveat** | Unmet as evidence; open decision | Typed shadow samples were 5, 5, 2, 1, 1; the soak proves browse/filter equivalence (about 93.7% of traffic is subject filters, 1.5% free text) and little about free text. Mitigation: replay of captured typed queries (Api#403, merged) and/or a raised sample rate (Q-B) |
-| P6 | **G4 phrase-first ranking in the production engine (#1317 / Api#225)** | **UNMET as proof** | Api#225 is closed with no evidence comment. Required: unquoted exact title and exact `alternativeTitles` return that document **first**; quoted phrases still phrases (e.g. `"hannah w."`). Tooling is now merged: Api#401 (live ranking proof) and Api#403 (typed replay). Whether they work against schema 4 or need the 0005-0007 columns is UNVERIFIED. The `search` Worker has no public ingress (service binding only) |
-| P7 | **SP-4.1 (Api#230 / PR #318)** refreshed and merged | **UNMET** | Draft, `CONFLICTING / DIRTY`, 12 ahead / 24 behind main, 46 files, version 2.25.13 vs main 2.31.1, 21 overlapping files. Jon's option A/B/C is unanswered. Do not push `feat/230-preview-d1-primary` without Jon's direct approval (a push redeploys api-preview as D1-primary) |
+| P6 | **G4 phrase-first ranking in the production engine (#1317 / Api#225)** | **UNMET as proof** | Required: unquoted exact title and exact `alternativeTitles` return that document **first**; quoted phrases still phrases. Command: "Live phrase-first proof" above. Not run |
+| P7 | **SP-4.1 (Api#230 / PR #318)** refreshed and merged | **UNMET** | Met | Api#318 merged 23 Dec 16:43Z with preview default `azure` (option B) |
 | P8 | **SP-4.3 (Api#232)** stale-client `podcastName` | Closed | Resolution: no alias needed, the D1 field map tolerates it. Re-verify with one smoke request after the flip (V1) |
-| P9 | **Production `search` Worker on schema 7** | **UNMET** | Needs the approval-gated search-stack apply (section 3) |
+| P9 | **Production `search` Worker on schema 7** | Met (reported) | Migrations 0005-0007 applied 17:01Z and the Worker deployed 17:04Z on 23 Dec (another session); `schema_version` not re-read |
 | P10 | **Provision latch clear** | Unset on 17 Dec (re-check before any RPP merge that triggers a provision) | `PROVISION_LATCH` absent from repo variables. Never `bypass_provision_latch`, never delete it, never `scripts/deploy-*.ps1` as a workaround without Jon's in-conversation break-glass. Not needed for the search flip (a Worker var is not Functions infra) |
 | P11 | **Explicit approval in-conversation for the flip merge** | UNMET (by design) | Api#231. Agents never flip |
 | P12 | **FilmSearchPusher / films in D1** | See section 8 | Films are in D1 (72) |
@@ -88,6 +246,8 @@ Gate order (from [switchover-plan.md](./switchover-plan.md)): G3 closed (done) -
 production Worker on schema 7 -> re-soak green -> P6 proof -> Jon's explicit go for the flip merge.
 
 ## 3. Production search-stack apply (migrations 0005-0007 and Worker deploy)
+
+**Done on 23 Dec 2026. The text below is the 17 Dec plan, kept as history; do not repeat it.**
 
 Workflow "Search stack (Terraform, then deploy)" in Api (`.github/workflows/search-stack.yml`;
 guard `infra/terraform/scripts/check-infra-applied.sh`).
@@ -125,6 +285,8 @@ guard `infra/terraform/scripts/check-infra-applied.sh`).
   (Jon, 16 Dec). Its own sequence is in section 4 step 8; it does not gate the flip.
 
 ## 4. Ordered cutover sequence (RPP -> Api -> website)
+
+As of 23 Dec, steps 2, 3, 6 and 9 are done and step 7 is part done (its proof and replay are not run); see "Current state" above.
 
 "(Jon)" needs Jon's hands or explicit in-conversation approval; "(agent)" has no production effect.
 
