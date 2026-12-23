@@ -28,6 +28,7 @@ public static class D1SearchEpisodeParentProjection
     public static bool IsBehind(Podcast podcast, Episode episode)
     {
         var mismatch = EpisodePodcastProjectionHydration.Describe(podcast, episode);
-        return mismatch.PodcastName || mismatch.PublisherSearchTerms;
+        return mismatch.PodcastName || mismatch.PublisherSearchTerms
+            || mismatch.PublisherSpotifyId || mismatch.PublisherYouTubeChannelId;
     }
 }

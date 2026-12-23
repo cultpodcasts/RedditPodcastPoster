@@ -24,6 +24,8 @@ param searchIndexWriterClientId string
 param searchIndexWriterClientSecret string
 @description('D1 search sync (SP-2.1) to the production search index (api Worker POST /search/admin/docs). Off until Jon switches it on.')
 param d1SearchProductionEnabled bool = false
+@description('Send the parent podcast ids on D1 episode documents (RPP #1706). Needs Api migration 0007 (Api PR #384) applied and its Worker live: the Worker rejects unknown keys. Production passes true in functions.bicepparam; off writes NULL over stored ids as documents are re-sent.')
+param d1SearchSendPodcastIds bool = false
 @secure()
 @description('Entra scope (api://{appId}/.default) of the api Worker app registration, for the api and indexer managed identity (RPP #1918). Key Vault secret Entra-ApiScope. A value not starting with api:// (for example off) keeps the D1 search writer and hero curation on Auth0.')
 param entraApiScope string
@@ -272,6 +274,7 @@ var auth0Client= {
 // Key Vault (SearchIndex-Writer-ClientId / -ClientSecret) like the other Auth0 secrets.
 var d1Search= {
     d1Search__Enabled: string(d1SearchProductionEnabled)
+    d1Search__SendPodcastIds: string(d1SearchSendPodcastIds)
     d1Search__ClientId: searchIndexWriterClientId
     d1Search__ClientSecret: searchIndexWriterClientSecret
 }

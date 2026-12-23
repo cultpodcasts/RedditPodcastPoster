@@ -46,6 +46,22 @@ public class Episode : Playable
     public string? PodcastName { get; set; }
 
     /// <summary>
+    /// Denormalised parent podcast Spotify show id (JSON <c>publisherSpotifyId</c>), refreshed by
+    /// <see cref="SetPodcastProperties"/>. Lets a podcast id change reach the D1 episode document (#1706).
+    /// </summary>
+    [JsonPropertyName("publisherSpotifyId")]
+    [JsonPropertyOrder(92)]
+    public string? PublisherSpotifyId { get; set; }
+
+    /// <summary>
+    /// Denormalised parent podcast main YouTube channel id (JSON <c>publisherYouTubeChannelId</c>), refreshed by
+    /// <see cref="SetPodcastProperties"/>. Lets a podcast id change reach the D1 episode document (#1706).
+    /// </summary>
+    [JsonPropertyName("publisherYouTubeChannelId")]
+    [JsonPropertyOrder(93)]
+    public string? PublisherYouTubeChannelId { get; set; }
+
+    /// <summary>
     /// Set only on an episode that needs curator approval before it is public (#1484; today a split-off made by a
     /// submit overwrite): <see cref="RedditPodcastPoster.Models.Episodes.ApprovalStatus.AwaitingApproval"/> until a curator
     /// approves it (clears this to null) or rejects it (<see cref="RedditPodcastPoster.Models.Episodes.ApprovalStatus.Rejected"/>).
@@ -200,6 +216,20 @@ public class Episode : Playable
         if (PublisherLanguage != podcastLanguage)
         {
             PublisherLanguage = podcastLanguage;
+            updated = true;
+        }
+
+        var podcastSpotifyId = EpisodePodcastProjectionHydration.NullIfBlank(podcast.SpotifyId);
+        if (PublisherSpotifyId != podcastSpotifyId)
+        {
+            PublisherSpotifyId = podcastSpotifyId;
+            updated = true;
+        }
+
+        var podcastYouTubeChannelId = EpisodePodcastProjectionHydration.NullIfBlank(podcast.YouTubeChannelId);
+        if (PublisherYouTubeChannelId != podcastYouTubeChannelId)
+        {
+            PublisherYouTubeChannelId = podcastYouTubeChannelId;
             updated = true;
         }
 
