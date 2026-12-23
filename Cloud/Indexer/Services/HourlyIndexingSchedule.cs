@@ -15,11 +15,20 @@ public static class HourlyIndexingSchedule
         bool ExpensiveSpotify,
         bool ExpensiveYouTube);
 
+    /// <summary>
+    /// Day zero of the expensive-YouTube rotation. The rotation counts days from here, so it runs on
+    /// unbroken across year ends (day-of-year restarts at 1, which repeated or skipped a batch, #2011).
+    /// This origin gives the same turns as <c>DayOfYear % 4</c> did throughout 2026.
+    /// </summary>
+    public static readonly DateTime ExpensiveYouTubeRotationOriginUtc =
+        new(2025, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+
     /// <summary>Returns the two <see cref="PassPlan"/>s that run at <paramref name="utcNow"/>.</summary>
     public static IReadOnlyList<PassPlan> For(DateTime utcNow)
     {
         var hour = utcNow.Hour;
-        var day = utcNow.DayOfYear;
+        var daysSinceOrigin = (utcNow.Date - ExpensiveYouTubeRotationOriginUtc).Days;
+        var rotationDay = (daysSinceOrigin % 4 + 4) % 4; // stays 0-3 before the origin too
         var first = hour % 2 == 0 ? 1 : 3;
         var resolveYouTube = hour % 3 == 0;
 
@@ -33,8 +42,8 @@ public static class HourlyIndexingSchedule
             : null;
 
         // Expensive YouTube: once a day (same quota as today), rotating over the 4 batches.
-        // day % 4: 0 → hour 0 pass 1; 1 → hour 0 pass 2; 2 → hour 3 pass 3; 3 → hour 3 pass 4.
-        int? expensiveYouTubePass = (day % 4, hour) switch
+        // rotationDay: 0 → hour 0 pass 1; 1 → hour 0 pass 2; 2 → hour 3 pass 3; 3 → hour 3 pass 4.
+        int? expensiveYouTubePass = (rotationDay, hour) switch
         {
             (0, 0) => 1,
             (1, 0) => 2,

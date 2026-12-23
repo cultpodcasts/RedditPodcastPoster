@@ -25,18 +25,11 @@ public class HourlyIndexingScheduleRules
     private readonly Fixture _fixture = new();
 
     /// <summary>
-    /// Midnight UTC on the soonest day (today or later) whose DayOfYear % 4 == 0, so expensive-YouTube
-    /// rotation is deterministic without a fixed calendar literal.
+    /// A fixed rotation-day-0 midnight, so results never depend on the run date. 360 days after the
+    /// rotation origin is late December, so the eight enumerated days cross a year end.
     /// </summary>
-    private static DateTime ScheduleOriginUtc
-    {
-        get
-        {
-            var today = DomainTestFixture.UtcToday;
-            var daysToAdd = (4 - (today.DayOfYear % 4)) % 4;
-            return today.AddDays(daysToAdd);
-        }
-    }
+    private static DateTime ScheduleOriginUtc =>
+        HourlyIndexingSchedule.ExpensiveYouTubeRotationOriginUtc.AddDays(360);
 
     private static IEnumerable<DateTime> EveryHourOfEightDays()
     {
@@ -147,6 +140,34 @@ public class HourlyIndexingScheduleRules
         batchesWithExpensive.Should().Equal(1, 2, 3, 4);
         expensiveYouTube.Should().OnlyContain(row => row.Plan.ResolveYouTube);
         daysBetweenTurns.Should().OnlyContain(gaps => gaps.All(gap => gap == 4));
+    }
+
+    [Theory(DisplayName =
+        "The expensive YouTube rotation is continuous across every year end, leap years included: each day " +
+        "gives the turn to the next batch in order, so no batch is repeated or skipped at new year.")]
+    [InlineData(2027)]
+    [InlineData(2028)]
+    [InlineData(2029)]
+    [InlineData(2101)]
+    public void expensive_youtube_rotation_is_continuous_across_year_ends(int newYear)
+    {
+        // Arrange: a week either side of 1 January. 2029 follows a leap year, 2101 a skipped leap year.
+        var firstDay = new DateTime(newYear, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddDays(-7);
+        var days = Enumerable.Range(0, 14).Select(offset => firstDay.AddDays(offset)).ToArray();
+
+        // Act
+        var turns = days
+            .Select(day => Enumerable.Range(0, HoursPerDay)
+                .SelectMany(hour => HourlyIndexingSchedule.For(day.AddHours(hour)))
+                .Where(plan => plan.ExpensiveYouTube)
+                .Select(plan => plan.Pass)
+                .ToArray())
+            .ToArray();
+
+        // Assert
+        turns.Should().OnlyContain(dayTurns => dayTurns.Length == 1);
+        var batches = turns.Select(dayTurns => dayTurns[0]).ToArray();
+        batches.Skip(1).Should().Equal(batches.SkipLast(1).Select(batch => batch % IndexPasses + 1));
     }
 
     [Fact(DisplayName =
