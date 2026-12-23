@@ -141,6 +141,45 @@ public class TvShowWatchLinkRules
             .Verify(p => p.PublishTvShowLinks(It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Theory(DisplayName =
+        "Removing or restoring a TV show that has watch links publishes them again, because a removed show's links leave the public page.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task removed_change_republishes(bool removed)
+    {
+        // Arrange
+        var show = CreateShow(s =>
+        {
+            s.Removed = !removed;
+            s.Services = new Dictionary<string, ServiceLink> { ["netflix"] = Link("https://www.netflix.com/title/81000001") };
+        });
+
+        // Act
+        await Update(show, new TvShowChangeRequest { Removed = removed });
+
+        // Assert
+        _mocker.GetMock<ITvShowLinksPublisher>()
+            .Verify(p => p.PublishTvShowLinks(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A watch link on a host no streaming service recognises is stored under the key the client sent, as for a film.")]
+    public async Task unrecognised_host_keeps_the_client_key()
+    {
+        // Arrange
+        var show = CreateShow();
+
+        // Act
+        var result = await Update(show, new TvShowChangeRequest
+        {
+            Services = new Dictionary<string, ServiceLink> { ["netflix"] = Link("https://example.test/watch") }
+        });
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Accepted);
+        _saved!.Services!["netflix"].Url.Should().Be(new Uri("https://example.test/watch"));
+    }
+
     [Fact(DisplayName =
         "The PATCH body's services reach the model and the curator GET returns them under 'services', omitted when the show has none.")]
     public void dto_round_trip_carries_services()

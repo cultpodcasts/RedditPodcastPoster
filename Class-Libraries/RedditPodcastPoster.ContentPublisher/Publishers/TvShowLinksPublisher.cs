@@ -39,7 +39,9 @@ public class TvShowLinksPublisher(
                 var urls = new SortedDictionary<string, string>(StringComparer.Ordinal);
                 foreach (var (key, link) in show.Services ?? [])
                 {
-                    if (link?.Url is { IsAbsoluteUri: true } url)
+                    // http(s) only, whatever wrote the document: these become links on a public page.
+                    if (link?.Url is { IsAbsoluteUri: true } url &&
+                        (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp))
                     {
                         urls[key] = url.AbsoluteUri;
                     }

@@ -74,6 +74,23 @@ public class TvShowLinksPublisherRules
     }
 
     [Fact(DisplayName =
+        "A stored link that is not http(s) is not published, because the links are rendered on a public page.")]
+    public async Task non_http_links_are_not_published()
+    {
+        // Arrange
+        AddShow(s => s.Services = new Dictionary<string, ServiceLink>
+        {
+            ["netflix"] = new() { Url = new Uri("javascript:void(0)") }
+        });
+
+        // Act
+        await Publish();
+
+        // Assert
+        _put!.ContentBody.Should().Be("{\"shows\":[]}");
+    }
+
+    [Fact(DisplayName =
         "When the upload fails, publishing returns false without throwing, so a saved curator edit is not reported as failed.")]
     public async Task upload_failure_does_not_throw()
     {

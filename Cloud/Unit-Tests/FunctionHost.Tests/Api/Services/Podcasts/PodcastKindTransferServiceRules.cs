@@ -22,6 +22,7 @@ using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
@@ -1499,6 +1500,44 @@ public class PodcastKindTransferServiceRules
         replaced!.Trailers.Should().NotBeNull();
         replaced.Trailers!.Select(trailer => trailer.Id).Should().Equal(firstTrailer.Id, laterTrailer.Id);
         _mocker.GetMock<ITvShowRepository>().Verify(r => r.Save(It.IsAny<TvShow>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Resuming a transfer to a TV show keeps the watch links the stored show was given since the failed run, because a podcast has none to map from (RPP #1895).")]
+    public async Task resumed_transfer_keeps_watch_links()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        var link = new Uri("https://www.netflix.com/title/81000001");
+        var stored = new TvShow(podcast.Name)
+        {
+            Id = podcast.Id,
+            Services = new Dictionary<string, ServiceLink> { ["netflix"] = new() { Url = link } }
+        };
+        TvShow? replaced = null;
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShow(podcast.Id))
+            .ReturnsAsync(() => stored);
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShowForUpdate(podcast.Id))
+            .ReturnsAsync(() => new TvShowVersion(stored, "etag"));
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.TryReplace(It.IsAny<TvShow>(), It.IsAny<string>()))
+            .Callback<TvShow, string>((candidate, _) => replaced = candidate)
+            .ReturnsAsync(true);
+        _locks.SeedMarker(
+            podcast.Id,
+            _now - PodcastKindTransferService.LockStaleAfter - TimeSpan.FromMinutes(1),
+            CatalogueParentKind.TvShow);
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.TvShow);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        replaced!.Services!["netflix"].Url.Should().Be(link);
     }
 
     private TvShowTrailer CreateTrailer() => new()
