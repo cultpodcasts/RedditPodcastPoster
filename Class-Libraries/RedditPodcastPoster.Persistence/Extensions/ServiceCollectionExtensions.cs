@@ -194,6 +194,9 @@ public static class ServiceCollectionExtensions
                 .AddSingleton<ID1SearchPushRetryStore>(s =>
                     new D1SearchPushRetryStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
+                .AddSingleton<ID1SearchWriterTokenStore>(s =>
+                    new D1SearchWriterTokenStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
                 .AddSingleton<ID1SearchReconcileWatermarkStore>(s =>
                     new D1SearchReconcileWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))

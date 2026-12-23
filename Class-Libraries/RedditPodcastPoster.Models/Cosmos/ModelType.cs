@@ -137,5 +137,8 @@ public enum ModelType
     XDailyPostSpend = 44,
 
     [JsonPropertyName(nameof(XPostCuratorOrder))]
-    XPostCuratorOrder = 45
+    XPostCuratorOrder = 45,
+
+    [JsonPropertyName(nameof(D1SearchWriterToken))]
+    D1SearchWriterToken = 46
 }

@@ -99,8 +99,18 @@ flowchart LR
   `Audience`, reads `d1Search:ClientId` and `d1Search:ClientSecret` from local user secrets, and keeps non-secret
   defaults (the drift threshold) in its `appsettings.json`. It never reads Key Vault (only the Functions do, through
   bicep). It does not require `d1Search:Enabled` and stays dry unless `--write`.
-- **Tokens:** one Auth0 client_credentials token, cached until five minutes before expiry (Auth0
-  meters M2M tokens); a 401 drops it.
+- **Tokens:** one Auth0 client_credentials token, reused until five minutes before expiry (Auth0 meters M2M
+  tokens). It is cached in memory and shared between processes through a Cosmos `LookUps` singleton
+  (`D1SearchWriterToken`, [#1918](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1918)), so a new Indexer
+  or Api process, a deploy or the `D1SearchReconcile` console reads it before asking Auth0. A 401 drops it, and that
+  process does not take the rejected token from the store again; the token it then gets replaces the stored one. A
+  store failure or a slow store (10 s) only means a token is requested from Auth0, logged at Warning. Processes that
+  find no usable token at the same moment may each request one (there is no lease); the last write wins. Each request
+  is logged at Information (`Auth0 issued a new token`), so the logs count them.
+- **Token exposure:** the stored token is a credential (up to a day of `write:search-index` on the api Worker), held
+  in plain text in `LookUps`, like the X OAuth 2.0 tokens. Anyone who can read the Cosmos account can read it, and
+  Azure's own account backups include it. It is not `IFileKeyed`, so CosmosDbDownloader, DatabasePublisher, PublishR2
+  and search never read it; it is never logged; and Cosmos deletes it when the token expires (`ttl`).
 
 ### Weekly reconcile
 
