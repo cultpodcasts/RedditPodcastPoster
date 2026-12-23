@@ -109,9 +109,11 @@ Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRul
 
 ## Promote a signed-out queue URL (#2019)
 
-A signed-out submit lands in the Worker's D1 `submissions` queue. `POST api/StagedSubmissions/promote` with `{ "url": "..." }` (absolute http or https; nothing else from the row is sent) stages it with `source: SignedOutQueue`, under the curator's subject with `permission: curate`. The plan, guess and language and identity holds are those of a website submit.
+A signed-out submit lands in the Worker's D1 `submissions` queue. `POST api/StagedSubmissions/promote` with `{ "url": "..." }` (absolute http or https; nothing else from the row is sent) stages it with `source: SignedOutQueue`, under the curator's subject with `permission: curate` (a supervised curator's is recorded as supervised, below). The plan, guess and language and identity holds are those of a website submit.
 
 Jon's decisions, 23 Dec 2026: a dedicated route that is 404 with the flag off and never submits immediately; a link already in the catalogue writes nothing, even where a submit would enrich it; anyone with `curate` may promote, supervised curators included.
+
+**Supervised curators are staged for a supervisor** (Jon, 23 Dec 2026). A caller who also holds `curate:supervised` is recorded as `permission: curate:supervised`, supervised, so no direct commit takes the item, by them or anyone else; only a supervisor's approval of a reviewed item commits it. Promote itself only stages. **Known gap:** the existing `commit` route picks the direct path for any holder of `curate` ([`StagedSubmissionsController`](../Cloud/Api/Controllers/StagedSubmissionsController.cs)), so a supervised curator's Add of such an item is refused (403) rather than sent to review, and the item waits, or expires, until that route is changed.
 
 The answer is a command outcome `{ outcome, staged?, message? }`, never the document:
 

@@ -78,15 +78,13 @@ public class StagedSubmissionPromoteRouteRules
         VerifyNothingStaged();
     }
 
-    [Theory(DisplayName =
-        "when a curator promotes, supervised or not, then the item is staged under that subject with permission curate and the answer is the staged id only")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task curator_promotes(bool supervised)
+    [Fact(DisplayName =
+        "when a curator promotes, then the item is staged under that subject as not supervised and the answer is the staged id only")]
+    public async Task curator_promotes()
     {
         // Arrange
         var subject = _fixture.Create<string>();
-        var sut = Sut(enabled: true, supervised ? ["curate", "curate:supervised"] : ["curate"], subject);
+        var sut = Sut(enabled: true, ["curate"], subject);
 
         // Act
         var (status, body) = await Promote(sut, _url.ToString());
@@ -97,11 +95,35 @@ public class StagedSubmissionPromoteRouteRules
         body.GetProperty("staged").GetProperty("id").GetGuid().Should().Be(_outcome.StagedSubmissionId!.Value);
         _mocker.GetMock<IStagedSubmissionService>().Verify(x => x.StagePromoted(
             _url,
-            It.Is<StagedSubmissionSubmitter>(s => s.Subject == subject && s.Permission == "curate"),
+            It.Is<StagedSubmissionSubmitter>(s => s.Subject == subject && s.Permission == "curate" && !s.Supervised),
             It.IsAny<IndexingContext>(),
             It.Is<SubmitOptions>(o => o.PodcastId == null && o.Parent == null && o.EnforceLanguageGate
                                       && o.MatchOtherServices),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "a supervised curator's promote only ever stages the link for a supervisor: it is recorded as supervised, which bars any direct commit, and promote commits nothing")]
+    public async Task supervised_curator_promote_only_stages_for_a_supervisor()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        var sut = Sut(enabled: true, ["curate", "curate:supervised"], subject);
+
+        // Act
+        var (status, body) = await Promote(sut, _url.ToString());
+
+        // Assert
+        status.Should().Be(HttpStatusCode.OK);
+        body.GetProperty("outcome").GetString().Should().Be("Staged");
+        _mocker.GetMock<IStagedSubmissionService>().Verify(x => x.StagePromoted(
+            _url,
+            It.Is<StagedSubmissionSubmitter>(s =>
+                s.Subject == subject && s.Permission == "curate:supervised" && s.Supervised),
+            It.IsAny<IndexingContext>(),
+            It.IsAny<SubmitOptions>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _mocker.GetMock<IStagedSubmissionCommitter>().VerifyNoOtherCalls();
     }
 
     [Theory(DisplayName =

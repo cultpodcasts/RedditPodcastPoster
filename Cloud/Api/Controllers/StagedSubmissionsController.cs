@@ -451,11 +451,14 @@ public class StagedSubmissionsController(
             return await ctx.BadRequest(new { Message = "A promote needs an absolute http or https url." }, ct);
         }
 
+        // A supervised curator also holds curate. Their item is recorded as supervised, as a supervised discovery
+        // submit's is, so no direct commit (theirs or anyone's) can take it: only a supervisor's approval commits it.
+        var supervised = ctx.HasScope(SupervisedCuratorScope);
         var submitter = new StagedSubmissionSubmitter
         {
             Subject = ctx.Subject,
-            Permission = CuratorScope,
-            Supervised = false
+            Permission = supervised ? SupervisedCuratorScope : CuratorScope,
+            Supervised = supervised
         };
         // The options of a header-on website submit (SubmitUrlService): language and identity answers come at commit.
         var submitOptions = new SubmitOptions(
