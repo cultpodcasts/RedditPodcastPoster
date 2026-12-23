@@ -14,6 +14,7 @@ public sealed class ManagedIdentityApiWorkerToken(
     IManagedIdentityCredentialFactory credentialFactory,
     ILogger<ManagedIdentityApiWorkerToken> logger) : IApiWorkerIdentityToken
 {
+    private const string ScopePrefix = "api://";
     private readonly EntraOptions _options = options.Value;
     private readonly Lock _credentialGate = new();
     private TokenCredential? _credential;
@@ -23,7 +24,8 @@ public sealed class ManagedIdentityApiWorkerToken(
     {
         get
         {
-            var enabled = !string.IsNullOrWhiteSpace(_options.Scope);
+            // Anything else, such as "off", switches managed identity off (the rollback value in Key Vault).
+            var enabled = _options.Scope?.Trim().StartsWith(ScopePrefix, StringComparison.OrdinalIgnoreCase) == true;
             LogSourceOnce(enabled);
             return enabled;
         }
@@ -33,7 +35,7 @@ public sealed class ManagedIdentityApiWorkerToken(
     {
         if (!IsEnabled)
         {
-            throw new InvalidOperationException("entra:Scope is not set.");
+            throw new InvalidOperationException("entra:Scope is not an api:// scope.");
         }
 
         try
@@ -80,6 +82,6 @@ public sealed class ManagedIdentityApiWorkerToken(
 
         logger.LogWarning(
             "Api Worker token source for the D1 search writer and hero curation: {Source}.",
-            enabled ? "managed identity (Entra)" : "Auth0 client credentials (entra:Scope is empty)");
+            enabled ? "managed identity (Entra)" : "Auth0 client credentials (entra:Scope is not an api:// scope)");
     }
 }

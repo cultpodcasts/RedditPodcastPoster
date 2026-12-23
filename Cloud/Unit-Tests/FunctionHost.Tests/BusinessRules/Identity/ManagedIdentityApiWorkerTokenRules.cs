@@ -66,12 +66,16 @@ public class ManagedIdentityApiWorkerTokenRules
     }
 
     [Theory(DisplayName =
-        "When entra:Scope is empty or absent, managed identity is not used, so merging and provisioning with no " +
-        "Entra registration changes nothing.")]
+        "When entra:Scope does not start with api:// (absent, empty, off), managed identity is not used, because " +
+        "Key Vault cannot hold a blank value and the rollback needs a value that switches it off.")]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void no_scope_means_auth0(string? scope)
+    [InlineData("off")]
+    [InlineData("OFF")]
+    [InlineData("disabled")]
+    [InlineData("https://api.example.test/.default")]
+    public void a_value_that_is_not_an_api_scope_means_auth0(string? scope)
     {
         // Arrange
         _options.Scope = scope;
@@ -83,6 +87,24 @@ public class ManagedIdentityApiWorkerTokenRules
         // Assert
         enabled.Should().BeFalse();
         _mocker.GetMock<IManagedIdentityCredentialFactory>().Verify(f => f.Create(It.IsAny<string>()), Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "An api:// scope switches managed identity on whatever its case or surrounding space, because a pasted " +
+        "secret value must not silently leave the Functions on Auth0.")]
+    [InlineData("API://app/.default")]
+    [InlineData("  api://app/.default  ")]
+    public void an_api_scope_switches_on(string scope)
+    {
+        // Arrange
+        _options.Scope = scope;
+        var sut = Sut();
+
+        // Act
+        var enabled = sut.IsEnabled;
+
+        // Assert
+        enabled.Should().BeTrue();
     }
 
     [Theory(DisplayName =

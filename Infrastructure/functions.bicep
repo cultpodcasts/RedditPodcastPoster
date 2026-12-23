@@ -24,8 +24,9 @@ param searchIndexWriterClientId string
 param searchIndexWriterClientSecret string
 @description('D1 search sync (SP-2.1) to the production search index (api Worker POST /search/admin/docs). Off until Jon switches it on.')
 param d1SearchProductionEnabled bool = false
-@description('Entra scope (api://{appId}/.default) of the api Worker app registration, for the api and indexer managed identity (RPP #1918). Not a secret. Empty keeps the D1 search writer and hero curation on Auth0.')
-param entraApiScope string = ''
+@secure()
+@description('Entra scope (api://{appId}/.default) of the api Worker app registration, for the api and indexer managed identity (RPP #1918). Key Vault secret Entra-ApiScope. A value not starting with api:// (for example off) keeps the D1 search writer and hero curation on Auth0.')
+param entraApiScope string
 @description('Disables discover and indexer timer functions so a host start cannot run schedules. Production passes false.')
 param disableScheduledFunctions bool = false
 @secure()
@@ -621,8 +622,8 @@ var coreSettings= union(
     youTubeKeyUsage
 )
 
-// RPP #1918: with a scope set, the api and indexer apps call the api Worker's search-admin and hero-curation routes
-// with their user-assigned identity's Entra token instead of an Auth0 M2M token. Empty scope = Auth0.
+// RPP #1918: with an api:// scope, the api and indexer apps call the api Worker's search-admin and hero-curation routes
+// with their user-assigned identity's Entra token instead of an Auth0 M2M token. Any other value (off) = Auth0.
 var entra= {
     entra__Scope: entraApiScope
     entra__ManagedIdentityClientId: userAssignedIdentity.properties.clientId

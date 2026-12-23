@@ -7,7 +7,7 @@ namespace RedditPodcastPoster.EdgeApi.Identity;
 public interface IApiWorkerIdentityToken
 {
     /// <summary>
-    /// <c>entra:Scope</c> is set, so <see cref="GetToken"/> must be used. There is no fallback to Auth0 when it fails.
+    /// <c>entra:Scope</c> is an <c>api://</c> scope, so <see cref="GetToken"/> must be used. There is no fallback to Auth0 when it fails.
     /// </summary>
     bool IsEnabled { get; }
 
