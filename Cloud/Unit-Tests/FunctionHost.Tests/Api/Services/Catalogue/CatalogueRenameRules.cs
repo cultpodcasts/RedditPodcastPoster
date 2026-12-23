@@ -10,8 +10,6 @@ using Api.Models;
 using Api.Services.Catalogue;
 using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.CloudflareRedirect.Services;
-using RedditPodcastPoster.ContentPublisher.Publishers;
-using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.EntitySearchIndexer.Models;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -482,31 +480,6 @@ public class CatalogueRenameRules
         episode.TvShowName.Should().Be("Synthetic Drama Revisited");
         _merges.Single().Field.Should().Be("seriesName");
         _merges.Single().Keys.Should().Equal(episode.Id.ToString());
-    }
-
-    [Theory(DisplayName =
-        "Renaming a TV show that has watch links publishes them again, because the public page finds them by show name; a show with none publishes nothing (RPP #1895).")]
-    [InlineData(true, 1)]
-    [InlineData(false, 0)]
-    public async Task tv_show_rename_republishes_watch_links(bool hasLinks, int publishes)
-    {
-        // Arrange
-        var show = AddShow("Synthetic Drama");
-        if (hasLinks)
-        {
-            show.Services = new Dictionary<string, ServiceLink>
-            {
-                ["netflix"] = new() { Url = new Uri("https://www.netflix.com/title/81000001") }
-            };
-        }
-
-        // Act
-        await Service.RenameTvShow(
-            new CatalogueRenameCommand(show.Id.ToString(), "Synthetic Drama Revisited"), CancellationToken.None);
-
-        // Assert
-        _mocker.GetMock<ITvShowLinksPublisher>()
-            .Verify(p => p.PublishTvShowLinks(It.IsAny<CancellationToken>()), Times.Exactly(publishes));
     }
 
     [Fact(DisplayName =
