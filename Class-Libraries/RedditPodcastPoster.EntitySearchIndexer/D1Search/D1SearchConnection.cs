@@ -20,7 +20,8 @@ public sealed class D1SearchConnection
         D1SearchOptions d1Search,
         ApiOptions api,
         Auth0Options auth0,
-        bool requireEnabled = true)
+        bool requireEnabled = true,
+        bool usesManagedIdentity = false)
     {
         ArgumentNullException.ThrowIfNull(d1Search);
         ArgumentNullException.ThrowIfNull(api);
@@ -29,7 +30,11 @@ public sealed class D1SearchConnection
         _api = api;
         _auth0 = auth0;
         RequireEnabled = requireEnabled;
+        UsesManagedIdentity = usesManagedIdentity;
     }
+
+    /// <summary>The token is the Functions' managed-identity one (#1918), so no Auth0 setting is needed.</summary>
+    public bool UsesManagedIdentity { get; }
 
     public bool RequireEnabled { get; set; }
     public bool Enabled => _d1Search.Enabled;
@@ -43,13 +48,17 @@ public sealed class D1SearchConnection
     public string ClientSecret => _d1Search.ClientSecret;
     public int RetryDelayMilliseconds => _d1Search.RetryDelayMilliseconds;
 
-    /// <summary>Endpoint, Auth0 domain and audience, and the writer client id and secret are all present.</summary>
+    /// <summary>
+    /// The endpoint is present, and either managed identity is used or the Auth0 domain and audience and the writer
+    /// client id and secret are all present.
+    /// </summary>
     public bool IsConfigured =>
         Endpoint is not null &&
-        !string.IsNullOrWhiteSpace(Auth0Domain) &&
-        !string.IsNullOrWhiteSpace(Audience) &&
-        !string.IsNullOrWhiteSpace(ClientId) &&
-        !string.IsNullOrWhiteSpace(ClientSecret);
+        (UsesManagedIdentity ||
+         (!string.IsNullOrWhiteSpace(Auth0Domain) &&
+          !string.IsNullOrWhiteSpace(Audience) &&
+          !string.IsNullOrWhiteSpace(ClientId) &&
+          !string.IsNullOrWhiteSpace(ClientSecret)));
 
     /// <summary>The writer may call the api Worker. The Functions also require <see cref="Enabled"/>.</summary>
     public bool IsActive => IsConfigured && (!RequireEnabled || Enabled);

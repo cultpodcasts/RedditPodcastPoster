@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Auth0.Configuration;
 using RedditPodcastPoster.Configuration.Extensions;
 using RedditPodcastPoster.EdgeApi.Configuration;
+using RedditPodcastPoster.EdgeApi.Identity;
 
 namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 
@@ -22,6 +23,7 @@ public static class D1SearchServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddHttpClient(D1SearchIndexWriter.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
         services.AddHttpClient(D1SearchTokenSource.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15));
+        services.TryAddSingleton<IApiWorkerIdentityToken, NoApiWorkerIdentityToken>();
         services.TryAddSingleton<ID1SearchTokenSource, D1SearchTokenSource>();
         services.TryAddSingleton<D1SearchIndexWriter>();
         services.TryAddSingleton<ID1SearchIndexWriter>(s => s.GetRequiredService<D1SearchIndexWriter>());
@@ -41,7 +43,8 @@ public static class D1SearchServiceCollectionExtensions
             sp.GetRequiredService<IOptions<D1SearchOptions>>().Value,
             sp.GetRequiredService<IOptions<ApiOptions>>().Value,
             sp.GetRequiredService<IOptions<Auth0Options>>().Value,
-            requireEnabled));
+            requireEnabled,
+            sp.GetRequiredService<IApiWorkerIdentityToken>().IsEnabled));
         return services;
     }
 }

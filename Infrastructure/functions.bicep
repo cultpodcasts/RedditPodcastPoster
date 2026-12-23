@@ -26,6 +26,9 @@ param searchIndexWriterClientSecret string
 param d1SearchProductionEnabled bool = false
 @description('Send the parent podcast ids on D1 episode documents (RPP #1706). Off until Api migration 0007 (Api PR #384) is applied to production and its Worker is live: the Worker rejects unknown keys.')
 param d1SearchSendPodcastIds bool = false
+@secure()
+@description('Entra scope (api://{appId}/.default) of the api Worker app registration, for the api and indexer managed identity (RPP #1918). Key Vault secret Entra-ApiScope. A value not starting with api:// (for example off) keeps the D1 search writer and hero curation on Auth0.')
+param entraApiScope string
 @description('Disables discover and indexer timer functions so a host start cannot run schedules. Production passes false.')
 param disableScheduledFunctions bool = false
 @secure()
@@ -622,10 +625,18 @@ var coreSettings= union(
     youTubeKeyUsage
 )
 
+// RPP #1918: with an api:// scope, the api and indexer apps call the api Worker's search-admin and hero-curation routes
+// with their user-assigned identity's Entra token instead of an Auth0 M2M token. Any other value (off) = Auth0.
+var entra= {
+    entra__Scope: entraApiScope
+    entra__ManagedIdentityClientId: userAssignedIdentity.properties.clientId
+}
+
 var apiSettings= union(
     coreSettings,
     auth0,
     d1Search,
+    entra,
     indexer,
     postingCriteria,
     youtubeChannel
@@ -641,6 +652,7 @@ var discoverySettings= union(
 var indexerSettings= union(
     coreSettings,
     d1Search,
+    entra,
     indexer,
     poster,
     postingCriteria,
