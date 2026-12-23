@@ -1,7 +1,6 @@
 using System.Xml.Linq;
 using FluentAssertions;
 using RedditPodcastPoster.ContentPublisher.Builders;
-using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 
 namespace RedditPodcastPoster.ContentPublisher.Tests.BusinessRules;
@@ -16,91 +15,63 @@ public class SitemapBuilderRules
     private static Podcast Pod(string name, DateTime? latest = null, bool? removed = null) =>
         new() { Id = Guid.NewGuid(), Name = name, LatestReleased = latest ?? Released, Removed = removed };
 
-    private static NewsOrganisation Org(string name, DateTime? latest = null, bool? removed = null) =>
-        new() { Id = Guid.NewGuid(), Name = name, LatestReleased = latest ?? Released, Removed = removed };
-
-    private static NewsShow Show(NewsOrganisation org, string name, DateTime? latest = null, bool? removed = null) =>
-        new() { Id = Guid.NewGuid(), Name = name, NewsOrganisationId = org.Id, LatestReleased = latest ?? Released, Removed = removed };
-
     private static string[] Locs(SitemapFile file) =>
         XDocument.Parse(file.Xml).Descendants(Ns + "loc").Select(e => e.Value).ToArray();
 
     private static string[] AllHubLocs(SitemapFiles files) => files.Chunks.SelectMany(Locs).ToArray();
 
     [Fact(DisplayName =
-        "The sitemap lists only the organisation, show and podcast hub pages: no item page, no TV, film or subject hub.")]
-    public void HubsOnly()
+        "The sitemap lists only podcast hub pages: no item page and no TV, film, news or subject hub, because no metadata of those types is published to R2 ahead of D1 search.")]
+    public void PodcastHubsOnly()
     {
         // Arrange
-        var org = Org("BBC News");
+        var parameters = typeof(SitemapBuilder).GetMethod(nameof(SitemapBuilder.Build))!.GetParameters();
+        var dependencies = typeof(ContentPublisher.Publishers.SitemapPublisher).GetConstructors().Single().GetParameters();
 
         // Act
-        var files = SitemapBuilder.Build([Pod("Cult Pod")], [org], [Show(org, "Panorama")], Origin);
+        var files = SitemapBuilder.Build([Pod("Cult Pod")], Origin);
 
         // Assert
-        AllHubLocs(files).Should().BeEquivalentTo(
-            "https://cultpodcasts.com/podcast/Cult%20Pod",
-            "https://cultpodcasts.com/news/BBC%20News",
-            "https://cultpodcasts.com/news/BBC%20News/Panorama");
-        files.HubCount.Should().Be(3);
+        AllHubLocs(files).Should().Equal("https://cultpodcasts.com/podcast/Cult%20Pod");
+        files.HubCount.Should().Be(1);
+        parameters.Select(p => p.ParameterType).Should().NotContain(t => t.ToString().Contains("News") ||
+            t.ToString().Contains("TvShow") || t.ToString().Contains("Film"));
+        dependencies.Select(p => p.ParameterType.Name).Should().NotContain(n =>
+            n.Contains("News") || n.Contains("TvShow") || n.Contains("Film"));
     }
-
-    [Fact(DisplayName =
-        "A removed podcast, organisation or show, a parent with no latest release, and a show of a removed or missing organisation are never listed.")]
+    [Fact(DisplayName = "A removed podcast or a podcast with no latest release is never listed.")]
     public void RemovedAndEmptyHubsExcluded()
     {
         // Arrange
-        var live = Org("Live Org");
-        var removedOrg = Org("Gone Org", removed: true);
-        var orphanOrg = Org("Orphan Parent");
-        var emptyShowParent = Org("Empty Parent");
-        var emptyOrg = Org("Empty Org");
-        emptyOrg.LatestReleased = null;
         var emptyPodcast = Pod("Empty Pod");
         emptyPodcast.LatestReleased = null;
-        var emptyShow = Show(emptyShowParent, "Empty Show");
-        emptyShow.LatestReleased = null;
 
         // Act
-        var files = SitemapBuilder.Build(
-            [Pod("Kept Pod"), Pod("Removed Pod", removed: true), emptyPodcast],
-            [live, removedOrg, emptyOrg, emptyShowParent],
-            [
-                Show(live, "Kept Show"), Show(live, "Removed Show", removed: true), Show(removedOrg, "Under Removed Org"),
-                Show(orphanOrg, "Under Missing Org"), emptyShow
-            ],
-            Origin);
+        var files = SitemapBuilder.Build([Pod("Kept Pod"), Pod("Removed Pod", removed: true), emptyPodcast], Origin);
 
         // Assert
-        AllHubLocs(files).Should().BeEquivalentTo(
-            "https://cultpodcasts.com/podcast/Kept%20Pod",
-            "https://cultpodcasts.com/news/Live%20Org",
-            "https://cultpodcasts.com/news/Empty%20Parent",
-            "https://cultpodcasts.com/news/Live%20Org/Kept%20Show");
+        AllHubLocs(files).Should().Equal("https://cultpodcasts.com/podcast/Kept%20Pod");
     }
-
     [Fact(DisplayName =
         "Names with spaces, unicode, ampersands and apostrophes are percent-encoded like the site's encodeURIComponent and XML-escaped, and the XML is well formed.")]
     public void NamesEncodedAndEscaped()
     {
         // Arrange
-        var org = Org("Tom & Jerry's <News>");
+        var podcasts = new[] { Pod("Café Östlund (Live)!"), Pod("Tom & Jerry's <Pod>") };
 
         // Act
-        var files = SitemapBuilder.Build([Pod("Café Östlund (Live)!")], [org], [Show(org, "Série & Co")], Origin);
+        var files = SitemapBuilder.Build(podcasts, Origin);
 
         // Assert
         var expected = new[]
         {
             "https://cultpodcasts.com/podcast/Caf%C3%A9%20%C3%96stlund%20(Live)!",
-            "https://cultpodcasts.com/news/Tom%20%26%20Jerry's%20%3CNews%3E",
-            "https://cultpodcasts.com/news/Tom%20%26%20Jerry's%20%3CNews%3E/S%C3%A9rie%20%26%20Co"
+            "https://cultpodcasts.com/podcast/Tom%20%26%20Jerry's%20%3CPod%3E"
         };
         AllHubLocs(files).Should().BeEquivalentTo(expected); // parsed by an XML parser: well formed
         files.Chunks[0].Xml.Should().NotContain("&20").And.Contain("%26");
-        files.Chunks[0].Xml.Should().NotContain("<News>");
+        files.Chunks[0].Xml.Should().NotContain("<Pod>");
     }
-
     [Fact(DisplayName =
         "A podcast hub URL is built from the trimmed name, byte-identical to the site's own podcast links (the website trims podcastName in catalogue-links.ts and RPP trims the slug before PlayablePath).")]
     public void PodcastNameTrimmedLikeTheSite()
@@ -109,7 +80,7 @@ public class SitemapBuilderRules
         var padded = Pod("  Cult Pod \t");
 
         // Act
-        var files = SitemapBuilder.Build([padded], [], [], Origin);
+        var files = SitemapBuilder.Build([padded], Origin);
 
         // Assert
         AllHubLocs(files).Should().Equal(
@@ -118,7 +89,7 @@ public class SitemapBuilderRules
     }
 
     [Fact(DisplayName =
-        "lastmod is the parent's latest release as a UTC date (yyyy-MM-dd), never the generation time, and is omitted from the index when no chunk has one.")]
+        "lastmod is the podcast's latest release as a UTC date (yyyy-MM-dd), never the generation time, and is omitted from the index when no chunk has one.")]
     public void LastModIsUtcDate()
     {
         // Arrange
@@ -129,7 +100,7 @@ public class SitemapBuilderRules
         var lateText = day.AddDays(2).ToString("yyyy-MM-dd");
 
         // Act
-        var files = SitemapBuilder.Build([Pod("A", unspecified), Pod("B", lateEvening)], [], [], Origin);
+        var files = SitemapBuilder.Build([Pod("A", unspecified), Pod("B", lateEvening)], Origin);
 
         // Assert
         var urls = XDocument.Parse(files.Chunks[0].Xml).Descendants(Ns + "url")
@@ -147,8 +118,8 @@ public class SitemapBuilderRules
         var podcasts = Enumerable.Range(0, 5).Select(i => Pod($"Pod {i}")).ToArray();
 
         // Act
-        var split = SitemapBuilder.Build(podcasts, [], [], Origin, maxUrlsPerFile: 2);
-        var exact = SitemapBuilder.Build(podcasts.Take(4), [], [], Origin, maxUrlsPerFile: 2);
+        var split = SitemapBuilder.Build(podcasts, Origin, maxUrlsPerFile: 2);
+        var exact = SitemapBuilder.Build(podcasts.Take(4), Origin, maxUrlsPerFile: 2);
 
         // Assert
         split.Chunks.Select(c => c.FileName).Should().Equal("sitemap-hubs-1.xml", "sitemap-hubs-2.xml", "sitemap-hubs-3.xml");
@@ -165,12 +136,11 @@ public class SitemapBuilderRules
     public void Deterministic()
     {
         // Arrange
-        var org = Org("Org");
         var pods = new[] { Pod("Zed"), Pod("Alpha"), Pod("Alpha") };
 
         // Act
-        var first = SitemapBuilder.Build(pods, [org], [Show(org, "S")], Origin);
-        var second = SitemapBuilder.Build(pods.Reverse(), [org], [Show(org, "S")], Origin);
+        var first = SitemapBuilder.Build(pods, Origin);
+        var second = SitemapBuilder.Build(pods.Reverse(), Origin);
 
         // Assert
         second.Index.Xml.Should().Be(first.Index.Xml);
@@ -185,7 +155,7 @@ public class SitemapBuilderRules
         // Arrange
 
         // Act
-        var files = SitemapBuilder.Build([Pod("A")], [], [], "https://staging.example.test/");
+        var files = SitemapBuilder.Build([Pod("A")], "https://staging.example.test/");
 
         // Assert
         AllHubLocs(files).Should().Equal("https://staging.example.test/podcast/A");
