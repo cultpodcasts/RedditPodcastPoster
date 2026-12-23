@@ -223,9 +223,12 @@ public sealed partial class D1SearchIndexWriter(
               "bypass host, Key Vault Api-Endpoint for the Functions)"
             : status switch
             {
-                HttpStatusCode.Unauthorized => " (token rejected: wrong tenant or audience for this api Worker?)",
+                HttpStatusCode.Unauthorized =>
+                    " (token rejected: wrong tenant or audience for this api Worker? With entra:Scope set, is the " +
+                    "Worker set up for Entra tokens?)",
                 HttpStatusCode.Forbidden =>
-                    " (no write:search-index grant on this client? see the api Worker's search_admin.forbidden log)",
+                    " (no write:search-index grant on this client, or no search app role on the managed identity? " +
+                    "see the api Worker's search_admin.forbidden log)",
                 _ => string.Empty
             };
         return $"HTTP {(int)status}{hint}: {CloudflareChallengeResponse.TruncateBody(body)}";

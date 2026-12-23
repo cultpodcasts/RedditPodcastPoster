@@ -197,7 +197,7 @@ Command rules: at most 100 items (the largest daily cap); a repeated id keeps it
 
 ## S3 hero read (#1991)
 
-RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Abstractions/Heroes`), implemented by `EdgeHeroEpisodeReader` over `IApiClient.GetHeroEpisodeIds` (same `api:endpoint`, Auth0 M2M token and HttpClient as `AppendHeroEpisodes`; no new settings). `HeroListXPostRankingInputs` (registered by `AddTwitterServices`, scoped) is the `IXPostRankingInputs` the Tweeter reads: heroes come from the reader, the curator order is still empty.
+RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Abstractions/Heroes`), implemented by `EdgeHeroEpisodeReader` over `IApiClient.GetHeroEpisodeIds` (same `api:endpoint`, Auth0 M2M token and HttpClient as `AppendHeroEpisodes`; no new settings. When `entra:Scope` is set, the Functions use their managed identity's Entra token for both, #1918). `HeroListXPostRankingInputs` (registered by `AddTwitterServices`, scoped) is the `IXPostRankingInputs` the Tweeter reads: heroes come from the reader, the curator order is still empty.
 
 **Assumed contract for the Worker route (to be matched by cultpodcasts/Api#428):** `GET {api:endpoint}hero-curation/episodes` (the same path as the existing append `POST`), `Authorization: Bearer <M2M token>`, answering 200 with `{ "episodeIds": ["<episode guid>", ...] }` (the current hero list; order not significant, unknown ids tolerated). `404` is read as "no heroes".
 

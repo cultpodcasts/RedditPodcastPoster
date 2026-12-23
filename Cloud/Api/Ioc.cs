@@ -57,6 +57,7 @@ public static class Ioc
             .AddAppleServices()
             .AddPodcastServices()
             .AddEdgeApiClient(bypassCertificateValidation: false)
+            .AddApiWorkerManagedIdentity()
             .AddCatalogueServices()
             .AddSocialPostingServices()
             .AddRemoteClient()

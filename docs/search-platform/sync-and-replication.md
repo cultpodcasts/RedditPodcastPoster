@@ -59,6 +59,34 @@ flowchart LR
 - With the switch off (the default), the settings are present but nothing is sent; Azure indexing is
   unaffected either way.
 
+### Managed identity instead of Auth0 (#1918)
+
+When `entra:Scope` is set, the api and indexer Functions send a Microsoft Entra token from their
+user-assigned managed identity (`ManagedIdentityCredential`) instead of an Auth0 token: this writer
+(`/search/admin/docs`, inventory, rebuild; app role `SearchIndex.Write`) and hero curation
+(`POST` and `GET hero-curation/episodes`; app role `HeroCuration.Write`). Those are all the api Worker
+calls the Functions make with a machine token. The Worker half is Api#441
+(`docs/entra-machine-writers.md` there).
+When it is empty or absent they use Auth0 exactly as described above. Azure.Identity caches the
+token in memory; no token is persisted.
+
+| App setting (`api`, `indexer`) | Source |
+|------------------------------|--------|
+| `entra__Scope` | `functions.bicepparam` `entraApiScope` (`api://{appId}/.default`, not a secret; **empty** until the registration exists) |
+| `entra__ManagedIdentityClientId` | `functions.bicep`, from the existing user-assigned identity |
+
+- **No fallback:** with the scope set, a token failure is logged at Warning (`Api Worker token: the managed identity
+  could not get an Entra token`) and the call fails as an Auth0 failure would: the writer logs and queues the push,
+  hero promotion logs and the episode pipeline continues. A 401 is not retried.
+- **Which source is in use** is logged once per process at Warning: `Api Worker token source ...`.
+- **Consoles** (`D1SearchReconcile`, `Index`, `SubmitUrl`, ...) never use managed identity; they stay on Auth0.
+- **Switch on, in order:** register the api Worker's Entra app with app roles `SearchIndex.Write` and
+  `HeroCuration.Write`; assign both to the identity `user-assigned-identity-data-owner`; deploy the api Worker
+  with its `entra*` vars set; then set `entraApiScope` and run *Provision and Deploy* with `run_provision`. Assign the roles first: a token
+  issued before an assignment is cached and lacks the role for up to 24 hours.
+- **Switch off:** set `entraApiScope` back to empty and provision.
+- The Auth0 settings and Key Vault secrets stay while the scope is empty and for the consoles.
+
 ### As built (SP-2.1, #1321)
 
 Code: `Class-Libraries/RedditPodcastPoster.EntitySearchIndexer/D1Search/`. Azure is untouched; D1 is written
@@ -73,7 +101,7 @@ flowchart LR
   P -->|"_ts ≥ now − 3 h, 4 containers"| CF[D1SearchChangeFeed]
   E -->|"same episodes it pushes to Azure"| W
   CF --> W["D1SearchIndexWriter<br/>≤100 upserts / ≤1000 deletes per request<br/>1 retry on 429/5xx/network<br/>no retry on a Cloudflare challenge"]
-  W -->|"M2M token (prod tenant)"| PA["api__Endpoint → POST /search/admin/docs → cultpodcasts-search"]
+  W -->|"Entra (entra:Scope) or Auth0 M2M token"| PA["api__Endpoint → POST /search/admin/docs → cultpodcasts-search"]
 ```
 
 | Path | What | Why |
@@ -92,14 +120,15 @@ flowchart LR
   status and the Worker's message, and returns it. The Publisher guards the drip again. Azure results are
   returned unchanged.
 - **One index:** the Functions write the **production** D1 index only (there are no preview Functions; Jon,
-  17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`.
+  17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`. With `entra:Scope` set (#1918) only `d1Search:Enabled` and `api:Endpoint` are needed.
 - **Switch:** `d1Search:Enabled` (bicep `d1SearchProductionEnabled`, **false** until Jon's OK). Enabled without
   endpoint or credentials is skipped with one warning. Other console apps have no D1 writer settings, so they never
   write D1. The one exception is `D1SearchReconcile` (SP-2.2): it reuses `api:Endpoint` and `auth0client:Domain` /
   `Audience`, reads `d1Search:ClientId` and `d1Search:ClientSecret` from local user secrets, and keeps non-secret
   defaults (the drift threshold) in its `appsettings.json`. It never reads Key Vault (only the Functions do, through
   bicep). It does not require `d1Search:Enabled` and stays dry unless `--write`.
-- **Tokens:** one Auth0 client_credentials token, cached until five minutes before expiry (Auth0
+- **Tokens:** with `entra:Scope` set, the managed-identity token cached by Azure.Identity (above).
+  Otherwise one Auth0 client_credentials token, cached until five minutes before expiry (Auth0
   meters M2M tokens); a 401 drops it.
 
 ### Weekly reconcile

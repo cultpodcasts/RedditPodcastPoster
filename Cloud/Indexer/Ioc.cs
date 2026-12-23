@@ -51,6 +51,7 @@ public static class Ioc
             .AddSocialPostingServices()
             .AddPodcastServices()
             .AddEdgeApiClient(bypassCertificateValidation: false)
+            .AddApiWorkerManagedIdentity()
             .AddRemoteClient()
             .AddScoped(s => new iTunesSearchManager())
             .AddEliminationTerms()
