@@ -240,8 +240,6 @@ public class Processor(
 
             logger.LogWarning("Merge applied. Target '{targetId}' '{name}' fileKey '{fileKey}'.", target.Id, target.Name,
                 target.FileKey);
-            // This tool does not write R2 (RPP #1895): names and adopted links are stale there until republished.
-            logger.LogWarning("Run 'PublishR2 tvshow-links' to republish the TV show watch links.");
             return 0;
         }
         finally

@@ -9,7 +9,6 @@ using Moq;
 using RedditPodcastPoster.ContentPublisher.Builders;
 using RedditPodcastPoster.ContentPublisher.Configuration;
 using RedditPodcastPoster.ContentPublisher.Publishers;
-using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
@@ -19,8 +18,6 @@ public class SitemapPublisherRules
 {
     private readonly Mock<IAmazonS3> _s3 = new();
     private readonly Mock<IPodcastRepository> _podcasts = new();
-    private readonly Mock<INewsOrganisationRepository> _organisations = new();
-    private readonly Mock<INewsShowRepository> _shows = new();
     private readonly List<PutObjectRequest> _puts = [];
     private readonly List<string> _putBodies = [];
     private readonly List<string> _deleted = [];
@@ -31,8 +28,6 @@ public class SitemapPublisherRules
     public SitemapPublisherRules()
     {
         _podcasts.Setup(r => r.GetAll()).Returns(() => _podcastData.ToAsyncEnumerable());
-        _organisations.Setup(r => r.GetAll()).Returns(() => Array.Empty<NewsOrganisation>().ToAsyncEnumerable());
-        _shows.Setup(r => r.GetAll()).Returns(() => Array.Empty<NewsShow>().ToAsyncEnumerable());
         _s3.Setup(c => c.ListObjectsV2Async(It.IsAny<ListObjectsV2Request>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ListObjectsV2Request r, CancellationToken _) => new ListObjectsV2Response
             {
@@ -60,7 +55,7 @@ public class SitemapPublisherRules
             FlairsKey = "f", LanguagesKey = "l", DiscoveryInfoKey = "d", SearchSuggestionsKey = "ss",
             SitemapKeyPrefix = _prefix
         }),
-        _podcasts.Object, _organisations.Object, _shows.Object, NullLogger<SitemapPublisher>.Instance);
+        _podcasts.Object, NullLogger<SitemapPublisher>.Instance);
 
     private static S3Object Obj(string key, string body = "x") => new()
     {
@@ -86,7 +81,7 @@ public class SitemapPublisherRules
     public async Task UnchangedFilesSkipped()
     {
         // Arrange
-        var files = SitemapBuilder.Build(_podcastData, [], [], ContentOptions.DefaultSitemapSiteOrigin);
+        var files = SitemapBuilder.Build(_podcastData, ContentOptions.DefaultSitemapSiteOrigin);
         _existing.Add(Obj("sitemap/sitemap-hubs-1.xml", files.Chunks[0].Xml));
         _existing.Add(Obj("sitemap/sitemap.xml", "an older index"));
 
