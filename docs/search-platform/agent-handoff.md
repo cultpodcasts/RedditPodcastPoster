@@ -106,6 +106,6 @@ Verified in code (Api `docs/search-timeout-retry-fallback.md` and `docs/search-h
    a D1 failure after the retry is a user-visible 504/502.
 4. **Traceability:** the search Worker was deployed to production on 23 Dec 17:04Z (version `e7d19596`, reported by
    another session). Confirm the `search: request arrival` line appears (read-only log read, Jon's OK) before
-   concluding a timed-out request never arrived, then close #2000.
+   concluding a timed-out request never arrived (#2000 is closed; that read is still to do).
 5. **Soak timeouts (#1863):** 3 of 62,400 samples from 12 to 22 Dec on the old Worker; stall was outside SQL execution;
    root cause not established. The re-soak from 24 Dec measures the hedge.

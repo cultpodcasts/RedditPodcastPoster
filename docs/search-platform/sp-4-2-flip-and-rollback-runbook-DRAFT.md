@@ -36,10 +36,10 @@ or flag change was made to write this.
 | Step | Who | What | State |
 |------|-----|------|-------|
 | 2-7 | | Option B refresh, hedge, #318 merge, migrations, Worker apply | Done (step 6 checks: see "Not re-checked") |
-| 1 | Jon | (a) OK a writing `D1SearchReconcile` before the flip; (b) SLO 4 for empty-`orderby` browse; (c) whether a preview soak is still wanted | Open |
-| 8 | Agent | Read arrival and `d1 read` lines and one hourly run (needs Jon's OK for the log read); then close #2000 | Part done |
+| 1 | Jon | (a) OK a writing `D1SearchReconcile` before the flip; (c) whether a preview soak is still wanted ((b), SLO 4 for empty-`orderby`, is decided: see below) | Open |
+| 8 | Agent | Read arrival and `d1 read` lines and one hourly run (needs Jon's OK for the log read); #2000 is closed | Part done |
 | 9 | Jon | Live phrase-first proof (below) | Open |
-| 10 | Agent review, Jon merges | RPP#1712 (podcast ids): hold condition met; PR conflicts with `main`; keep its provision out of the flip window | Open, does not gate the flip |
+| 10 | Agent review, Jon merges | RPP#1712 (podcast ids, ids on): main merged in; needs a fresh review; keep its provision out of the flip window. Then [#2018](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2018) (hydrate and reconcile) | Open; **#2018 gates the flip** |
 | 11 | | #318 merged. `api-preview` was **not** switched to `d1`, and [Api#230](https://github.com/cultpodcasts/Api/issues/230) closed on the merge | Preview soak not run |
 | 12 | Jon (access), Agent (read) | Re-soak: **first full day 24 Dec 2026 UTC** | Running |
 | 13 | Agent | Export typed queries, run S1-S8 once, record Azure p95/p99 baselines | Needs Jon's OK for the log read |
@@ -63,14 +63,17 @@ or flag change was made to write this.
 
 Day 1 is **24 Dec 2026 UTC**, so the earliest possible evaluation is after **27 Dec 00:00Z**.
 
-**Not decided on any ticket found (Jon):**
+**Decided by Jon, 23 Dec 2026** (relayed by another agent session; his words):
 
-| Open point | What the sources say |
-|------------|----------------------|
-| 3 consecutive green days, or any 3 | Tickets say "at least 3 green days". An earlier line of this runbook and the 23 Dec list said "consecutive" |
-| Does a breach restart the count | Api `docs/search-shadow-soak.md`: "Any breach restarts the clock", drift included. Written for the original 7-day soak |
-| Which 7-day availability figure gates | Rolling 7 days includes pre-deploy samples until 30 Dec; "since 24 Dec" holds about 960 samples after 3 days, so one unavailable sample is over 0.1% |
-| SLO 4 and browse with an empty `orderby` | Open (Api#421). It can change whether a day is green |
+- "yes consecutive": the 3 green days must be **consecutive**.
+- "breach's FIX restarts count": after a breach the count restarts from the **breach's fix**.
+- "7 day availability already counts": the rolling 7-day availability figure counts **as it stands**,
+  including pre-deploy samples while the window holds them. The "since 24 Dec" figure is information only.
+- "browse requests with no sort order must be kept in. they will be the main source of search (other
+  than driving series & playable pages)": empty-`orderby` browse samples **stay in SLO 4**. No
+  exemption and no code change. (Website code sends `orderby` "" mainly with typed text, for best
+  match; with no text it defaults to release descending.)
+- "i watch rollback trigger": Jon watches the 5% / 15 minute rollback trigger (section 6).
 
 What a green day means today, from the Api soak doc (not a separate Jon decision for the re-soak):
 SLOs 1-4 met, with at least 200 samples, and at least 50 browse samples for SLO 4; a day under the
@@ -135,7 +138,7 @@ FORMAT JSON
 
 Per complete day (today's rows are partial): `samples` >= 200 and `browseSamples` >= 50, else no
 verdict; `countWithin/countSamples` >= 0.99; `browseOk/browseSamples` >= 0.95; `d1P95` <= `azureP95`;
-availability <= 0.1% (`rolling7` and `since24` are both printed; which one gates is open above).
+availability <= 0.1% (`rolling7` gates, as it stands; `since24` is information only).
 
 ### Live phrase-first proof (step 9, Jon runs it)
 
@@ -380,8 +383,8 @@ As of 23 Dec, steps 2, 3, 6 and 9 are done and step 7 is part done (its proof an
 8. (agent, then Jon; parallel, independent of the flip) RPP #1706 / #1712: fresh visible verdict
    and `review-acceptable` label on the live head (the conflict-fix rule: new head needs verdict
    and label in the same step); **Jon merges #1712** (a full bicep provision; watch the latch);
-   a later bicepparam PR sets `d1SearchSendPodcastIds = true` (another provision); then
-   `HydrateEpisodePodcastProjections` (dry run, then apply) and an incremental reconcile.
+   #1712 itself turns the ids on (`d1SearchSendPodcastIds = true`; Jon, 23 Dec). The backfill is
+   [#2018](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2018), step 11b.
 9. (Jon) **Before the soak clock starts:** merge Api#318 (per Jon's option, see below) and any
    hedge PR (Q-C) to Api `main`, and any sample-rate change (Q-B, about 0.3, a one-line wrangler
    var edit, merge = production deploy). Each Api merge deploys production `api` and queues a
@@ -394,7 +397,7 @@ As of 23 Dec, steps 2, 3, 6 and 9 are done and step 7 is part done (its proof an
 **Phase D: re-soak**
 
 10. **Jon's decision (Q8 option 1): at least 3 green days on the NEW search Worker /
-    FINAL config** (whether consecutive is open: see "Re-soak rule and dates"; i.e. after the sample-rate PR Api#408 is deployed and any hedge lands), with the
+    FINAL config** (**consecutive**, and restarting from a breach's fix: see "Re-soak rule and dates"; i.e. after the sample-rate PR Api#408 is deployed and any hedge lands), with the
     clock **started after Api#318 is merged** (and the last of steps 6, 9 and any rate change are
     live) so the soak covers the final code. Shadow stays on at rate 0.3 (Q-B). The agent reads the soak dashboard / `search_shadow` daily and reports; a day over the
     line is judged on the Q-B basis. Keep other Api merges to a minimum during the window (each
@@ -445,6 +448,11 @@ As of 23 Dec, steps 2, 3, 6 and 9 are done and step 7 is part done (its proof an
     `api` merge redeploys `main` and would overwrite a version rollback). Jon announces the freeze
     start and its lift on #1312 / Api#231; agents hold their Api merges and ask before any
     exception.
+
+11b. **Podcast ids backfill ([#2018](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2018)):
+    PRE-FLIP step, after #1712 is merged and deployed, before the typed GO.** Hydrate dry run, then
+    apply; `D1SearchReconcile` dry run, then `--write --allow-drift`. Each apply needs Jon. The
+    exact commands are on the ticket.
 
 **Phase E: the flip**
 
@@ -599,7 +607,8 @@ automatic Azure fallback** after the flip: a D1 outage is 502/504 to users until
    in a row -> roll back immediately** (start R1 at once; do not wait for the daily check). **No alert
    is built** (Api `docs/search-post-flip-monitoring.md`): it is checked by hand with queries S6
    (searches) and S7 (errors) in that doc, by the rollback owner or an agent they name, at each
-   checkpoint at least. Nothing watches in between, and no cadence or owner is decided. Those queries
+   checkpoint at least. Nothing watches in between. **Jon watches this trigger** (23 Dec); no cadence is
+   decided. Those queries
    rely on field indexing that is unverified, so run them once during the re-soak. The
    availability limit to investigate beyond is 0.1% unavailable over a rolling 7 days.
 1. V1, V2 or V3 fails on production (broken envelope, wrong engine, exact title/AKA not first).
@@ -681,7 +690,7 @@ not use `scripts/deploy-*.ps1` or touch `PROVISION_LATCH` (AGENTS.md).
 ## 10. Open decisions (Jon-only; not assumed)
 
 Decided: **re-soak at least 3 green days on the new Worker**, started after Api#318 is merged. The
-open points about what counts are in "Re-soak rule and dates" above.
+rules on what counts (decided 23 Dec) are in "Re-soak rule and dates" above.
 
 DECIDED by Jon, 17 Dec 2026 (confirmed; no longer pending):
 
@@ -724,8 +733,7 @@ DECIDED by Jon, 17 Dec 2026 (confirmed; no longer pending):
   dispatch; this runbook assumes yes); whether to merge Api#373 first.
 - Whether an `api-preview` D1 soak is still wanted (Api#230 closed without one), and its length and
   pass rule (suggested 24 h, no 502/504 above 0.1%, ranking proof green).
-- The re-soak points in "Re-soak rule and dates" (consecutive, restart, gating 7-day figure, SLO 4).
-- How often the hard rollback trigger is checked by hand, and by whom (section 6).
+- How often the hard rollback trigger is checked by hand (Jon watches it; section 6).
 - **Api#369** HCP token-rotation A/B/C.
 
 ## 11. UNVERIFIED summary
