@@ -161,7 +161,10 @@ public enum StagedSubmissionState
 public enum StagedSubmissionSource
 {
     Website = 0,
-    Discovery
+    Discovery,
+
+    /// <summary>Promoted by a curator from the signed-out D1 submissions queue (#2019).</summary>
+    SignedOutQueue
 }
 
 public enum StagedSubmissionConfidence

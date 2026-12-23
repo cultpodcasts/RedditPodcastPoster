@@ -68,6 +68,34 @@ public sealed class StagedSubmissionCommitEdits
     public string? Description { get; set; }
 }
 
+/// <summary>Body of POST StagedSubmissions/promote (#2019): the signed-out queue URL, and nothing else from the row.</summary>
+[ExportContract]
+public sealed class StagedSubmissionPromoteRequest
+{
+    [JsonPropertyName("url")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Url { get; set; }
+}
+
+/// <summary>
+/// The command outcome of a promote (#2019): <c>Staged</c>, <c>AlreadyStaged</c>, <c>AlreadyInCatalogue</c>,
+/// <c>Rejected</c> or <c>InProgress</c>. <c>staged</c> is sent for the first two only. Never the document.
+/// </summary>
+[ExportContract]
+public sealed class StagedSubmissionPromoteOutcomeDto
+{
+    [JsonPropertyName("outcome")]
+    public required string Outcome { get; init; }
+
+    [JsonPropertyName("staged")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SubmitUrlStagedBody? Staged { get; init; }
+
+    [JsonPropertyName("message")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Message { get; init; }
+}
+
 /// <summary>Body of POST StagedSubmissions/{id}/discard (proposal §4.2). The reason is required.</summary>
 public sealed class StagedSubmissionDiscardRequest
 {

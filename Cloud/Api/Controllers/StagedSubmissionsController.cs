@@ -12,6 +12,11 @@ using Azure.Diagnostics;
 using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Configuration.Options;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.UrlSubmission.Categorisation;
+using RedditPodcastPoster.UrlSubmission.Languages;
+using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api.Controllers;
@@ -35,7 +40,8 @@ public class StagedSubmissionsController(
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<StagedSubmissionsController> logger,
     IOptions<HostingOptions> hostingOptions,
-    IMemoryProbeOrchestrator memoryProbeOrchestrator)
+    IMemoryProbeOrchestrator memoryProbeOrchestrator,
+    ILookupRepository lookupRepository)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
     private const string CuratorScope = "curate";
@@ -111,6 +117,34 @@ public class StagedSubmissionsController(
             CommitScopes,
             body,
             (ctx, model, c) => HandleCommit(ctx, stagedSubmissionId, ifMatch, model, c),
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
+    /// Stages one URL from the signed-out queue (#2019, Api#353). Any holder of <c>curate</c>, supervised curators
+    /// included, because it only creates a pending item. Never an immediate submit; 404 with the flag off.
+    /// </summary>
+    [Function("StagedSubmissionPromote")]
+    public async Task<HttpResponseData> Promote(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/promote")]
+        HttpRequestData req,
+        [FromBody] StagedSubmissionPromoteRequest? body,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        // The flag is checked before auth, so with submitStaging off every caller gets the same 404.
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        return await HandleRequest(
+            req,
+            [CuratorScope],
+            body,
+            HandlePromote,
             Unauthorised,
             ct);
     }
@@ -399,6 +433,81 @@ public class StagedSubmissionsController(
 
         var items = await stagedSubmissionService.List(state, subjectFilter, ct);
         return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false, includeSubmittedBy: readsAny)).ToArray(), ct);
+    }
+
+    private async Task<HttpResponseData> HandlePromote(
+        IHandlerContext ctx,
+        StagedSubmissionPromoteRequest? body,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(ctx.Subject))
+        {
+            return await ctx.BadRequest(new { Message = "A promote needs the caller's subject." }, ct);
+        }
+
+        if (!Uri.TryCreate(body?.Url, UriKind.Absolute, out var url)
+            || (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
+        {
+            return await ctx.BadRequest(new { Message = "A promote needs an absolute http or https url." }, ct);
+        }
+
+        // A supervised curator also holds curate. Their item is recorded as supervised, as a supervised discovery
+        // submit's is, so no direct commit (theirs or anyone's) can take it: only a supervisor's approval commits it.
+        var supervised = ctx.HasScope(SupervisedCuratorScope);
+        var submitter = new StagedSubmissionSubmitter
+        {
+            Subject = ctx.Subject,
+            Permission = supervised ? SupervisedCuratorScope : CuratorScope,
+            Supervised = supervised
+        };
+        // The options of a header-on website submit (SubmitUrlService): language and identity answers come at commit.
+        var submitOptions = new SubmitOptions(
+            null,
+            true,
+            EnforceLanguageGate: true,
+            SupportedLanguageCodes: await SupportedLanguageCodeSource.Load(lookupRepository));
+        var indexingContext = new IndexingContext
+        {
+            SkipPodcastDiscovery = false,
+            SkipExpensiveYouTubeQueries = false,
+            SkipExpensiveSpotifyQueries = false
+        };
+
+        StageOutcome outcome;
+        try
+        {
+            outcome = await stagedSubmissionService.StagePromoted(url, submitter, indexingContext, submitOptions, ct);
+        }
+        catch (Exception ex) when (ex is AmbiguousPodcastNameException or AmbiguousParentNameException)
+        {
+            logger.LogWarning(ex, "Staged promote of '{Url}' matches more than one parent by name.", url);
+            outcome = StageOutcome.Rejected(
+                "More than one parent has this link's name. Submit it as a curator and choose one.");
+        }
+
+        logger.LogInformation("Staged promote of '{Url}' outcome {Outcome}.", url, outcome.Kind);
+        var (status, name) = outcome.Kind switch
+        {
+            StageOutcomeKind.Staged => (HttpStatusCode.OK, "Staged"),
+            StageOutcomeKind.AlreadyStaged or StageOutcomeKind.StagedByOther => (HttpStatusCode.OK, "AlreadyStaged"),
+            StageOutcomeKind.AlreadyInCatalogue => (HttpStatusCode.OK, "AlreadyInCatalogue"),
+            StageOutcomeKind.Rejected => (HttpStatusCode.UnprocessableEntity, "Rejected"),
+            StageOutcomeKind.Busy => (HttpStatusCode.Conflict, "InProgress"),
+            // Immediate cannot come from a promote; Disabled is answered before auth.
+            _ => throw new InvalidOperationException($"Unexpected promote outcome '{outcome.Kind}'.")
+        };
+
+        return await ctx.Json(status, new StagedSubmissionPromoteOutcomeDto
+        {
+            Outcome = name,
+            Staged = outcome.StagedSubmissionId is { } id
+                ? new SubmitUrlStagedBody(
+                    id,
+                    (outcome.Guess?.Kind ?? ContentKind.Episode).ToString(),
+                    (outcome.Guess?.Confidence ?? StagedSubmissionConfidence.Low).ToString())
+                : null,
+            Message = outcome.RejectionMessage
+        }, ct);
     }
 
     private async Task<HttpResponseData> HandleCommit(
