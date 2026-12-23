@@ -8,26 +8,9 @@ A TV show can hold watch links for the whole programme (its Netflix or HBO Max t
 
 `GET tvshow/{identifier}` (curator) returns `services`.
 
-## Public page
+## Public display
 
-`/tv/{name}` is anonymous, so the links are published to R2 key `tvshow-links` (setting `content:TvShowLinksKey`, default `tvshow-links`) and served by the Api Worker at `GET /tvshow-links`:
-
-```json
-{ "shows": [ { "name": "...", "urls": { "netflix": "https://..." } } ] }
-```
-
-Only shows that are not removed and have at least one http(s) link are listed. The route is not edge-cached, so no purge is needed.
-
-It is written by:
-
-- a TV show PATCH that sends `services`, or changes `removed` on a show with links;
-- a TV show rename, when the show has links;
-- `PublishR2 tvshow-links` (also part of `lookups` and `all`);
-- the weekly `SearchSuggestionsPublish` timer (Sunday 07:07 UTC), as a backstop.
-
-A failed upload is logged and does not fail the curator's edit.
-
-`MergeTvShows` does **not** publish. After `--apply`, run `PublishR2 tvshow-links`.
+The links are **not public yet**. `/tv/{name}` is anonymous and reads search, which has no show document. Public film and TV metadata comes from search, not from R2 (Jon), so showing these links waits for D1 search. Nothing publishes them: the R2 object `tvshow-links`, its publisher and the `PublishR2 tvshow-links` verb added with #1895 have been removed.
 
 ## Keeping the links
 

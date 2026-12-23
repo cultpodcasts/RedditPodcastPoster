@@ -21,12 +21,6 @@ public sealed class PublicTvShow(Guid id) : PublicCatalogueEntity(id, ModelType.
     [JsonPropertyOrder(7)]
     public int? TmdbId { get; set; }
 
-    /// <summary>The show's watch links by service key (RPP #1895); omitted when there are none.</summary>
-    [JsonPropertyName("urls")]
-    [JsonPropertyOrder(10)]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public SortedDictionary<string, Uri>? Urls { get; set; }
-
     [JsonPropertyName("episodes")]
     [JsonPropertyOrder(11)]
     public List<PublicTvShowEpisode> Episodes { get; set; } = new();

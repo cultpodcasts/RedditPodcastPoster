@@ -45,14 +45,13 @@ var services = scope.ServiceProvider;
 
 return await Parser.Default
     .ParseArguments<LanguagesRequest, PeopleRequest, SearchSuggestionsRequest, SubjectsRequest, HomepageRequest,
-        LookupsRequest, FlairsRequest, AllRequest, TvShowLinksRequest>(args)
+        LookupsRequest, FlairsRequest, AllRequest>(args)
     .MapResult(
         (LanguagesRequest _) => RunR2(services, R2PublishTarget.Languages),
         (PeopleRequest _) => RunR2(services, R2PublishTarget.People),
         (SearchSuggestionsRequest _) => RunR2(services, R2PublishTarget.SearchSuggestions),
         (SubjectsRequest _) => RunR2(services, R2PublishTarget.Subjects),
         (HomepageRequest _) => RunR2(services, R2PublishTarget.Homepage),
-        (TvShowLinksRequest _) => RunR2(services, R2PublishTarget.TvShowLinks),
         (LookupsRequest _) => RunLookups(services),
         (FlairsRequest _) => RunFlairs(services),
         (AllRequest _) => RunAll(services),

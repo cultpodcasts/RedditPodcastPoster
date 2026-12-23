@@ -7,7 +7,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Catalogue.Identity;
-using RedditPodcastPoster.ContentPublisher.Publishers;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
@@ -79,8 +78,6 @@ public class TvShowWatchLinkRules
         _saved!.Services!.Keys.Should().BeEquivalentTo("netflix", "hboMax");
         _saved.Trailers.Should().ContainSingle().Which.Id.Should().Be(trailer.Id);
         _saved.LatestReleased.Should().Be(latest);
-        _mocker.GetMock<ITvShowLinksPublisher>()
-            .Verify(p => p.PublishTvShowLinks(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName = "PATCH TV show with a blank url and image for a key removes that watch link only.")]
@@ -123,8 +120,8 @@ public class TvShowWatchLinkRules
     }
 
     [Fact(DisplayName =
-        "PATCH TV show that does not touch watch links or removal keeps the links and publishes nothing.")]
-    public async Task unrelated_patch_keeps_links_and_publishes_nothing()
+        "PATCH TV show that does not touch watch links keeps them.")]
+    public async Task unrelated_patch_keeps_links()
     {
         // Arrange
         var show = CreateShow(s => s.Services = new Dictionary<string, ServiceLink>
@@ -137,29 +134,6 @@ public class TvShowWatchLinkRules
 
         // Assert
         _saved!.Services!.Keys.Should().Equal("netflix");
-        _mocker.GetMock<ITvShowLinksPublisher>()
-            .Verify(p => p.PublishTvShowLinks(It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Theory(DisplayName =
-        "Removing or restoring a TV show that has watch links publishes them again, because a removed show's links leave the public page.")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task removed_change_republishes(bool removed)
-    {
-        // Arrange
-        var show = CreateShow(s =>
-        {
-            s.Removed = !removed;
-            s.Services = new Dictionary<string, ServiceLink> { ["netflix"] = Link("https://www.netflix.com/title/81000001") };
-        });
-
-        // Act
-        await Update(show, new TvShowChangeRequest { Removed = removed });
-
-        // Assert
-        _mocker.GetMock<ITvShowLinksPublisher>()
-            .Verify(p => p.PublishTvShowLinks(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =

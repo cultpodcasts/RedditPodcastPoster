@@ -16,9 +16,6 @@ public class R2PublishProcessorRules
         _mocker.Use<IApiCachePurgeCommandBuilder>(new ApiCachePurgeCommandBuilder());
         _mocker.GetMock<ILanguagesPublisher>().Setup(x => x.PublishLanguages()).ReturnsAsync(true);
         GivenHomepagePublished(true);
-        _mocker.GetMock<ITvShowLinksPublisher>()
-            .Setup(x => x.PublishTvShowLinks(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
     }
 
     private R2PublishProcessor Sut() => _mocker.CreateInstance<R2PublishProcessor>();
@@ -176,24 +173,6 @@ public class R2PublishProcessorRules
         // Assert
         result.Success.Should().BeFalse();
         result.ApiCachePurge!.Urls.Should().OnlyContain(u => u.EndsWith("/search-suggestions")).And.HaveCount(2);
-    }
-
-    [Theory(DisplayName =
-        "TV show watch links are published by the tvshow-links, lookups and all targets, because the public show page reads them from R2.")]
-    [InlineData(R2PublishTarget.TvShowLinks)]
-    [InlineData(R2PublishTarget.Lookups)]
-    [InlineData(R2PublishTarget.All)]
-    public async Task TvShowLinks_ArePublished(R2PublishTarget target)
-    {
-        // Arrange
-        var links = _mocker.GetMock<ITvShowLinksPublisher>();
-
-        // Act
-        var result = await Run(target);
-
-        // Assert
-        result.Success.Should().BeTrue();
-        links.Verify(x => x.PublishTvShowLinks(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName = "When the homepage-only target throws, then the run fails and nothing is purged.")]
