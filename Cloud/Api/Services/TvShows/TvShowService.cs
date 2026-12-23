@@ -5,6 +5,7 @@ using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Identity;
+using RedditPodcastPoster.ContentPublisher.Publishers;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -20,6 +21,7 @@ public class TvShowService(
     IYouTubePlaylistGuard youTubePlaylistGuard,
     IChannelWideYouTubeClaimGuard channelWideYouTubeClaimGuard,
     IIdentityMetadataEnricher identityMetadata,
+    ITvShowLinksPublisher tvShowLinksPublisher,
     ILogger<TvShowService> logger) : ITvShowService
 {
     public async Task<TvShowGetResult> GetAsync(string identifier, CancellationToken cancellationToken)
@@ -97,6 +99,12 @@ public class TvShowService(
                 return StaleTrailers(show.Id, unexpectedOnRead);
             }
 
+            if (request.Change.Services is not null &&
+                !PlayableServicesChangeApplier.TryValidate(request.Change.Services, out var servicesError))
+            {
+                return new TvShowUpdateResult(TvShowUpdateStatus.BadRequest, servicesError);
+            }
+
             CanonicalIdChangeApplier.Apply(
                 show,
                 request.Change.ImdbId,
@@ -138,6 +146,11 @@ public class TvShowService(
                         claimConflict.Message,
                         Code: ChannelWideYouTubeClaimConflict.Code);
                 }
+            }
+
+            if (request.Change.Services is not null)
+            {
+                show.Services = PlayableServicesChangeApplier.Apply(show.Services, request.Change.Services);
             }
 
             PublisherChangeApplier.Apply(show, request.Change);
@@ -189,6 +202,12 @@ public class TvShowService(
             if (await SaveKeepingAttachedTrailers(show, request.Change) is { } notSaved)
             {
                 return notSaved;
+            }
+
+            // The public show page reads watch links from R2, not from this document (RPP #1895).
+            if (request.Change.Services is not null || (request.Change.Removed is not null && show.Services is not null))
+            {
+                await tvShowLinksPublisher.PublishTvShowLinks(cancellationToken);
             }
 
             if (!request.Change.ChangesChildProjection)

@@ -167,6 +167,7 @@ public class Processor(
                 foreach (var source in sources)
                 {
                     latest.AdoptTrailersFrom(source);
+                    latest.AdoptServicesFrom(source);
                 }
 
                 return true;
@@ -217,9 +218,10 @@ public class Processor(
 
                 // A trailer attached to the source since it was read must move too: the source is about to go.
                 var latestSource = await tvShowRepository.GetTvShow(source.Id);
-                if (latestSource?.Trailers is { Count: > 0 })
+                if (latestSource?.Trailers is { Count: > 0 } || latestSource?.Services is { Count: > 0 })
                 {
-                    await tvShowRepository.Update(target.Id, latest => latest.AdoptTrailersFrom(latestSource).Count > 0);
+                    await tvShowRepository.Update(target.Id, latest =>
+                        latest.AdoptTrailersFrom(latestSource).Count > 0 | latest.AdoptServicesFrom(latestSource));
                 }
 
                 await tvShowRepository.Delete(source.Id);
@@ -238,6 +240,8 @@ public class Processor(
 
             logger.LogWarning("Merge applied. Target '{targetId}' '{name}' fileKey '{fileKey}'.", target.Id, target.Name,
                 target.FileKey);
+            // This tool does not write R2 (RPP #1895): names and adopted links are stale there until republished.
+            logger.LogWarning("Run 'PublishR2 tvshow-links' to republish the TV show watch links.");
             return 0;
         }
         finally

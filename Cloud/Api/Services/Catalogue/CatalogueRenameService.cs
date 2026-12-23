@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.CloudflareRedirect.Services;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.ContentPublisher.Publishers;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
@@ -46,6 +47,7 @@ public class CatalogueRenameService(
     PlayableSearchRename searchRename,
     EpisodeSearchIndexCleanup searchIndexCleanup,
     IFileKeyAllocator fileKeyAllocator,
+    ITvShowLinksPublisher tvShowLinksPublisher,
     ILogger<CatalogueRenameService> logger) : ICatalogueRenameService
 {
     public Task<CatalogueRenameResult> RenameNewsOrganisation(CatalogueRenameCommand command, CancellationToken c) =>
@@ -152,6 +154,12 @@ public class CatalogueRenameService(
             }) is null)
         {
             throw new InvalidOperationException($"TV show '{show.Id}' was deleted during the rename.");
+        }
+
+        // The published watch links are keyed by show name (RPP #1895).
+        if (show.Services is not null)
+        {
+            await tvShowLinksPublisher.PublishTvShowLinks();
         }
     }
 
