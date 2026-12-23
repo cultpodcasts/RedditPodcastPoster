@@ -59,6 +59,65 @@ flowchart LR
 - With the switch off (the default), the settings are present but nothing is sent; Azure indexing is
   unaffected either way.
 
+### Managed identity instead of Auth0 (#1918)
+
+When `entra:Scope` starts with `api://`, the api and indexer Functions send a Microsoft Entra token from their
+user-assigned managed identity (`ManagedIdentityCredential`) instead of an Auth0 token: this writer
+(`/search/admin/docs`, inventory, rebuild; app role `SearchIndex.Write`) and hero curation
+(`POST` and `GET hero-curation/episodes`; app role `HeroCuration.Write`). Those are all the api Worker
+calls the Functions make with a machine token. The Worker half is Api#441
+(`docs/entra-machine-writers.md` there). Any other value (`off`, empty, absent) means Auth0, exactly as described
+above. Azure.Identity caches the token in memory; no token is persisted.
+
+| App setting (`api`, `indexer`) | Source |
+|------------------------------|--------|
+| `entra__Scope` | Key Vault secret `Entra-ApiScope` through `functions.bicepparam` (`api://{appId}/.default`, or `off`) |
+| `entra__ManagedIdentityClientId` | `functions.bicep`, from the existing user-assigned identity |
+
+- **No fallback:** with an `api://` scope, a token failure is logged at Warning (`Api Worker token: the managed
+  identity could not get an Entra token`) and the call fails as an Auth0 failure would. A 401 is not retried.
+- **Consoles** (`D1SearchReconcile`, `Index`, `SubmitUrl`, ...) never use managed identity; they stay on Auth0.
+- The Auth0 settings and Key Vault secrets stay for the off switch and the consoles.
+
+#### Key Vault secret
+
+It must exist **before** this change is merged: the merge runs provision, a missing secret fails it, and a failed
+provision sets `PROVISION_LATCH`, which blocks later package-only deploys
+([deployment.md](../deployment.md) § Provision latch). Key Vault cannot hold a blank value.
+
+```powershell
+# Switched on
+az keyvault secret set --vault-name cultpodcasts-deployment --name Entra-ApiScope --value 'api://<appId>/.default'
+# Switched off (merge or roll back without Entra)
+az keyvault secret set --vault-name cultpodcasts-deployment --name Entra-ApiScope --value off
+```
+
+App settings only change when provision runs, so after changing the secret run *Provision and Deploy* with
+`run_provision`.
+
+#### Switch on, in order
+
+1. Register the api Worker's Entra app with app roles `SearchIndex.Write` and `HeroCuration.Write`, and assign
+   both to the identity `user-assigned-identity-data-owner`. Do this before the Functions first ask for a token: a
+   managed identity token is cached for up to 24 hours with the roles it was issued with.
+2. Set the Worker secrets `entraTenantId`, `entraAudience` and `entraWriterClientId`, and deploy Api#441.
+3. Set `Entra-ApiScope`, then merge (first time) or run *Provision and Deploy* with `run_provision`.
+4. Verify: the api Worker's logs show `entra.accepted` with the role and route after the next search push and the
+   next hero promotion. The Functions' Warning `Api Worker token source ...` should name managed identity, but it
+   does not prove the Worker accepted a token, and nor does a successful write (Auth0 callers log the same).
+
+#### What a bad window costs, and rollback
+
+If the scope is on while the Worker, secrets or role assignments are not ready, the calls get 401 or 403 (or no
+token):
+
+- search pushes are queued and retried, and abandoned after 10 sends (at least 22 h 35 min), leaving the weekly
+  reconcile to repair D1;
+- hero promotions made during it are **not queued and are lost**;
+- X posting ranks without the hero list.
+
+Roll back by setting `Entra-ApiScope` to `off` and running *Provision and Deploy* with `run_provision`.
+
 ### As built (SP-2.1, #1321)
 
 Code: `Class-Libraries/RedditPodcastPoster.EntitySearchIndexer/D1Search/`. Azure is untouched; D1 is written
@@ -73,7 +132,7 @@ flowchart LR
   P -->|"_ts ≥ now − 3 h, 4 containers"| CF[D1SearchChangeFeed]
   E -->|"same episodes it pushes to Azure"| W
   CF --> W["D1SearchIndexWriter<br/>≤100 upserts / ≤1000 deletes per request<br/>1 retry on 429/5xx/network<br/>no retry on a Cloudflare challenge"]
-  W -->|"M2M token (prod tenant)"| PA["api__Endpoint → POST /search/admin/docs → cultpodcasts-search"]
+  W -->|"Entra (entra:Scope) or Auth0 M2M token"| PA["api__Endpoint → POST /search/admin/docs → cultpodcasts-search"]
 ```
 
 | Path | What | Why |
@@ -92,14 +151,15 @@ flowchart LR
   status and the Worker's message, and returns it. The Publisher guards the drip again. Azure results are
   returned unchanged.
 - **One index:** the Functions write the **production** D1 index only (there are no preview Functions; Jon,
-  17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`.
+  17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`. With an `api://` `entra:Scope` (#1918) only `d1Search:Enabled` and `api:Endpoint` are needed.
 - **Switch:** `d1Search:Enabled` (bicep `d1SearchProductionEnabled`, **false** until Jon's OK). Enabled without
   endpoint or credentials is skipped with one warning. Other console apps have no D1 writer settings, so they never
   write D1. The one exception is `D1SearchReconcile` (SP-2.2): it reuses `api:Endpoint` and `auth0client:Domain` /
   `Audience`, reads `d1Search:ClientId` and `d1Search:ClientSecret` from local user secrets, and keeps non-secret
   defaults (the drift threshold) in its `appsettings.json`. It never reads Key Vault (only the Functions do, through
   bicep). It does not require `d1Search:Enabled` and stays dry unless `--write`.
-- **Tokens:** one Auth0 client_credentials token, cached until five minutes before expiry (Auth0
+- **Tokens:** with an `api://` `entra:Scope`, the managed-identity token cached by Azure.Identity (above).
+  Otherwise one Auth0 client_credentials token, cached until five minutes before expiry (Auth0
   meters M2M tokens); a 401 drops it.
 
 ### Weekly reconcile
