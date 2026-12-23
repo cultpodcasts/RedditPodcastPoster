@@ -253,6 +253,27 @@ public class StagedSubmissionServiceRules
         });
     }
 
+    [Theory(DisplayName =
+        "a supervised curator's submit that cannot be staged (it would enrich or already exists, or staging is off) is rejected and writes nothing")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SupervisedSubmitNeverPersists(bool enabled)
+    {
+        // Arrange
+        var sut = Sut(enabled);
+        var submitter = Submitter();
+        submitter.Supervised = true;
+
+        // Act
+        var outcome = await sut.Stage(Url, submitter, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(StagedSubmissionService.SupervisedNotStagedMessage);
+        _submitCalls.Should().OnlyContain(o => o.PlanOnly);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
     [Fact(DisplayName =
         "an enrich or already-exists result has no plan, so it stays immediate and is not staged")]
     public async Task EnrichStaysImmediate()

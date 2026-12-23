@@ -90,7 +90,7 @@ public sealed class StagedSubmissionCommitter(
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotStaged);
         }
 
-        if (!current.Submitter.Supervised || !string.Equals(current.Submitter.Subject, submitterSubject, StringComparison.Ordinal))
+        if (!string.Equals(current.Submitter.Subject, submitterSubject, StringComparison.Ordinal))
         {
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotPermitted, "Only the supervised curator who staged it can send it for review.");
         }
@@ -103,6 +103,9 @@ public sealed class StagedSubmissionCommitter(
 
         current.Decision = decision;
         current.State = StagedSubmissionState.AwaitingSupervisorReview;
+        // Their own item may predate #2021 and not be flagged; only a supervised curator reaches this method.
+        current.Submitter.Supervised = true;
+        current.Submitter.Permission = "curate:supervised";
         // Captured at submit, as on a discovery hold: an empty list means any supervisor may review.
         current.Submitter.SupervisorSubjects = supervisorSubjects is { Count: > 0 } ? supervisorSubjects.ToArray() : null;
         var written = await repository.TryReplace(current, current.ETag, cancellationToken);

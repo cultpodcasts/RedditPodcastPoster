@@ -29,16 +29,25 @@ After a command the client GETs the item. With the flag off the **read** routes 
 | --- | --- | --- | --- |
 | `GET StagedSubmissions/{id}` | Query | `curate`, `curate:supervised`, `submit`, `supervise` | `StagedSubmissionDto`. A submitter reads only their own item; another subject's item is 404 (never 403). Also sets the `ETag` response header. |
 | `GET StagedSubmissions?state=&mine=` | Query | as above | A submitter's list is always their own; a curator's or a `supervise` caller's defaults to every item (`mine=true` narrows). Unknown `state` is 400. |
-| `POST StagedSubmissions/{id}/commit` | Command | `curate`, `curate:supervised` | Needs `If-Match` (428 without) and a body (`kind`, `parent` as `existing` + id or `new` + draft name, optional `edits`, `languageDecision`, `identityDecision`). `curate` commits; a caller with only `curate:supervised` moves the item to `AwaitingSupervisorReview`. |
+| `POST StagedSubmissions/{id}/commit` | Command | `curate`, `curate:supervised` | Needs `If-Match` (428 without) and a body (`kind`, `parent` as `existing` + id or `new` + draft name, optional `edits`, `languageDecision`, `identityDecision`). `curate` commits; a caller with `curate:supervised` (with or without `curate`) never commits: their own item moves to `AwaitingSupervisorReview`, anyone else's is 403. |
 | `POST StagedSubmissions/{id}/discard` | Command | `curate`, `curate:supervised`, `submit` | Body `reason` required. A submitter discards only their own item. 202 empty. |
 | `POST StagedSubmissions/{id}/approve` | Command | `supervise`, `admin` | Needs `If-Match`. Runs the normal commit with the stored decision. |
 | `POST StagedSubmissions/{id}/return` | Command | `supervise`, `admin` | Needs `If-Match` and a non-blank `reason`. Back to `Staged`, decision cleared. |
 | `POST StagedSubmissions/bulk-approve` | Command | `supervise`, `admin` | Up to 50 distinct items, each with its own ETag; 200 with one outcome per item. See [staged-submission-bulk-approve.md](staged-submission-bulk-approve.md). |
-| `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. 200 with one outcome per item. |
+| `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | 403 for `curate:supervised`. "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. 200 with one outcome per item. |
 
-Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`) Add goes to review;
+Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`, which decides even alongside `curate`) never commits ([below](#supervised-curators-never-commit-2021));
 **Supervisor** is `supervise` or `admin` (admin implies supervise, Jon 12 Dec 2026), and a caller holding `curate:supervised` is never a supervisor, even with `supervise`.
 `supervise` is a read scope (#1867): a supervisor holding only `supervise` can GET and list any item (and receives `submittedBy`); it widens no write. Scopes are read from the `permissions` claim or the space-delimited OAuth `scope` claim. Permissions: [Auth0 map](../../website/cultpodcasts/docs/auth0-roles-and-permissions.md).
+
+### Supervised curators never commit (#2021)
+
+Jon, 23 Dec 2026. A supervised curator also holds `curate`, so every write below tests `curate:supervised` first.
+
+- **Add** (`commit`): goes to supervisor review, and only for an item they staged themselves (403 otherwise). With staging off: 404 `Disabled`.
+- **Submit URL**: always staged and recorded as supervised. It is refused with 400 `{ rejected: true, message }`, writing nothing, when staging is off, or when the submit would not be staged (the link is already in the catalogue or would enrich an item).
+- **Add all high-confidence**: 403.
+- Out of scope: direct episode, podcast and catalogue edits and creates, which `curate` still allows.
 
 ### Read model: `etag` (#1817 / #1829)
 
