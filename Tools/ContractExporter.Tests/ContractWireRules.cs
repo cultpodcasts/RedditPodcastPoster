@@ -78,6 +78,8 @@ public class ContractWireRules
                 "StagedSubmissionLanguageSignalDto",
                 "StagedSubmissionOwnerDto",
                 "StagedSubmissionParentDraftDto",
+                "StagedSubmissionPromoteOutcomeDto",
+                "StagedSubmissionPromoteRequest",
                 "StagedSubmissionProposedParentDto",
                 "StagedSubmissionReturnDto",
                 "StagedSubmissionScrapedDto",
