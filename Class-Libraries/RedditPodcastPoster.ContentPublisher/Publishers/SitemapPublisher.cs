@@ -7,7 +7,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.ContentPublisher.Builders;
 using RedditPodcastPoster.ContentPublisher.Configuration;
-using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
@@ -22,8 +21,6 @@ public class SitemapPublisher(
     IAmazonS3 client,
     IOptions<ContentOptions> contentOptions,
     IPodcastRepository podcastRepository,
-    INewsOrganisationRepository newsOrganisationRepository,
-    INewsShowRepository newsShowRepository,
     ILogger<SitemapPublisher> logger) : ISitemapPublisher
 {
     private static readonly Regex ChunkKeyName =
@@ -38,10 +35,8 @@ public class SitemapPublisher(
         {
             var prefix = NormalisePrefix(_contentOptions.SitemapKeyPrefix);
             var podcasts = await ToList(podcastRepository.GetAll(), cancellationToken);
-            var organisations = await ToList(newsOrganisationRepository.GetAll(), cancellationToken);
-            var shows = await ToList(newsShowRepository.GetAll(), cancellationToken);
 
-            var sitemap = SitemapBuilder.Build(podcasts, organisations, shows, _contentOptions.SitemapSiteOrigin);
+            var sitemap = SitemapBuilder.Build(podcasts, _contentOptions.SitemapSiteOrigin);
             if (sitemap.HubCount == 0)
             {
                 throw new InvalidOperationException(

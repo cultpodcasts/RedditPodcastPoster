@@ -38,7 +38,6 @@ public static class ServiceCollectionExtensions
             .AddScoped<IDiscoveryInfoContentPublisher, DiscoveryInfoContentPublisher>()
             .AddScoped<ILanguagesPublisher, LanguagesPublisher>()
             .AddScoped<ISearchSuggestionsPublisher, SearchSuggestionsPublisher>()
-            .AddScoped<ITvShowLinksPublisher, TvShowLinksPublisher>()
             .AddScoped<ISitemapPublisher, SitemapPublisher>()
             .AddSingleton<IApiCachePurgeCommandBuilder, ApiCachePurgeCommandBuilder>()
             .BindConfiguration<ContentOptions>("content")
