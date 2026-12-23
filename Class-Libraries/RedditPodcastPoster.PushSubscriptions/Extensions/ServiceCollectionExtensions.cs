@@ -9,6 +9,7 @@ using RedditPodcastPoster.PushSubscriptions.Extensions;
 using RedditPodcastPoster.PushSubscriptions.Models;
 using RedditPodcastPoster.PushSubscriptions.Publishers;
 using RedditPodcastPoster.PushSubscriptions.Repositories;
+using WebPush;
 
 namespace RedditPodcastPoster.PushSubscriptions.Extensions;
 
@@ -35,6 +36,7 @@ public static class ServiceCollectionExtensions
         {
             return services
                 .AddPushSubscriptionsRepository()
+                .AddTransient<IWebPushClient>(_ => new WebPushClient())
                 .AddScoped<INotificationPublisher, NotificationPublisher>()
                 .BindConfiguration<PushSubscriptionsOptions>("pushSubscriptions");
         }
