@@ -50,15 +50,34 @@ or flag change was made to write this.
 
 ### Re-soak rule and dates
 
-- At least 3 green days on the final code (Q8). Day 1 is **24 Dec**, so the earliest evaluation is
-  after **27 Dec 00:00Z** (24, 25, 26 Dec).
-- Availability: D1 unavailable at most **0.1% over a rolling 7 days** (Q-B, Q11/Q12); sample rate 0.3.
-- A green day meets SLOs 1-4 in Api `docs/search-shadow-soak.md` with at least 200 samples (50 browse
-  for overlap). SLO 5 (drift at most 0.5%) comes from the reconcile.
+**Decided, as written on the tickets:**
+
+- Q8, [#1863](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1863#issuecomment-7816692978):
+  "re-soak is at least 3 green days on the new Worker and final config (after Api#408 is deployed and
+  any hedge lands)".
+- Q-B, [#1863](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1863#issuecomment-7816616338):
+  "D1 availability is judged over a **rolling 7-day window**, not a single day", with the shadow
+  sample rate raised to 0.3.
+- Q11/Q12, same comment as Q8: "availability limit is 0.1% unavailable over a rolling 7 days
+  (investigate beyond it)". The hard rollback trigger there applies after the flip.
+
+Day 1 is **24 Dec 2026 UTC**, so the earliest possible evaluation is after **27 Dec 00:00Z**.
+
+**Not decided on any ticket found (Jon):**
+
+| Open point | What the sources say |
+|------------|----------------------|
+| 3 consecutive green days, or any 3 | Tickets say "at least 3 green days". An earlier line of this runbook and the 23 Dec list said "consecutive" |
+| Does a breach restart the count | Api `docs/search-shadow-soak.md`: "Any breach restarts the clock", drift included. Written for the original 7-day soak |
+| Which 7-day availability figure gates | Rolling 7 days includes pre-deploy samples until 30 Dec; "since 24 Dec" holds about 960 samples after 3 days, so one unavailable sample is over 0.1% |
+| SLO 4 and browse with an empty `orderby` | Open (Api#421). It can change whether a day is green |
+
+What a green day means today, from the Api soak doc (not a separate Jon decision for the re-soak):
+SLOs 1-4 met, with at least 200 samples, and at least 50 browse samples for SLO 4; a day under the
+minimum has no verdict. SLO 5 is drift at most 0.5% from the reconcile.
+
 - The dashboard still shows a 7-day target and a per-day availability cell; neither is this gate. Its
   streak also counts days before 24 Dec, which do not count.
-- A rolling 7-day window ending before 30 Dec includes pre-deploy samples. Report that figure and the
-  figure for samples since 24 Dec.
 - Any Api merge redeploys production `api` during the soak; any `workers/search` deploy changes the
   code under test.
 
@@ -98,46 +117,65 @@ GROUP BY bucket_day ORDER BY bucket_day
 FORMAT JSON
 "@
   $uri = "https://api.cloudflare.com/client/v4/accounts/$account/analytics_engine/sql"
-  foreach ($q in $sql, $latency) {
-    (Invoke-RestMethod -Method Post -Uri $uri -Headers @{ Authorization = "Bearer $token" } -Body $q).data | Format-Table -AutoSize
+  $ask = { param($q) (Invoke-RestMethod -Method Post -Uri $uri -Headers @{ Authorization = "Bearer $token" } -Body $q).data }
+  $days = @(& $ask $sql)
+  $days | Format-Table -AutoSize
+  & $ask $latency | Format-Table -AutoSize
+  $rate = { param($rows) $n = 0.0; $u = 0.0; foreach ($r in $rows) { $n += [double]$r.samples; $u += [double]$r.unavailable }; if ($n) { '{0:P3} ({1} of {2})' -f ($u / $n), $u, $n } }
+  foreach ($d in $days) {
+    $day = [datetime]$d.bucket_day
+    [pscustomobject]@{
+      day      = $day.ToString('yyyy-MM-dd')
+      rolling7 = & $rate ($days | Where-Object { [datetime]$_.bucket_day -le $day -and [datetime]$_.bucket_day -gt $day.AddDays(-7) })
+      since24  = & $rate ($days | Where-Object { [datetime]$_.bucket_day -le $day -and [datetime]$_.bucket_day -ge [datetime]'2026-12-24' })
+    }
   }
 }
 ```
 
-Per complete day: `unavailable/samples` (summed over 7 days) <= 0.001; `countWithin/countSamples` >=
-0.99; `browseOk/browseSamples` >= 0.95; `d1P95` <= `azureP95`. Today's row is partial.
+Per complete day (today's rows are partial): `samples` >= 200 and `browseSamples` >= 50, else no
+verdict; `countWithin/countSamples` >= 0.99; `browseOk/browseSamples` >= 0.95; `d1P95` <= `azureP95`;
+availability <= 0.1% (`rolling7` and `since24` are both printed; which one gates is open above).
 
 ### Live phrase-first proof (step 9, Jon runs it)
 
 Checked against Api `main` `c6dd772`: `package.json` script `search:ranking:live`,
 `workers/search/harness/live-proof.live.ts` and `harness/live/{proof,rest-transport,read-only-d1}.ts`.
-The harness runs the search code **in the checkout** over production D1 through a read-only adapter,
-so the block switches the Api clone to `main` and refuses to run if the search Worker source differs
-from the deployed commit. It needs a **D1 read** token. Not run.
+The harness runs the search code **in the checkout** over production D1 through a read-only adapter.
+The block therefore needs the Api clone free (no other session writing in it), switches it to
+`main` and back, and refuses to run if the search Worker source differs from the deployed commit or
+anything under `workers/search` is edited or untracked. `e7d19596` is only a label in the report:
+nothing checks it is the live version. It needs a **D1 read** token. Not run.
 
 ```powershell
 & {
   Set-Location C:\Users\jonbr\source\repos\Api
-  git switch main; if ($LASTEXITCODE) { throw 'git switch failed' }
-  git pull --ff-only; if ($LASTEXITCODE) { throw 'git pull failed' }
-  git diff --quiet c6dd772 -- workers/search/src; if ($LASTEXITCODE) { throw 'workers/search/src differs from deployed c6dd772' }
-  Remove-Item Env:SEARCH_LIVE_FILM_LIMIT, Env:SEARCH_REPLAY_INPUT -ErrorAction SilentlyContinue
-  $env:SEARCH_RANKING_LIVE = '1'
-  $env:CLOUDFLARE_ACCOUNT_ID = Read-Host 'Cloudflare account id'
-  $env:SEARCH_LIVE_D1_ID = 'f3d9b5b2-7cfd-4194-8a85-e22d36aab42d'
-  $env:SEARCH_LIVE_CONFIRM = $env:SEARCH_LIVE_D1_ID
-  $env:SEARCH_LIVE_WORKER_VERSION = 'e7d19596'
+  $was = git branch --show-current
   try {
+    git switch main; if ($LASTEXITCODE) { throw 'git switch failed' }
+    git pull --ff-only; if ($LASTEXITCODE) { throw 'git pull failed' }
+    git diff --quiet c6dd772 -- workers/search/src; if ($LASTEXITCODE) { throw 'workers/search/src differs from deployed c6dd772' }
+    if (git status --porcelain -- workers/search) { throw 'workers/search has edited or untracked files' }
+    Remove-Item workers\search\harness\out\live-proof.* -ErrorAction SilentlyContinue
+    Remove-Item Env:SEARCH_LIVE_FILM_LIMIT, Env:SEARCH_REPLAY_INPUT, Env:SEARCH_REPLAY_LIMIT, Env:SEARCH_REPLAY_K -ErrorAction SilentlyContinue
+    $env:SEARCH_RANKING_LIVE = '1'
+    $env:CLOUDFLARE_ACCOUNT_ID = Read-Host 'Cloudflare account id'
+    $env:SEARCH_LIVE_D1_ID = 'f3d9b5b2-7cfd-4194-8a85-e22d36aab42d'
+    $env:SEARCH_LIVE_CONFIRM = $env:SEARCH_LIVE_D1_ID
+    $env:SEARCH_LIVE_WORKER_VERSION = 'e7d19596'
     $env:CLOUDFLARE_API_TOKEN = Read-Host 'API token (D1 read)' -MaskInput
     npm run search:ranking:live
-  } finally { Remove-Item Env:CLOUDFLARE_API_TOKEN -ErrorAction SilentlyContinue }
+  } finally {
+    Remove-Item Env:CLOUDFLARE_API_TOKEN -ErrorAction SilentlyContinue
+    if ($was) { git switch $was }
+  }
 }
 ```
 
 **Proof** (all of these, in `workers/search/harness/out/live-proof.md`; a zero exit alone is not
 evidence, because a missing variable skips the test and still exits 0):
 
-- the file's `Generated:` time is this run;
+- the file exists and its `Generated:` time is this run;
 - `Search schema_version: 7`;
 - `Verdict: no failing case (N to review)`;
 - `Film cases: X of X films run` with X above 0;
@@ -169,10 +207,39 @@ Get-Content export.json -Raw | ConvertFrom-Json | ForEach-Object { $_ } | ForEac
 } | Set-Content replay-input.jsonl
 ```
 
-To run either file, use the proof block above with these two changes: set
-`$env:SEARCH_REPLAY_INPUT = '<full path to the .jsonl>'` after the `Remove-Item` line, and run
-`npm run search:replay:live`. The report is `harness/out/replay-report.md`; only `no divergence`
-passes.
+To run either file (same conditions as the proof block; set the first line to the `.jsonl` file):
+
+```powershell
+& {
+  $replayFile = Read-Host 'Full path of the replay .jsonl'
+  Set-Location C:\Users\jonbr\source\repos\Api
+  $was = git branch --show-current
+  try {
+    if (-not (Test-Path $replayFile)) { throw 'replay file not found' }
+    $replayFile = (Resolve-Path $replayFile).Path
+    git switch main; if ($LASTEXITCODE) { throw 'git switch failed' }
+    git pull --ff-only; if ($LASTEXITCODE) { throw 'git pull failed' }
+    git diff --quiet c6dd772 -- workers/search/src; if ($LASTEXITCODE) { throw 'workers/search/src differs from deployed c6dd772' }
+    if (git status --porcelain -- workers/search) { throw 'workers/search has edited or untracked files' }
+    Remove-Item workers\search\harness\out\replay-report.* -ErrorAction SilentlyContinue
+    Remove-Item Env:SEARCH_LIVE_FILM_LIMIT, Env:SEARCH_REPLAY_LIMIT, Env:SEARCH_REPLAY_K -ErrorAction SilentlyContinue
+    $env:SEARCH_REPLAY_INPUT = $replayFile
+    $env:SEARCH_RANKING_LIVE = '1'
+    $env:CLOUDFLARE_ACCOUNT_ID = Read-Host 'Cloudflare account id'
+    $env:SEARCH_LIVE_D1_ID = 'f3d9b5b2-7cfd-4194-8a85-e22d36aab42d'
+    $env:SEARCH_LIVE_CONFIRM = $env:SEARCH_LIVE_D1_ID
+    $env:SEARCH_LIVE_WORKER_VERSION = 'e7d19596'
+    $env:CLOUDFLARE_API_TOKEN = Read-Host 'API token (D1 read)' -MaskInput
+    npm run search:replay:live
+  } finally {
+    Remove-Item Env:CLOUDFLARE_API_TOKEN, Env:SEARCH_REPLAY_INPUT -ErrorAction SilentlyContinue
+    if ($was) { git switch $was }
+  }
+}
+```
+
+A pass is `workers/search/harness/out/replay-report.md` existing, with a `Generated:` time from this
+run and the verdict `no divergence`. A skipped test exits 0 and writes nothing.
 
 ## 0. How a production `api` change reaches production (read this first)
 
@@ -196,12 +263,12 @@ passes.
    production `api` Worker's **`searchPrimaryEngine`** setting changing `azure` -> `d1`, **not**
    `apihost`. The epic, switchover plan and Api#231 body still say "swap `env.apihost`": read that
    as `searchPrimaryEngine`. **Merging the flip PR deploys production `api` automatically**
-   (Workers Builds, section 0 item 1); there is no separate deploy command. Api PR #318 (SP-4.1, **open, draft, conflicting**) implements wrangler vars
+   (Workers Builds, section 0 item 1); there is no separate deploy command. Api PR #318 (SP-4.1, merged 23 Dec 2026) implements wrangler vars
    parsed in `src/searchEngine.ts`:
 
-| Var | Values | Production (today) | Preview (PR #318) |
+| Var | Values | Production (today) | Preview (today) |
 |-----|--------|--------------------|-------------------|
-| `searchPrimaryEngine` | `azure` / `d1` | `azure` (var absent today, behaves as azure) | `d1` |
+| `searchPrimaryEngine` | `azure` / `d1` | `azure` | `azure` (a deliberate change sets `d1`) |
 | `searchD1Index` | `production` / `preview` | `production` | `production` |
 
    Per the PR: when primary is `d1`, Azure is **not called** and there is **no Azure fallback**;
@@ -228,7 +295,7 @@ Nothing below is ticked on Jon's behalf. "Status" is the evidence on 17 Dec 2026
 | P4 | **G3 soak (#1316)** | **Closed** (17 Dec 16:56); re-soak running | The 16 Dec pass ran on the 3 Dec Worker. The re-soak on the new Worker has 24 Dec as its first full day |
 | P5 | **Typed-search sample caveat** | Unmet as evidence; open decision | Typed shadow samples were 5, 5, 2, 1, 1; the soak proves browse/filter equivalence (about 93.7% of traffic is subject filters, 1.5% free text) and little about free text. Mitigation: replay of captured typed queries (Api#403, merged) and/or a raised sample rate (Q-B) |
 | P6 | **G4 phrase-first ranking in the production engine (#1317 / Api#225)** | **UNMET as proof** | Required: unquoted exact title and exact `alternativeTitles` return that document **first**; quoted phrases still phrases. Command: "Live phrase-first proof" above. Not run |
-| P7 | **SP-4.1 (Api#230 / PR #318)** refreshed and merged | **UNMET** | Met | Api#318 merged 23 Dec 16:43Z with preview default `azure` (option B) |
+| P7 | **SP-4.1 (Api#230 / PR #318)** refreshed and merged | Met | Api#318 merged 23 Dec 16:43Z with preview default `azure` (option B) |
 | P8 | **SP-4.3 (Api#232)** stale-client `podcastName` | Closed | Resolution: no alias needed, the D1 field map tolerates it. Re-verify with one smoke request after the flip (V1) |
 | P9 | **Production `search` Worker on schema 7** | Met (reported) | Migrations 0005-0007 applied 17:01Z and the Worker deployed 17:04Z on 23 Dec (another session); `schema_version` not re-read |
 | P10 | **Provision latch clear** | Unset on 17 Dec (re-check before any RPP merge that triggers a provision) | `PROVISION_LATCH` absent from repo variables. Never `bypass_provision_latch`, never delete it, never `scripts/deploy-*.ps1` as a workaround without Jon's in-conversation break-glass. Not needed for the search flip (a Worker var is not Functions infra) |
@@ -326,11 +393,10 @@ As of 23 Dec, steps 2, 3, 6 and 9 are done and step 7 is part done (its proof an
 
 **Phase D: re-soak**
 
-10. **Jon's decision (Q8 option 1): at least 3 consecutive green days on the NEW search Worker /
-    FINAL config** (i.e. after the sample-rate PR Api#408 is deployed and any hedge lands), with the
+10. **Jon's decision (Q8 option 1): at least 3 green days on the NEW search Worker /
+    FINAL config** (whether consecutive is open: see "Re-soak rule and dates"; i.e. after the sample-rate PR Api#408 is deployed and any hedge lands), with the
     clock **started after Api#318 is merged** (and the last of steps 6, 9 and any rate change are
-    live) so the soak covers the final code. Shadow stays on (rate 0.1, or the raised rate per
-    Q-B). The agent reads the soak dashboard / `search_shadow` daily and reports; a day over the
+    live) so the soak covers the final code. Shadow stays on at rate 0.3 (Q-B). The agent reads the soak dashboard / `search_shadow` daily and reports; a day over the
     line is judged on the Q-B basis. Keep other Api merges to a minimum during the window (each
     redeploys production `api`).
 11. (agent) Immediately before the flip, **record the live production `api` version** as the
@@ -386,9 +452,11 @@ As of 23 Dec, steps 2, 3, 6 and 9 are done and step 7 is part done (its proof an
     and `searchD1Index: production`. **Merge = production deploy** via Workers Builds within about
     1-2 minutes (merging the flip PR deploys production `api` automatically). Needs in-conversation
     approval for that exact merge. An agent prepares the PR; Jon merges.
-13a. (agent, checklist item) **When the flip PR is opened, an agent opens its `git revert` PR the
-    same hour and leaves it UNMERGED** (it cannot exist before the flip PR does). Pre-prepared,
-    never merged unless Jon runs rollback step R3; the PR body says so and links the flip PR.
+13a. (agent, checklist item) **Create the revert PR right after the flip PR has merged, never before.**
+    Api squash-merges, so a revert branch cut from the flip branch has no diff against `main` once
+    the flip is in, and merging it would leave `d1`. Steps, in section 6 "Revert PR": create it from
+    the new `origin/main`, check the diff, then get it its `review-gate` at once. Leave it unmerged
+    unless Jon runs rollback step R2.
 14. (agent read, then Jon) Verify (section 5), checkpoints **+15 min, +1 h, +24 h, then daily for 7
     days (Q8 option 1)**, using Api `docs/search-post-flip-monitoring.md` (Api#402).
 **Announcement and checkpoint table (Q-E option 2, decided).** Each step gets a GitHub comment on
@@ -403,7 +471,7 @@ session, never by agents**. No public notice unless Jon asks later.
 | +1 h | Yes | Yes |
 | +24 h | Yes | Yes |
 | Daily x7 | Yes (one comment per day) | Yes (each day) |
-| Any rollback (R1, R2, R3, R4) | Yes at each step | Yes at each step |
+| Any rollback (R1 to R4) | Yes at each step | Yes at each step |
 
 15. (Jon) Merge website #704 (D1-only description clamp / pull-down; needs a main merge with three
     conflicting config files, a fresh visible verdict and label, then undraft) **only after the
@@ -438,7 +506,7 @@ way; use Api#402's post-flip queries.
 
 1. **Redeploy the recorded previous production `api` Worker version immediately** (seconds; stops
    the bleeding), **THEN**
-2. **merge the pre-prepared revert PR** so Api `main` matches (durable; without it the next Api
+2. **merge the revert PR** (created just after the flip merged) so Api `main` matches (durable; without it the next Api
    `main` merge redeploys the D1-primary code and undoes step 1).
 
 Also **freeze Api merges for the whole flip window** (step 12a). Nothing here has been run.
@@ -495,17 +563,44 @@ Prefer `wrangler rollback`: it is the documented rollback path.
 - Rollback needs a Cloudflare API token with Workers edit rights: Jon-only (agents never use
   tokens beyond the read-only listing already authorised).
 
-**Revert PR (step 2):** per step 13a it is opened by an agent the same hour as the flip PR and left
-unmerged; Jon merges it (an Api merge = production deploy, so it also lands the previous code in
-`main`'s next build). Standard fallback if the version redeploy is unavailable: merge the revert
-PR alone (Workers Builds redeploys, about 1-2 minutes). Azure dual-write stays on until G5, so the
-Azure index is current. There is **no automatic Azure fallback** after the flip: a D1 outage is
-502/504 to users until Jon rolls back.
+**Revert PR (step 2).** An agent creates it **as soon as the flip PR has merged**, from the new
+`origin/main`, in a free Api clone:
+
+```powershell
+& {
+  Set-Location C:\Users\jonbr\source\repos\Api
+  $flipPr = Read-Host 'Flip PR number'
+  $sha = gh pr view $flipPr -R cultpodcasts/Api --json mergeCommit --jq .mergeCommit.oid
+  if (-not $sha) { throw 'flip PR is not merged' }
+  git fetch origin; if ($LASTEXITCODE) { throw 'git fetch failed' }
+  git switch -c revert/d1-flip origin/main; if ($LASTEXITCODE) { throw 'git switch failed' }
+  git revert --no-edit $sha; if ($LASTEXITCODE) { throw 'git revert failed' }
+  git diff origin/main -- wrangler.jsonc
+}
+```
+
+The diff must show production `searchPrimaryEngine` going from `"d1"` back to `"azure"`. If it does,
+push the branch and open the PR (ready, not draft), saying it is the rollback and linking the flip PR.
+
+**It cannot merge without `review-gate`.** Api `main` requires that status and enforces it for admins
+too. So in the same step, straight after opening it: a reviewer (not the agent that made it) reads
+the diff, waits for CI to pass, posts the visible verdict `Acceptable to merge on head <full sha>`
+with its review text, and adds `review-acceptable`. Aim to have it green before the +15 min
+checkpoint. Any new head (including an "update branch") needs the gate checked again. Until it is
+green, the version rollback (R2) holds only while no Api PR merges.
+
+If the version redeploy is unavailable, merge the revert PR alone (Workers Builds redeploys, about
+1-2 minutes). Azure dual-write stays on until G5, so the Azure index is current. There is **no
+automatic Azure fallback** after the flip: a D1 outage is 502/504 to users until Jon rolls back.
 
 **Triggers (Jon decides; nothing auto-triggers):**
 
 0. **HARD TRIGGER (Q11/Q12 option 1, decided): more than 5% of searches unavailable for 15 minutes
-   in a row -> roll back immediately** (start R1/R2 at once; do not wait for the daily check). The
+   in a row -> roll back immediately** (start R1 at once; do not wait for the daily check). **No alert
+   is built** (Api `docs/search-post-flip-monitoring.md`): it is checked by hand with queries S6
+   (searches) and S7 (errors) in that doc, by the rollback owner or an agent they name, at each
+   checkpoint at least. Nothing watches in between, and no cadence or owner is decided. Those queries
+   rely on field indexing that is unverified, so run them once during the re-soak. The
    availability limit to investigate beyond is 0.1% unavailable over a rolling 7 days.
 1. V1, V2 or V3 fails on production (broken envelope, wrong engine, exact title/AKA not first).
 2. Error rate above the limit (V4: 0.1% unavailable over a rolling 7 days, investigate), or a
@@ -520,9 +615,9 @@ deploy running within 15 (Q-D).
 
 | Step | Action (all Jon-only) |
 |------|--------|
-| R1 | Announce the rollback and trigger (comments on #1312 and #1863 + notify Jon via the Orchestrator, Q-E); the Api merge freeze is already on |
-| R2 | **First:** redeploy the recorded pre-flip `api` version (`wrangler rollback`, above) |
-| R3 | **Then:** merge the pre-prepared `git revert` PR so `main` matches; lift the freeze only after R4 and R3 are done |
+| R1 | **First:** redeploy the recorded pre-flip `api` version (`wrangler rollback`, above) |
+| R2 | **Then:** check the revert PR's `review-gate` is green on its head and merge it, so `main` matches; lift the freeze only after R4 |
+| R3 | Announce the rollback and trigger (comments on #1312 and #1863 + notify Jon via the Orchestrator, Q-E); the Api merge freeze is already on |
 | R4 | Confirm `@search.engine` is `azure` and V1 passes |
 | R5 | Do **not** touch Azure indexers, the Azure index or FilmSearchPusher; no `D1SearchReconcile --rebuild` during an incident unless Jon decides it is the fix |
 | R6 | Record the incident on #231 and #1317; keep D1 dual-write running |
@@ -585,8 +680,8 @@ not use `scripts/deploy-*.ps1` or touch `PROVISION_LATCH` (AGENTS.md).
 
 ## 10. Open decisions (Jon-only; not assumed)
 
-Decided: **re-soak at least 3 consecutive green days on the new Worker**, started after Api#318
-is merged.
+Decided: **re-soak at least 3 green days on the new Worker**, started after Api#318 is merged. The
+open points about what counts are in "Re-soak rule and dates" above.
 
 DECIDED by Jon, 17 Dec 2026 (confirmed; no longer pending):
 
@@ -599,8 +694,8 @@ DECIDED by Jon, 17 Dec 2026 (confirmed; no longer pending):
   the re-soak clock starts (merge = deploy, Jon merges).
 - **Q-D = option 3, BOTH:** rollback = (1) redeploy the recorded previous production `api`
   version immediately, THEN (2) merge a revert PR so `main` matches; **plus a freeze on Api
-  merges during the flip window.** The revert PR is pre-prepared (opened the same hour as the flip
-  PR by an agent) but NOT merged. The 10 / 15 minute targets remain a proposal; the CLI is to be
+  merges during the flip window.** The revert PR is opened by an agent the same hour, after the flip
+  PR has merged (step 13a; one opened before would be empty after the squash merge), and NOT merged. The 10 / 15 minute targets remain a proposal; the CLI is to be
   rehearsed on `api-preview` (UNVERIFIED until then). See section 6.
 - **Q1 = option 1:** the flip is production `api`'s `searchPrimaryEngine` azure -> d1, not
   `apihost`; merging the flip PR deploys `api` automatically.
@@ -627,9 +722,10 @@ DECIDED by Jon, 17 Dec 2026 (confirmed; no longer pending):
   in the Api repo).
 - **Q-F:** HCP token and the stale waiting run 50107167143 (reject it and use the manual
   dispatch; this runbook assumes yes); whether to merge Api#373 first.
-- Preview soak length and pass rule for Api#230 (suggested 24 h, no 502/504 above 0.1%, ranking
-  proof green).
-- **Api#318 option** A / B / C (section 4 step 9).
+- Whether an `api-preview` D1 soak is still wanted (Api#230 closed without one), and its length and
+  pass rule (suggested 24 h, no 502/504 above 0.1%, ranking proof green).
+- The re-soak points in "Re-soak rule and dates" (consecutive, restart, gating 7-day figure, SLO 4).
+- How often the hard rollback trigger is checked by hand, and by whom (section 6).
 - **Api#369** HCP token-rotation A/B/C.
 
 ## 11. UNVERIFIED summary

@@ -90,19 +90,22 @@ See [README.md](./README.md#post-epic-gaps-after-the-8-nov-2026-baseline). In sh
 in the production engine and sync path — do not treat the November `search-demo` snapshot
 as the complete schema.
 
-## Flip checklist: D1 timeout, retry and Azure fallback (#2000, 22 Dec 2026)
+## Flip checklist: D1 timeout, retry and Azure fallback (#2000, updated 23 Dec 2026)
 
-Verified in code (Api `docs/search-timeout-retry-fallback.md`, read from Api `main` and open PR #318). Add these to the
-`searchPrimaryEngine` azure -> d1 flip checklist (SP-4.2 / G4):
+Verified in code (Api `docs/search-timeout-retry-fallback.md` and `docs/search-hedged-d1-read.md`, Api `main`
+`c6dd772`). The ordered flip and rollback steps are in the SP-4.2 runbook
+(`sp-4-2-flip-and-rollback-runbook-DRAFT.md`, RPP #1860).
 
 1. **Azure mode (today):** Azure serves every user. D1 is a shadow sample after the response (`ctx.waitUntil`), 1500 ms
    first attempt, one retry at 5000 ms on a timeout or transient 503/429. A D1 timeout never reaches a user; it only
-   counts as an `unavailable` soak sample. The search Worker's own retry covers fast overloads only, never a timeout.
-2. **D1-primary mode is not on Api `main`** (only PR #318): 3000 ms per attempt, 2 attempts (timeout, thrown fetch and
-   5xx retried; 4xx not), then 504 on timeout or 502. **There is no Azure fallback by design** ("never Azure"), so a D1
-   timeout is a user-visible 504 after up to about 6 s. Decide before the flip whether that is acceptable or whether a
-   per-request Azure fallback is wanted (it would keep Azure Search alive, against its retirement). Jon's decision.
-3. **Traceability:** the search Worker logs `search: request arrival`, `slow request` and `caller aborted` with the
-   `requestId` (Api #392, merged 17 Dec). The last successful production `search-stack` deploy on Api `main` was 3 Dec;
-   confirm the arrival line is live in production before concluding a timed-out request never arrived.
-4. **Soak timeouts (#1863):** 3 of 62,400 samples since 12 Dec; stall is outside SQL execution; root cause open.
+   counts as an `unavailable` soak sample.
+2. **D1-primary mode is on Api `main`** (Api#318, merged 23 Dec), off while `searchPrimaryEngine` is `azure`: 3000 ms
+   per attempt, 2 attempts (timeout, thrown fetch and 5xx retried; 4xx not), then 504 on timeout or 502. The search
+   Worker also hedges a read still unanswered after 1000 ms (Api#440).
+3. **No Azure fallback, decided** (Jon, 17 Dec, Q-C option 1; [#1863](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1863)):
+   a D1 failure after the retry is a user-visible 504/502.
+4. **Traceability:** the search Worker was deployed to production on 23 Dec 17:04Z (version `e7d19596`, reported by
+   another session). Confirm the `search: request arrival` line appears (read-only log read, Jon's OK) before
+   concluding a timed-out request never arrived, then close #2000.
+5. **Soak timeouts (#1863):** 3 of 62,400 samples from 12 to 22 Dec on the old Worker; stall was outside SQL execution;
+   root cause not established. The re-soak from 24 Dec measures the hedge.
