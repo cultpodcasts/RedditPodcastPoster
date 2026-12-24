@@ -296,7 +296,12 @@ public class CatalogueParentSubmitter(
         target.Description = merged.Description;
         target.Length = merged.Length;
         target.Explicit = merged.Explicit;
-        target.SetRelease(merged.Release);
+        // #2024: a year-only release is a curator's statement that the day is unknown; an upload time must not fill it.
+        if (target.Release?.Precision != CatalogueReleasePrecision.Year)
+        {
+            target.SetRelease(merged.Release);
+        }
+
         target.Services = ServiceLinkMap.CloneWithoutNulls(merged.Services);
         if (target is ICatalogueYouTubeItem catalogueYouTube)
         {

@@ -85,6 +85,55 @@ public class XPostOrderHandlerRules
     }
 
     [Fact(DisplayName =
+        "The queue response names each item's kind and reason and writes its release as UTC, because the page shows why an item sits where it does.")]
+    public async Task queue_entries_are_mapped()
+    {
+        // Arrange
+        var release = DateTime.SpecifyKind(DomainTestFixture.UtcToday.AddHours(10), DateTimeKind.Unspecified);
+        _mocker.GetMock<IXPostQueueGetService>()
+            .Setup(s => s.GetAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new XPostQueueGetResult(XPostQueueGetStatus.Ok,
+            [
+                new XPostQueueEntry(Guid.NewGuid(), "Film", "a", "b", release, true, true),
+                new XPostQueueEntry(Guid.NewGuid(), "Episode", "c", "d", release, false, false)
+            ]));
+        var handler = _mocker.CreateInstance<GetXPostQueueHandler>();
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
+
+        // Act
+        var result = await handler.Handle(new HandlerContext(req.Object, null), CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await ReadBodyAsync(result));
+        var items = doc.RootElement.GetProperty("items");
+        items[0].GetProperty("kind").GetString().Should().Be("Film");
+        items[0].GetProperty("reason").GetString().Should().Be("Hero");
+        items[0].GetProperty("release").GetString().Should().StartWith(release.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture));
+        items[0].GetProperty("fitsTodaysBudget").GetBoolean().Should().BeTrue();
+        items[1].GetProperty("reason").GetString().Should().Be("Release");
+        items[1].GetProperty("fitsTodaysBudget").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When the queue cannot be read, then respond 500, because an empty queue would say nothing is eligible.")]
+    public async Task unreadable_queue_returns_500()
+    {
+        // Arrange
+        _mocker.GetMock<IXPostQueueGetService>()
+            .Setup(s => s.GetAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new XPostQueueGetResult(XPostQueueGetStatus.Failed));
+        var handler = _mocker.CreateInstance<GetXPostQueueHandler>();
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
+
+        // Act
+        var result = await handler.Handle(new HandlerContext(req.Object, null), CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    [Fact(DisplayName =
         "When an order is stored, then GET returns its items by rank with the kind name and a UTC time, because the UI binds this read model.")]
     public async Task get_returns_items_by_rank()
     {

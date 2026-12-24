@@ -111,6 +111,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IYouTubePlaylistGuard, YouTubePlaylistGuard>()
             .AddScoped<IChannelWideYouTubeClaimGuard, ChannelWideYouTubeClaimGuard>()
             .AddScoped<IPodcastGetService, PodcastGetService>()
+            .AddScoped<IPodcastMergePreviewService, PodcastMergePreviewService>()
+            .AddScoped<IGetPodcastMergePreviewHandler, GetPodcastMergePreviewHandler>()
             .AddScoped<IPodcastUpdateService, PodcastUpdateService>()
             .AddScoped<IPodcastKindTransferService, PodcastKindTransferService>()
             .AddScoped<IPodcastKindTransferEnqueueService, PodcastKindTransferEnqueueService>()
@@ -303,6 +305,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IXPostOrderGetService, XPostOrderGetService>()
             .AddScoped<IXPostOrderUpdateService, XPostOrderUpdateService>()
             .AddScoped<IGetXPostOrderHandler, GetXPostOrderHandler>()
+            .AddScoped<IXPostQueueGetService, XPostQueueGetService>()
+            .AddScoped<IGetXPostQueueHandler, GetXPostQueueHandler>()
             .AddScoped<IPutXPostOrderHandler, PutXPostOrderHandler>()
             .AddTimeProviderIfMissing();
 
