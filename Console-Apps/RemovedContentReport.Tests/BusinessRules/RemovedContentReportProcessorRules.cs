@@ -371,4 +371,29 @@ public class RemovedContentReportProcessorRules
         _mocker.GetMock<IYouTubeThumbnailResolver>().Verify(
             r => r.IsStoredImageUsableAsync(It.IsAny<Uri>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
+
+    [Fact(DisplayName =
+        "An episode with a YouTube link but no stored YouTube id is LikelyRemoved when the linked video is gone, " +
+        "because the link was checked and is not also listed as unchecked.")]
+    public async Task linked_video_alone_is_checked_once()
+    {
+        // Arrange
+        var linkedId = _fixture.CreateYouTubeId();
+        var episode = _fixture.CreateStoredEpisode(_podcast,
+            e => EpisodeServicePresence.Upsert(e, ServiceKeys.YouTube, _fixture.DefaultYouTubeUrl(linkedId), null));
+        episode.Ids = null;
+        episode.Services = new Dictionary<string, ServiceLink>(StringComparer.Ordinal)
+        {
+            [ServiceKeys.YouTube] = episode.Services![ServiceKeys.YouTube]
+        };
+        GivenEpisodes(episode);
+        GivenOnlyAvailable(_fixture.CreateYouTubeId());
+
+        // Act
+        var (_, report) = await Run(ById());
+
+        // Assert
+        _askedIds.Should().BeEquivalentTo([linkedId]);
+        report.Should().Contain("[LikelyRemoved");
+    }
 }
