@@ -40,7 +40,7 @@ public class RemovedContentReportStructureRules
     }
 
     [Fact(DisplayName =
-        "The processor depends on exactly the two repositories (read only in use), the YouTube reader, the " +
+        "The processor depends on exactly the series and item repositories (read only in use), the YouTube reader, the " +
         "thumbnail probe and a logger, because any added dependency could be a write path and must be reviewed.")]
     public void processor_constructor_dependencies_are_pinned()
     {
@@ -55,6 +55,11 @@ public class RemovedContentReportStructureRules
         [
             typeof(IPodcastRepository),
             typeof(IEpisodeRepository),
+            typeof(ITvShowRepository),
+            typeof(ITvShowEpisodeRepository),
+            typeof(INewsOrganisationRepository),
+            typeof(INewsShowRepository),
+            typeof(INewsReportRepository),
             typeof(IYouTubeVideoStatusReader),
             typeof(IYouTubeThumbnailResolver),
             typeof(ILogger<RemovedContentReportProcessor>)

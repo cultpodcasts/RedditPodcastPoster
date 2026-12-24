@@ -1,6 +1,6 @@
 # Removed-content detection (#1935)
 
-Slice A: a **read-only** report of episodes the publisher has removed. It writes nothing: no Cosmos, search, D1, short
+A **read-only** report of items the publisher has removed, for one series. It writes nothing: no Cosmos, search, D1, short
 link or post. A removal stays a curator decision made later through the existing route (slice B).
 
 ## Run it (read-only)
@@ -8,12 +8,24 @@ link or post. A removal stays a curator decision made later through the existing
 ```powershell
 dotnet run --project Console-Apps/RemovedContentReport -- --podcast "Jenesis Productions"
 # or: --podcast-id <guid> | --podcast jenesis_productions (file key)
+# other series: --type tv-show|news-organisation|news-show with --name "<name>" or --id <guid>
 # options: --max-quota-units 50 (default) · --max-thumbnail-probes 200 · --skip-thumbnails · --include-all
 ```
 
 Needs the shared console user-secrets / `RedditPodcastPoster_` env vars: `cosmosdb:*` (read) and one
 `youtube:Applications` entry with `Usage` `Cli`. Logs go to stderr, the report to stdout. Exit 0 = report printed,
-2 = podcast not found or ambiguous.
+2 = series not found, ambiguous or an unusable selector.
+
+## Series types
+
+`--type` is `podcast` (default), `tv-show`, `news-organisation` or `news-show`; the enum names (`TvShow`,
+`NewsOrganisation`, `NewsShow`) are accepted, in any case. `--name` is the exact name or file key within the type and
+must match one series; `--id` is its GUID, never a short id. Film is not a series. A news organisation covers all of its
+reports, its news shows' included; a news show covers only its own reports. Items already removed are left out.
+
+Catalogue items hold links rather than Spotify or Apple ids. A held Spotify or Apple link, or a link on any other
+service (for example Netflix or BBC), on a catalogue item or a podcast episode, counts as held and unchecked, so it
+can make an item PartiallyUnavailable but never LikelyRemoved.
 
 ## What it checks
 
@@ -73,7 +85,7 @@ falls through and distinguishes not-found from error).
 
 ## Slice B (not built; comment on #1935, no ticket)
 
-Curator apply / UI: list candidates from this report, confirm per episode, set `removed` through the PATCH route above,
+The series selector above has shipped. Still to build: curator apply / UI: list candidates from this report, confirm per episode, set `removed` through the PATCH route above,
 keep short-link behaviour and D1 delete as the route does them, backup first (fresh full CosmosDbDownloader dump) and
 Jon's typed approval. Also: scheduled spot checks (random sample, budgeted quota, stable Warning-level log prefixes), and the
 Spotify/Apple exists-by-id lookup.

@@ -1,8 +1,5 @@
 using System.Globalization;
 using Microsoft.Extensions.Logging;
-using RedditPodcastPoster.Models.Cosmos;
-using RedditPodcastPoster.Models.Episodes;
-using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.YouTube.Quota;
 using RedditPodcastPoster.PodcastServices.YouTube.Thumbnails;
@@ -11,14 +8,19 @@ using RemovedContentReport.Detection;
 namespace RemovedContentReport;
 
 /// <summary>
-/// Read-only report of publisher-removed episodes for one podcast (#1935 slice A). It reads the podcast and its
-/// not-removed episodes, asks YouTube (batched <c>videos.list</c>) and the stored thumbnails what is still there,
-/// hands the signals to <see cref="RemovedContentAssessor"/> and prints the verdicts with their evidence.
-/// It never saves, patches, deletes or posts anything: the only repository calls are reads.
+/// Read-only report of publisher-removed items for one series (#1935): a podcast, TV show, news organisation or news
+/// show. It reads the series and its not-removed items, asks YouTube (batched <c>videos.list</c>) and the stored
+/// thumbnails what is still there, hands the signals to <see cref="RemovedContentAssessor"/> and prints the verdicts
+/// with their evidence. It never saves, patches, deletes or posts anything: the only repository calls are reads.
 /// </summary>
-public class RemovedContentReportProcessor(
+public partial class RemovedContentReportProcessor(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
+    ITvShowRepository tvShowRepository,
+    ITvShowEpisodeRepository tvShowEpisodeRepository,
+    INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
+    INewsReportRepository newsReportRepository,
     IYouTubeVideoStatusReader youTubeVideoStatusReader,
     IYouTubeThumbnailResolver youTubeThumbnailResolver,
     ILogger<RemovedContentReportProcessor> logger)
@@ -34,103 +36,48 @@ public class RemovedContentReportProcessor(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(output);
 
-        var podcast = await ResolvePodcast(request, output);
-        if (podcast is null)
+        var target = await ResolveSeries(request, output, cancellationToken);
+        if (target is null)
         {
             return ExitPodcastNotResolved;
         }
 
-        var episodes = await episodeRepository.GetByPodcastId(podcast.Id, x => !x.Removed)
-            .ToListAsync(cancellationToken);
-
-        var videoIds = episodes.SelectMany(YouTubeIdsOf).ToArray();
+        var videoIds = target.Items.SelectMany(x => x.YouTubeIds).ToArray();
         var statuses = await youTubeVideoStatusReader.ReadAsync(videoIds, request.MaxQuotaUnits, cancellationToken);
 
-        var thumbnails = await ProbeThumbnails(episodes, request, cancellationToken);
+        var thumbnails = await ProbeThumbnails(target.Items, request, cancellationToken);
 
-        var signals = new List<EpisodeSignals>(episodes.Count);
-        foreach (var episode in episodes)
+        var signals = new List<EpisodeSignals>(target.Items.Count);
+        foreach (var item in target.Items)
         {
             signals.Add(new EpisodeSignals(
-                episode.Id,
-                episode.Title,
-                episode.ReleaseSort,
-                YouTubeIdsOf(episode)
+                item.Id,
+                item.Title,
+                item.ReleasedUtc,
+                item.YouTubeIds
                     .Select(id => statuses.ByVideoId.TryGetValue(id, out var s)
                         ? s
                         : new YouTubeUploadSignal(id, YouTubeUploadState.NotChecked))
                     .ToArray(),
                 // Spotify and Apple are a documented gap in v1: the EpisodeLookup clearing-house has no
-                // side-effect-free existence check (see docs/removed-content-detection.md), so a held id is NotChecked.
-                EpisodeServicePresence.SpotifyEpisodeId(episode) is null ? ServiceState.NoId : ServiceState.NotChecked,
-                EpisodeServicePresence.AppleEpisodeId(episode) is null ? ServiceState.NoId : ServiceState.NotChecked,
-                thumbnails[episode.Id]));
+                // side-effect-free existence check (see docs/removed-content-detection.md), so a held id or link
+                // is NotChecked.
+                item.HoldsSpotify ? ServiceState.NotChecked : ServiceState.NoId,
+                item.HoldsApple ? ServiceState.NotChecked : ServiceState.NoId,
+                thumbnails[item.Id],
+                item.OtherServices));
         }
 
         var series = RemovedContentAssessor.Assess(signals);
-        Write(output, podcast, request, series, statuses);
+        Write(output, target, request, series, statuses);
 
         logger.LogInformation(
-            "RemovedContentReport: podcast '{PodcastName}' ({PodcastId}): {Total} episodes; likely-removed {LikelyRemoved}; " +
+            "RemovedContentReport: {SeriesType} '{SeriesName}' ({SeriesId}): {Total} items; likely-removed {LikelyRemoved}; " +
             "partially-unavailable {Partial}; unknown {Unknown}; purge {Purge}; videos.list calls {Calls}; quota units {Units}. " +
             "Read-only: nothing written.",
-            podcast.Name, podcast.Id, series.Total, series.LikelyRemoved, series.PartiallyUnavailable, series.Unknown,
+            target.Label, target.Name, target.Id, series.Total, series.LikelyRemoved, series.PartiallyUnavailable, series.Unknown,
             series.IsPublisherPurge, statuses.Calls, statuses.QuotaUnits);
         return ExitOk;
-    }
-
-    private async Task<Podcast?> ResolvePodcast(RemovedContentReportRequest request, TextWriter output)
-    {
-        if (request.PodcastId is { } id)
-        {
-            var byId = await podcastRepository.GetPodcast(id);
-            if (byId is null)
-            {
-                await output.WriteLineAsync($"No podcast with id {id}.");
-            }
-
-            return byId;
-        }
-
-        if (string.IsNullOrWhiteSpace(request.Podcast))
-        {
-            await output.WriteLineAsync("Give --podcast-id or --podcast.");
-            return null;
-        }
-
-        var name = request.Podcast.Trim();
-        var fileKey = FileKeyFactory.GetFileKey(name);
-        var matches = await podcastRepository.GetAllBy(x => x.Name == name || x.FileKey == name || x.FileKey == fileKey)
-            .ToListAsync();
-        if (matches.Count == 1)
-        {
-            return matches[0];
-        }
-
-        await output.WriteLineAsync(matches.Count == 0
-            ? $"No podcast named or keyed '{name}'."
-            : $"'{name}' matches {matches.Count} podcasts; use --podcast-id: " +
-              string.Join(", ", matches.Select(m => $"{m.Name} ({m.Id})")));
-        return null;
-    }
-
-    private static IEnumerable<string> YouTubeIdsOf(Episode episode)
-    {
-        var primary = EpisodeServicePresence.YouTubeEpisodeId(episode);
-        var ids = new List<string>();
-        if (!string.IsNullOrWhiteSpace(primary))
-        {
-            ids.Add(primary);
-        }
-
-        if (episode.AdditionalYouTube is { Count: > 0 })
-        {
-            ids.AddRange(episode.AdditionalYouTube
-                .Select(a => a.YouTubeId)
-                .Where(id => !string.IsNullOrWhiteSpace(id) && !string.Equals(id, primary, StringComparison.Ordinal)));
-        }
-
-        return ids;
     }
 
     private const int ThumbnailProbeParallelism = 4;
@@ -141,24 +88,24 @@ public class RemovedContentReportProcessor(
     /// included) counts as unusable, a timeout as a failed check: the signal is weak and never decides.
     /// </summary>
     private async Task<Dictionary<Guid, ThumbnailState>> ProbeThumbnails(
-        IReadOnlyList<Episode> episodes, RemovedContentReportRequest request, CancellationToken cancellationToken)
+        IReadOnlyList<CheckedItem> items, RemovedContentReportRequest request, CancellationToken cancellationToken)
     {
         var states = new Dictionary<Guid, ThumbnailState>();
         var toProbe = new List<(Guid Id, Uri Image)>();
-        foreach (var episode in episodes.OrderByDescending(e => e.ReleaseSort))
+        foreach (var item in items.OrderByDescending(x => x.ReleasedUtc))
         {
-            var image = EpisodeServicePresence.TryGetImage(episode, ServiceKeys.YouTube);
+            var image = item.Thumbnail;
             if (image is null)
             {
-                states[episode.Id] = ThumbnailState.NoImage;
+                states[item.Id] = ThumbnailState.NoImage;
             }
             else if (request.SkipThumbnails || toProbe.Count >= request.MaxThumbnailProbes)
             {
-                states[episode.Id] = ThumbnailState.NotChecked;
+                states[item.Id] = ThumbnailState.NotChecked;
             }
             else
             {
-                toProbe.Add((episode.Id, image));
+                toProbe.Add((item.Id, image));
             }
         }
 
@@ -200,15 +147,15 @@ public class RemovedContentReportProcessor(
 
     private static void Write(
         TextWriter output,
-        Podcast podcast,
+        RemovedContentSeries target,
         RemovedContentReportRequest request,
         SeriesAssessment series,
         YouTubeStatusReadResult statuses)
     {
         var inv = CultureInfo.InvariantCulture;
-        output.WriteLine("Removed-content report (#1935 slice A). READ-ONLY: nothing is written, nothing is removed.");
-        output.WriteLine($"Podcast: {podcast.Name} ({podcast.Id}); podcast.Removed={podcast.Removed == true}");
-        output.WriteLine($"Episodes considered (not already removed): {series.Total}");
+        output.WriteLine("Removed-content report (#1935). READ-ONLY: nothing is written, nothing is removed.");
+        output.WriteLine($"{target.Label}: {target.Name} ({target.Id}); {target.RemovedFlag}={target.Removed}");
+        output.WriteLine($"Items considered (not already removed): {series.Total}");
         output.WriteLine(
             $"YouTube: {statuses.ByVideoId.Count} distinct video ids; {statuses.Calls} videos.list call(s) at up to " +
             $"50 ids each; quota units used {statuses.QuotaUnits} of budget {request.MaxQuotaUnits} " +
@@ -217,8 +164,8 @@ public class RemovedContentReportProcessor(
             (statuses.QuotaExhausted ? "; QUOTA EXHAUSTED, remaining videos Error (Unknown, never removed)" : string.Empty));
         output.WriteLine(
             "Spotify / Apple: NOT checked in this version (documented gap: the EpisodeLookup clearing-house has no " +
-            "side-effect-free existence check). An episode with a Spotify or Apple id and a gone YouTube video is " +
-            "PartiallyUnavailable, never LikelyRemoved.");
+            "side-effect-free existence check). An item with a gone YouTube video and a Spotify, Apple or any other " +
+            "service link is PartiallyUnavailable, never LikelyRemoved.");
         output.WriteLine(
             $"Verdicts: LikelyRemoved {series.LikelyRemoved}; PartiallyUnavailable {series.PartiallyUnavailable}; " +
             $"Available {series.Available}; Unknown {series.Unknown}");
@@ -250,7 +197,7 @@ public class RemovedContentReportProcessor(
 
         output.WriteLine();
         output.WriteLine(
-            "Nothing was changed. A removal is a curator decision made later through the existing episode route " +
+            "Nothing was changed. A removal is a curator decision made later through the existing item's route " +
             "(PATCH removed=true); see docs/removed-content-detection.md.");
     }
 }
