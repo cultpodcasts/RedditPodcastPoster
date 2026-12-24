@@ -20,7 +20,7 @@ public class MemoryProbePeakRules
         logger.Setup(x => x.Log(
                 It.IsAny<LogLevel>(), It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
-            .Callback((IInvocation call) => lines.Add(call.Arguments[2].ToString()!));
+            .Callback((IInvocation call) => lines.Add(Convert.ToString(call.Arguments[2])!));
 
         // Act
         new MemoryProbeSession(logger.Object, "probe", Guid.NewGuid().ToString("N")).End();
