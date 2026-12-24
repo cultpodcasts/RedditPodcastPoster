@@ -2,7 +2,7 @@ using RedditPodcastPoster.Models.Social;
 
 namespace RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
-/// <summary>The persisted curator order for X posting (#1990). Inert until the ranker is given it.</summary>
+/// <summary>The persisted curator order for X posting (#1990); the Tweeter reads it (#2032).</summary>
 public interface IXPostCuratorOrderStore
 {
     /// <summary>The stored order, or null when none has been written.</summary>

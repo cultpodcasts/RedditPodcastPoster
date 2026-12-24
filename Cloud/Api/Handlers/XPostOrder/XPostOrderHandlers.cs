@@ -4,10 +4,16 @@ using Api.Models;
 using Api.Services.XPostOrder;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Serialization;
 
 namespace Api.Handlers.XPostOrder;
 
 public interface IGetXPostOrderHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c);
+}
+
+public interface IGetXPostQueueHandler
 {
     Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c);
 }
@@ -50,6 +56,36 @@ public class GetXPostOrderHandler(
                     : new DateTimeOffset(DateTime.SpecifyKind(result.Order.UpdatedUtc, DateTimeKind.Utc))
             },
             c);
+    }
+}
+
+/// <summary>Query: returns the posting queue in default order and changes nothing.</summary>
+public class GetXPostQueueHandler(
+    IXPostQueueGetService queueService,
+    ILogger<GetXPostQueueHandler> logger) : IGetXPostQueueHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c)
+    {
+        var result = await queueService.GetAsync(c);
+        if (result.Status != XPostQueueGetStatus.Ok)
+        {
+            logger.LogError("X post queue get failed.");
+            return ctx.InternalError();
+        }
+
+        var items = (result.Items ?? [])
+            .Select(x => new XPostQueueItemDto
+            {
+                Id = x.Id,
+                Kind = Enum.Parse<ContentKindDto>(x.Kind),
+                Title = x.Title,
+                ParentName = x.ParentName,
+                Release = UtcDateTimes.ToUtcOffset(x.ReleaseUtc),
+                Reason = x.Hero ? XPostQueueReasonDto.Hero : XPostQueueReasonDto.Release,
+                FitsTodaysBudget = x.FitsBudget
+            })
+            .ToArray();
+        return await ctx.Ok(new XPostQueueResponse { Items = items }, c);
     }
 }
 

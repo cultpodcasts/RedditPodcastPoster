@@ -70,6 +70,7 @@ public class ApiIocTests
         [typeof(IPutDiscoveryScheduleHandler)],
         [typeof(IGetXPostOrderHandler)],
         [typeof(IPutXPostOrderHandler)],
+        [typeof(IGetXPostQueueHandler)],
         [typeof(IGetSupportedLanguagesHandler)],
         [typeof(IPostSupportedLanguagesHandler)],
         [typeof(IDeleteSupportedLanguagesHandler)],
