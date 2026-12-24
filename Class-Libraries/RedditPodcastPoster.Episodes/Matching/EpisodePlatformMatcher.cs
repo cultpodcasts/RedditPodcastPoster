@@ -89,11 +89,12 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
                 }
 
                 // The releases cannot align for a late YouTube upload (#1806, #2076) or republished audio (#1889).
-                return Heuristic(MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast) ||
-                                 MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast));
+                return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast)
+                    ? EpisodeMatchKind.Heuristic
+                    : RepublishedAudio(existingEpisode, incomingEpisode, podcast);
             }
 
-            return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
+            return ByDefaultHeuristics(existingEpisode, incomingEpisode, podcast);
         }
 
         Match incomingMatch;
@@ -105,7 +106,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         }
         catch (RegexMatchTimeoutException)
         {
-            return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
+            return ByDefaultHeuristics(existingEpisode, incomingEpisode, podcast);
         }
 
         // The one definition of "same episode number" (#1675): numeric, case-insensitive, shared with the YouTube finders.
@@ -127,11 +128,27 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
             }
         }
 
-        return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
+        return ByDefaultHeuristics(existingEpisode, incomingEpisode, podcast);
     }
 
     private static EpisodeMatchKind Heuristic(bool matched) =>
         matched ? EpisodeMatchKind.Heuristic : EpisodeMatchKind.None;
+    private EpisodeMatchKind ByDefaultHeuristics(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast) =>
+        MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast)
+            ? EpisodeMatchKind.Heuristic
+            : RepublishedAudio(existingEpisode, incomingEpisode, podcast);
+
+    private static EpisodeMatchKind RepublishedAudio(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast) =>
+        MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast)
+            ? EpisodeMatchKind.RepublishedAudio
+            : EpisodeMatchKind.None;
+
     private bool MatchesByDefaultHeuristics(
         Episode existingEpisode,
         Episode incomingEpisode,
@@ -147,15 +164,14 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
             return true;
         }
 
-        return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast) ||
-               MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast);
+        return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast);
     }
 
     /// <summary>
     /// #1889: incoming Spotify or Apple audio released after a stored YouTube episode that lacks that platform. No
     /// release window can hold for audio republished years later, so <see cref="RepublishedAudioMatch"/> (same title
     /// stem of three or more words, no number conflict, tight duration) stands in for it. The result is
-    /// <see cref="EpisodeMatchKind.Heuristic"/> so the merge scorer still guards it. Audio older than the video is not
+    /// <see cref="EpisodeMatchKind.RepublishedAudio"/>: a fallback the merge scorer still guards. Audio older than the video is not
     /// republished audio and stays behind the release gate.
     /// </summary>
     private static bool MatchesByRepublishedAudio(

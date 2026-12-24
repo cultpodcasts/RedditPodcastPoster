@@ -58,11 +58,11 @@ public class RepublishedAudioIndexerRules
 
     [Theory(DisplayName =
         "Audio published long after a YouTube-only episode, with the same title stem of three or more words (case and " +
-        "a leading ordinal ignored) and a tight duration, is a heuristic match.")]
+        "a leading ordinal ignored) and a tight duration, is a republished-audio match.")]
     [InlineData("48. ", false)]
     [InlineData("48. ", true)]
     [InlineData("", false)]
-    public void republished_audio_is_a_heuristic_match(string ordinal, bool apple)
+    public void republished_audio_is_matched(string ordinal, bool apple)
     {
         // Arrange
         var title = _fixture.CreateTitle(6);
@@ -72,7 +72,7 @@ public class RepublishedAudioIndexerRules
         var kind = Classify(video, Audio(title.ToUpperInvariant(), _length.Add(TimeSpan.FromSeconds(-27)), _republished, apple));
 
         // Assert
-        kind.Should().Be(EpisodeMatchKind.Heuristic);
+        kind.Should().Be(EpisodeMatchKind.RepublishedAudio);
     }
 
     [Fact(DisplayName =
@@ -147,5 +147,33 @@ public class RepublishedAudioIndexerRules
         result.AddedEpisodes.Should().BeEmpty();
         result.MergedEpisodes.Should().ContainSingle()
             .Which.Existing.Id.Should().Be(video.Id);
+    }
+
+    [Theory(DisplayName =
+        "A weekly episode with a recurring title goes to this week's row: a release-aligned match is used and last " +
+        "week's YouTube-only episode, matching only as republished audio, does not make it ambiguous.")]
+    [InlineData(7)]
+    [InlineData(14)]
+    public void release_aligned_match_wins_over_republished_audio(int daysBetween)
+    {
+        // Arrange — the video goes up a day ahead of the audio, so last week's video is outside the release window
+        _podcast.ReleaseAuthority = Service.YouTube;
+        _podcast.YouTubePublicationOffset = TimeSpan.FromDays(-1).Ticks;
+        var title = _fixture.CreateTitle(6);
+        var current = StoredVideo(title);
+        current.ReleaseUtc = _republished.AddDays(-1);
+        var previous = StoredVideo(title);
+        previous.ReleaseUtc = current.ReleaseUtc.AddDays(-daysBetween);
+        var audio = Audio(title, _length, _republished);
+        var sut = EpisodeDomainTestServices.CreateMerger();
+
+        // Act
+        var result = sut.MergeEpisodes(_podcast, [previous, current], [audio]);
+
+        // Assert
+        result.FailedEpisodes.Should().BeEmpty();
+        result.AddedEpisodes.Should().BeEmpty();
+        result.MergedEpisodes.Should().ContainSingle()
+            .Which.Existing.Id.Should().Be(current.Id);
     }
 }

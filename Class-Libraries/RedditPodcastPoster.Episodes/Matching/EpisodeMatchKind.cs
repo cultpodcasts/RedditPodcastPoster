@@ -16,5 +16,11 @@ public enum EpisodeMatchKind
     /// Fuzzy title + duration + release-strategy alignment, or release + duration.
     /// Scored by the merge scorer when enabled.
     /// </summary>
-    Heuristic = 2
+    Heuristic = 2,
+
+    /// <summary>
+    /// Only <see cref="RepublishedAudioMatch"/> evidence (#1889), with no release alignment. Used when no stored episode
+    /// matches by another rule, so it never makes a release-aligned match ambiguous; scored as a heuristic match.
+    /// </summary>
+    RepublishedAudio = 3
 }
