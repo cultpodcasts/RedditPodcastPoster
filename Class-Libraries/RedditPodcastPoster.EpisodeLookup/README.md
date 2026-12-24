@@ -21,6 +21,23 @@ Platform adapters stay thin: `SpotifyEpisodeResolver` and `AppleEpisodeResolver`
 `ICatalogueCandidateSource<T>` (fetch a newest-first page, search by title, probe the show size, map to `Episode`).
 They contain no strategy logic.
 
+## Does a known id still exist (#1935)
+
+`ICatalogueExistenceCheck` (`Existence/`) asks one platform whether it still has an episode id. It is a separate use
+case from the lookups above and shares none of their strategy: **one guarded fetch, no show walk, no title search, no
+classification, no write**, so it can never answer with a different episode. It has no `EpisodeLookupFlow` and no chain.
+
+| Answer | Meaning |
+|---|---|
+| `Found` | The catalogue returned the episode (Spotify: whether or not it is playable) |
+| `NotFound` | Spotify: 404 / non-existing id in the app's market. Apple: 404 from amp-api in the US storefront |
+| `Error` | Timeout, exception, other status, empty or unreadable answer. Never evidence of removal |
+| `RateLimited` | Refused for rate; the caller stops asking |
+
+Sources: `SpotifyEpisodeExistenceSource`, `AppleEpisodeExistenceSource`. Register with `AddCatalogueExistenceCheck()`
+plus `AddSpotifyEpisodeExistence()` / `AddAppleEpisodeExistence()`. Caller today: the RemovedContentReport console.
+Tests: `CatalogueExistenceCheckRules` and a source rules class in each platform's test project.
+
 ## How a lookup runs
 
 1. Known episode id → fetched directly by the resolver (a stale id falls through).

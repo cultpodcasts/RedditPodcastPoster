@@ -51,7 +51,7 @@ has not been measured in request units. Nothing runs it on a schedule yet.
 | Signal | Source | Strength |
 |---|---|---|
 | YouTube video not returned / private / deleted / rejected | batched `videos.list?part=status`, 50 ids a call, 1 quota unit a call, counted and printed, capped by `--max-quota-units` | strong |
-| Spotify / Apple not found | **not in v1** (see gap below); the verdict rules already accept it, counted only when the lookup says not-found, never on error or rate limit | strong |
+| Spotify / Apple episode not found (opt-in) | one exists-by-id request per held id, `--check-spotify` / `--check-apple`, only for items with no playable YouTube upload, newest first, capped by `--max-spotify-checks` / `--max-apple-checks` (50 each) | strong: not-found only, never an error or rate limit |
 | Stored YouTube thumbnail serves no real image | `IYouTubeThumbnailResolver.IsStoredImageUsableAsync` (no quota); a timeout is a failed check, never "unusable" | weak: corroborates, never decides |
 | Series pattern | more than half of the conclusive episodes LikelyRemoved (gone from every held service; PartiallyUnavailable never counts), at least 5 conclusive, and not more Unknown than conclusive. The report also prints the YouTube-side share (LikelyRemoved + PartiallyUnavailable) separately, labelled as such | corroborates every candidate (confidence to High) |
 
@@ -63,15 +63,22 @@ not-returned or private video; High for a deleted/rejected upload, two services 
 `videos.list` with an API key gives no reason for an absent video, so "deleted", "private" and "channel terminated" are reported as
 *not returned* unless YouTube returns the item with a `deleted` / `rejected` / `private` status.
 
-### Documented gap: Spotify and Apple
+### Spotify and Apple checks (#2042)
 
-The EpisodeLookup clearing-house (`Class-Libraries/RedditPodcastPoster.EpisodeLookup/README.md`) has no side-effect-free
-existence check. `SpotifyEpisodeResolver.FindEpisode` with a known id falls through to the show walk and a title search on a
-miss (`SpotifyEpisodeResolver.cs:53-72`), which can match a different item; `CatalogueRequestGuard.Run` turns a timeout into a
-clean miss (`CatalogueRequestGuard.cs:36-53`), so a miss cannot be told from an error; only a Spotify 404 on the direct fetch
-throws `EpisodeNotFoundException` (`SpotifyClientWrapper.cs:286-294`). A new Spotify/Apple path is out of scope, so a held id is
-`NotChecked`. Closing the gap needs a business-rules-first change to the clearing-house (an exists-by-id use case that never
-falls through and distinguishes not-found from error).
+They use the lookup clearing-house's exists-by-id use case (`Class-Libraries/RedditPodcastPoster.EpisodeLookup/README.md`):
+one fetch, no fall-through. Off unless asked for, so the report still runs with only Cosmos and YouTube settings.
+
+```powershell
+dotnet run --project Console-Apps/RemovedContentReport -- --podcast "<name>" --check-spotify --check-apple
+```
+
+`--check-spotify` needs the `spotify:*` settings; Apple needs none (the token is read from Apple's page).
+A platform's checks stop at its cap, at the first rate limit, or after three failures in a row; unasked items stay
+`NotChecked`. The requests also work with `--spot-check`. Request caps count ids asked, not the client's own retries.
+
+Not verified against the real services: that Apple's amp-api answers 404 (rather than an empty list, which is read as an
+error) for a removed episode, and that a Spotify episode merely unavailable in market GB is not answered as not found.
+Check both on a first run before relying on a `LikelyRemoved` that rests on them.
 
 ## Trace: what exists today (file:line at `98a38b21`)
 
@@ -106,8 +113,7 @@ falls through and distinguishes not-found from error).
 
 The series selector above has shipped. Still to build: curator apply / UI: list candidates from this report, confirm per episode, set `removed` through the PATCH route above,
 keep short-link behaviour and D1 delete as the route does them, backup first (fresh full CosmosDbDownloader dump) and
-Jon's typed approval. Also: running the spot check on a schedule, and the
-Spotify/Apple exists-by-id lookup.
+Jon's typed approval. Also: running the spot check on a schedule.
 
 ## Zero-writes guarantee: how it is held
 

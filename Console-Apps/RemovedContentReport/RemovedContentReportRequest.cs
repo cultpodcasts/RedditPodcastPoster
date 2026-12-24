@@ -42,6 +42,22 @@ public class RemovedContentReportRequest
         HelpText = "Spot check: repeat an earlier sample (the report prints the seed it used).")]
     public int? Seed { get; set; }
 
+    [Option("check-spotify", Required = false, Default = false,
+        HelpText = "Ask Spotify whether each held episode id still exists, for items not available on YouTube.")]
+    public bool CheckSpotify { get; set; }
+
+    [Option("check-apple", Required = false, Default = false,
+        HelpText = "Ask Apple whether each held episode id still exists, for items not available on YouTube.")]
+    public bool CheckApple { get; set; }
+
+    [Option("max-spotify-checks", Required = false, Default = 50,
+        HelpText = "Most Spotify episode requests in one run (newest first); the rest are NotChecked.")]
+    public int MaxSpotifyChecks { get; set; } = 50;
+
+    [Option("max-apple-checks", Required = false, Default = 50,
+        HelpText = "Most Apple episode requests in one run (newest first); the rest are NotChecked.")]
+    public int MaxAppleChecks { get; set; } = 50;
+
     [Option("max-quota-units", Required = false, Default = 50,
         HelpText = "Most YouTube quota units to spend (one videos.list call of up to 50 ids is one unit). Videos beyond the budget are reported NotChecked.")]
     public int MaxQuotaUnits { get; set; } = 50;
