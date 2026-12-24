@@ -21,4 +21,4 @@ Each source episode gets one `action`:
 
 `differences` lists the podcast settings that differ (name, publisher, language, the regexes, service ids, channels and handles, and similar). Empty and unset count as the same.
 
-Not modelled: two source episodes that duplicate each other but match nothing in the target both show as `Move`.
+Not modelled: two source episodes that duplicate each other but match nothing in the target both show as `Move`. Each source episode is matched as the incoming one, and a late YouTube upload is only matched to stored audio that way round: when the source holds the audio and the target the upload, the row shows `Move`, so which podcast is kept changes what counts as a duplicate.
