@@ -5,6 +5,8 @@ using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Models.Services;
+using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Models.YouTube;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.YouTube.Thumbnails;
@@ -49,6 +51,19 @@ public class RemovedContentReportProcessorRules
                     QuotaUnits: distinct.Length == 0 ? 0 : 1,
                     QuotaExhausted: false,
                     BudgetReached: false);
+            });
+
+    private void GivenOnlyAvailable(string availableId) =>
+        _mocker.GetMock<IYouTubeVideoStatusReader>()
+            .Setup(r => r.ReadAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IEnumerable<string> ids, int _, CancellationToken _) =>
+            {
+                _askedIds = ids.ToArray();
+                return new YouTubeStatusReadResult(
+                    ids.Distinct().ToDictionary(id => id, id => new YouTubeUploadSignal(id,
+                        id == availableId ? YouTubeUploadState.Available : YouTubeUploadState.NotReturned,
+                        "from test")),
+                    Calls: 1, QuotaUnits: 1, QuotaExhausted: false, BudgetReached: false);
             });
 
     private RemovedContentReportRequest ById(Action<RemovedContentReportRequest>? customise = null)
@@ -275,6 +290,59 @@ public class RemovedContentReportProcessorRules
         // Assert
         exit.Should().Be(RemovedContentReportProcessor.ExitPodcastNotResolved);
         report.Should().Contain(_podcast.Id.ToString()).And.Contain(other.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "An episode whose stored YouTube id is gone but whose YouTube link still plays is not LikelyRemoved, " +
+        "because both ids are asked when they differ.")]
+    public async Task drifted_episode_with_a_playing_link_is_not_likely_removed()
+    {
+        // Arrange
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(_podcast);
+        var storedId = EpisodeServicePresence.YouTubeEpisodeId(episode)!;
+        var linkedId = _fixture.CreateYouTubeId();
+        EpisodeServicePresence.Upsert(episode, ServiceKeys.YouTube, _fixture.DefaultYouTubeUrl(linkedId), null);
+        GivenEpisodes(episode);
+        GivenOnlyAvailable(linkedId);
+
+        // Act
+        var (_, report) = await Run(ById());
+
+        // Assert
+        _askedIds.Should().BeEquivalentTo([storedId, linkedId]);
+        report.Should().NotContain("[LikelyRemoved");
+    }
+
+    [Fact(DisplayName =
+        "A catalogue item whose stored YouTube id is gone but whose YouTube link still plays is not " +
+        "LikelyRemoved, because both ids are asked when they differ.")]
+    public async Task drifted_catalogue_item_with_a_playing_link_is_not_likely_removed()
+    {
+        // Arrange
+        var show = new TvShow(_fixture.CreateTitle());
+        var storedId = _fixture.CreateYouTubeId();
+        var linkedId = _fixture.CreateYouTubeId();
+        _mocker.GetMock<ITvShowRepository>().Setup(r => r.GetTvShow(show.Id)).ReturnsAsync(show);
+        _mocker.GetMock<ITvShowEpisodeRepository>().Setup(r => r.GetByTvShowId(show.Id)).Returns(new[]
+        {
+            new TvShowEpisode(_fixture.CreateTitle())
+            {
+                TvShowId = show.Id,
+                YouTubeId = storedId,
+                Services = new Dictionary<string, ServiceLink>
+                {
+                    [ServiceKeys.YouTube] = new() { Url = _fixture.DefaultYouTubeUrl(linkedId) }
+                }
+            }
+        }.ToAsyncEnumerable());
+        GivenOnlyAvailable(linkedId);
+
+        // Act
+        var (_, report) = await Run(new RemovedContentReportRequest { Type = "tv-show", Id = show.Id });
+
+        // Assert
+        _askedIds.Should().BeEquivalentTo([storedId, linkedId]);
+        report.Should().NotContain("[LikelyRemoved");
     }
 
     private static Episode EpisodeWithImage(DomainTestFixture fixture, Podcast podcast) =>

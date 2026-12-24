@@ -186,15 +186,13 @@ public partial class RemovedContentReportProcessor
 
     private static CheckedItem ToItem(Playable item, string? primaryYouTubeId, string? spotifyId, long? appleId)
     {
-        var youTubeIds = new List<string>();
-        if (!string.IsNullOrWhiteSpace(primaryYouTubeId))
-        {
-            youTubeIds.Add(primaryYouTubeId);
-        }
-
-        youTubeIds.AddRange((item.AdditionalYouTube ?? [])
-            .Select(a => a.YouTubeId)
-            .Where(x => !string.IsNullOrWhiteSpace(x) && !string.Equals(x, primaryYouTubeId, StringComparison.Ordinal)));
+        // The stored id and the linked video can drift apart; ask about both, so a video that still plays counts.
+        var youTubeIds = new[] { primaryYouTubeId, ExtractYouTubeId(item) }
+            .Concat((item.AdditionalYouTube ?? []).Select(a => a.YouTubeId))
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
         var others = (item.Services ?? [])
             .Where(s => s.Value?.Url is not null && s.Key != ServiceKeys.Spotify && s.Key != ServiceKeys.Apple &&

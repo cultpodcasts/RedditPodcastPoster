@@ -55,6 +55,8 @@ has not been measured in request units. Nothing runs it on a schedule yet.
 | Stored YouTube thumbnail serves no real image | `IYouTubeThumbnailResolver.IsStoredImageUsableAsync` (no quota); a timeout is a failed check, never "unusable" | weak: corroborates, never decides |
 | Series pattern | more than half of the conclusive episodes LikelyRemoved (gone from every held service; PartiallyUnavailable never counts), at least 5 conclusive, and not more Unknown than conclusive. The report also prints the YouTube-side share (LikelyRemoved + PartiallyUnavailable) separately, labelled as such | corroborates every candidate (confidence to High) |
 
+A stored YouTube id and the linked video (services.youtube.url) can differ. Both are asked, and one available upload keeps the item available.
+
 Rules (pure, `Console-Apps/RemovedContentReport/Detection/RemovedContentAssessor.cs`, tests `RemovedContentAssessorRules`):
 an episode is **Available** if any held service (a YouTube upload including an `additionalYouTube` alternate, Spotify, Apple) has it;
 **LikelyRemoved** only when every held service says gone; **PartiallyUnavailable** when one is gone and the rest were not checked
