@@ -214,79 +214,90 @@ public class LanguageApplyProcessor(
         var skipped = 0;
         var notReindexed = new List<string>();
         output.WriteLine($"Record of this run (the plan that undoes it): '{record}'.");
-        foreach (var item in plan.Items)
+        // Printed on every way out, a stopped or cancelled run included: a rerun skips these as already set, so this
+        // list is the only record of what search still shows wrongly.
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var (state, current) = await Check(item);
-            // An item that became writable after the backup check has no checked backup, so it waits for a rerun.
-            if (state != ItemState.WouldChange || !backedUp.Contains(item.EpisodeId))
+            foreach (var item in plan.Items)
             {
-                skipped++;
-                var why = state == ItemState.WouldChange ? "changed during the run" : Describe(state);
-                output.WriteLine($"    skipped [{why}] {item.Title} ({item.EpisodeId})");
-                continue;
-            }
-
-            written.Add(item with { OldLanguage = current });
-            SaveRecord(record, plan, written);
-
-            LanguageWriteResult result;
-            bool changed;
-            try
-            {
-                result = await curator.SetLanguage(
-                    api, item.PodcastId, item.EpisodeId, item.NewLanguage, cancellationToken);
-                var after = await episodeRepository.GetEpisode(item.PodcastId, item.EpisodeId);
-                changed = after is not null && Same(after.Language, item.NewLanguage);
-                if (!result.Accepted)
+                cancellationToken.ThrowIfCancellationRequested();
+                var (state, current) = await Check(item);
+                // An item that became writable after the backup check has no checked backup, so it waits for a rerun.
+                if (state != ItemState.WouldChange || !backedUp.Contains(item.EpisodeId))
                 {
-                    if (after is not null && !changed)
-                    {
-                        written.RemoveAt(written.Count - 1);
-                        SaveRecord(record, plan, written);
-                    }
+                    skipped++;
+                    var why = state == ItemState.WouldChange ? "changed during the run" : Describe(state);
+                    output.WriteLine($"    skipped [{why}] {item.Title} ({item.EpisodeId})");
+                    continue;
+                }
 
-                    return Stop(output, item, $"the PATCH was not accepted (the route answered {result.Status})",
+                written.Add(item with { OldLanguage = current });
+                SaveRecord(record, plan, written);
+
+                LanguageWriteResult result;
+                bool changed;
+                try
+                {
+                    result = await curator.SetLanguage(
+                        api, item.PodcastId, item.EpisodeId, item.NewLanguage, cancellationToken);
+                    var after = await episodeRepository.GetEpisode(item.PodcastId, item.EpisodeId);
+                    changed = after is not null && Same(after.Language, item.NewLanguage);
+                    if (!result.Accepted)
+                    {
+                        if (after is not null && !changed)
+                        {
+                            written.RemoveAt(written.Count - 1);
+                            SaveRecord(record, plan, written);
+                        }
+
+                        return Stop(output, item, $"the PATCH was not accepted (the route answered {result.Status})",
+                            count, record);
+                    }
+                }
+                // Whatever failed, after the request went out the write is unconfirmed; say so, cancellation included.
+                catch (Exception e)
+                {
+                    return Stop(output, item,
+                        $"the request or its read-back failed, was cancelled or timed out, so this write is unconfirmed (it is in the record): {e.Message}",
                         count, record);
                 }
-            }
-            // Whatever failed, after the request went out the write is unconfirmed; say so, cancellation included.
-            catch (Exception e)
-            {
-                return Stop(output, item,
-                    $"the request or its read-back failed, was cancelled or timed out, so this write is unconfirmed (it is in the record): {e.Message}",
-                    count, record);
+
+                if (!changed)
+                {
+                    return Stop(output, item,
+                        "the read-back does not show the new language (the write is in the record)", count, record);
+                }
+
+                count++;
+                output.WriteLine($"    written {Label(current)} -> {Label(item.NewLanguage)} | {item.Title} ({item.EpisodeId})");
+                if (!result.Reindexed)
+                {
+                    notReindexed.Add(
+                        $"{item.EpisodeId} (indexer: {result.SearchIndexerState ?? "not reported"}) {item.Title}");
+                }
             }
 
-            if (!changed)
-            {
-                return Stop(output, item,
-                    "the read-back does not show the new language (the write is in the record)", count, record);
-            }
-
-            count++;
-            output.WriteLine($"    written {Label(current)} -> {Label(item.NewLanguage)} | {item.Title} ({item.EpisodeId})");
-            if (!result.Reindexed)
-            {
-                notReindexed.Add(
-                    $"{item.EpisodeId} (indexer: {result.SearchIndexerState ?? "not reported"}) {item.Title}");
-            }
+            output.WriteLine($"Done: {count} written and read back, {skipped} skipped.");
+            return notReindexed.Count == 0 ? ExitOk : ExitFailed;
         }
+        finally
+        {
+            ReportNotReindexed(output, notReindexed);
+        }
+    }
 
-        output.WriteLine($"Done: {count} written and read back, {skipped} skipped.");
+    private static void ReportNotReindexed(TextWriter output, IReadOnlyCollection<string> notReindexed)
+    {
         if (notReindexed.Count == 0)
         {
-            return ExitOk;
+            return;
         }
 
-        // A rerun skips these as already set, so this list is the only record of what search still shows wrongly.
         output.WriteLine($"NOT RE-INDEXED: {notReindexed.Count} written but not re-indexed in search:");
         foreach (var line in notReindexed)
         {
             output.WriteLine($"    {line}");
         }
-
-        return ExitFailed;
     }
 
     private enum ItemState

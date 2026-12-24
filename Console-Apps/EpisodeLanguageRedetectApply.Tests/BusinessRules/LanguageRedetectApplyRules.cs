@@ -795,6 +795,59 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         output.Should().Contain("NOT RE-INDEXED").And.Contain(episode.Id.ToString());
     }
 
+    [Theory(DisplayName =
+        "Episodes written but not re-indexed are listed however the run ends, because a rerun skips them: a later " +
+        "item's failed request, or cancellation, still prints the list.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task not_reindexed_is_listed_when_the_run_stops(bool cancelled)
+    {
+        // Arrange
+        var first = GivenEpisode();
+        var second = GivenEpisode();
+        var plan = GivenPlan("sw", first, second);
+        GivenBackup(first, second);
+        using var source = new CancellationTokenSource();
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>()
+            .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), first.Id, It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                first.Language = "sw";
+                if (cancelled)
+                {
+                    source.Cancel();
+                }
+
+                return new LanguageWriteResult(true, 202, "Failure");
+            });
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>()
+            .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), second.Id, It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("unreachable"));
+        var output = new StringWriter();
+        var request = new LanguageApplyRequest
+        {
+            Plan = PlanFile, Apply = true, Approval = plan.ApprovalPhrase(), BackupDirectory = Backup
+        };
+        _mocker.Use(_mocker.CreateInstance<LanguageRedetectClassifier>());
+        var sut = _mocker.CreateInstance<LanguageApplyProcessor>();
+
+        // Act
+        var run = () => sut.Run(request, output, source.Token);
+        if (cancelled)
+        {
+            await run.Should().ThrowAsync<OperationCanceledException>();
+        }
+        else
+        {
+            await run();
+        }
+
+        // Assert
+        output.ToString().Should().Contain("NOT RE-INDEXED").And.Contain(first.Id.ToString());
+    }
+
     [Fact(DisplayName =
         "A read-back that throws stops the run saying the write is unconfirmed, rather than ending on an unhandled " +
         "error (#2051).")]
