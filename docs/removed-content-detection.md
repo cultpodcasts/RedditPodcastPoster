@@ -27,6 +27,25 @@ Catalogue items hold links rather than Spotify or Apple ids. A held Spotify or A
 service (for example Netflix or BBC), on a catalogue item or a podcast episode, counts as held and unchecked, so it
 can make an item PartiallyUnavailable but never LikelyRemoved.
 
+## Spot check (#2040, read-only)
+
+```powershell
+dotnet run --project Console-Apps/RemovedContentReport -- --spot-check
+# options: --sample-size 40 · --recent-days 90 · --max-series 60 · --seed <n>, plus the budgets above
+```
+
+Takes one recent and one older item from each of a random run of podcasts, TV shows and news organisations that are not
+removed, until the sample is full or `--max-series` series have been read. Half the sample is recent. It takes no series
+selector. Each item is judged alone, so no publisher-purge pattern is applied; sweep a candidate's series (the command is
+printed) before acting. The seed is printed; the same seed over unchanged data takes the same sample.
+
+Candidates and the run total are logged at Warning: `RemovedContentSpotCheck.Candidate` and
+`RemovedContentSpotCheck.Summary`. Keep those prefixes stable.
+
+Limits: the draw is by series, then by item, so an item in a small series is more likely to be picked than one in a large
+series. Films are not sampled. Cost is one id-and-name read of every series plus a full read of each series sampled; it
+has not been measured in request units. Nothing runs it on a schedule yet.
+
 ## What it checks
 
 | Signal | Source | Strength |
@@ -87,7 +106,7 @@ falls through and distinguishes not-found from error).
 
 The series selector above has shipped. Still to build: curator apply / UI: list candidates from this report, confirm per episode, set `removed` through the PATCH route above,
 keep short-link behaviour and D1 delete as the route does them, backup first (fresh full CosmosDbDownloader dump) and
-Jon's typed approval. Also: scheduled spot checks (random sample, budgeted quota, stable Warning-level log prefixes), and the
+Jon's typed approval. Also: running the spot check on a schedule, and the
 Spotify/Apple exists-by-id lookup.
 
 ## Zero-writes guarantee: how it is held

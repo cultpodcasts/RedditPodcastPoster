@@ -188,7 +188,7 @@ public partial class RemovedContentReportProcessor
 
         var others = (item.Services ?? [])
             .Where(s => s.Value?.Url is not null && s.Key != ServiceKeys.Spotify && s.Key != ServiceKeys.Apple &&
-                        (s.Key != ServiceKeys.YouTube || youTubeIds.Count == 0))
+                        (s.Key != ServiceKeys.YouTube || string.IsNullOrWhiteSpace(primaryYouTubeId)))
             .Select(s => s.Key)
             .Order(StringComparer.Ordinal)
             .ToArray();
