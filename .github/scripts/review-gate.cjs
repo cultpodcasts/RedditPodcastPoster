@@ -56,13 +56,17 @@
 // agent and Jon post as the same OWNER account.
 // REVIEW THREADS (cultpodcasts/RedditPodcastPoster#2091): a head that passes all of the above is
 // still red unless EVERY review thread on the PR (outdated ones included) has at least one later
-// comment and is resolved. With no threads at all, the verdict that counts must also carry, on its
+// comment from a trusted account and is resolved. With no threads at all, the verdict that counts must also carry, on its
 // own line, "No findings on head <full sha>" (for a carried head, the anchor's). Fail closed: if the
 // threads, comments or reviews cannot be read, or there are more than MAX_THREAD_PAGES pages of
 // threads, the status is failure. Resolving or unresolving a thread raises no workflow event, so the
 // workflow also runs `sweep` on a schedule, which re-evaluates every open PR and posts a status only
-// when it differs (GitHub allows 1000 statuses per commit and context).
-// Mirrored across RedditPodcastPoster, Api and website. Tests: review-gate.test.cjs.
+// when it differs (GitHub allows 1000 statuses per commit and context). Accepted limits: a sweep
+// runs beside event runs, so it can post a slightly older result until the next pass; and it does
+// not know that a head was just pushed, so it replaces "New commits ... not carried" with the
+// plainer reason.
+// The review events are NOT triggers: they run the pull request's own copy of the workflow.
+// Api and website carry an earlier copy of this file until #2094 is done. Tests: review-gate.test.cjs.
 
 const { walkMergeOnlyChain } = require('./merge-only-tip.cjs');
 
@@ -329,7 +333,7 @@ async function readThreads({ github, owner, repo, number, core }) {
     repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
       reviewThreads(first: ${THREADS_PER_PAGE}, after: $cursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { isResolved comments { totalCount } }
+        nodes { isResolved comments(first: ${THREADS_PER_PAGE}) { nodes { authorAssociation } } }
       } } } }`;
   const counts = { total: 0, unanswered: 0, unresolved: 0 };
   let cursor = null;
@@ -339,7 +343,8 @@ async function readThreads({ github, owner, repo, number, core }) {
       const connection = data.repository.pullRequest.reviewThreads;
       for (const thread of connection.nodes) {
         counts.total++;
-        if (!(thread.comments.totalCount >= 2)) counts.unanswered++;
+        // The first comment opens the thread; only a later one from a trusted account is a reply.
+        if (!thread.comments.nodes.slice(1).some((c) => isTrusted(c.authorAssociation))) counts.unanswered++;
         if (thread.isResolved !== true) counts.unresolved++;
       }
       if (!connection.pageInfo.hasNextPage) return counts;
@@ -491,7 +496,7 @@ function prNumberFromContext(context) {
   if (context.eventName === 'issue_comment') {
     return p.issue && p.issue.pull_request ? p.issue.number : null;
   }
-  if (['pull_request_target', 'pull_request_review', 'pull_request_review_comment'].includes(context.eventName)) {
+  if (context.eventName === 'pull_request_target' || context.eventName === 'pull_request_review') {
     return p.pull_request ? p.pull_request.number : null;
   }
   return null;
@@ -636,11 +641,20 @@ async function sweep({ github, context, core, walk }) {
   const pulls = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
   const quiet = { info: (message) => core.info(message) };
   const broken = [];
-  for (const { number } of pulls) {
+  for (const { number, head } of pulls) {
     try {
       await run({ github, context, core: quiet, walk, pullNumber: number, pushed: false, onlyIfChanged: true });
     } catch (err) {
       broken.push(`#${number}: ${err.message || err}`);
+      // Do not leave an earlier green status standing for a PR whose state is unknown.
+      try {
+        await github.rest.repos.createCommitStatus({
+          owner, repo, sha: head.sha, state: 'failure', context: STATUS_CONTEXT,
+          description: 'Scheduled re-check could not evaluate this PR; see the Review gate runs',
+        });
+      } catch (statusError) {
+        core.info(`#${number}: could not publish a failure status: ${statusError.message || statusError}`);
+      }
     }
   }
   if (broken.length > 0) core.setFailed(`review-gate sweep could not evaluate ${broken.join('; ')}`);

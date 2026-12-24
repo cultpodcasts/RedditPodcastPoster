@@ -224,7 +224,8 @@ function fakeGithub({ labels = [], comments = [], reviews = [], state = 'open', 
       if (graphqlError) throw new Error('graphql');
       const page = variables.cursor ? Number(variables.cursor) : 0;
       const pages = threadPages || [threads];
-      const nodes = pages[Math.min(page, pages.length - 1)].map((x) => ({ isResolved: x.resolved, comments: { totalCount: x.comments } }));
+      const nodes = pages[Math.min(page, pages.length - 1)].map((x) => ({ isResolved: x.resolved, comments: { totalCount: x.comments,
+        nodes: Array.from({ length: Math.min(x.comments, 100) }, (_, i) => ({ authorAssociation: i === 0 ? 'OWNER' : x.replyBy || 'OWNER' })) } }));
       const hasNextPage = page + 1 < pages.length;
       return { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor: String(page + 1) } } } } };
     },
@@ -852,13 +853,17 @@ test('visible rule (run): the carry rule is unchanged for a visible anchor', asy
 const workflow = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'review-gate.yml'), 'utf8');
 const code = workflow.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 
-test('workflow: pull_request_target + issue_comment + pull_request_review; no plain pull_request', () => {
+test('workflow: only triggers that run the default branch copy of the gate', () => {
   const on = code.slice(code.indexOf('\non:'), code.indexOf('\npermissions:'));
-  assert.match(on, /^  pull_request_target:/m);
-  assert.match(on, /^  issue_comment:/m);
-  assert.match(on, /^  pull_request_review:/m);
-  assert.match(on, /pull_request_review:\s*\n\s+types:\s*\[submitted, edited, dismissed\]/);
-  assert.doesNotMatch(on, /^  pull_request:/m);
+  const triggers = [...on.matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]);
+  // pull_request_review(_comment) would run the pull request's own copy of this workflow.
+  assert.deepEqual(triggers, ['pull_request_target', 'issue_comment', 'schedule']);
+  assert.match(on, /- cron: '\*\/15 \* \* \* \*'/);
+});
+
+test('workflow: a scheduled run sweeps every open PR, any other event evaluates its own', () => {
+  assert.match(code, /const \{ run, sweep \} = require\(/);
+  assert.match(code, /await \(context\.eventName === 'schedule' \? sweep : run\)\(\{ github, context, core \}\);/);
 });
 
 test('workflow: job id and name differ from the review-gate status context', () => {
@@ -930,6 +935,15 @@ test('threads: a thread with no reply fails, even when resolved', async () => {
   const { result } = await runWith({ threads: [answered, { resolved: true, comments: 1 }] });
   assert.equal(result.state, 'failure');
   assert.match(result.description, /1 review thread has no reply/);
+});
+
+test('threads: only a reply from a trusted account counts', async () => {
+  for (const replyBy of ['NONE', 'CONTRIBUTOR']) {
+    const { result } = await runWith({ threads: [{ resolved: true, comments: 2, replyBy }] });
+    assert.match(result.description, /1 review thread has no reply/, replyBy);
+  }
+  const member = await runWith({ threads: [{ resolved: true, comments: 2, replyBy: 'MEMBER' }] });
+  assert.equal(member.result.state, 'success');
 });
 
 test('threads: an unresolved thread fails, even when answered', async () => {
@@ -1004,10 +1018,6 @@ test('threads: descriptions fit the 140 char status limit', () => {
   }
 });
 
-test('prNumberFromContext: review comments on a PR', () => {
-  assert.equal(g.prNumberFromContext({ eventName: 'pull_request_review_comment', payload: { pull_request: { number: 9 } } }), 9);
-});
-
 test('run: onlyIfChanged posts nothing when the status already says the same', async () => {
   const first = await runWith({});
   const posted = { context: 'review-gate', state: first.result.state, description: first.result.description };
@@ -1041,4 +1051,21 @@ test('sweep: a PR that cannot be evaluated fails the job after the others are do
     context: { eventName: 'schedule', payload: {}, repo: { owner: 'o', repo: 'r' }, runId: 1 } });
   assert.equal(fake.calls.statuses.length, 1);
   assert.match(failures[0], /#4/);
+});
+
+test('sweep: a PR that cannot be evaluated gets a failure status over an earlier green one', async () => {
+  const fake = fakeGithub({ labels: ['review-acceptable'], comments: [c(ok())] });
+  fake.github.rest.pulls.list = 'listPulls';
+  fake.github.graphql = undefined;
+  fake.github.rest.issues.removeLabel = async () => {};
+  const paginate = fake.github.paginate;
+  fake.github.paginate = async (fn, args) => (fn === 'listPulls' ? [{ number: 4, head: { sha: SHA } }] : paginate(fn, args));
+  fake.github.rest.pulls.get = async () => { throw new Error('boom'); };
+  const failures = [];
+  await g.sweep({ github: fake.github, core: { info() {}, setFailed: (m) => failures.push(m) },
+    context: { eventName: 'schedule', payload: {}, repo: { owner: 'o', repo: 'r' }, runId: 1 } });
+  assert.equal(fake.calls.statuses[0].state, 'failure');
+  assert.equal(fake.calls.statuses[0].sha, SHA);
+  assert.ok(fake.calls.statuses[0].description.length <= 140);
+  assert.equal(failures.length, 1);
 });
