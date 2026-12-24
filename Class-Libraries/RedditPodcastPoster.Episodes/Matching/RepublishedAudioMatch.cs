@@ -14,10 +14,10 @@ namespace RedditPodcastPoster.Episodes.Matching;
 /// known and within <see cref="DurationTolerance"/> (the tight cross-platform band, not the wide title-supported one).
 /// <para>
 /// It is the reverse direction of <see cref="LateYouTubeUploadMatch"/> and is used by URL submit
-/// (<c>EpisodeHelper.IsMatchingEpisode</c>: submit, discovery accept, staged commit), where a curator submitted the URL.
-/// The indexer matcher deliberately does not use it: <c>MatchKindRules</c> pins that a case-variant title with matching
-/// duration and no release alignment is <see cref="EpisodeMatchKind.None"/> (recycled titles, Ágora class). Callers
-/// decide that the stored side is YouTube-only and the incoming side supplies the audio platform it lacks.
+/// (<c>EpisodeHelper.IsMatchingEpisode</c>: submit, discovery accept, staged commit) and, since #1889, by the indexer
+/// matcher (<see cref="EpisodePlatformMatcher"/>: audio released after the video, as a heuristic match the merge
+/// scorer guards). A recycled title of fewer than <see cref="MinStemWords"/> words still does not match. Callers
+/// decide that the stored side holds YouTube and the incoming side supplies the audio platform it lacks.
 /// </para>
 /// </summary>
 public static partial class RepublishedAudioMatch

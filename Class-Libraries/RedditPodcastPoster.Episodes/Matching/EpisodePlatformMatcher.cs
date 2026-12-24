@@ -88,7 +88,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
                     return EpisodeMatchKind.Certain;
                 }
 
-                return EpisodeMatchKind.None;
+                return Heuristic(MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast));
             }
 
             return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
@@ -145,8 +145,29 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
             return true;
         }
 
-        return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast);
+        return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast) ||
+               MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast);
     }
+
+    /// <summary>
+    /// #1889: incoming Spotify or Apple audio released after a stored YouTube episode that lacks that platform. No
+    /// release window can hold for audio republished years later, so <see cref="RepublishedAudioMatch"/> (same title
+    /// stem of three or more words, no number conflict, tight duration) stands in for it. The result is
+    /// <see cref="EpisodeMatchKind.Heuristic"/> so the merge scorer still guards it. Audio older than the video is not
+    /// republished audio and stays behind the release gate.
+    /// </summary>
+    private static bool MatchesByRepublishedAudio(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast) =>
+        IsYouTubeToMissingAudioPlatformPair(existingEpisode, incomingEpisode) &&
+        incomingEpisode.ReleaseUtc > existingEpisode.ReleaseUtc &&
+        RepublishedAudioMatch.IsSameEpisode(
+            existingEpisode.Title,
+            existingEpisode.Length,
+            incomingEpisode.Title,
+            incomingEpisode.Length,
+            podcast.Name);
 
     /// <summary>
     /// #1806: an incoming YouTube video uploaded long after a stored audio episode that lacks YouTube. No release
