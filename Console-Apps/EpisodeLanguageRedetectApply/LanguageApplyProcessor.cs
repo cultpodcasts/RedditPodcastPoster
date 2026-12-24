@@ -196,6 +196,7 @@ public class LanguageApplyProcessor(
         var written = new List<LanguagePlanItem>();
         var count = 0;
         var skipped = 0;
+        var notReindexed = new List<string>();
         output.WriteLine($"Record of this run (the plan that undoes it): '{record}'.");
         foreach (var item in plan.Items)
         {
@@ -211,31 +212,32 @@ public class LanguageApplyProcessor(
             written.Add(item with { OldLanguage = current });
             SaveRecord(record, plan, written);
 
-            bool accepted;
+            LanguageWriteResult result;
+            bool changed;
             try
             {
-                accepted = await curator.SetLanguage(
+                result = await curator.SetLanguage(
                     api, item.PodcastId, item.EpisodeId, item.NewLanguage, cancellationToken);
+                var after = await episodeRepository.GetEpisode(item.PodcastId, item.EpisodeId);
+                changed = after is not null && Same(after.Language, item.NewLanguage);
+                if (!result.Accepted)
+                {
+                    if (after is not null && !changed)
+                    {
+                        written.RemoveAt(written.Count - 1);
+                        SaveRecord(record, plan, written);
+                    }
+
+                    return Stop(output, item, $"the PATCH was not accepted (the route answered {result.Status})",
+                        count, record);
+                }
             }
-            catch (Exception e) when (e is HttpRequestException ||
-                                      (e is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            // Whatever failed, after the request went out the write is unconfirmed; say so, cancellation included.
+            catch (Exception e)
             {
                 return Stop(output, item,
-                    $"the request failed or timed out, so this write is unconfirmed (it is in the record): {e.Message}",
+                    $"the request or its read-back failed, was cancelled or timed out, so this write is unconfirmed (it is in the record): {e.Message}",
                     count, record);
-            }
-
-            var after = await episodeRepository.GetEpisode(item.PodcastId, item.EpisodeId);
-            var changed = after is not null && Same(after.Language, item.NewLanguage);
-            if (!accepted)
-            {
-                if (after is not null && !changed)
-                {
-                    written.RemoveAt(written.Count - 1);
-                    SaveRecord(record, plan, written);
-                }
-
-                return Stop(output, item, "the PATCH was not accepted", count, record);
             }
 
             if (!changed)
@@ -246,10 +248,27 @@ public class LanguageApplyProcessor(
 
             count++;
             output.WriteLine($"    written {Label(current)} -> {Label(item.NewLanguage)} | {item.Title} ({item.EpisodeId})");
+            if (!result.Reindexed)
+            {
+                notReindexed.Add(
+                    $"{item.EpisodeId} (indexer: {result.SearchIndexerState ?? "not reported"}) {item.Title}");
+            }
         }
 
         output.WriteLine($"Done: {count} written and read back, {skipped} skipped.");
-        return ExitOk;
+        if (notReindexed.Count == 0)
+        {
+            return ExitOk;
+        }
+
+        // A rerun skips these as already set, so this list is the only record of what search still shows wrongly.
+        output.WriteLine($"NOT RE-INDEXED: {notReindexed.Count} written but not re-indexed in search:");
+        foreach (var line in notReindexed)
+        {
+            output.WriteLine($"    {line}");
+        }
+
+        return ExitFailed;
     }
 
     private enum ItemState
