@@ -16,7 +16,23 @@ public class Auth0TokenValidator(
     private readonly Auth0ValidationOptions _options =
         options.Value ?? throw new ArgumentNullException($"Missing '{nameof(Auth0ValidationOptions)}'");
 
-    public async Task<ValidatedToken?> GetClaimsPrincipalAsync(string auth0Bearer)
+    public Task<ValidatedToken?> GetClaimsPrincipalAsync(string auth0Bearer) =>
+        Validate(auth0Bearer, [_options.Audience]);
+
+    public async Task<(ValidatedToken Token, bool IsMcpResource)?> GetMcpReadClaimsPrincipalAsync(string auth0Bearer)
+    {
+        var validated = await Validate(auth0Bearer, [_options.Audience, _options.McpAudience]);
+        if (validated == null)
+        {
+            return null;
+        }
+
+        // Any MCP audience in the token holds it to the stricter MCP rule.
+        var isMcpResource = validated.ClaimsPrincipal.Claims.Any(x => x.Type == "aud" && x.Value == _options.McpAudience);
+        return (validated, isMcpResource);
+    }
+
+    private async Task<ValidatedToken?> Validate(string auth0Bearer, string[] audiences)
     {
         var securityKeys = await securityKeysProvider.GetAsync();
         var trustedIssuers = _options.GetTrustedIssuers();
@@ -25,7 +41,7 @@ public class Auth0TokenValidator(
             ValidateIssuer = true,
             ValidIssuers = trustedIssuers,
             ValidateAudience = true,
-            ValidAudience = _options.Audience,
+            ValidAudiences = audiences,
             ValidateIssuerSigningKey = true,
             IssuerSigningKeys = securityKeys,
             ValidateLifetime = true
