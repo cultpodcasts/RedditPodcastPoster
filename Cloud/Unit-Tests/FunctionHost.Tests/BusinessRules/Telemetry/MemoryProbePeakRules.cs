@@ -1,8 +1,8 @@
 using Azure.Diagnostics;
 using FluentAssertions;
-using FunctionHost.Tests.Api;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Moq.AutoMock;
 using Xunit;
 
 namespace FunctionHost.Tests.BusinessRules.Telemetry;
@@ -16,7 +16,7 @@ public class MemoryProbePeakRules
     {
         // Arrange
         var lines = new List<string>();
-        var logger = new Mock<ILogger>();
+        var logger = new AutoMocker().GetMock<ILogger>();
         logger.Setup(x => x.Log(
                 It.IsAny<LogLevel>(), It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
