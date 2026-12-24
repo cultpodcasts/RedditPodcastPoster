@@ -355,4 +355,56 @@ public class PodcastMergePreviewServiceRules
         _mocker.GetMock<IPodcastRepository>().Invocations.Should()
             .OnlyContain(x => x.Method.Name == nameof(IPodcastRepository.GetPodcast));
     }
+
+    [Fact(DisplayName =
+        "Every podcast setting is compared, or is named here as not a setting, so an admin sees what a merge would " +
+        "lose and a new setting cannot be left out unnoticed (#2036).")]
+    public async Task every_setting_is_compared_or_excluded()
+    {
+        // Arrange: identity, stored indexing state and caches, which a merge does not take from the source.
+        string[] notSettings =
+        [
+            "Id", "FileKey", "ModelType", "Timestamp", "Removed", "IndexRemoved", "Created",
+            "SpotifyEpisodesQueryIsExpensive", "SpotifyEpisodeCount", "AppleEpisodeCount",
+            "YouTubePlaylistOwnerChannelId", "YouTubePlaylistIdHistory", "YouTubePlaylistQueryIsExpensive",
+            "YouTubeChannelSearchForbidden", "YouTubeIndexingHints", "YouTubeNotificationSubscriptionLeaseExpiry",
+            "CatalogueParentSameTitleMatching", "Description", "SortName", "LatestReleased", "LastIndexed"
+        ];
+        var fixture = new AutoFixture.Fixture();
+        var specimens = new AutoFixture.Kernel.SpecimenContext(fixture);
+        var settings = typeof(Podcast).GetProperties()
+            .Where(x => x.SetMethod is {IsPublic: true} && !notSettings.Contains(x.Name))
+            .ToArray();
+        var sut = _mocker.CreateInstance<PodcastMergePreviewService>();
+        var missed = new List<string>();
+
+        // Act
+        foreach (var setting in settings)
+        {
+            var target = Podcast(_target.Name);
+            var source = Podcast(_target.Name);
+            _mocker.GetMock<IEpisodeRepository>().Setup(x => x.GetByPodcastId(It.IsAny<Guid>()))
+                .Returns(() => Array.Empty<Episode>().ToAsyncEnumerable());
+            foreach (var other in settings)
+            {
+                other.SetValue(target, null);
+                other.SetValue(source, null);
+            }
+
+            var type = Nullable.GetUnderlyingType(setting.PropertyType) ?? setting.PropertyType;
+            setting.SetValue(source, type == typeof(bool)
+                ? true
+                : type.IsEnum
+                    ? Enum.GetValues(type).GetValue(Enum.GetValues(type).Length - 1)
+                    : specimens.Resolve(setting.PropertyType));
+            var result = await sut.PreviewAsync(target.Id, source.Id, CancellationToken.None);
+            if (result.Preview!.Differences.Count == 0)
+            {
+                missed.Add(setting.Name);
+            }
+        }
+
+        // Assert
+        missed.Should().BeEmpty();
+    }
 }

@@ -228,7 +228,23 @@ public class PodcastMergePreviewService(
             ("twitterHandle", x => x.TwitterHandle),
             ("blueskyHandle", x => x.BlueskyHandle),
             ("hashTag", x => x.HashTag),
-            ("defaultSubject", x => x.DefaultSubject)
+            ("defaultSubject", x => x.DefaultSubject),
+            ("youTubePublicationOffset", x => x.YouTubePublicationOffset),
+            ("youTubePlaylistOrder", x => x.YouTubePlaylistOrder),
+            ("additionalYouTubePlaylists", x => string.Join(",",
+                (x.AdditionalYouTubeChannels ?? []).Select(c => $"{c.YouTubeChannelId}:{c.YouTubePlaylistId}"))),
+            ("ignoreAllEpisodes", x => x.IgnoreAllEpisodes),
+            ("bbcSoundsBrandPid", x => x.BbcSoundsBrandPid),
+            ("searchTerms", x => x.SearchTerms),
+            ("knownTerms", x => Joined(x.KnownTerms)),
+            ("ignoredSubjects", x => Joined(x.IgnoredSubjects)),
+            ("ignoredAssociatedSubjects", x => Joined(x.IgnoredAssociatedSubjects)),
+            ("enrichmentHashTags", x => Joined(x.EnrichmentHashTags)),
+            ("skipEnrichingFromYouTube", x => x.SkipEnrichingFromYouTube),
+            ("spotifyMarket", x => x.SpotifyMarket),
+            ("carriesFilms", x => x.CarriesFilms),
+            ("alwaysPromoteAsHero", x => x.AlwaysPromoteAsHero),
+            ("bundles", x => x.Bundles)
         ];
 
         return settings
@@ -237,6 +253,8 @@ public class PodcastMergePreviewService(
             .Select(x => new PodcastMergeDifferenceDto { Field = x.Field, Source = x.Source, Target = x.Target })
             .ToArray();
     }
+
+    private static string? Joined(IEnumerable<string>? values) => values is null ? null : string.Join(",", values);
 
     /// <summary>Unset and empty are the same setting.</summary>
     private static string? Text(object? value)
