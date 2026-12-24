@@ -54,6 +54,17 @@ public abstract class MemoryProbedHttpBaseClass(
             () => base.HandlePublicRequest(req, model, authorised, unauthorised, ct));
     }
 
+    protected override async Task<HttpResponseData> HandleMcpReadRequest<T>(
+        HttpRequestData req,
+        T model,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct)
+    {
+        return await HandleWithMemoryProbe(req,
+            () => base.HandleMcpReadRequest(req, model, authorised, unauthorised, ct));
+    }
+
     private async Task<HttpResponseData> HandleWithMemoryProbe(HttpRequestData req,
         Func<Task<HttpResponseData>> execute)
     {

@@ -11,7 +11,7 @@ namespace Api.Controllers;
 
 /// <summary>
 /// Admin-managed elimination terms (#1975): list (query), add and remove (commands, empty 202). Docs:
-/// docs/elimination-terms.md. All routes need <c>admin</c>.
+/// docs/elimination-terms.md. All routes need <c>admin</c>; the GET also takes the MCP read callers.
 /// </summary>
 public class EliminationTermsController(
     IGetEliminationTermsHandler getHandler,
@@ -32,7 +32,7 @@ public class EliminationTermsController(
         HttpRequestData req,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleRequest(req, ["admin"], getHandler.Handle, Unauthorised, ct);
+        HandleMcpReadRequest(req, getHandler.Handle, Unauthorised, ct);
 
     [Function("EliminationTermsPost")]
     public Task<HttpResponseData> Post(

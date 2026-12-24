@@ -116,6 +116,55 @@ public abstract class BaseHttpFunction(
         return await unauthorised(ctx, model, ct);
     }
 
+    protected Task<HttpResponseData> HandleMcpReadRequest(
+        HttpRequestData req,
+        Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct) =>
+        HandleMcpReadRequest(
+            req,
+            0,
+            (ctx, _, token) => authorised(ctx, token),
+            (ctx, _, token) => unauthorised(ctx, token),
+            ct);
+
+    /// <summary>
+    /// An admin-only query that MCP may also read (cultpodcasts/Api#455). An Api-audience caller needs <c>admin</c> or
+    /// <c>read:mcp</c>; an MCP-resource token needs <c>use:mcp</c> and <c>admin</c>. Never use it for a command.
+    /// </summary>
+    protected virtual async Task<HttpResponseData> HandleMcpReadRequest<T>(
+        HttpRequestData req,
+        T model,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct)
+    {
+        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+            nameof(HandleMcpReadRequest), req.Url, req.Method);
+        var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
+        var ctx = new HandlerContext(req, caller?.Principal);
+
+        if (caller != null && MayRead(caller))
+        {
+            return await authorised(ctx, model, ct);
+        }
+
+        logger.LogWarning("{method} Unauthorised.", nameof(HandleMcpReadRequest));
+        return await unauthorised(ctx, model, ct);
+    }
+
+    private bool MayRead(McpReadPrincipal caller)
+    {
+        var principal = caller.Principal;
+        if (caller.IsMcpResource)
+        {
+            return principal.HasScope("use:mcp") && principal.HasScope("admin");
+        }
+
+        return principal.HasScope("admin") || _hostingOptions.UserRoles.Contains("admin") ||
+               principal.HasScope("read:mcp");
+    }
+
     protected static Task<HttpResponseData> Unauthorised(IHandlerContext ctx, CancellationToken ct)
     {
         return ctx.Json(HttpStatusCode.Unauthorized, new { Message = "Unauthorised" }, ct);
