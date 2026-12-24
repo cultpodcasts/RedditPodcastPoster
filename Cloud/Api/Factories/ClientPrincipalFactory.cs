@@ -16,10 +16,11 @@ public class ClientPrincipalFactory(
     ILogger<ClientPrincipalFactory> logger) : IClientPrincipalFactory
 {
     private const string Bearer = "Bearer ";
+    private readonly HostingOptions _hostingOptions = hostingOptions.Value;
 
     public async Task<ClientPrincipal?> CreateAsync(HttpRequestData request)
     {
-        if (hostingOptions.Value.UseAppServiceAuthentication &&
+        if (_hostingOptions.UseAppServiceAuthentication &&
             request.Headers.TryGetValues("X-MS-CLIENT-PRINCIPAL", out var principalHeader) &&
             principalHeader.Any())
         {
