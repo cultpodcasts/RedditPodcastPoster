@@ -9,6 +9,9 @@ of it. Nothing about Reddit, Bluesky or other posting changes.
 
 - `twitter__DailyBudgetDollars` (default **2.00**, 0 to 20.00) and `twitter__UrlPostCostDollars` (default **0.20**, > 0)
   give the cap: `DailyUrlPostCap = floor(DailyBudgetDollars / UrlPostCostDollars)`; the default is 10 posts per UTC day.
+- The two together may allow at most **100** URL posts a day. Each range alone would let a mistyped price (0.02 for
+  0.20) multiply the posts, each still billed at the real price. Posting hosts check this, with the two ranges, when
+  they start (`TwitterOptionsValidator`), so app settings over the limit stop the host from starting.
 - This is separate from `twitter__MaxPosts`, which is **per run**. A run still stops at `MaxPosts`; the day's total
   across all runs and Indexer instances stops at the daily cap.
 - `Tweeter.TryTweet` reserves one slot for the current UTC day before each send (`IXDailyPostSpendStore.TryReserveAsync`).
