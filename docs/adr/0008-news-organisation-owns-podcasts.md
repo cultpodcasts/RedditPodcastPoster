@@ -1,6 +1,6 @@
 # ADR 0008: A news organisation owns podcasts, as a NewsPodcast entity
 
-- **Status:** Accepted: Jon answered all ten choices on 24 Dec 2026 (see [Jon's decisions](#jons-decisions)). Design only; nothing implemented, nothing written to production. Implementation waits for D1 search (#1672).
+- **Status:** Accepted: Jon answered all ten choices on 24 Dec 2026 (see [Jon's decisions](#jons-decisions)); two follow-on questions are [open](#open-questions). Design only; nothing implemented, nothing written to production. Implementation waits for D1 search (#1672).
 - **Date:** 2026-12-21; revised 2026-12-22 (#1986) and 2026-12-24 (#2062)
 - **Related:** #1672 (this design), #1986 (this revision), #1616 (NewsShow epic), #1652 (nested NewsShow routes), #1414 (NewsShow rename and redirect), #1761 (TvShow-owned-by-org removed), #1665 (kind-transfer job), #1898 (post state goes with the item), #1370 / #1615 (additional YouTube channels), #1765 (backup catalogue), [ADR 0002](0002-separate-catalogue-content-containers.md), [ADR 0003](0003-unified-playable-search-document.md)
 
@@ -65,6 +65,8 @@ Jon chose a rebuilt shared parent: `Podcast` and `NewsPodcast` are siblings. `Ne
 
 **Repositories (not one composite lookup).** There is an all-kinds repository (podcasts and news podcasts) and a repository per kind (podcast, news podcast); each caller uses the one that fits. The 88 files that take `IPodcastRepository` today each choose. The all-kinds reads by name, file key, channel id and all-ids need both containers; this is the main implementation risk and slice S3 isolates it. Search tells the kinds apart from indexed members and can query all of them. Whether any consumer binds to the concrete `PodcastRepository` or the `Podcasts` container directly is unverified and is the first check in S3a.
 
+**Episode repositories.** Jon, 24 Dec 2026 (#1672): "search-index queries can take advantage of indexed members to determine if is a news-podcast-episode or not. can search all podcast types. we could have a repository for all-podcast-episodes, but also a news-podcast-episode repository, and a podcast-episode repository. it depends". The #1672 comment records it as: not one composite lookup for everything; provide an all-kinds repository plus specific news-podcast and podcast repositories, and each caller uses the one that fits. All three episode repositories read and write the one `Episodes` container (partition `/podcastId`; no data moves): all-podcast-episodes returns every row, as `IEpisodeRepository` does today; news-podcast-episode returns only rows with `newsOrganisationId` set; podcast-episode returns only rows without it. Slice S3c builds them.
+
 ### 2. The new container
 
 Follows the AGENTS.md container conventions and mirrors `NewsShows`:
@@ -89,7 +91,7 @@ NewsPodcast episodes remain `Episode` rows in the existing `Episodes` container 
 - **`PodcastId` and `PodcastName` stay non-null and unchanged in meaning:** for a NewsPodcast episode they hold the NewsPodcast's id and name. The partition key, `EpisodeRepository` (`Replace` requires `PodcastId`), `GetByPodcastId`, counts, the Azure `Episodes` data source and every existing reader are untouched.
 - **Two new nullable members on `Episode`:** `NewsOrganisationId` (`newsOrganisationId`) and `NewsOrganisationName` (`newsOrganisationName`), omitted from JSON when null (`WhenWritingNull`), so existing documents are unchanged. **Both null or both set**, enforced in **one** validator (`EpisodeParentLink.Validate(episode)`, called from `EpisodeRepository` save / replace and from `SetPodcastProperties`) with a `BusinessRules` test whose `DisplayName` states the rule. Set when the parent is a NewsPodcast; null for a Podcast.
 - **Parent resolution routes on `NewsOrganisationId`:** non-null means the parent identified by `PodcastId` is a `NewsPodcast` (read from `NewsPodcasts`); null means a `Podcast` (read from `Podcasts`). `SetPodcastProperties` takes `PodcastBase` and sets the two fields when the argument is a `NewsPodcast`.
-- **One id, one container, except during a transfer.** `PodcastRepository.Save` and `NewsPodcastRepository.Save` each do a point read of the other container (both partition `/id`) and refuse when the id exists there. The transfer (section 4) has to write the second row before it deletes the first, so it uses a named transfer-only write path that skips that check and requires the held `ParentKindTransferLock` and its job. Both rows therefore exist for a window, and after a crash in it until the job is resumed. While a job is open, the all-kinds reads (by id, all, name, file key, channel) return one row per id: the source row until the job records the copy as verified, the destination row after. The same rule applies to rollback. With no open job a duplicate is a fault: a read-only audit query (NewsPodcast ids not in `Podcasts`) runs in the S10 preflight and after each batch. Business-rules tests cover the guard, the transfer-only path and the one-row-per-id read.
+- **One id, one container, except during a transfer.** `PodcastRepository.Save` and `NewsPodcastRepository.Save` each do a point read of the other container (both partition `/id`) and refuse when the id exists there. The transfer (section 4) has to write the second row before it deletes the first, so it uses a named transfer-only write path that skips that check and requires the held `ParentKindTransferLock` and its job. Both rows therefore exist for a window, and after a crash in it until the job is resumed. While a job is open, every read of that id, all-kinds and per-kind alike, returns one row: the source row until the job records the copy as verified, the destination row after (so the per-kind repository of the other side returns nothing for it). Writes to that id other than the transfer's own are refused (409, retry), and the transfer compares the two rows again just before it deletes the source. The job record of an unfinished transfer does not expire (the 7-day expiry of `ParentKindTransferJobs` starts when it finishes), so the verified state cannot be lost while two rows exist. The same rule applies to rollback. With no open job a duplicate is a fault: a read-only audit query (NewsPodcast ids not in `Podcasts`) runs in the S10 preflight and after each batch. Business-rules tests cover the guard, the transfer-only path and the one-row-per-id read.
 - **Podcast semantics unchanged:** `Episode.Language` null = English (`EpisodeLanguageResolution`; a default-language change goes through `ApplyPodcastDefaultLanguageChange(previous, new)`); posting eligibility stays the **podcast** rule through `IPodcastEpisodeFilter`, never the `...CataloguePlayables` methods (`docs/catalogue-social-posting.md`); `contentKind` stays `Episode`; `podcast.Removed` stays the removal flag (same for `NewsPodcast.Removed`).
 - **Surface of the member addition (every place that serializes or maps `Episode`):** `Episode` model and the Cosmos serializer; `Cloud/Api/Dtos/EpisodeDto.cs` and the other `[ExportContract]` episode DTOs, so `Tools/ContractExporter` regenerates the TypeScript, JSON Schema and Zod (major.minor line in `contracts/package.json` decides the release); the Api OpenAPI / Worker types in the Api repo; the website's episode types and pages; the public publisher record (`Console-Apps/CultPodcasts.DatabasePublisher`); the search records (`Class-Libraries/RedditPodcastPoster.Search/Models/EpisodeSearchRecord.cs`, `.../EntitySearchIndexer/D1Search/D1SearchDocument.cs`, `.../Search/Indexing/PlayableSearchSql.cs`). The exact list of DTOs and Worker types is unverified beyond these paths and is the first check in S1 and S5.
 
@@ -135,7 +137,7 @@ Principle: **no old URL and no posted link stops working; the only row deleted i
 5. **Renames.** The stored values carry names, so they are repointed in the same pass:
    - NewsPodcast renamed (A to B in organisation O): an organisation-qualified key, `newspodcast/{O}/{A}`, with the bare new name `B`, read by the website for a non-id second segment alongside `newsshow/`; refused (409) when the key exists or another news podcast in **that organisation** has the old name. Redirect values `news/O/A` become `news/O/B` and short-link values `/news/O/A/{id}` become `/news/O/B/{id}` (resumable batches).
    - Organisation renamed (O to P): the website already rewrites the organisation segment of a visited URL; the organisation rename also rewrites each attached NewsPodcast's redirect value `news/O/{name}` to `news/P/{name}` (one bulk write) and its short-link values in resumable batches, and rewrites the organisation part of each `newspodcast/{O}/...` key, and cascades `NewsOrganisationName` through `INewsOrganisationChild` (a single-field patch so indexer state is not overwritten), so every old URL stays one hop.
-   - Redirect sources: create / rename refuse a news podcast name that is a live `newspodcast/{O}/{name}` source in its organisation. A name shared with a show is not refused (one page lists both), so the reader must not treat a `newsshow/{name}` rename as moving a live news podcast of that name.
+   - Redirect sources (retired names only; two live items may share a name): create / rename refuse a news podcast name that is a live `newsshow/{name}` source or a live `newspodcast/{O}/{name}` source in its organisation, and a show name that is a live `newspodcast/{O}/{name}` source in that show's organisation. A rename of one of two live items that share a name is [open question 1](#open-questions).
 6. **Curator actions** move a NewsPodcast between organisations, or transfer it back to a standalone podcast. A move rewrites its redirect keys to the new organisation and repoints the previous nested path to the new one (one hop). A transfer back writes the reverse redirect `/news/{org}/{name}[/{id}]` to `/podcast/{name}[/{id}]`, loop-guarded, and restores short-link values.
 7. **Sitemap.** A NewsPodcast is listed once by its nested hub URL (`docs/sitemap.md`); its `/podcast/{name}` entry is dropped (it 301s). A same-name pair is listed once.
 
@@ -146,7 +148,7 @@ A command returns an empty 202 or a command outcome, never the resource; the cli
 - Transfer to NewsPodcast uses the existing kind-transfer enqueue (`ParentKindTransferJobs`, #1665) with target `NewsPodcast` and a required `newsOrganisationId`; status is the existing job read. Permission `curate`, as the shows list. Final route names are a slice decision.
 - `GET newsorganisation/{id}/podcasts` (curate) beside `.../shows`: id, name, file key, latest released, removed (a single-partition-free query over `NewsPodcasts` by `newsOrganisationId`; the volume is small, unverified).
 - Organisation delete gains `HasPodcasts` (409) beside `HasShows`, through `INewsOrganisationChild`.
-- Refused (400/404/409): organisation unknown or removed; podcast removed; name that decodes as a short id; the nested key is a live redirect source.
+- Refused (400/404/409): organisation unknown or removed; podcast removed; name that decodes as a short id; the nested key is a live redirect source. A transfer back whose name is taken in the flat podcast space is [open question 2](#open-questions).
 - The generic `PATCH podcast/{podcastId}` keeps working on a NewsPodcast through the all-kinds repository (both kinds share `PodcastBase`); `PATCH` of `newsOrganisationId` is **not** accepted there (moving between organisations is its own command with the redirect work).
 
 ### 8. Search
@@ -165,6 +167,7 @@ Order is readers first, writers last (as #1652); deploy order within a feature i
 | S1 | RPP | `Episode.NewsOrganisationId` / `NewsOrganisationName` (omitted when null), the one `EpisodeParentLink` validator and its business-rules test, DTO members on `Cloud/Api/Dtos/EpisodeDto.cs` and other `[ExportContract]` episode DTOs (contract line bump), search record fields. No behaviour. | yes | none |
 | S2 | RPP | `NewsPodcast : PodcastBase` (next free ModelType), `INewsOrganisationChild` on `NewsShow` and `NewsPodcast`, `CatalogueParentKind.NewsPodcast`, container plumbing (bicep, settings, factory, validator, `NewsPodcastRepository`, DI, `CosmosContainerBackupCatalogue` and `DownloadContainerSelection`), cross-container duplicate-id guard and transfer-only write path. **Ships bicep: needs an Actions provision run before any package-only deploy (provision latch).** | yes | S0 (parallel to S1) |
 | S3 | RPP | All-kinds and per-kind repositories, one row per id while a job is open, parent resolution on `Episode.NewsOrganisationId`. **Split:** S3a read and index path; S3b submit, enrich and posting path (88 `IPodcastRepository` consumers make one PR too large). S3b needs S3a merged. | S3a yes; S3b after S3a | S0, S1, S2 |
+| S3c | RPP | Episode repositories: all-podcast-episodes, news-podcast-episode and podcast-episode over the `Episodes` container, and each caller moved to the one that fits. | yes | S1, S3a |
 | S4 | RPP + Api repo | DatabasePublisher `PublicKind.NewsPodcast` and public record; PublishR2 read-only check; D1 document org fields. **Split:** S4b Api repo D1 column and migration first (reader), then S4a RPP writer. | S4b alone; S4a after S4b deploys | S1, S2 |
 | S5 | Api repo | Worker page-details and hub resolution for `/news/{org}/{name}[/{id}]` over typed lookups, the combined same-name page, Podcasts strip data, OpenAPI / types for the new episode members | yes, against fixtures | S1 contract shape only |
 | S6 | website | Routes, Podcasts strip, the combined same-name page, curator transfer and move buttons' redirect handling, episode types, `kv-redirect.ts` nested-podcast value and `newspodcast/` key, canonical links | yes, against fixtures | S5 contract shape only |
@@ -173,7 +176,7 @@ Order is readers first, writers last (as #1652); deploy order within a feature i
 | S9 | website | Admin transfer UI and org-podcast list | after the S8 contract | S8 |
 | S10 | RPP data | The move: preflight, backup, one podcast at a time, Jon's OK per batch. A checklist ticket, not code. | n/a | S1 to S8 deployed (provisioned), S5 and S6 deployed, Jon's OK |
 
-Landing order: S0 first, S5 and S6 (readers) and S1 and S2, then S3a, S3b, S4b, S4a, S7, then S8, S9, then S10. The first version had eight slices (S1 to S8) for M1; this model adds the shared-base slice (S0), the `Episode` member slice (S1), the container plumbing (S2), the repositories (S3, split) and splits S4.
+Landing order: S0 first, S5 and S6 (readers) and S1 and S2, then S3a, S3b, S3c, S4b, S4a, S7, then S8, S9, then S10. The first version had eight slices (S1 to S8) for M1; this model adds the shared-base slice (S0), the `Episode` member slice (S1), the container plumbing (S2), the repositories (S3, split) and splits S4.
 
 ## Jon's decisions
 
@@ -181,7 +184,7 @@ Answered 24 Dec 2026 (quoted in the #1672 comments).
 
 1. **Model:** approved. A separate `NewsPodcast` kind and container; `Episode.PodcastId` / `PodcastName` reused; two nullable organisation members on `Episode`.
 2. **Shape:** a rebuilt shared abstract parent, with `Podcast` and `NewsPodcast` as siblings.
-3. **Repositories:** an all-kinds repository plus per-kind repositories; each caller uses the one that fits.
+3. **Repositories:** an all-kinds repository plus per-kind repositories, for episodes (Jon's words, section 1) and, as the #1672 comment records it, for the parents; each caller uses the one that fits.
 4. **Old row:** removed after a verified copy, under the transfer lock, with a backup first. Not permission to run a migration or delete.
 5. **Reversibility:** curator actions to transfer back and to move between organisations.
 6. **Search:** D1 organisation fields only; Azure unchanged.
@@ -189,6 +192,13 @@ Answered 24 Dec 2026 (quoted in the #1672 comments).
 8. **Names that decode as a short id:** refused at transfer.
 9. **Rename keys:** per organisation; a move between organisations rewrites them.
 10. **Migration:** one at a time, each with a backup and Jon's OK. Not approval to run any of it.
+
+## Open questions
+
+For Jon; the ten answers do not settle these.
+
+1. A news podcast and a show share a name in one organisation and one of them is renamed. The hub `/news/{org}/{name}` still belongs to the other, so no hub redirect can be written for the old name. Recommended: the page stays with the one that keeps the name, and old episode links of the renamed one are followed by their id.
+2. A news podcast is transferred back to a standalone podcast, but its name is already a standalone podcast or a flat redirect for another organisation's podcast (names need only be unique per organisation). Recommended: refuse (409) and ask the curator to rename it first, so no old link changes hands.
 
 ## Consequences
 
