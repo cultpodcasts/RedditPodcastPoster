@@ -16,7 +16,9 @@ of it. Nothing about Reddit, Bluesky or other posting changes.
   untweeted and is retried when the budget allows (the next UTC day).
 - A slot is released when no billed post went out: `Failed`, `TooManyRequests`, `PaymentRequired`,
   `AuthenticationFailed`, `DuplicateForbidden`, `Untweetable`, or an exception. A post that is or may be live (`Sent`,
-  `SentNotSaved`, `ServerError`, `Timeout`) keeps its slot, so the guard errs towards not overspending.
+  `SentNotSaved`, `ServerError`, `Timeout`) keeps its slot, so the guard errs towards not overspending. A connection that
+  fails after the request may have been sent (reset, cut-off or unexplained response) is reported as `Timeout`; only a
+  failure that shows nothing was sent (name resolution, connection, TLS or proxy tunnel) releases the slot.
 - If the store cannot be read or written, the run stops without posting (fail closed).
 
 ## Storage and concurrency
