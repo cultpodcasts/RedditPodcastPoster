@@ -111,17 +111,15 @@ public class Tweeter(
     /// </summary>
     private int NonHeroDailyCap()
     {
-        var cap = _options.DailyUrlPostCap;
         var reserve = _options.HeroReserveSlots;
         if (reserve < 0)
         {
             logger.LogWarning(
                 "{Prefix}: HeroReserveSlots is {HeroReserveSlots}, which is negative; treating it as 0 (no hero reserve).",
                 BudgetLogPrefix, reserve);
-            return cap;
         }
 
-        return Math.Max(0, cap - reserve);
+        return XPostDailyCaps.NonHero(_options);
     }
 
     private async Task<IReadOnlySet<Guid>> ReadHeroEpisodeIds()
