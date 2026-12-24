@@ -1,6 +1,6 @@
 # Budgeted X posting: rank eligible items, post the top N within the daily spend (design, #1947)
 
-Status: **approved by Jon, 22 Dec 2026 ("approve all recommendations")**: every recommendation in [Decisions for Jon](#decisions-for-jon) (D1 to D10) is accepted. Slice S1 (the pure ranker, #1989) is implemented in `RedditPodcastPoster.Twitter` (`XPostRanker`, consumed by `Tweeter` with an empty hero list and curator order via `IXPostRankingInputs`); the other slices are not. Nothing here changes Reddit, X request construction or Bluesky behaviour. Written against `origin/main` at `b1c0f2887` (21 Dec 2026). Claims marked **(unverified)** were not confirmed in this repo.
+Status: **approved by Jon, 22 Dec 2026 ("approve all recommendations")**: every recommendation in [Decisions for Jon](#decisions-for-jon) (D1 to D10) is accepted. Implemented: the ranker (#1989, `XPostRanker`), the curator order routes (#1990), the hero read (#1991), the hero reserve (#1993), posting by the saved order (#2032) and the queue read (#2034). The website page is not. Nothing here changes Reddit, X request construction or Bluesky behaviour. Written against `origin/main` at `b1c0f2887` (21 Dec 2026). Claims marked **(unverified)** were not confirmed in this repo.
 
 Inputs from Jon (20 Dec 2026, relayed on #1947, binding): budget **$2/day by default, configurable**; "top" is **curator-ordered**; automation rules apply before curator order: (1) a **heroed** item is automatically eligible and prioritised inside the daily budget, (2) curator order next, (3) tie-break / fallback for un-ordered items is OPEN (default proposal: recency), (4) other rules such as parents with `alwaysPromoteAsHero` are OPEN.
 
@@ -195,6 +195,14 @@ Scope is `admin`: the order decides which items spend the daily X budget, matchi
 
 Command rules: at most 100 items (the largest daily cap); a repeated id keeps its first position; every id must be in the current eligible set (the podcast-episode and catalogue-playable sets the Tweeter ranks) with a matching `kind` (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`), else 400 and nothing is stored; an empty list clears the order; a repeat of the same list stores the same order (last writer wins, no etag). Reading rules: a stale entry is ignored by the ranker (`XPostCuratorOrderRanks.ToRanks` skips empty ids and negative ranks, keeps the lowest rank for a repeated id); nothing reads the order yet, so posting is unchanged. S4 / website#815 (ordering UI) and a Worker route consume these; S1's `IXPostRankingInputs.GetCuratorRanks` will read the store in a later wiring.
 
+## Queue read (#2034)
+
+| Route | Kind | Scope | Result |
+| --- | --- | --- | --- |
+| `GET x-post-queue` | query | `admin` | `XPostQueueResponse { items: [{ id, kind, title, parentName, release, reason, fitsTodaysBudget }] }` in default order |
+
+The default order is what the Tweeter posts when nothing is saved: the same candidate sets, `XPostRanker` with the hero list and no curator order. `reason` is `Hero` or `Release` (newest first). `fitsTodaysBudget` applies the posting run's daily caps (`XPostDailyCaps`, including the hero reserve) to the posts already counted today; as in a run, nothing after the first item that does not fit is marked. It is a forecast: per-run `MaxPosts`, skips and later releases are not modelled, and YouTube-delayed items are judged as a run that refreshed YouTube would (the same as `PUT x-post-order`, so every listed id can be saved). The query reserves nothing and writes nothing. Unreadable candidates or day count: 500. Unreadable hero list: no heroes, as in a run. The Worker route and page stay on #2009.
+
 ## S3 hero read (#1991)
 
 RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Abstractions/Heroes`), implemented by `EdgeHeroEpisodeReader` over `IApiClient.GetHeroEpisodeIds` (same `api:endpoint`, Auth0 M2M token and HttpClient as `AppendHeroEpisodes`; no new settings. When `entra:Scope` is an `api://` scope, the Functions use their managed identity's Entra token for both, #1918). `XPostRankingInputs` (registered by `AddTwitterServices`, scoped) is the `IXPostRankingInputs` the Tweeter reads: heroes come from the reader, and the curator order comes from the stored `XPostCuratorOrder` (#2032).
@@ -203,7 +211,7 @@ RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Ab
 
 **Assumed contract for the Worker route (to be matched by cultpodcasts/Api#428):** `GET {api:endpoint}hero-curation/episodes` (the same path as the existing append `POST`), `Authorization: Bearer <M2M token>`, answering 200 with `{ "episodeIds": ["<episode guid>", ...] }` (the current hero list; order not significant, unknown ids tolerated). `404` is read as "no heroes".
 
-Failure rules (all leave the run going; ranking then equals the recency-only order of #1996): no reader registered (a host without `AddEdgeApiClient`, for example the Poster console), a `404`, any other non-success status, a malformed body, or a read slower than 10 seconds all give an empty hero list. Every case except "no reader" and `404` logs a Warning starting `X post ranking`. A hero id that is not among the eligible items is ignored by the ranker, so a hero never widens eligibility. D9 rule 1b (parents with `alwaysPromoteAsHero`) stays deferred. **Curator order is not wired by S3:** the design assigns it to no slice (S3 says only "passes heroes"; S2 says nothing reads the order until the ranker is given it), so `GetCuratorRanks` stays empty pending Jon's decision on which ticket wires `IXPostCuratorOrderStore` / `XPostCuratorOrderRanks.ToRanks`.
+Failure rules (all leave the run going; ranking then has no heroes): no reader registered (a host without `AddEdgeApiClient`, for example the Poster console), a `404`, any other non-success status, a malformed body, or a read slower than 10 seconds all give an empty hero list. Every case except "no reader" and `404` logs a Warning starting `X post ranking`. A hero id that is not among the eligible items is ignored by the ranker, so a hero never widens eligibility. D9 rule 1b (parents with `alwaysPromoteAsHero`) stays deferred.
 
 ## S6 hero reserve (#1993)
 
