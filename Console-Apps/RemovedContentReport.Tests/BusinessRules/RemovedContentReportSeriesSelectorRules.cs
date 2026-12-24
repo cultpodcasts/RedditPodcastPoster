@@ -6,6 +6,7 @@ using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
+using RedditPodcastPoster.Models.YouTube;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RemovedContentReport;
 using RemovedContentReport.Detection;
@@ -143,6 +144,24 @@ public class RemovedContentReportSeriesSelectorRules
         // Arrange
         var episode = TvEpisode();
         episode.Services!["spotify"] = new ServiceLink { Url = _fixture.Create<Uri>() };
+        GivenTvEpisodes(episode);
+
+        // Act
+        var (_, report) = await Run(new RemovedContentReportRequest { Type = "tv-show", Id = _show.Id });
+
+        // Assert
+        report.Should().Contain("[PartiallyUnavailable").And.NotContain("[LikelyRemoved");
+    }
+
+    [Fact(DisplayName =
+        "A YouTube link with no readable video id counts as held even when an additional upload is gone, because " +
+        "the unreadable link was never checked.")]
+    public async Task unreadable_youtube_link_beside_a_gone_upload_is_not_likely_removed()
+    {
+        // Arrange
+        var episode = TvEpisode();
+        episode.Services!["youtube"] = new ServiceLink { Url = _fixture.Create<Uri>() };
+        episode.AdditionalYouTube = [new YouTubeAlternate { YouTubeId = _fixture.CreateYouTubeId(), Url = _fixture.Create<Uri>() }];
         GivenTvEpisodes(episode);
 
         // Act
