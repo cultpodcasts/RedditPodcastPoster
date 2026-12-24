@@ -14,7 +14,7 @@ public static class XPostRanker
     /// 1. an item whose episode id is in <paramref name="heroEpisodeIds"/> ranks above every non-hero;
     /// 2. among those, an item with a curator rank ranks above an un-ordered one, ascending by rank;
     /// 3. newest release first (the same fallback as today);
-    /// 4. final tie-break (D8): earlier release, then episode id ascending, so two runs never disagree.
+    /// 4. final tie-break (D8): episode id ascending, so two runs never disagree.
     /// A hero is ordered among heroes by rules 2 to 4. A hero id or curator-rank entry that matches no eligible
     /// item is ignored (a stale entry never makes an ineligible item eligible).
     /// </summary>
@@ -26,7 +26,6 @@ public static class XPostRanker
             .OrderBy(x => heroEpisodeIds.Contains(x.Episode.Id) ? 0 : 1)
             .ThenBy(x => curatorRanks.TryGetValue(x.Episode.Id, out var rank) ? rank : int.MaxValue)
             .ThenByDescending(x => x.Episode.ReleaseUtc)
-            .ThenBy(x => x.Episode.ReleaseUtc)
             .ThenBy(x => x.Episode.Id)
             .ToArray();
 }
