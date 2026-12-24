@@ -95,6 +95,9 @@ public class TwitterOptions
     /// <summary>Inclusive upper bound for <see cref="DailyBudgetDollars"/>: a typo must not lift the guard.</summary>
     public const decimal DailyBudgetDollarsLimit = 20.00m;
 
+    /// <summary>The most URL posts a day that the budget and price together may allow.</summary>
+    public const int DailyUrlPostCapLimit = 100;
+
     /// <summary>URL posts allowed per UTC day: floor(<see cref="DailyBudgetDollars"/> / <see cref="UrlPostCostDollars"/>).</summary>
     public int DailyUrlPostCap =>
         UrlPostCostDollars > 0 ? (int)Math.Floor(DailyBudgetDollars / UrlPostCostDollars) : 0;
