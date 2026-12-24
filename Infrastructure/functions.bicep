@@ -243,6 +243,12 @@ var memoryProbe = {
     memoryProbe__Enabled: 'false'
 }
 
+// RPP #1949: the probe is on for the api app only while its memory use is collected. It logs two Warning records per
+// HTTP request against the workspace's daily cap, so remove this override once there is enough data.
+var apiMemoryProbe = {
+    memoryProbe__Enabled: 'true'
+}
+
 var api= {
     api__Endpoint: apiEndpoint
 }
@@ -634,6 +640,7 @@ var entra= {
 
 var apiSettings= union(
     coreSettings,
+    apiMemoryProbe,
     auth0,
     d1Search,
     entra,
