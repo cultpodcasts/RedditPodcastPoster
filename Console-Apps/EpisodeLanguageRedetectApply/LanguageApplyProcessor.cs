@@ -176,12 +176,23 @@ public class LanguageApplyProcessor(
             return Refuse(output, "No curator token: set the user secret 'curator:token' to a fresh one.");
         }
 
-        if (BackupProblem(request.BackupDirectory, plan) is { } problem)
+        // Only what this run would write: after a partial run a new dump already holds the new language for the rest.
+        var toWrite = new List<LanguagePlanItem>();
+        foreach (var item in plan.Items)
+        {
+            if ((await Check(item)).State == ItemState.WouldChange)
+            {
+                toWrite.Add(item);
+            }
+        }
+
+        if (BackupProblem(request.BackupDirectory, plan, toWrite) is { } problem)
         {
             return Refuse(output, problem);
         }
 
-        return await Write(request.Plan, plan, api, output, cancellationToken);
+        return await Write(
+            request.Plan, plan, toWrite.Select(x => x.EpisodeId).ToHashSet(), api, output, cancellationToken);
     }
 
     /// <summary>
@@ -190,7 +201,12 @@ public class LanguageApplyProcessor(
     /// episode is unchanged. Skipped items never go in, so undoing the record leaves other people's edits alone.
     /// </summary>
     private async Task<int> Write(
-        string planFile, LanguagePlan plan, Uri api, TextWriter output, CancellationToken cancellationToken)
+        string planFile,
+        LanguagePlan plan,
+        IReadOnlySet<Guid> backedUp,
+        Uri api,
+        TextWriter output,
+        CancellationToken cancellationToken)
     {
         var record = NewRecordPath(planFile, plan);
         var written = new List<LanguagePlanItem>();
@@ -202,10 +218,12 @@ public class LanguageApplyProcessor(
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (state, current) = await Check(item);
-            if (state != ItemState.WouldChange)
+            // An item that became writable after the backup check has no checked backup, so it waits for a rerun.
+            if (state != ItemState.WouldChange || !backedUp.Contains(item.EpisodeId))
             {
                 skipped++;
-                output.WriteLine($"    skipped [{Describe(state)}] {item.Title} ({item.EpisodeId})");
+                var why = state == ItemState.WouldChange ? "changed during the run" : Describe(state);
+                output.WriteLine($"    skipped [{why}] {item.Title} ({item.EpisodeId})");
                 continue;
             }
 
@@ -338,7 +356,7 @@ public class LanguageApplyProcessor(
     /// Every planned episode must be in the dump with the language from before the apply: the one an apply replaces,
     /// or the one a revert restores. An apply also needs the dump to be recent; a revert uses the apply's dump.
     /// </summary>
-    private string? BackupProblem(string? directory, LanguagePlan plan)
+    private string? BackupProblem(string? directory, LanguagePlan plan, IReadOnlyList<LanguagePlanItem> toWrite)
     {
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
         {
@@ -348,7 +366,7 @@ public class LanguageApplyProcessor(
         }
 
         var oldest = timeProvider.GetUtcNow().UtcDateTime - BackupAge;
-        foreach (var item in plan.Items)
+        foreach (var item in toWrite)
         {
             var file = Path.Combine(directory, "episode", $"{item.EpisodeId}.json");
             if (!File.Exists(file))
@@ -424,8 +442,15 @@ public class LanguageApplyProcessor(
         return ExitRefused;
     }
 
+    /// <summary>
+    /// The stored strings, with null, empty and any English tag as one value. A region a curator added (sw to sw-KE)
+    /// is an edit; only the report grades by language alone.
+    /// </summary>
     private static bool Same(string? left, string? right) =>
-        LanguageComparison.StoredCode(left) == LanguageComparison.StoredCode(right);
+        string.Equals(Comparable(left), Comparable(right), StringComparison.OrdinalIgnoreCase);
+
+    private static string Comparable(string? language) =>
+        LanguageComparison.StoredCode(language) == "en" ? "en" : language!.Trim();
 
     private static string Label(string? language) => LanguageComparison.StoredLabel(language);
 

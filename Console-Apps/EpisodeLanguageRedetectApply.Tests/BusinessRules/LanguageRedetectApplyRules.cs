@@ -837,4 +837,43 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         result.SearchIndexerState.Should().Be("Failure");
         result.Reindexed.Should().BeFalse();
     }
+
+    [Fact(DisplayName =
+        "A rerun is checked against the backup only for what it would still write, so a new dump holding the language " +
+        "already written does not refuse the whole plan (#2051).")]
+    public async Task a_rerun_ignores_the_backup_of_written_items()
+    {
+        // Arrange
+        var written = GivenEpisode();
+        var left = GivenEpisode();
+        var plan = GivenPlan("sw", written, left);
+        written.Language = "sw";
+        GivenBackup(written, left);
+
+        // Act
+        var (exit, _) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitOk);
+        left.Language.Should().Be("sw");
+    }
+
+    [Fact(DisplayName =
+        "A region a curator added to an applied language is an edit, so a revert leaves the episode alone (#2051).")]
+    public async Task a_region_edit_is_not_reverted()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        GivenBackup(episode);
+        await Apply(plan);
+        var record = Records("revert").Single();
+        episode.Language = "sw-KE";
+
+        // Act
+        await Revert(record);
+
+        // Assert
+        episode.Language.Should().Be("sw-KE");
+    }
 }
