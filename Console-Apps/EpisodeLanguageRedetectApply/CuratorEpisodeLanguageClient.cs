@@ -9,7 +9,10 @@ public interface ICuratorEpisodeLanguageClient
 {
     bool HasToken { get; }
 
-    /// <summary>Sends only <c>lang</c> to <c>PATCH episode/{podcastId}/{episodeId}</c>. True when accepted (202).</summary>
+    /// <summary>
+    /// Sends only <c>lang</c> to <c>PATCH episode/{podcastId}/{episodeId}</c>. True when accepted (202), false when
+    /// refused (4xx). Any other answer throws <see cref="HttpRequestException"/>: the write may still land.
+    /// </summary>
     Task<bool> SetLanguage(
         Uri api, Guid podcastId, Guid episodeId, string? language, CancellationToken cancellationToken);
 }
@@ -34,6 +37,17 @@ public class CuratorEpisodeLanguageClient(HttpClient httpClient, IConfiguration 
         // "" is the route's way to say English (stored null).
         request.Content = JsonContent.Create(new Dictionary<string, string> { ["lang"] = language ?? string.Empty });
         using var response = await httpClient.SendAsync(request, cancellationToken);
-        return response.StatusCode == HttpStatusCode.Accepted;
+        if (response.StatusCode == HttpStatusCode.Accepted)
+        {
+            return true;
+        }
+
+        if ((int)response.StatusCode is >= 400 and < 500)
+        {
+            return false;
+        }
+
+        throw new HttpRequestException(
+            $"The route answered {(int)response.StatusCode}.", null, response.StatusCode);
     }
 }
