@@ -22,6 +22,26 @@ public class RemovedContentReportRequest
     [Option("id", Required = false, HelpText = "Series GUID, within --type. Never a short id.")]
     public Guid? Id { get; set; }
 
+    [Option("spot-check", Required = false, Default = false,
+        HelpText = "Check a random sample of recent and older items across live podcasts, TV shows and news organisations. Takes no series selector. Report only.")]
+    public bool SpotCheck { get; set; }
+
+    [Option("sample-size", Required = false, Default = 40,
+        HelpText = "Spot check: most items to check, half recent and half older.")]
+    public int SampleSize { get; set; } = 40;
+
+    [Option("recent-days", Required = false, Default = 90,
+        HelpText = "Spot check: an item released within this many days counts as recent.")]
+    public int RecentDays { get; set; } = 90;
+
+    [Option("max-series", Required = false, Default = 60,
+        HelpText = "Spot check: most series to read from Cosmos (one recent and one older item are taken from each).")]
+    public int MaxSeries { get; set; } = 60;
+
+    [Option("seed", Required = false,
+        HelpText = "Spot check: repeat an earlier sample (the report prints the seed it used).")]
+    public int? Seed { get; set; }
+
     [Option("max-quota-units", Required = false, Default = 50,
         HelpText = "Most YouTube quota units to spend (one videos.list call of up to 50 ids is one unit). Videos beyond the budget are reported NotChecked.")]
     public int MaxQuotaUnits { get; set; } = 50;

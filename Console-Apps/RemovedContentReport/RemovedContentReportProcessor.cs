@@ -36,6 +36,11 @@ public partial class RemovedContentReportProcessor(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(output);
 
+        if (request.SpotCheck)
+        {
+            return await RunSpotCheck(request, output, cancellationToken);
+        }
+
         var target = await ResolveSeries(request, output, cancellationToken);
         if (target is null)
         {
@@ -47,26 +52,7 @@ public partial class RemovedContentReportProcessor(
 
         var thumbnails = await ProbeThumbnails(target.Items, request, cancellationToken);
 
-        var signals = new List<EpisodeSignals>(target.Items.Count);
-        foreach (var item in target.Items)
-        {
-            signals.Add(new EpisodeSignals(
-                item.Id,
-                item.Title,
-                item.ReleasedUtc,
-                item.YouTubeIds
-                    .Select(id => statuses.ByVideoId.TryGetValue(id, out var s)
-                        ? s
-                        : new YouTubeUploadSignal(id, YouTubeUploadState.NotChecked))
-                    .ToArray(),
-                // Spotify and Apple are a documented gap in v1: the EpisodeLookup clearing-house has no
-                // side-effect-free existence check (see docs/removed-content-detection.md), so a held id or link
-                // is NotChecked.
-                item.HoldsSpotify ? ServiceState.NotChecked : ServiceState.NoId,
-                item.HoldsApple ? ServiceState.NotChecked : ServiceState.NoId,
-                thumbnails[item.Id],
-                item.OtherServices));
-        }
+        var signals = target.Items.Select(item => Signals(item, statuses, thumbnails)).ToArray();
 
         var series = RemovedContentAssessor.Assess(signals);
         Write(output, target, request, series, statuses);
@@ -79,6 +65,24 @@ public partial class RemovedContentReportProcessor(
             series.IsPublisherPurge, statuses.Calls, statuses.QuotaUnits);
         return ExitOk;
     }
+
+    private static EpisodeSignals Signals(
+        CheckedItem item, YouTubeStatusReadResult statuses, IReadOnlyDictionary<Guid, ThumbnailState> thumbnails) =>
+        new(
+            item.Id,
+            item.Title,
+            item.ReleasedUtc,
+            item.YouTubeIds
+                .Select(id => statuses.ByVideoId.TryGetValue(id, out var s)
+                    ? s
+                    : new YouTubeUploadSignal(id, YouTubeUploadState.NotChecked))
+                .ToArray(),
+            // Spotify and Apple are a documented gap: the EpisodeLookup clearing-house has no side-effect-free
+            // existence check (see docs/removed-content-detection.md), so a held id or link is NotChecked.
+            item.HoldsSpotify ? ServiceState.NotChecked : ServiceState.NoId,
+            item.HoldsApple ? ServiceState.NotChecked : ServiceState.NoId,
+            thumbnails[item.Id],
+            item.OtherServices);
 
     private const int ThumbnailProbeParallelism = 4;
 
@@ -156,16 +160,7 @@ public partial class RemovedContentReportProcessor(
         output.WriteLine("Removed-content report (#1935). READ-ONLY: nothing is written, nothing is removed.");
         output.WriteLine($"{target.Label}: {target.Name} ({target.Id}); {target.RemovedFlag}={target.Removed}");
         output.WriteLine($"Items considered (not already removed): {series.Total}");
-        output.WriteLine(
-            $"YouTube: {statuses.ByVideoId.Count} distinct video ids; {statuses.Calls} videos.list call(s) at up to " +
-            $"50 ids each; quota units used {statuses.QuotaUnits} of budget {request.MaxQuotaUnits} " +
-            "(1 unit per call; a key's daily limit is 10000)" +
-            (statuses.BudgetReached ? "; BUDGET REACHED, remaining videos NotChecked" : string.Empty) +
-            (statuses.QuotaExhausted ? "; QUOTA EXHAUSTED, remaining videos Error (Unknown, never removed)" : string.Empty));
-        output.WriteLine(
-            "Spotify / Apple: NOT checked in this version (documented gap: the EpisodeLookup clearing-house has no " +
-            "side-effect-free existence check). An item with a gone YouTube video and a Spotify, Apple or any other " +
-            "service link is PartiallyUnavailable, never LikelyRemoved.");
+        WriteYouTubeAndGaps(output, request, statuses);
         output.WriteLine(
             $"Verdicts: LikelyRemoved {series.LikelyRemoved}; PartiallyUnavailable {series.PartiallyUnavailable}; " +
             $"Available {series.Available}; Unknown {series.Unknown}");
@@ -186,18 +181,38 @@ public partial class RemovedContentReportProcessor(
             .ThenBy(a => a.Signals.ReleasedUtc);
         foreach (var assessment in listed)
         {
-            output.WriteLine(
-                $"[{assessment.Verdict} | confidence {assessment.Confidence}] " +
-                $"{assessment.Signals.ReleasedUtc:yyyy-MM-ddTHH:mm:ssZ} {assessment.Signals.Title} ({assessment.Signals.EpisodeId})");
-            foreach (var evidence in assessment.Evidence)
-            {
-                output.WriteLine($"    {evidence.Strength,-6} {evidence.Signal}: {evidence.Detail}");
-            }
+            WriteAssessment(output, assessment);
         }
 
         output.WriteLine();
         output.WriteLine(
             "Nothing was changed. A removal is a curator decision made later through the existing item's route " +
             "(PATCH removed=true); see docs/removed-content-detection.md.");
+    }
+
+    private static void WriteYouTubeAndGaps(
+        TextWriter output, RemovedContentReportRequest request, YouTubeStatusReadResult statuses)
+    {
+        output.WriteLine(
+            $"YouTube: {statuses.ByVideoId.Count} distinct video ids; {statuses.Calls} videos.list call(s) at up to " +
+            $"50 ids each; quota units used {statuses.QuotaUnits} of budget {request.MaxQuotaUnits} " +
+            "(1 unit per call; a key's daily limit is 10000)" +
+            (statuses.BudgetReached ? "; BUDGET REACHED, remaining videos NotChecked" : string.Empty) +
+            (statuses.QuotaExhausted ? "; QUOTA EXHAUSTED, remaining videos Error (Unknown, never removed)" : string.Empty));
+        output.WriteLine(
+            "Spotify / Apple: NOT checked in this version (documented gap: the EpisodeLookup clearing-house has no " +
+            "side-effect-free existence check). An item with a gone YouTube video and a Spotify, Apple or any other " +
+            "service link is PartiallyUnavailable, never LikelyRemoved.");
+    }
+
+    private static void WriteAssessment(TextWriter output, EpisodeAssessment assessment)
+    {
+        output.WriteLine(
+            $"[{assessment.Verdict} | confidence {assessment.Confidence}] " +
+            $"{assessment.Signals.ReleasedUtc:yyyy-MM-ddTHH:mm:ssZ} {assessment.Signals.Title} ({assessment.Signals.EpisodeId})");
+        foreach (var evidence in assessment.Evidence)
+        {
+            output.WriteLine($"    {evidence.Strength,-6} {evidence.Signal}: {evidence.Detail}");
+        }
     }
 }
