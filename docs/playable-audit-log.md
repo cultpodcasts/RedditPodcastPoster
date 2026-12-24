@@ -42,7 +42,7 @@ Every playable kind has its own split-container repository in `RedditPodcastPost
 - **Blind upserts, no before-image:** `TvShowEpisodeRepository.Save` (`container.UpsertItemAsync`, line 135), `NewsReportRepository.Save` (line 156), `FilmRepository.Save` (`UpsertItemAsync`, then `fileKeyClaims.Acknowledge`).
 - **Upsert with a point read:** `EpisodeRepository.Save` reads the existing episode first (`GetEpisode`, for the homepage counts and podcast latest-release), then `UpsertItemAsync`. The before-image already exists here at no extra RU, so the append needs no extra read.
 - **ETag-guarded replace:** `EpisodeRepository.TryReplace`, `FilmRepository.TryReplace` (`FilmDocumentUpdate.Apply` / `Update(id, mutate)`), and the TV / news patch helpers (`CataloguePlayableFieldPatchOperations`, `CatalogueParentIndexerPatchOperations`). These hold a document read for the ETag, so they also have the before-image.
-- **Surgical patch:** `EpisodeRepository.PatchGuests` (`PatchOperation.Set("/guests", ...)`). A patch cannot append to a capped array and prune in one step safely without an ETag guard; it needs the same read-modify-write or a patch `Add` on `/auditLog/-` plus a prune (see Write path).
+- **Surgical patch:** `EpisodeRepository.PatchGuests` (`PatchOperation.Set("/guests", ...)`). It can append without a read-modify-write by adding to `/auditLog/-` in the same patch (see Write path).
 - **Deletes** (`Delete`, `DeleteMany`, moves between parents) are not updates of the playable; no record is written for them (the record would die with the document).
 
 Callers that save playables (not exhaustive; `Save(` grep over `Class-Libraries`, `Cloud`, `Console-Apps`, excluding tests):
@@ -103,7 +103,7 @@ Every ACTUAL update appends one record (after no-op detection). A create is not 
 
 - Compare the loaded document to the document to be written, as JSON trees, ignoring the volatile members `_ts`, `_etag`, `_rid`, `_self`, `_attachments` and **`auditLog` itself**. Arrays of scalars are compared as whole values; arrays of objects (services, trailers, subjects) are recorded at the property level ("services changed"), not element-level.
 - A value is stored inline (`b` / `a`) only when each side is a scalar of at most **256 characters**; otherwise `{ "f": "description", "changed": true }`. Names only, always, for descriptions, artwork URLs and any free text over the limit.
-- **1 KB per record.** Fields are added in document order until the cap; the rest are dropped and `truncated` is set, with the number dropped in `more`.
+- **1 KB per record.** Fields are added in document order until that limit; the rest are dropped and `truncated` is set, with the number dropped in `more`.
 - Never store: tokens, handles resolved from secrets, credentials, request headers, raw request bodies.
 - Social-post flags and ids: `{ "f": "posted", "b": false, "a": true }` is fine; post ids are opaque and short.
 
