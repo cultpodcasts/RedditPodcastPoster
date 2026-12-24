@@ -1,6 +1,9 @@
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Moq.AutoMock;
+using RedditPodcastPoster.DependencyInjection;
+using RedditPodcastPoster.Persistence.Extensions;
 using RedditPodcastPoster.Persistence.Lookups;
 using RedditPodcastPoster.Text.EliminationTerms;
 using Xunit;
@@ -33,6 +36,24 @@ public class EliminationTermsExpiryRules
         // Assert
         stillFresh.Should().BeSameAs(first);
         reread.Should().NotBeSameAs(first);
+    }
+
+    [Fact(DisplayName =
+        "A host's elimination terms come from the expiring provider, not one that keeps its first read for the life " +
+        "of the host.")]
+    public async Task the_registration_resolves_the_expiring_provider()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        services.AddEliminationTerms();
+        services.AddSingleton(Mock.Of<IEliminationTermsProviderFactory>());
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var instance = provider.GetRequiredService<IAsyncInstance<IEliminationTermsProvider>>();
+
+        // Assert
+        instance.Should().BeOfType<ExpiringEliminationTermsProvider>();
     }
 
     private sealed class ManualTime : TimeProvider
