@@ -7,8 +7,8 @@ namespace RedditPodcastPoster.Models.Social;
 /// Cosmos LookUps singleton: the curator's ordered list of items to post to X first (#1947 / #1990,
 /// docs/budgeted-x-posting.md section 4). Operational state, so it is not <see cref="IFileKeyed"/>, never in search
 /// (same stance as <see cref="XDailyPostSpend"/>). Entries are references by episode id, which is globally unique;
-/// a stale entry (missing, tweeted or ineligible item) is ignored by the reader, never purged here. Nothing in the
-/// posting path reads it until the ranker is given it.
+/// a stale entry (missing, tweeted or ineligible item) is ignored by the reader, never purged here. The Tweeter reads
+/// it as the curator ranks (#2032).
 /// </summary>
 [CosmosSelector(ModelType.XPostCuratorOrder)]
 public sealed class XPostCuratorOrder : CosmosSelector
