@@ -1193,6 +1193,52 @@ public class StagedSubmissionServiceRules
         outcome.RejectionContentKind.Should().Be(SubmitClassification.NewsReport);
     }
 
+    [Theory(DisplayName =
+        "a supervised curator's submit that would change a stored item is refused even though it has a plan, " +
+        "because staging it would be discarded at approval as already existing (#2022)")]
+    [InlineData(SubmitResultState.Enriched)]
+    [InlineData(SubmitResultState.EpisodeAlreadyExists)]
+    public async Task SupervisedEnrichWithAPlanIsRefused(SubmitResultState state)
+    {
+        // Arrange
+        GivenPlanned(PlannedResult(_fixture.Create<string>()) with { EpisodeResult = state });
+        var sut = Sut();
+        var submitter = Submitter();
+        submitter.Supervised = true;
+
+        // Act
+        var outcome = await sut.Stage(Url, submitter, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(StagedSubmissionService.SupervisedNotStagedMessage);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "a supervised curator is told that a curator must submit a link that needs one, not that it is already in " +
+        "the catalogue (#2022)")]
+    public async Task SupervisedLinkNeedingACuratorSaysSo()
+    {
+        // Arrange
+        GivenPlanned(new SubmitResult(SubmitResultState.None, SubmitResultState.None, RequiresCurator: true));
+        var sut = Sut();
+        var submitter = Submitter();
+        submitter.Supervised = true;
+
+        // Act
+        var outcome = await sut.Stage(Url, submitter, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(StagedSubmissionService.SupervisedNeedsCuratorMessage);
+    }
+
+    private void GivenPlanned(SubmitResult result) =>
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(result);
+
     private SubmitResult PlannedResult(string title) => new(
         SubmitResultState.None,
         SubmitResultState.None,
