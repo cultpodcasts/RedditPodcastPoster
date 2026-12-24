@@ -19,6 +19,7 @@ RPP publishes the sitemap as files in the R2 `content` bucket once a week. **The
 Rules (all pinned by `SitemapBuilderRules` / `SitemapPublisherRules`):
 
 - **No item pages** (no `/podcast/{name}/{id}`), and **no TV show, film, news or subject hubs**. No metadata about TV shows, films or news is published to R2: it waits for D1 search ([#2013](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2013)). News organisation and news show hubs, listed until then, drop out at the next weekly publish.
+- **What stays outside search** (Jon, 24 Dec 2026): the homepage, search suggestions, rename redirects and the public database export stay as they are. Only `GET /public/episode/{id}` moves to D1, after the search switch ([#2096](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2096)).
 - A podcast that is `Removed`, has a blank name or has no `latestReleased` is not listed.
 - Names are display names, percent-encoded like the site's `encodeURIComponent` (`CatalogueShortId.PodcastHubPath`, the same encoder as every other site link), then XML-escaped by `XmlWriter` (`&` becomes `&amp;`).
 - `lastmod` is the podcast's latest release as a UTC **date** (`yyyy-MM-dd`), never the generation time. It is omitted when unknown.
