@@ -112,7 +112,7 @@ public class RemovedContentReportProcessorRules
 
     [Fact(DisplayName =
         "An episode with a Spotify id and a gone YouTube video is reported partially unavailable, because " +
-        "Spotify is not checked in this version and may still play it.")]
+        "Spotify was not asked and may still play it.")]
     public async Task gone_youtube_with_a_spotify_id_is_partially_unavailable()
     {
         // Arrange
@@ -124,7 +124,7 @@ public class RemovedContentReportProcessorRules
         // Assert
         report.Should().Contain("PartiallyUnavailable");
         report.Should().NotContain("[LikelyRemoved");
-        report.Should().Contain("NOT checked in this version");
+        report.Should().Contain("not checked (give --check-spotify)");
     }
 
     [Fact(DisplayName =
