@@ -10,6 +10,11 @@ public interface IAzureCliCredentialFactory
 
 public sealed class AzureCliCredentialFactory : IAzureCliCredentialFactory
 {
-    public TokenCredential Create(string? tenantId) =>
-        new AzureCliCredential(new AzureCliCredentialOptions { TenantId = tenantId });
+    /// <summary>A cold <c>az</c> start on Windows can exceed Azure.Identity's default of 13 seconds.</summary>
+    public static readonly TimeSpan ProcessTimeout = TimeSpan.FromSeconds(60);
+
+    public static AzureCliCredentialOptions CredentialOptions(string? tenantId) =>
+        new() { TenantId = tenantId, ProcessTimeout = ProcessTimeout };
+
+    public TokenCredential Create(string? tenantId) => new AzureCliCredential(CredentialOptions(tenantId));
 }

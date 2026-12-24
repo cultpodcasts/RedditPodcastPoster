@@ -35,7 +35,7 @@ For `--help` on CommandLineParser apps, pass `-- --help` after `dotnet run` (or 
 1. `az login --tenant <tenant id>`
 2. In the shared user secrets: `entra:Scope` (`api://<appId>/.default`, the api Worker's app registration) and `entra:TenantId`. Remove `auth0client:ClientId` and `auth0client:ClientSecret`; keep `auth0client:Domain` and `auth0client:Audience`, which the search writer still uses.
 
-The api Worker must accept a person's token on `POST /hero-curation/episodes`, and your account needs the `HeroCuration.Write` app role (#2023; Api change and Entra set-up). Without any of these the run still processes its episodes, logs `Hero auto-promote: failed posting` and does not promote them. Search writes keep their own Auth0 client (`d1Search:ClientId` / `ClientSecret`).
+The api Worker accepts your token on `POST /hero-curation/episodes` once the one-off set-up is done: the Worker secret `entraConsoleClientId`, and in Entra the delegated scope `access_as_user` and the `HeroCuration.Write` app role on your account ([steps](https://github.com/cultpodcasts/Api/blob/main/docs/entra-machine-writers.md#console-sign-in-index-submiturl)). Without it, or without `az login`, the run still processes its episodes, logs `Hero auto-promote: failed posting` and does not promote them. A failed sign-in is not retried in the same run. Search writes keep their own Auth0 client (`d1Search:ClientId` / `ClientSecret`).
 
 ### Index
 

@@ -93,7 +93,10 @@ public class ApiClient(
         return body?.EpisodeIds ?? [];
     }
 
-    /// <summary>#1918: the Functions send their managed-identity token when entra:Scope is set; otherwise Auth0.</summary>
+    /// <summary>
+    /// An Entra token where the host has one: the Functions' managed identity when entra:Scope is set (#1918), or a
+    /// console developer's Azure CLI sign-in (#2023). Otherwise Auth0.
+    /// </summary>
     private Task<string> GetToken(CancellationToken cancellationToken) =>
         identityToken.IsEnabled ? identityToken.GetToken(cancellationToken) : auth0Client.GetClientToken();
 
