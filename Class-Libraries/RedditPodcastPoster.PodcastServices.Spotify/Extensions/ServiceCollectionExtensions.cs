@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using RedditPodcastPoster.Configuration.Extensions;
+using RedditPodcastPoster.EpisodeLookup.Existence;
 using RedditPodcastPoster.DependencyInjection;
 using RedditPodcastPoster.PodcastServices.Abstractions.Caches;
 using RedditPodcastPoster.PodcastServices.Spotify.Client;
@@ -31,6 +32,14 @@ public static class ServiceCollectionExtensions
                 .AddScoped<IAsyncInstance<ISpotifyClient>>(s => 
                     new AsyncInstance<ISpotifyClient>(s.GetService<ISpotifyClientFactory>()!))
                 .BindConfiguration<SpotifySettings>("spotify");
+        }
+
+        /// <summary>The exists-by-id source only (#1935): the client, no resolvers or enrichers.</summary>
+        public IServiceCollection AddSpotifyEpisodeExistence()
+        {
+            return services
+                .AddSpotifyClient()
+                .AddScoped<ICatalogueExistenceSource, SpotifyEpisodeExistenceSource>();
         }
 
         public IServiceCollection AddSpotifyServices()

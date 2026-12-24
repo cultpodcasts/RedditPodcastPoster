@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EpisodeLookup.Existence;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.YouTube.Quota;
 using RedditPodcastPoster.PodcastServices.YouTube.Thumbnails;
@@ -23,6 +24,7 @@ public partial class RemovedContentReportProcessor(
     INewsReportRepository newsReportRepository,
     IYouTubeVideoStatusReader youTubeVideoStatusReader,
     IYouTubeThumbnailResolver youTubeThumbnailResolver,
+    ICatalogueExistenceCheck existenceCheck,
     ILogger<RemovedContentReportProcessor> logger)
 {
     public const int ExitOk = 0;
@@ -52,10 +54,12 @@ public partial class RemovedContentReportProcessor(
 
         var thumbnails = await ProbeThumbnails(target.Items, request, cancellationToken);
 
-        var signals = target.Items.Select(item => Signals(item, statuses, thumbnails)).ToArray();
+        var audio = await CheckAudio(target.Items, request, statuses, cancellationToken);
+
+        var signals = target.Items.Select(item => Signals(item, statuses, thumbnails, audio)).ToArray();
 
         var series = RemovedContentAssessor.Assess(signals);
-        Write(output, target, request, series, statuses);
+        Write(output, target, request, series, statuses, audio);
 
         logger.LogInformation(
             "RemovedContentReport: {SeriesType} '{SeriesName}' ({SeriesId}): {Total} items; likely-removed {LikelyRemoved}; " +
@@ -67,7 +71,10 @@ public partial class RemovedContentReportProcessor(
     }
 
     private static EpisodeSignals Signals(
-        CheckedItem item, YouTubeStatusReadResult statuses, IReadOnlyDictionary<Guid, ThumbnailState> thumbnails) =>
+        CheckedItem item,
+        YouTubeStatusReadResult statuses,
+        IReadOnlyDictionary<Guid, ThumbnailState> thumbnails,
+        AudioChecks audio) =>
         new(
             item.Id,
             item.Title,
@@ -77,10 +84,13 @@ public partial class RemovedContentReportProcessor(
                     ? s
                     : new YouTubeUploadSignal(id, YouTubeUploadState.NotChecked))
                 .ToArray(),
-            // Spotify and Apple are a documented gap: the EpisodeLookup clearing-house has no side-effect-free
-            // existence check (see docs/removed-content-detection.md), so a held id or link is NotChecked.
-            item.HoldsSpotify ? ServiceState.NotChecked : ServiceState.NoId,
-            item.HoldsApple ? ServiceState.NotChecked : ServiceState.NoId,
+            // Held but not asked (no flag, over a cap, or a link with no readable id) is NotChecked.
+            audio.Spotify.TryGetValue(item.Id, out var spotify)
+                ? spotify
+                : item.HoldsSpotify ? ServiceState.NotChecked : ServiceState.NoId,
+            audio.Apple.TryGetValue(item.Id, out var apple)
+                ? apple
+                : item.HoldsApple ? ServiceState.NotChecked : ServiceState.NoId,
             thumbnails[item.Id],
             item.OtherServices);
 
@@ -154,13 +164,14 @@ public partial class RemovedContentReportProcessor(
         RemovedContentSeries target,
         RemovedContentReportRequest request,
         SeriesAssessment series,
-        YouTubeStatusReadResult statuses)
+        YouTubeStatusReadResult statuses,
+        AudioChecks audio)
     {
         var inv = CultureInfo.InvariantCulture;
         output.WriteLine("Removed-content report (#1935). READ-ONLY: nothing is written, nothing is removed.");
         output.WriteLine($"{target.Label}: {target.Name} ({target.Id}); {target.RemovedFlag}={target.Removed}");
         output.WriteLine($"Items considered (not already removed): {series.Total}");
-        WriteYouTubeAndGaps(output, request, statuses);
+        WriteYouTubeAndAudio(output, request, statuses, audio);
         output.WriteLine(
             $"Verdicts: LikelyRemoved {series.LikelyRemoved}; PartiallyUnavailable {series.PartiallyUnavailable}; " +
             $"Available {series.Available}; Unknown {series.Unknown}");
@@ -190,8 +201,11 @@ public partial class RemovedContentReportProcessor(
             "(PATCH removed=true); see docs/removed-content-detection.md.");
     }
 
-    private static void WriteYouTubeAndGaps(
-        TextWriter output, RemovedContentReportRequest request, YouTubeStatusReadResult statuses)
+    private static void WriteYouTubeAndAudio(
+        TextWriter output,
+        RemovedContentReportRequest request,
+        YouTubeStatusReadResult statuses,
+        AudioChecks audio)
     {
         output.WriteLine(
             $"YouTube: {statuses.ByVideoId.Count} distinct video ids; {statuses.Calls} videos.list call(s) at up to " +
@@ -200,9 +214,13 @@ public partial class RemovedContentReportProcessor(
             (statuses.BudgetReached ? "; BUDGET REACHED, remaining videos NotChecked" : string.Empty) +
             (statuses.QuotaExhausted ? "; QUOTA EXHAUSTED, remaining videos Error (Unknown, never removed)" : string.Empty));
         output.WriteLine(
-            "Spotify / Apple: NOT checked in this version (documented gap: the EpisodeLookup clearing-house has no " +
-            "side-effect-free existence check). An item with a gone YouTube video and a Spotify, Apple or any other " +
-            "service link is PartiallyUnavailable, never LikelyRemoved.");
+            "Spotify: " + Asked(request.CheckSpotify, audio.SpotifyRequests, request.MaxSpotifyChecks, "--check-spotify") +
+            "; Apple: " + Asked(request.CheckApple, audio.AppleRequests, request.MaxAppleChecks, "--check-apple") +
+            ". An item with a gone YouTube video and an unchecked Spotify, Apple or other service link is " +
+            "PartiallyUnavailable, never LikelyRemoved.");
+
+        static string Asked(bool enabled, int requests, int cap, string flag) =>
+            enabled ? $"{requests} episode request(s) of cap {cap}" : $"not checked (give {flag})";
     }
 
     private static void WriteAssessment(TextWriter output, EpisodeAssessment assessment)
