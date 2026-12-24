@@ -32,18 +32,6 @@ public class LanguageRedetectReportProcessor(
     public const int ExitOk = 0;
     public const int ExitNoPodcastResolved = 2;
 
-    private sealed record Row(Guid Id, string Title, string? Stored, string? Detected, LanguageVerdict Verdict, string Evidence)
-    {
-        public string Grade { get; init; } = string.Empty;
-    }
-
-    private sealed class PodcastResult(Podcast podcast)
-    {
-        public Podcast Podcast { get; } = podcast;
-        public List<Row> Rows { get; } = [];
-        public bool Truncated { get; set; }
-    }
-
     public async Task<int> Run(LanguageRedetectRequest request, TextWriter output, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -59,10 +47,12 @@ public class LanguageRedetectReportProcessor(
             return ExitNoPodcastResolved;
         }
 
-        var results = new List<PodcastResult>(podcasts.Count);
+        var classifier = new LanguageRedetectClassifier(episodeRepository, detector);
+        var results = new List<LanguagePodcastResult>(podcasts.Count);
         foreach (var podcast in podcasts)
         {
-            results.Add(await ReadPodcast(podcast, request, unreviewed, cancellationToken));
+            results.Add(await classifier.Read(
+                podcast, request.MaxEpisodesPerPodcast, unreviewed, cancellationToken));
         }
 
         Write(output, request, unreviewed, results);
@@ -108,72 +98,8 @@ public class LanguageRedetectReportProcessor(
         return found.Values.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private async Task<PodcastResult> ReadPodcast(
-        Podcast podcast, LanguageRedetectRequest request, IReadOnlySet<string> unreviewed, CancellationToken cancellationToken)
-    {
-        var result = new PodcastResult(podcast);
-        var evidence = new List<CatalogueLanguageEvidence?>();
-        await foreach (var episode in episodeRepository.GetByPodcastId(
-                           podcast.Id,
-                           x => !x.Removed,
-                           x => new EpisodeLanguageRow
-                           {
-                               Id = x.Id, Title = x.Title, Description = x.Description, Language = x.Language
-                           }).WithCancellation(cancellationToken))
-        {
-            if (result.Rows.Count >= request.MaxEpisodesPerPodcast)
-            {
-                // Stop reading: no further page is fetched, so the read volume stays bounded.
-                result.Truncated = true;
-                break;
-            }
-
-            // Episode text only: the parent's name and description would drag every episode toward the parent's language.
-            var detection = detector.Detect(CatalogueLanguageTexts.From(null, null, episode.Title, episode.Description, "Podcast", "Episode"));
-            var verdict = LanguageComparison.Compare(episode.Language, detection.Code, unreviewed);
-            var matched = string.Join("; ", detection.Signals.Select(s => $"{s.Label}: {s.Reason}"));
-            result.Rows.Add(new Row(episode.Id, episode.Title, episode.Language, detection.Code, verdict, matched));
-            var texts = CatalogueLanguageTexts.From(null, null, episode.Title, episode.Description, "Podcast", "Episode");
-            evidence.Add(detection.Code is null ? null : CatalogueLanguageEvidenceScorer.Score(texts, detection.Code));
-        }
-
-        GradeDisagreements(result, evidence);
-        return result;
-    }
-
-    /// <summary>
-    /// Scores each disagreement (#1972): word evidence, then podcast agreement. A reviewed-language disagreement whose final
-    /// strength is Weak becomes <see cref="LanguageVerdict.DisagreeWeak"/>; unreviewed stays unreviewed. Nothing is written.
-    /// </summary>
-    private static void GradeDisagreements(PodcastResult result, IReadOnlyList<CatalogueLanguageEvidence?> evidence)
-    {
-        var peers = result.Rows
-            .Select(r => (Stored: LanguageComparison.StoredCode(r.Stored), r.Detected,
-                Flagged: r.Verdict is LanguageVerdict.Disagree or LanguageVerdict.DisagreeUnreviewed))
-            .ToArray();
-        for (var i = 0; i < result.Rows.Count; i++)
-        {
-            var row = result.Rows[i];
-            if (row.Verdict is not (LanguageVerdict.Disagree or LanguageVerdict.DisagreeUnreviewed) || evidence[i] is not { } e)
-            {
-                continue;
-            }
-
-            var agreement = EvidenceGrading.Agreement(LanguageComparison.StoredCode(row.Stored), row.Detected!, peers);
-            var final = EvidenceGrading.Final(e.Strength, agreement);
-            var verdict = row.Verdict == LanguageVerdict.Disagree && final == LanguageEvidenceStrength.Weak
-                ? LanguageVerdict.DisagreeWeak
-                : row.Verdict;
-            result.Rows[i] = row with
-            {
-                Verdict = verdict,
-                Grade = $"{e.Describe()}; podcast agreement {agreement.ToString().ToLowerInvariant()}; final {final.ToString().ToLowerInvariant()}"
-            };
-        }
-    }
-
     private static void Write(
-        TextWriter output, LanguageRedetectRequest request, IReadOnlySet<string> unreviewed, IReadOnlyList<PodcastResult> results)
+        TextWriter output, LanguageRedetectRequest request, IReadOnlySet<string> unreviewed, IReadOnlyList<LanguagePodcastResult> results)
     {
         var inv = CultureInfo.InvariantCulture;
         output.WriteLine("Episode language re-detection report (#1957 slice A). READ-ONLY: nothing is written or changed.");
@@ -252,7 +178,7 @@ public class LanguageRedetectReportProcessor(
         output.WriteLine("Nothing was changed. Re-categorisation is a separate, reviewed apply (slice B).");
     }
 
-    private static Dictionary<LanguageVerdict, int> CountVerdicts(IEnumerable<Row> rows)
+    private static Dictionary<LanguageVerdict, int> CountVerdicts(IEnumerable<LanguageRow> rows)
     {
         var counts = Enum.GetValues<LanguageVerdict>().ToDictionary(v => v, _ => 0);
         foreach (var row in rows)
