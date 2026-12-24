@@ -23,7 +23,13 @@ public enum PodcastGetContinuation
     IndexBacklogPreview,
 
     /// <summary>Typed <c>GET podcast/index/{name}/backlog/status</c> (#1668) taken by the catch-all, like the preview route.</summary>
-    IndexBacklogStatus
+    IndexBacklogStatus,
+
+    /// <summary>Typed <c>GET podcast/{id}/merge-preview</c> (#2067).</summary>
+    MergePreview,
+
+    /// <summary>Typed <c>GET podcast/{id}/kind</c>, the kind-transfer status (#2067).</summary>
+    KindTransferStatus
 }
 
 /// <summary>
@@ -70,6 +76,9 @@ public static class PodcastGetRouteResolver
     /// </summary>
     public const string IndexRoutePrefix = "index/";
 
+    private const string MergePreviewSegment = "merge-preview";
+    private const string KindSegment = "kind";
+
     /// <summary>
     /// <c>podcast/{*podcastIdentifier}</c> (PodcastGetSlash) — used when hosts decode %2F or when
     /// the catch-all wins over the typed two-segment route.
@@ -93,6 +102,16 @@ public static class PodcastGetRouteResolver
                 PodcastGetRequest.FromRouteIdentifier(statusPodcastName));
         }
 
+        if (TryParseIdSuffix(podcastIdentifier, MergePreviewSegment, out var mergeTargetId))
+        {
+            return ForPodcastId(PodcastGetContinuation.MergePreview, mergeTargetId);
+        }
+
+        if (TryParseIdSuffix(podcastIdentifier, KindSegment, out var kindPodcastId))
+        {
+            return ForPodcastId(PodcastGetContinuation.KindTransferStatus, kindPodcastId);
+        }
+
         if (PodcastEpisodePathParser.TrySplitTrailingEpisodeId(
                 podcastIdentifier, out var podcastSegment, out var episodeId))
         {
@@ -108,6 +127,22 @@ public static class PodcastGetRouteResolver
             PodcastGetFunction.PodcastGetSlash,
             PodcastGetContinuation.GetByIdentifier,
             PodcastGetRequest.FromRouteIdentifier(podcastIdentifier));
+    }
+
+    private static PodcastGetRouteResolution ForPodcastId(PodcastGetContinuation continuation, Guid podcastId) =>
+        new(
+            PodcastGetFunction.PodcastGetSlash,
+            continuation,
+            PodcastGetRequest.FromRouteIdentifier(podcastId.ToString()));
+
+    /// <summary>Exactly <c>{guid}/{segment}</c>, so a name that contains '/' still resolves as a name.</summary>
+    private static bool TryParseIdSuffix(string podcastIdentifier, string segment, out Guid podcastId)
+    {
+        podcastId = Guid.Empty;
+        var parts = podcastIdentifier.Split('/');
+        return parts.Length == 2 &&
+               string.Equals(parts[1], segment, StringComparison.OrdinalIgnoreCase) &&
+               Guid.TryParse(parts[0], out podcastId);
     }
 
     /// <summary>
