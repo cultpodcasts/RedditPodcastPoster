@@ -60,7 +60,7 @@ Tests: `CatalogueExistenceCheckRules` and a source rules class in each platform'
    `missMemory.missRetryAfter`, default 24 h). `PodcastUpdater` upserts or deletes that document separately from
    the podcast save.
 5. **Submit step timing (#1865).** `SlowStepTimer` (`PodcastServices.Abstractions`) wraps each awaited submit step
-   (`catalogue-owner-check`, `categorise`, `episodes-load`, `youtube-resolve-url`, `youtube-video-details`,
+   (`catalogue-owner-check`, `podcast-lookup`, `owner-route`, `parent-lookup`, `parent-submit`, `categorise`, `episodes-load`, `youtube-resolve-url`, `youtube-video-details`,
    `youtube-channel`, `youtube-load-match-candidates`, `youtube-find-matching-video`, `spotify-match-other-service`,
    `apple-match-other-service`, `process-categorised-item`, …) and logs a Warning only when a step takes at least 2 s:
    `Submit step slow: step='…' elapsed-ms=… threshold-ms=…`. Fast steps log nothing.
