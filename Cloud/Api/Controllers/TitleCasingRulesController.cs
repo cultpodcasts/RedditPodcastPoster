@@ -40,9 +40,8 @@ public class TitleCasingRulesController(
         string language,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleRequest(
+        HandleMcpReadRequest(
             req,
-            ["admin"],
             language,
             getTitleCasingRulesByLanguageHandler.Handle,
             Unauthorised,

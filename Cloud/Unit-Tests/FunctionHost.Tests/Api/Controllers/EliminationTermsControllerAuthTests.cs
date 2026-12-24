@@ -25,6 +25,9 @@ public class EliminationTermsControllerAuthTests
         _mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(() => _principal);
+        _mocker.GetMock<IClientPrincipalFactory>()
+            .Setup(f => f.CreateForMcpReadAsync(It.IsAny<HttpRequestData>()))
+            .ReturnsAsync(() => _principal == null ? null : new McpReadPrincipal(_principal, false));
         _mocker.GetMock<IMemoryProbeOrchestrator>()
             .Setup(m => m.Start(It.IsAny<string>()))
             .Returns(Mock.Of<IMemoryProbeScope>());
