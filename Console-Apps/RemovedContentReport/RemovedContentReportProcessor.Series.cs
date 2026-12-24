@@ -5,6 +5,8 @@ using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.YouTube;
+using RedditPodcastPoster.PodcastServices.Apple.Resolvers;
+using RedditPodcastPoster.PodcastServices.Spotify.Resolvers;
 
 namespace RemovedContentReport;
 
@@ -161,12 +163,20 @@ public partial class RemovedContentReportProcessor
     private static CheckedItem ToItem(Episode episode) => ToItem(
         episode,
         EpisodeServicePresence.YouTubeEpisodeId(episode),
-        EpisodeServicePresence.SpotifyEpisodeId(episode) is not null,
-        EpisodeServicePresence.AppleEpisodeId(episode) is not null);
+        EpisodeServicePresence.SpotifyEpisodeId(episode),
+        EpisodeServicePresence.AppleEpisodeId(episode));
 
     /// <summary>Catalogue playables hold links, not Spotify or Apple ids.</summary>
     private static CheckedItem ToItem<T>(T item) where T : Playable, ICatalogueYouTubeItem =>
-        ToItem(item, item.YouTubeId ?? ExtractYouTubeId(item), false, false);
+        ToItem(item, item.YouTubeId ?? ExtractYouTubeId(item), ExtractSpotifyId(item), ExtractAppleId(item));
+
+    private static string? ExtractSpotifyId(Playable item) =>
+        Link(item, ServiceKeys.Spotify)?.Url is { } url && SpotifyIdResolver.GetEpisodeId(url) is { Length: > 0 } id
+            ? id
+            : null;
+
+    private static long? ExtractAppleId(Playable item) =>
+        Link(item, ServiceKeys.Apple)?.Url is { } url ? AppleIdResolver.GetEpisodeId(url) : null;
 
     private static string? ExtractYouTubeId(Playable item) =>
         Link(item, ServiceKeys.YouTube)?.Url is { } url ? YouTubeIdResolver.Extract(url) : null;
@@ -174,7 +184,7 @@ public partial class RemovedContentReportProcessor
     private static ServiceLink? Link(Playable item, string key) =>
         item.Services is not null && item.Services.TryGetValue(key, out var link) ? link : null;
 
-    private static CheckedItem ToItem(Playable item, string? primaryYouTubeId, bool spotifyId, bool appleId)
+    private static CheckedItem ToItem(Playable item, string? primaryYouTubeId, string? spotifyId, long? appleId)
     {
         var youTubeIds = new List<string>();
         if (!string.IsNullOrWhiteSpace(primaryYouTubeId))
@@ -198,8 +208,10 @@ public partial class RemovedContentReportProcessor
             item.Title,
             item.ReleaseSort,
             youTubeIds,
-            spotifyId || Link(item, ServiceKeys.Spotify)?.Url is not null,
-            appleId || Link(item, ServiceKeys.Apple)?.Url is not null,
+            spotifyId is not null || Link(item, ServiceKeys.Spotify)?.Url is not null,
+            appleId is not null || Link(item, ServiceKeys.Apple)?.Url is not null,
+            spotifyId,
+            appleId,
             others,
             Link(item, ServiceKeys.YouTube)?.Image);
     }

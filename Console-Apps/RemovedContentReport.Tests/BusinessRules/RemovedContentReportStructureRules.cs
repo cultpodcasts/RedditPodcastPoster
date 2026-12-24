@@ -13,7 +13,7 @@ public class RemovedContentReportStructureRules
     private static readonly string[] ForbiddenNamespaceParts =
     [
         "EntitySearchIndexer", "D1Search", "UrlShortening", "SocialPosting", "Twitter", "Bluesky", "RedditPodcastPoster.Reddit",
-        "EpisodeLookup", "PodcastServices.Spotify", "PodcastServices.Apple", "ContentPublisher", "Cloudflare",
+        "ContentPublisher", "Cloudflare",
         "RedditPodcastPoster.Search"
     ];
 
@@ -40,8 +40,38 @@ public class RemovedContentReportStructureRules
     }
 
     [Fact(DisplayName =
+        "From the lookup, Spotify and Apple code the console registers only the exists-by-id check and the clients " +
+        "it needs, because a resolver, enricher or lookup executor could search, classify or record.")]
+    public void console_registers_only_the_existence_check_from_catalogue_code()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        services.AddRemovedContentReportConsoleServices();
+
+        // Assert
+        var names = services
+            .SelectMany(d => new[] { d.ServiceType, d.ImplementationType }.Where(t => t is not null).Select(t => t!))
+            .Where(t => new[] { "EpisodeLookup", "PodcastServices.Spotify", "PodcastServices.Apple" }
+                .Any((t.Namespace ?? string.Empty).Contains))
+            .Select(t => t.Name)
+            .Distinct()
+            .ToArray();
+        names.Should().BeSubsetOf(
+        [
+            "ICatalogueExistenceCheck", "CatalogueExistenceCheck", "ICatalogueExistenceSource",
+            "SpotifyEpisodeExistenceSource", "AppleEpisodeExistenceSource", "ICatalogueRequestGuard",
+            "CatalogueRequestGuard", "ISpotifyClientWrapper", "SpotifyClientWrapper", "ISpotifyClientFactory",
+            "SpotifyClientFactory", "ISpotifyClientConfigFactory", "SpotifyClientConfigFactory",
+            "IAppleBearerTokenProvider", "AppleBearerTokenProvider", "IApplePodcastHttpClientFactory",
+            "ApplePodcastHttpClientFactory"
+        ]);
+    }
+
+    [Fact(DisplayName =
         "The processor depends on exactly the series and item repositories (read only in use), the YouTube reader, the " +
-        "thumbnail probe and a logger, because any added dependency could be a write path and must be reviewed.")]
+        "thumbnail probe, the existence check and a logger, because any added dependency could be a write path and must be reviewed.")]
     public void processor_constructor_dependencies_are_pinned()
     {
         // Arrange
@@ -62,6 +92,7 @@ public class RemovedContentReportStructureRules
             typeof(INewsReportRepository),
             typeof(IYouTubeVideoStatusReader),
             typeof(IYouTubeThumbnailResolver),
+            typeof(RedditPodcastPoster.EpisodeLookup.Existence.ICatalogueExistenceCheck),
             typeof(ILogger<RemovedContentReportProcessor>)
         ]);
     }

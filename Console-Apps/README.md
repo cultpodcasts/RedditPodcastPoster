@@ -342,7 +342,7 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 
 ### RemovedContentReport
 
-**Purpose:** Read-only report of items a publisher has removed from one series, a podcast, TV show, news organisation or news show (`--type`, `--name` or `--id`) (#1935): batched YouTube `videos.list` availability (50 ids a call, quota units counted and capped), a weak stored-thumbnail signal, per-episode verdict, confidence and evidence, and a series-level publisher-purge pattern. Never writes Cosmos, search, D1, short links or posts. Spotify and Apple are a documented gap. `--spot-check` instead samples recent and older items across series (#2040). See [docs/removed-content-detection.md](../docs/removed-content-detection.md).
+**Purpose:** Read-only report of items a publisher has removed from one series, a podcast, TV show, news organisation or news show (`--type`, `--name` or `--id`) (#1935): batched YouTube `videos.list` availability (50 ids a call, quota units counted and capped), a weak stored-thumbnail signal, per-episode verdict, confidence and evidence, and a series-level publisher-purge pattern. Never writes Cosmos, search, D1, short links or posts. Held Spotify and Apple episodes are asked after only with `--check-spotify` / `--check-apple` (capped, #2042). `--spot-check` instead samples recent and older items across series (#2040). See [docs/removed-content-detection.md](../docs/removed-content-detection.md).
 
 **Run:** `dotnet run --project Console-Apps/RemovedContentReport --` · PATH: `RemovedContentReport`
 

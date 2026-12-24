@@ -20,5 +20,7 @@ public sealed record CheckedItem(
     IReadOnlyList<string> YouTubeIds,
     bool HoldsSpotify,
     bool HoldsApple,
+    string? SpotifyId,
+    long? AppleId,
     IReadOnlyList<string> OtherServices,
     Uri? Thumbnail);

@@ -37,12 +37,13 @@ public partial class RemovedContentReportProcessor
         var statuses = await youTubeVideoStatusReader.ReadAsync(
             items.SelectMany(x => x.YouTubeIds).ToArray(), request.MaxQuotaUnits, cancellationToken);
         var thumbnails = await ProbeThumbnails(items, request, cancellationToken);
+        var audio = await CheckAudio(items, request, statuses, cancellationToken);
         var assessed = sample.Picks
             .Select(pick => (pick.Series, Assessment: RemovedContentAssessor
-                .Assess([Signals(pick.Item, statuses, thumbnails)]).Episodes.Single()))
+                .Assess([Signals(pick.Item, statuses, thumbnails, audio)]).Episodes.Single()))
             .ToArray();
 
-        WriteSpotCheck(output, request, seed, sample.SeriesRead, assessed, statuses);
+        WriteSpotCheck(output, request, seed, sample.SeriesRead, assessed, statuses, audio);
 
         var likelyRemoved = 0;
         var partial = 0;
@@ -159,7 +160,8 @@ public partial class RemovedContentReportProcessor
         int seed,
         int seriesRead,
         IReadOnlyList<(SampledSeries Series, EpisodeAssessment Assessment)> assessed,
-        YouTubeStatusReadResult statuses)
+        YouTubeStatusReadResult statuses,
+        AudioChecks audio)
     {
         int Count(RemovalVerdict verdict) => assessed.Count(x => x.Assessment.Verdict == verdict);
 
@@ -167,7 +169,7 @@ public partial class RemovedContentReportProcessor
         output.WriteLine(
             $"Sampled {assessed.Count} of {request.SampleSize} items from {seriesRead} series read " +
             $"(cap {request.MaxSeries}); recent means the last {request.RecentDays} days; seed {seed}");
-        WriteYouTubeAndGaps(output, request, statuses);
+        WriteYouTubeAndAudio(output, request, statuses, audio);
         output.WriteLine(
             $"Verdicts: LikelyRemoved {Count(RemovalVerdict.LikelyRemoved)}; " +
             $"PartiallyUnavailable {Count(RemovalVerdict.PartiallyUnavailable)}; " +
