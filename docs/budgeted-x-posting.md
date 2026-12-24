@@ -148,7 +148,7 @@ Per the split rule, no slice depends on another being merged first:
 | Slice | Content | Stands alone because |
 | --- | --- | --- |
 | S1 | Pure ranker `rank(...)` plus `BusinessRules` tests; `Tweeter` consumes it with empty hero and empty curator order, so output equals today's order (apart from the D5 decision). | No inputs required; behaviour-preserving. |
-| S2 | **Implemented (#1990).** Curator order persistence plus Api command (202) and query routes, with tests. See [S2 routes](#s2-curator-order-routes-1990). | Nothing reads it until S1's ranker is given it; ships inert. |
+| S2 | **Implemented (#1990).** Curator order persistence plus Api command (202) and query routes, with tests. See [S2 routes](#s2-curator-order-routes-1990). | The Tweeter reads the saved order (#2032). |
 | S3 | **Implemented RPP side (#1991).** Hero read: a Worker route (companion cultpodcasts/Api#428) plus `IApiClient.GetHeroEpisodeIds`; `Tweeter` passes heroes to the ranker. See [S3 hero read](#s3-hero-read-1991). | Absent route degrades to "no heroes". |
 | S4 | Website curator ordering UI (website repo). | Needs S2's route; a separate repo ticket that reaches RFR against a stub or after S2 merges. Split further if it cannot. |
 | S5 | Manual paths: document the exclusion, or count them (D6). | Independent of the ranker. |
@@ -193,7 +193,7 @@ Stored as one `XPostCuratorOrder` singleton in `LookUps` (`ModelType.XPostCurato
 
 Scope is `admin`: the order decides which items spend the daily X budget, matching publish and the discovery schedule (curate-only is refused).
 
-Command rules: at most 100 items (the largest daily cap); a repeated id keeps its first position; every id must be in the current eligible set (the podcast-episode and catalogue-playable sets the Tweeter ranks) with a matching `kind` (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`), else 400 and nothing is stored; an empty list clears the order; a repeat of the same list stores the same order (last writer wins, no etag). Reading rules: a stale entry is ignored by the ranker (`XPostCuratorOrderRanks.ToRanks` skips empty ids and negative ranks, keeps the lowest rank for a repeated id); nothing reads the order yet, so posting is unchanged. S4 / website#815 (ordering UI) and a Worker route consume these; S1's `IXPostRankingInputs.GetCuratorRanks` will read the store in a later wiring.
+Command rules: at most 100 items (the largest daily cap); a repeated id keeps its first position; every id must be in the current eligible set (the podcast-episode and catalogue-playable sets the Tweeter ranks) with a matching `kind` (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`), else 400 and nothing is stored; an empty list clears the order; a repeat of the same list stores the same order (last writer wins, no etag). Reading rules: a stale entry is ignored by the ranker (`XPostCuratorOrderRanks.ToRanks` skips empty ids and negative ranks, keeps the lowest rank for a repeated id); the Tweeter reads the order through `XPostRankingInputs.GetCuratorRanks` (#2032; see [S3 hero read](#s3-hero-read-1991)). S4 / website#815 (ordering UI) and a Worker route consume these routes.
 
 ## Queue read (#2034)
 
@@ -201,7 +201,7 @@ Command rules: at most 100 items (the largest daily cap); a repeated id keeps it
 | --- | --- | --- | --- |
 | `GET x-post-queue` | query | `admin` | `XPostQueueResponse { items: [{ id, kind, title, parentName, release, reason, fitsTodaysBudget }] }` in default order |
 
-The default order is what the Tweeter posts when nothing is saved: the same candidate sets, `XPostRanker` with the hero list and no curator order. `reason` is `Hero` or `Release` (newest first). `fitsTodaysBudget` applies the posting run's daily caps (`XPostDailyCaps`, including the hero reserve) to the posts already counted today; as in a run, nothing after the first item that does not fit is marked. It is a forecast: per-run `MaxPosts`, skips and later releases are not modelled, and YouTube-delayed items are judged as a run that refreshed YouTube would (the same as `PUT x-post-order`, so every listed id can be saved). The query reserves nothing and writes nothing. Unreadable candidates or day count: 500. Unreadable hero list: no heroes, as in a run. The Worker route and page stay on #2009.
+The default order is what the Tweeter posts when nothing is saved: the same candidate sets, `XPostRanker` with the hero list and no curator order. `reason` is `Hero` or `Release` (newest first). `fitsTodaysBudget` applies the posting run's daily caps (`XPostDailyCaps`, including the hero reserve) to the posts already counted today; as in a run, nothing after the first item that does not fit is marked. It applies to the default order only: with a saved order, posting follows that order, so different items may fit. It is a forecast: per-run `MaxPosts`, skips and later releases are not modelled, and YouTube-delayed items are judged as a run that refreshed YouTube would (the same as `PUT x-post-order`, so every listed id can be saved). The query reserves nothing and writes nothing. Unreadable candidates or day count: 500. Unreadable hero list: no heroes, as in a run. The Worker route and page stay on #2009.
 
 ## S3 hero read (#1991)
 
