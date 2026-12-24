@@ -1,5 +1,3 @@
-using System.Text;
-using System.Text.Json;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Auth0.Extensions;
@@ -16,19 +14,7 @@ public class ClientPrincipalFactory(
 
     public async Task<ClientPrincipal?> CreateAsync(HttpRequestData request)
     {
-        var auth = request.Headers.TryGetValues("X-MS-CLIENT-PRINCIPAL", out var claims);
-        if (auth)
-        {
-            if (claims != null && claims.Any())
-            {
-                logger.LogInformation("Has X-MS-CLIENT-PRINCIPAL header.");
-                return GetAppServiceAuthClientPrincipal(claims);
-            }
-
-            logger.LogError("Has X-MS-CLIENT-PRINCIPAL header but no claims.");
-        }
-
-        auth = request.Headers.TryGetValues("Authorization", out claims);
+        var auth = request.Headers.TryGetValues("Authorization", out var claims);
         if (auth)
         {
             if (claims != null && claims.Any())
@@ -58,22 +44,5 @@ public class ClientPrincipalFactory(
         }
 
         return validatedToken.ToClientPrincipal();
-    }
-
-    private ClientPrincipal? GetAppServiceAuthClientPrincipal(IEnumerable<string> claims)
-    {
-        try
-        {
-            var claimHeader = claims.First();
-            var decoded = Convert.FromBase64String(claimHeader);
-            var json = Encoding.UTF8.GetString(decoded);
-            var principal = JsonSerializer.Deserialize<ClientPrincipal>(json,
-                new JsonSerializerOptions {PropertyNameCaseInsensitive = true});
-            return principal;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
     }
 }

@@ -266,7 +266,7 @@ This POST contract is **breaking** for the live curator UI: the website still bi
 | ------- | ----- |
 | Role gates | `BaseHttpFunction.HandleRequest` — roles passed per action (`curate`, `admin`, `publish`, …) |
 | Public-but-authenticated | `HandlePublicRequest` (e.g. public episode) — principal required, no curate role |
-| Easy Auth / Auth0 principal | `IClientPrincipalFactory` |
+| Auth0 bearer principal | `IClientPrincipalFactory` |
 | Memory probe | `MemoryProbedHttpBaseClass` + `IMemoryProbeOrchestrator` |
 | DI | `Ioc.cs` — domain `Add*` extensions, then `AddApiEpisodes()` / `AddApiPeople()` / … area helpers |
 
