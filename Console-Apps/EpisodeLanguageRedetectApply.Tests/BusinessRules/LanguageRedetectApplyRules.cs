@@ -666,8 +666,53 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         handler.Body.Should().Be($"{{\"lang\":\"{sent}\"}}");
     }
 
+    [Theory(DisplayName =
+        "Only a 4xx answer is a refusal, because the route did not take the write.")]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.Conflict)]
+    public async Task client_reports_a_4xx_as_refused(HttpStatusCode status)
+    {
+        // Arrange
+        var sut = CreateClient(new RecordingHandler { Status = status });
+
+        // Act
+        var accepted = await sut.SetLanguage(
+            new Uri("https://api.example.test/"), Guid.NewGuid(), Guid.NewGuid(), "sw", CancellationToken.None);
+
+        // Assert
+        accepted.Should().BeFalse();
+    }
+
+    [Theory(DisplayName =
+        "Any other answer than 202 or 4xx is unconfirmed, not a refusal, because behind a gateway the write may " +
+        "still land, so the item must stay in the revert record.")]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public async Task client_throws_for_an_unconfirmed_answer(HttpStatusCode status)
+    {
+        // Arrange
+        var sut = CreateClient(new RecordingHandler { Status = status });
+
+        // Act
+        var act = async () => await sut.SetLanguage(
+            new Uri("https://api.example.test/"), Guid.NewGuid(), Guid.NewGuid(), "sw", CancellationToken.None);
+
+        // Assert
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(status);
+    }
+
+    private static CuratorEpisodeLanguageClient CreateClient(HttpMessageHandler handler) =>
+        new(new HttpClient(handler), new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["curator:token"] = Guid.NewGuid().ToString("N") })
+            .Build());
+
     private sealed class RecordingHandler : HttpMessageHandler
     {
+        public HttpStatusCode Status { get; init; } = HttpStatusCode.Accepted;
         public HttpMethod? Method { get; private set; }
         public Uri? Url { get; private set; }
         public string? Token { get; private set; }
@@ -680,7 +725,7 @@ public sealed class LanguageRedetectApplyRules : IDisposable
             Url = request.RequestUri;
             Token = request.Headers.Authorization?.Parameter;
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
-            return new HttpResponseMessage(HttpStatusCode.Accepted);
+            return new HttpResponseMessage(Status);
         }
     }
 }

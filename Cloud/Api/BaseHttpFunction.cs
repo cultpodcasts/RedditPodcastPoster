@@ -45,9 +45,9 @@ public abstract class BaseHttpFunction(
 
         if (isAuthorised || roles.Contains("*"))
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandleRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandleRequest));
             var response = await authorised(ctx, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandleRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandleRequest));
             return response;
         }
 
@@ -81,9 +81,9 @@ public abstract class BaseHttpFunction(
 
         if (isAuthorised)
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandleRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandleRequest));
             var response = await authorised(ctx, model, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandleRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandleRequest));
             return response;
         }
 
@@ -106,9 +106,9 @@ public abstract class BaseHttpFunction(
 
         if (isAuthorised)
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandlePublicRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandlePublicRequest));
             var response = await authorised(ctx, model, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandlePublicRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandlePublicRequest));
             return response;
         }
 
