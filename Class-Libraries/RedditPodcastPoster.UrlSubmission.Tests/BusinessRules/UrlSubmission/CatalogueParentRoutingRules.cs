@@ -2031,4 +2031,30 @@ public class CatalogueParentRoutingRules
         result.Plan!.Writes.Should().ContainSingle().Which.Should().BeOfType<SubmitPlanSavePlayable>()
             .Which.Playable.Id.Should().Be(stored.Id);
     }
+
+
+    [Fact(DisplayName =
+        "A resubmit that enriches a stored news report keeps its year-only release (#2024).")]
+    public async Task parent_submitter_keeps_a_year_only_release()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var stored = StoreReport(organisation, YouTubeUrl());
+        var year = DomainTestFixture.UtcDateDaysAgo(3650).Year;
+        stored.SetRelease(CatalogueRelease.FromYear(year));
+        var spotifyUrl = new Uri($"https://open.spotify.com/episode/{_fixture.CreateSpotifyId()}");
+        var merged = CatalogueParentKnownEpisodes.ToEpisode(stored, new Podcast { Id = organisation.Id });
+        merged.Services![ServiceKeys.Spotify] = new ServiceLink { Url = spotifyUrl };
+        merged.ReleaseUtc = DomainTestFixture.UtcDateDaysAgo(5).AddHours(9);
+        ProcessorReturns(new SubmitResult(SubmitResultState.Enriched, SubmitResultState.None, Episode: merged));
+        var sut = _mocker.CreateInstance<CatalogueParentSubmitter>();
+
+        // Act
+        await sut.Submit(CatalogueParentMatch.For(organisation), spotifyUrl, new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        stored.Release!.Precision.Should().Be(CatalogueReleasePrecision.Year);
+        stored.Release.Year.Should().Be(year);
+    }
 }
