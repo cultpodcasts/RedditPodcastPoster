@@ -204,7 +204,7 @@ public class PodcastController(
         if (resolution.ContinuesAs == PodcastGetContinuation.MergePreview)
         {
             // Typed PodcastMergePreview sorts after this catch-all (#2067). Same admin gate as that route.
-            return HandleRequest(req, ["admin"], resolution.HandlerRequest.PodcastId!.Value,
+            return HandleRequest(req, [PodcastMergeController.PreviewRole], resolution.HandlerRequest.PodcastId!.Value,
                 getPodcastMergePreviewHandler.Handle, Unauthorised, ct);
         }
 
