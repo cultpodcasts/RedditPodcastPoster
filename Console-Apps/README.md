@@ -369,6 +369,23 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 | `--sample-rows` | Sample rows per language pair (default `5`) |
 | `--include-all` | List every episode, not only disagreements |
 
+### EpisodeLanguageRedetectApply
+
+**Purpose:** Slice B of #1957 (#1966): sets `Episode.Language` on reviewed episodes only, through the curator `PATCH episode/{podcastId}/{episodeId}` route with only `lang`. Dry-run by default. Changes no podcast, no show default and no other field. Jon runs it; agents never run it against production. Steps and safeguards: [episode-language-redetect-apply.md](../docs/episode-language-redetect-apply.md).
+
+**Run:** `dotnet run --project Console-Apps/EpisodeLanguageRedetectApply --`
+
+| Option | Description |
+|--------|-------------|
+| `--plan` | Required. Plan file: written when `--podcast` and `--language` are given, otherwise read |
+| `-p, --podcast` | Podcast name or file key; repeatable. No "all podcasts" |
+| `-l, --language` | Target language code; repeatable. Unreviewed lists are refused |
+| `--apply` | Write. Without it nothing is written to the catalogue |
+| `--approval` | The phrase the dry run printed for this exact plan |
+| `--backup-dir` | CosmosDbDownloader folder under 12 hours old (not needed to revert) |
+| `--max-per-podcast` | Cap per podcast (default `25`) |
+| `--api` | Curator API (default `https://api.cultpodcasts.com`) |
+
 ### UnusableFileKeyAudit
 
 **Purpose:** Read-only count of podcast / TV show / news organisation / film rows whose `fileKey` fails `FileKeyFactory.IsUsableFileKey` (empty, placeholder slug, wrong prefix). Use the totals to decide whether a consent-gated `RepairIfUnusable` backfill is needed (#1167). Never writes Cosmos.

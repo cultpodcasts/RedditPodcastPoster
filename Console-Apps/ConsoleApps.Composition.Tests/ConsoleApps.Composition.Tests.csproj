@@ -34,6 +34,7 @@
     <ProjectReference Include="..\Poster\Poster.csproj" />
     <ProjectReference Include="..\RemovedContentReport\RemovedContentReport.csproj" />
     <ProjectReference Include="..\EpisodeLanguageRedetectReport\EpisodeLanguageRedetectReport.csproj" />
+    <ProjectReference Include="..\EpisodeLanguageRedetectApply\EpisodeLanguageRedetectApply.csproj" />
     <ProjectReference Include="..\SubmitUrl\SubmitUrl.csproj" />
     <ProjectReference Include="..\TvShowEpisodeListDiff\TvShowEpisodeListDiff.csproj" />
   </ItemGroup>
