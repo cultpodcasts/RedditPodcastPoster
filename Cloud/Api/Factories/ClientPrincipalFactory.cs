@@ -19,14 +19,25 @@ public class ClientPrincipalFactory(
     private static readonly JsonSerializerOptions PrincipalSerializerOptions = new() {PropertyNameCaseInsensitive = true};
     private readonly HostingOptions _hostingOptions = hostingOptions.Value;
 
-    public async Task<ClientPrincipal?> CreateAsync(HttpRequestData request)
+    public async Task<ClientPrincipal?> CreateAsync(HttpRequestData request) =>
+        (await Create(request, async bearer => await auth0TokenValidator.GetClaimsPrincipalAsync(bearer) is { } token
+            ? (token, false)
+            : null))?.Principal;
+
+    public Task<McpReadPrincipal?> CreateForMcpReadAsync(HttpRequestData request) =>
+        Create(request, auth0TokenValidator.GetMcpReadClaimsPrincipalAsync);
+
+    private async Task<McpReadPrincipal?> Create(
+        HttpRequestData request, Func<string, Task<(ValidatedToken Token, bool IsMcpResource)?>> validate)
     {
         if (_hostingOptions.UseAppServiceAuthentication &&
             request.Headers.TryGetValues("X-MS-CLIENT-PRINCIPAL", out var principalHeader) &&
             principalHeader.Any())
         {
             logger.LogInformation("Has X-MS-CLIENT-PRINCIPAL header.");
-            return GetAppServiceAuthClientPrincipal(principalHeader);
+            return GetAppServiceAuthClientPrincipal(principalHeader) is { } principal
+                ? new McpReadPrincipal(principal, false)
+                : null;
         }
 
         var auth = request.Headers.TryGetValues("Authorization", out var claims);
@@ -35,7 +46,7 @@ public class ClientPrincipalFactory(
             if (claims != null && claims.Any())
             {
                 logger.LogInformation("Has Authorization header.");
-                return await GetAuth0ClientPrincipalAsync(claims);
+                return await GetAuth0ClientPrincipalAsync(claims, validate);
             }
 
             logger.LogError("Has Authorization header but no claims.");
@@ -44,7 +55,8 @@ public class ClientPrincipalFactory(
         return null;
     }
 
-    private async Task<ClientPrincipal?> GetAuth0ClientPrincipalAsync(IEnumerable<string> claims)
+    private async Task<McpReadPrincipal?> GetAuth0ClientPrincipalAsync(
+        IEnumerable<string> claims, Func<string, Task<(ValidatedToken Token, bool IsMcpResource)?>> validate)
     {
         var bearer = claims
             .Where(x => x.StartsWith(Bearer))
@@ -57,14 +69,14 @@ public class ClientPrincipalFactory(
             return null;
         }
 
-        var validatedToken = await auth0TokenValidator.GetClaimsPrincipalAsync(bearer);
-        if (validatedToken == null)
+        var validated = await validate(bearer);
+        if (validated == null)
         {
             logger.LogWarning("No client-principal.");
             return null;
         }
 
-        return validatedToken.ToClientPrincipal();
+        return new McpReadPrincipal(validated.Value.Token.ToClientPrincipal(), validated.Value.IsMcpResource);
     }
 
     private static ClientPrincipal? GetAppServiceAuthClientPrincipal(IEnumerable<string> claims)

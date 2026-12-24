@@ -8,7 +8,7 @@ Elimination terms are words or phrases that make the indexer drop a candidate ep
 - Each host keeps the list for 5 minutes (`ExpiringEliminationTermsProvider`), so a change reaches a running Indexer or Api instance within that time, without a restart.
 - `PodcastFilter` compares `title.ToLower()` with the stored term **as stored**. A mixed-case stored term can therefore never match. Every write through these routes stores the added term trimmed and lower-cased, de-duplicates case-insensitively, and lower-cases any legacy mixed-case entries already in the list. Existing entries keep leading and trailing spaces (a padded term matches a whole word).
 
-## Routes (all `admin`)
+## Routes (all `admin`; the GET also takes MCP read callers)
 
 | Route | Kind | Result |
 |-------|------|--------|
@@ -29,6 +29,8 @@ Term rules on **add**: trimmed, **3 to 100 characters** (the 3-character floor i
 ## Permissions
 
 `admin` for all three routes (Jon: admin, not curator). A caller holding only `curate` or `curate:supervised` gets `401`; `admin` is the JWT permission (or a configured `UserRoles` entry), checked through `ClientPrincipal.HasScope`. Pinned by `EliminationTermsControllerAuthTests`.
+
+**MCP read (cultpodcasts/Api#455).** `GET elimination-terms`, and `GET title-casing-rules/{language}` in the same way, also accept an Api-audience token with `read:mcp` (the M2M client), or a token for the MCP resource (`<auth0__Audience without a trailing slash>/mcp`) carrying both `use:mcp` and `admin`. A `read:mcp` caller reading title-casing rules directly gets the whole document. `api-preview` uses its own MCP audience (`https://api-preview.cultpodcasts.com/mcp`), which is not accepted. POST, PUT and DELETE are unchanged. Pinned by `McpReadRouteRules`.
 
 ## Concurrency
 
