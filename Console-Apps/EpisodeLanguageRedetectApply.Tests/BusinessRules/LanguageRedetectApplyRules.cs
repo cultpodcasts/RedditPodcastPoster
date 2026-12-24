@@ -4,6 +4,8 @@ using System.Text.Json;
 using EpisodeLanguageRedetectReport;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -647,10 +649,8 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         // Arrange
         var token = Guid.NewGuid().ToString("N");
         var handler = new RecordingHandler();
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["curator:token"] = token })
-            .Build();
-        var sut = new CuratorEpisodeLanguageClient(new HttpClient(handler), configuration);
+        var sut = new CuratorEpisodeLanguageClient(
+            new HttpClient(handler), Options.Create(new CuratorOptions { Token = token }));
         var podcastId = Guid.NewGuid();
         var episodeId = Guid.NewGuid();
 
@@ -706,9 +706,35 @@ public sealed class LanguageRedetectApplyRules : IDisposable
     }
 
     private static CuratorEpisodeLanguageClient CreateClient(HttpMessageHandler handler) =>
-        new(new HttpClient(handler), new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["curator:token"] = Guid.NewGuid().ToString("N") })
+        new(new HttpClient(handler), Options.Create(new CuratorOptions { Token = Guid.NewGuid().ToString("N") }));
+
+    [Fact(DisplayName =
+        "The curator token is bound from the curator section into its options, and no failure message or printed " +
+        "form of the options carries it.")]
+    public async Task the_token_is_bound_and_never_printed()
+    {
+        // Arrange
+        var token = Guid.NewGuid().ToString("N");
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["curator:token"] = token })
             .Build());
+        services.AddEpisodeLanguageRedetectApplyConsoleServices();
+        var options = services.BuildServiceProvider().GetRequiredService<IOptions<CuratorOptions>>();
+        var sut = new CuratorEpisodeLanguageClient(
+            new HttpClient(new RecordingHandler { Status = HttpStatusCode.BadGateway }), options);
+
+        // Act
+        var act = async () => await sut.SetLanguage(
+            new Uri("https://api.example.test/"), Guid.NewGuid(), Guid.NewGuid(), "sw", CancellationToken.None);
+
+        // Assert
+        var failure = (await act.Should().ThrowAsync<HttpRequestException>()).Which;
+        options.Value.Token.Should().Be(token);
+        sut.HasToken.Should().BeTrue();
+        failure.ToString().Should().NotContain(token);
+        options.Value.ToString().Should().NotContain(token);
+    }
 
     private sealed class RecordingHandler : HttpMessageHandler
     {

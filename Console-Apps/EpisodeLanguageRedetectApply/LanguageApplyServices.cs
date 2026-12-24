@@ -1,4 +1,5 @@
 using EpisodeLanguageRedetectReport;
+using RedditPodcastPoster.Configuration.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using RedditPodcastPoster.Persistence.Extensions;
 using RedditPodcastPoster.UrlSubmission.Languages;
@@ -13,6 +14,7 @@ public static class LanguageApplyServices
     /// </summary>
     public static IServiceCollection AddEpisodeLanguageRedetectApplyConsoleServices(this IServiceCollection services)
     {
+        services.BindConfiguration<CuratorOptions>("curator");
         services.AddHttpClient<ICuratorEpisodeLanguageClient, CuratorEpisodeLanguageClient>();
         return services
             .AddLogging()

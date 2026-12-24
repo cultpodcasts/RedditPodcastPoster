@@ -88,7 +88,9 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
                     return EpisodeMatchKind.Certain;
                 }
 
-                return Heuristic(MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast));
+                // The releases cannot align for a late YouTube upload (#1806, #2076) or republished audio (#1889).
+                return Heuristic(MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast) ||
+                                 MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast));
             }
 
             return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
