@@ -125,6 +125,55 @@ public class ApiBearerTokenRules
         principal!.HasScope("curate").Should().BeTrue();
     }
 
+    [Fact(DisplayName =
+        "With App Service Authentication on, the principal it supplies is used in preference to a bearer token.")]
+    public async Task the_supplied_principal_wins_over_a_bearer_token_when_on()
+    {
+        // Arrange
+        _hosting.UseAppServiceAuthentication = true;
+        var request = Request(
+            ("X-MS-CLIENT-PRINCIPAL", EncodedPrincipal()),
+            ("Authorization", $"Bearer {Bearer("curate")}"));
+
+        // Act
+        var principal = await Sut.CreateAsync(request);
+
+        // Assert
+        principal!.HasScope("admin").Should().BeTrue();
+        principal.HasScope("curate").Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "With App Service Authentication on, a supplied principal that cannot be read gives no caller, without " +
+        "falling back to the bearer token.")]
+    public async Task an_unreadable_supplied_principal_gives_no_caller_when_on()
+    {
+        // Arrange
+        _hosting.UseAppServiceAuthentication = true;
+        var request = Request(
+            ("X-MS-CLIENT-PRINCIPAL", _fixture.CreateTitle()),
+            ("Authorization", $"Bearer {Bearer("curate")}"));
+
+        // Act
+        var principal = await Sut.CreateAsync(request);
+
+        // Assert
+        principal.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "An Authorization value that is not a bearer token gives no caller.")]
+    public async Task a_non_bearer_authorization_value_gives_no_caller()
+    {
+        // Arrange
+        var request = Request(("Authorization", $"Basic {_fixture.CreateGuid():N}"));
+
+        // Act
+        var principal = await Sut.CreateAsync(request);
+
+        // Assert
+        principal.Should().BeNull();
+    }
+
     [Fact(DisplayName = "Only the bearer token's permissions apply when other headers are also present.")]
     public async Task only_the_bearer_permissions_apply()
     {

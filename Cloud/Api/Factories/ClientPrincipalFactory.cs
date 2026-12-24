@@ -16,6 +16,7 @@ public class ClientPrincipalFactory(
     ILogger<ClientPrincipalFactory> logger) : IClientPrincipalFactory
 {
     private const string Bearer = "Bearer ";
+    private static readonly JsonSerializerOptions PrincipalSerializerOptions = new() {PropertyNameCaseInsensitive = true};
     private readonly HostingOptions _hostingOptions = hostingOptions.Value;
 
     public async Task<ClientPrincipal?> CreateAsync(HttpRequestData request)
@@ -48,7 +49,13 @@ public class ClientPrincipalFactory(
         var bearer = claims
             .Where(x => x.StartsWith(Bearer))
             .Select(x => x.Substring(Bearer.Length))
-            .First();
+            .FirstOrDefault();
+
+        if (bearer == null)
+        {
+            logger.LogWarning("No bearer token.");
+            return null;
+        }
 
         var validatedToken = await auth0TokenValidator.GetClaimsPrincipalAsync(bearer);
         if (validatedToken == null)
@@ -65,8 +72,7 @@ public class ClientPrincipalFactory(
         try
         {
             var json = Encoding.UTF8.GetString(Convert.FromBase64String(claims.First()));
-            return JsonSerializer.Deserialize<ClientPrincipal>(json,
-                new JsonSerializerOptions {PropertyNameCaseInsensitive = true});
+            return JsonSerializer.Deserialize<ClientPrincipal>(json, PrincipalSerializerOptions);
         }
         catch (Exception)
         {
