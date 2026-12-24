@@ -18,6 +18,9 @@ public class PodcastMergeController(
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
+    /// <summary>Also the gate when the podcast catch-all serves the preview (#2067).</summary>
+    internal const string PreviewRole = "admin";
+
     [Function("PodcastMergePreview")]
     public Task<HttpResponseData> Preview(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "podcast/{targetId:guid}/merge-preview")]
@@ -26,7 +29,7 @@ public class PodcastMergeController(
         CancellationToken ct) =>
         HandleRequest(
             req,
-            ["admin"],
+            [PreviewRole],
             targetId,
             previewHandler.Handle,
             Unauthorised,

@@ -1,6 +1,6 @@
 # Merging two podcasts (#1921)
 
-Only the preview exists (#2036). The merge command, its job, lock and undo, the Worker route and the website are still to do on #1921.
+Only the preview exists (#2036), with its Worker route and website view. The merge command, its job, lock and undo are still to do on #1921.
 
 ## Preview
 
