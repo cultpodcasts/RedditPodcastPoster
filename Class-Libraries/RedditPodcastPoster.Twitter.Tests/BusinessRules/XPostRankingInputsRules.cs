@@ -6,6 +6,7 @@ using Moq.AutoMock;
 using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.Social;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Heroes;
 using RedditPodcastPoster.SocialPosting.Episodes;
@@ -17,17 +18,17 @@ using RedditPodcastPoster.UrlShortening.Services;
 namespace RedditPodcastPoster.Twitter.Tests.BusinessRules;
 
 /// <summary>
-/// The hero read behind <see cref="IXPostRankingInputs"/> (#1991, S3 of #1947) and how the Tweeter uses it.
+/// The hero read (#1991) and saved curator order (#2032) behind <see cref="IXPostRankingInputs"/> and how the Tweeter uses them.
 /// </summary>
-public class HeroListXPostRankingInputsRules
+public class XPostRankingInputsRules
 {
     private readonly DomainTestFixture _fixture = new();
-    private readonly Mock<ILogger<HeroListXPostRankingInputs>> _inputsLogger = new();
+    private readonly Mock<ILogger<XPostRankingInputs>> _inputsLogger = new();
     private readonly AutoMocker _mocker = new();
     private readonly List<PodcastEpisode> _posted = [];
 
-    private HeroListXPostRankingInputs Inputs(params IHeroEpisodeReader[] readers) =>
-        new(readers, _inputsLogger.Object);
+    private XPostRankingInputs Inputs(params IHeroEpisodeReader[] readers) =>
+        new(readers, [], _inputsLogger.Object);
 
     private static bool HasRankingPrefix(object? state) =>
         state != null && (state.ToString() ?? string.Empty).StartsWith(Tweeter.RankingInputsLogPrefix, StringComparison.Ordinal);
@@ -126,9 +127,92 @@ public class HeroListXPostRankingInputsRules
         VerifyRankingWarning(Times.Exactly(2));
     }
 
+    private XPostRankingInputs OrderInputs(IXPostCuratorOrderStore store, params IHeroEpisodeReader[] readers) =>
+        new(readers, [store], _inputsLogger.Object);
+
+    private static XPostCuratorOrder SavedOrder(params PodcastEpisode[] items) => new()
+    {
+        Items = items.Select((x, i) => new XPostCuratorOrderItem { Id = x.Episode.Id, Rank = i }).ToList()
+    };
+
+    private IXPostCuratorOrderStore Store(XPostCuratorOrder? order)
+    {
+        var store = _mocker.GetMock<IXPostCuratorOrderStore>();
+        store.Setup(x => x.Get(It.IsAny<CancellationToken>())).ReturnsAsync(order);
+        return store.Object;
+    }
+
     [Fact(DisplayName =
-        "When the curator order is asked for, then it is empty, because S3 supplies only the hero list and the S2 curator order is not wired here.")]
-    public async Task curator_order_is_not_supplied_by_this_slice()
+        "When the curator has saved a posting order, then the Tweeter posts those items in the saved order ahead of items released after it was saved, because the saved order drives posting and new releases go behind it.")]
+    public async Task saved_order_drives_posting_and_new_releases_go_behind()
+    {
+        // Arrange
+        var newRelease = Item(1);
+        var first = Item(30);
+        var second = Item(6);
+        var sut = TweeterWith(OrderInputs(Store(SavedOrder(first, second))), newRelease, second, first);
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true);
+
+        // Assert
+        _posted.Should().Equal(first, second, newRelease);
+    }
+
+    [Fact(DisplayName =
+        "When a hero sits low in the saved order, then it still posts first, because a featured episode jumps to the front of the posting queue.")]
+    public async Task hero_outranks_the_saved_order()
+    {
+        // Arrange
+        var first = Item(1);
+        var hero = Item(30);
+        var reader = _mocker.GetMock<IHeroEpisodeReader>();
+        reader.Setup(x => x.GetHeroEpisodeIds(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { hero.Episode.Id });
+        var sut = TweeterWith(OrderInputs(Store(SavedOrder(first, hero)), reader.Object), first, hero);
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true);
+
+        // Assert
+        _posted.Should().Equal(hero, first);
+    }
+
+    [Fact(DisplayName =
+        "When the saved order names an item that is no longer eligible, then it is skipped and the rest keep their order, because a saved order never widens eligibility.")]
+    public async Task ineligible_saved_item_is_skipped()
+    {
+        // Arrange
+        var gone = Item(2);
+        var newest = Item(1);
+        var chosen = Item(20);
+        var sut = TweeterWith(OrderInputs(Store(SavedOrder(gone, chosen))), newest, chosen);
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true);
+
+        // Assert
+        _posted.Should().Equal(chosen, newest);
+    }
+
+    [Fact(DisplayName =
+        "When no order has been saved, then the curator ranks are empty, because posting follows the default ranking.")]
+    public async Task nothing_saved_means_default_ranking()
+    {
+        // Arrange
+        var sut = OrderInputs(Store(null));
+
+        // Act
+        var ranks = await sut.GetCuratorRanks();
+
+        // Assert
+        ranks.Should().BeEmpty();
+        VerifyRankingWarning(Times.Never());
+    }
+
+    [Fact(DisplayName =
+        "When a host has no saved-order store, then the curator ranks are empty and nothing is logged, because posting follows the default ranking.")]
+    public async Task no_store_means_default_ranking()
     {
         // Arrange
         var sut = Inputs();
@@ -138,6 +222,28 @@ public class HeroListXPostRankingInputsRules
 
         // Assert
         ranks.Should().BeEmpty();
+        VerifyRankingWarning(Times.Never());
+    }
+
+    [Fact(DisplayName =
+        "When reading the saved order fails or times out, then the ranks are empty and a Warning with the 'X post ranking' prefix is logged, because an unreadable order falls back to the default ranking and must not stop the run.")]
+    public async Task failed_order_read_is_empty_with_warning()
+    {
+        // Arrange
+        var store = _mocker.GetMock<IXPostCuratorOrderStore>();
+        store.SetupSequence(x => x.Get(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException(_fixture.Create<string>()))
+            .ThrowsAsync(new TaskCanceledException());
+        var sut = OrderInputs(store.Object);
+
+        // Act
+        var afterFailure = await sut.GetCuratorRanks();
+        var afterTimeout = await sut.GetCuratorRanks();
+
+        // Assert
+        afterFailure.Should().BeEmpty();
+        afterTimeout.Should().BeEmpty();
+        VerifyRankingWarning(Times.Exactly(2));
     }
 
     [Fact(DisplayName =

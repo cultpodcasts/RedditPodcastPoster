@@ -197,7 +197,9 @@ Command rules: at most 100 items (the largest daily cap); a repeated id keeps it
 
 ## S3 hero read (#1991)
 
-RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Abstractions/Heroes`), implemented by `EdgeHeroEpisodeReader` over `IApiClient.GetHeroEpisodeIds` (same `api:endpoint`, Auth0 M2M token and HttpClient as `AppendHeroEpisodes`; no new settings. When `entra:Scope` is an `api://` scope, the Functions use their managed identity's Entra token for both, #1918). `HeroListXPostRankingInputs` (registered by `AddTwitterServices`, scoped) is the `IXPostRankingInputs` the Tweeter reads: heroes come from the reader, the curator order is still empty.
+RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Abstractions/Heroes`), implemented by `EdgeHeroEpisodeReader` over `IApiClient.GetHeroEpisodeIds` (same `api:endpoint`, Auth0 M2M token and HttpClient as `AppendHeroEpisodes`; no new settings. When `entra:Scope` is an `api://` scope, the Functions use their managed identity's Entra token for both, #1918). `XPostRankingInputs` (registered by `AddTwitterServices`, scoped) is the `IXPostRankingInputs` the Tweeter reads: heroes come from the reader, and the curator order comes from the stored `XPostCuratorOrder` (#2032).
+
+**The saved order drives posting (#2032; Jon, 23 Dec 2026).** Heroes rank first whatever position the curator gave them; the saved items follow in saved order; items not in the saved order, including releases made after it was saved, rank behind them, newest first. Saved ids that are no longer eligible are skipped. Nothing saved (or the order cleared), or a failed or slow (10 s) read, means the default ranking. The daily spend guard is unchanged.
 
 **Assumed contract for the Worker route (to be matched by cultpodcasts/Api#428):** `GET {api:endpoint}hero-curation/episodes` (the same path as the existing append `POST`), `Authorization: Bearer <M2M token>`, answering 200 with `{ "episodeIds": ["<episode guid>", ...] }` (the current hero list; order not significant, unknown ids tolerated). `404` is read as "no heroes".
 
