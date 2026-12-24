@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Episodes.Matching;
 using RedditPodcastPoster.Episodes.Merging;
@@ -38,62 +39,12 @@ public class EpisodeMerger(
 
         foreach (var episodeToMerge in episodesToMerge)
         {
-            var classified = existingList
-                .Select(x => (Episode: x, Kind: platformMatcher.Classify(
-                    x,
-                    episodeToMerge,
-                    episodeMatchRegex,
-                    podcast,
-                    existingList)))
-                .Where(x => x.Kind != EpisodeMatchKind.None)
-                .ToList();
-            var matchingExisting = classified.Select(x => x.Episode).ToList();
-
-            Episode? existingEpisode;
-            if (matchingExisting.Count == 0)
+            var (existingEpisode, ambiguity) = Resolve(podcast, episodeToMerge, existingList, episodeMatchRegex);
+            if (ambiguity != null)
             {
-                existingEpisode = null;
-            }
-            else if (matchingExisting.Count == 1)
-            {
-                existingEpisode = matchingExisting[0];
-                if (classified[0].Kind == EpisodeMatchKind.Heuristic)
-                {
-                    var single = candidateScorer.DecideSingleHeuristic(podcast, episodeToMerge, existingEpisode);
-                    if (!single.Accepted)
-                    {
-                        logger.LogWarning(
-                            "Episode merge single heuristic match rejected: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' not merged into '{CandidateTitle}' ({CandidateId}); score {Score} below minimum {MinScore}. Added as a new episode.",
-                            podcast.Name,
-                            podcast.Id,
-                            episodeToMerge.Title,
-                            existingEpisode.Title,
-                            existingEpisode.Id,
-                            single.Score,
-                            single.MinScore);
-                        existingEpisode = null;
-                    }
-                }
-            }
-            else
-            {
-                var decision = candidateScorer.Decide(podcast, episodeToMerge, matchingExisting);
-                if (decision.Winner == null)
-                {
-                    failedEpisodes.Add(matchingExisting);
-                    failedMerges.Add(ToFailedMerge(episodeToMerge, matchingExisting, decision));
-                    continue;
-                }
-
-                logger.LogInformation(
-                    "Episode merge tie-broken: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' merged into '{WinnerTitle}' ({WinnerId}). Candidate scores: {CandidateScores}.",
-                    podcast.Name,
-                    podcast.Id,
-                    episodeToMerge.Title,
-                    decision.Winner.Title,
-                    decision.Winner.Id,
-                    FormatScores(decision.Scores));
-                existingEpisode = decision.Winner;
+                failedEpisodes.Add(ambiguity.Candidates);
+                failedMerges.Add(ToFailedMerge(episodeToMerge, ambiguity.Candidates, ambiguity.Decision));
+                continue;
             }
 
             if (existingEpisode == null)
@@ -119,6 +70,80 @@ public class EpisodeMerger(
 
         return new EpisodeMergeResult(episodesToSave, addedEpisodes, mergedEpisodes, failedEpisodes, failedMerges);
     }
+
+    public EpisodeMatchLookup FindMatch(Podcast podcast, Episode incoming, IReadOnlyList<Episode> existingEpisodes)
+    {
+        var (match, ambiguity) = Resolve(
+            podcast, incoming, existingEpisodes.ToList(), EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex));
+        return new EpisodeMatchLookup(match, ambiguity != null);
+    }
+
+    private (Episode? Match, Ambiguity? Ambiguity) Resolve(
+        Podcast podcast,
+        Episode episodeToMerge,
+        List<Episode> existingList,
+        Regex? episodeMatchRegex)
+    {
+        var classified = existingList
+            .Select(x => (Episode: x, Kind: platformMatcher.Classify(
+                x,
+                episodeToMerge,
+                episodeMatchRegex,
+                podcast,
+                existingList)))
+            .Where(x => x.Kind != EpisodeMatchKind.None)
+            .ToList();
+        var matchingExisting = classified.Select(x => x.Episode).ToList();
+
+        Episode? existingEpisode;
+        if (matchingExisting.Count == 0)
+        {
+            existingEpisode = null;
+        }
+        else if (matchingExisting.Count == 1)
+        {
+            existingEpisode = matchingExisting[0];
+            if (classified[0].Kind == EpisodeMatchKind.Heuristic)
+            {
+                var single = candidateScorer.DecideSingleHeuristic(podcast, episodeToMerge, existingEpisode);
+                if (!single.Accepted)
+                {
+                    logger.LogWarning(
+                        "Episode merge single heuristic match rejected: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' not merged into '{CandidateTitle}' ({CandidateId}); score {Score} below minimum {MinScore}. Added as a new episode.",
+                        podcast.Name,
+                        podcast.Id,
+                        episodeToMerge.Title,
+                        existingEpisode.Title,
+                        existingEpisode.Id,
+                        single.Score,
+                        single.MinScore);
+                    existingEpisode = null;
+                }
+            }
+        }
+        else
+        {
+            var decision = candidateScorer.Decide(podcast, episodeToMerge, matchingExisting);
+            if (decision.Winner == null)
+            {
+                return (null, new Ambiguity(matchingExisting, decision));
+            }
+
+            logger.LogInformation(
+                "Episode merge tie-broken: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' merged into '{WinnerTitle}' ({WinnerId}). Candidate scores: {CandidateScores}.",
+                podcast.Name,
+                podcast.Id,
+                episodeToMerge.Title,
+                decision.Winner.Title,
+                decision.Winner.Id,
+                FormatScores(decision.Scores));
+            existingEpisode = decision.Winner;
+        }
+
+        return (existingEpisode, null);
+    }
+
+    private sealed record Ambiguity(List<Episode> Candidates, EpisodeMergeTieBreakDecision Decision);
 
     private static FailedEpisodeMerge ToFailedMerge(
         Episode incoming,
