@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace EpisodeLanguageRedetectApply;
 
@@ -18,13 +18,13 @@ public interface ICuratorEpisodeLanguageClient
 }
 
 /// <summary>
-/// The curator route, so search is re-indexed as for any curator edit. The token comes from configuration
-/// (<c>curator:token</c>, a user secret), never from an argument, and is never printed.
+/// The curator route, so search is re-indexed as for any curator edit. The token is <see cref="CuratorOptions"/>
+/// (the <c>curator:token</c> user secret), never an argument, and is never printed.
 /// </summary>
-public class CuratorEpisodeLanguageClient(HttpClient httpClient, IConfiguration configuration)
+public class CuratorEpisodeLanguageClient(HttpClient httpClient, IOptions<CuratorOptions> options)
     : ICuratorEpisodeLanguageClient
 {
-    private string? Token => configuration["curator:token"];
+    private string? Token => options.Value.Token;
 
     public bool HasToken => !string.IsNullOrWhiteSpace(Token);
 
