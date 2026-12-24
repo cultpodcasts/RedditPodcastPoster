@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text;
 using Api.Configuration;
 using Api.Factories;
 using Api.Handlers;
@@ -39,6 +40,7 @@ public class McpReadRouteRules
 
     private readonly AutoMocker _mocker = new();
     private readonly RsaSecurityKey _key = new(RSA.Create(2048));
+    private readonly HostingOptions _hosting = new() { TestMode = false, UserRoles = [] };
 
     public McpReadRouteRules()
     {
@@ -49,8 +51,8 @@ public class McpReadRouteRules
             Audience = ApiAudience, Domain = "tenant.example.test", Issuer = Issuer
         }));
         _mocker.Use<IAuth0TokenValidator>(_mocker.CreateInstance<Auth0TokenValidator>());
+        _mocker.Use(Options.Create(_hosting));
         _mocker.Use<IClientPrincipalFactory>(_mocker.CreateInstance<ClientPrincipalFactory>());
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
         _mocker.GetMock<IMemoryProbeOrchestrator>()
             .Setup(m => m.Start(It.IsAny<string>())).Returns(Mock.Of<IMemoryProbeScope>());
         _mocker.GetMock<IGetEliminationTermsHandler>()
@@ -62,7 +64,7 @@ public class McpReadRouteRules
     }
 
     private string Token(string audience, string permissions, string? scope = null, SecurityKey? key = null,
-        string issuer = Issuer)
+        string issuer = Issuer, string? secondAudience = null)
     {
         var claims = permissions.Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .Select(p => new Claim("permissions", p)).ToList();
@@ -73,6 +75,11 @@ public class McpReadRouteRules
 
         // Auth0 issues a person's token for an API with the userinfo audience beside it.
         claims.Add(new Claim("aud", UserInfo));
+        if (secondAudience != null)
+        {
+            claims.Add(new Claim("aud", secondAudience));
+        }
+
         var token = new JwtSecurityToken(issuer, audience, claims, DateTime.UtcNow.AddMinutes(-1),
             DateTime.UtcNow.AddMinutes(5), new SigningCredentials(key ?? _key, SecurityAlgorithms.RsaSha256));
         return new JwtSecurityTokenHandler().WriteToken(token);
@@ -89,9 +96,10 @@ public class McpReadRouteRules
         return request.Object;
     }
 
-    private async Task<HttpStatusCode> Get(Route route, string? token)
+    private Task<HttpStatusCode> Get(Route route, string? token) => Get(route, Request(token));
+
+    private async Task<HttpStatusCode> Get(Route route, HttpRequestData request)
     {
-        var request = Request(token);
         var response = route == Route.EliminationTerms
             ? await _mocker.CreateInstance<global::Api.Controllers.EliminationTermsController>()
                 .Get(request, null!, CancellationToken.None)
@@ -141,6 +149,62 @@ public class McpReadRouteRules
     {
         // Arrange
         var token = Token(audience, permissions);
+
+        // Act
+        var status = await Get(route, token);
+
+        // Assert
+        status.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Theory(DisplayName =
+        "A token for both the Api and the MCP audience is held to the MCP rule: use:mcp and admin (Api#455).")]
+    [InlineData(Route.EliminationTerms, "admin", HttpStatusCode.Unauthorized)]
+    [InlineData(Route.TitleCasingRules, "admin", HttpStatusCode.Unauthorized)]
+    [InlineData(Route.EliminationTerms, "read:mcp", HttpStatusCode.Unauthorized)]
+    [InlineData(Route.EliminationTerms, "use:mcp admin", HttpStatusCode.OK)]
+    [InlineData(Route.TitleCasingRules, "use:mcp admin", HttpStatusCode.OK)]
+    public async Task both_audiences_follow_the_mcp_rule(Route route, string permissions, HttpStatusCode expected)
+    {
+        // Arrange
+        var token = Token(ApiAudience, permissions, secondAudience: McpAudience);
+
+        // Act
+        var status = await Get(route, token);
+
+        // Assert
+        status.Should().Be(expected);
+    }
+
+    [Theory(DisplayName =
+        "The MCP read GETs read a principal supplied by App Service Authentication only when it is configured on.")]
+    [InlineData(Route.EliminationTerms, false, HttpStatusCode.Unauthorized)]
+    [InlineData(Route.TitleCasingRules, false, HttpStatusCode.Unauthorized)]
+    [InlineData(Route.EliminationTerms, true, HttpStatusCode.OK)]
+    [InlineData(Route.TitleCasingRules, true, HttpStatusCode.OK)]
+    public async Task supplied_principal_follows_the_setting(Route route, bool enabled, HttpStatusCode expected)
+    {
+        // Arrange
+        _hosting.UseAppServiceAuthentication = enabled;
+        var request = Request(null);
+        request.Headers.Add("X-MS-CLIENT-PRINCIPAL", Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            """{"claims":[{"typ":"permissions","val":"admin"}]}""")));
+
+        // Act
+        var status = await Get(route, request);
+
+        // Assert
+        status.Should().Be(expected);
+    }
+
+    [Theory(DisplayName = "In test mode the MCP read GETs authorise no caller, as the other role-gated routes.")]
+    [InlineData(Route.EliminationTerms)]
+    [InlineData(Route.TitleCasingRules)]
+    public async Task test_mode_authorises_no_caller(Route route)
+    {
+        // Arrange
+        _hosting.TestMode = true;
+        var token = Token(ApiAudience, "admin");
 
         // Act
         var status = await Get(route, token);

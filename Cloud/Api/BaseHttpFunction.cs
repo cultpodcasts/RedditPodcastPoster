@@ -130,7 +130,8 @@ public abstract class BaseHttpFunction(
 
     /// <summary>
     /// An admin-only query that MCP may also read (cultpodcasts/Api#455). An Api-audience caller needs <c>admin</c> or
-    /// <c>read:mcp</c>; an MCP-resource token needs <c>use:mcp</c> and <c>admin</c>. Never use it for a command.
+    /// <c>read:mcp</c>; an MCP-resource token needs <c>use:mcp</c> and <c>admin</c>. As <c>HandleRequest</c>, no
+    /// caller is authorised in <c>TestMode</c>. Never use it for a command.
     /// </summary>
     protected virtual async Task<HttpResponseData> HandleMcpReadRequest<T>(
         HttpRequestData req,
@@ -144,7 +145,7 @@ public abstract class BaseHttpFunction(
         var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
         var ctx = new HandlerContext(req, caller?.Principal);
 
-        if (caller != null && MayRead(caller))
+        if (!_hostingOptions.TestMode && caller != null && MayRead(caller))
         {
             return await authorised(ctx, model, ct);
         }
