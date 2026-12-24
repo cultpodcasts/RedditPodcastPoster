@@ -42,6 +42,10 @@
 # The label is removed on a new push (synchronize) unless it is carried, and on any run
 # where it is present without an acceptable verdict for the head SHA and nothing is carried.
 #
+# Review threads (#2091): green also needs every review thread answered and resolved, or, with
+# no threads, "No findings on head <full sha>" on its own line in the verdict. A schedule
+# re-evaluates open PRs because resolving a thread raises no event.
+#
 # Triggers run this file and the script from the default branch only (checkout ref is
 # the default branch; persist-credentials is false), so a PR cannot edit the gate to
 # change its own result. pull_request_review is safe here for that reason — it does NOT
@@ -81,6 +85,11 @@ on:
     types: [created, edited, deleted]
   pull_request_review:
     types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
+  # Resolving or unresolving a review thread raises no event: re-evaluate open PRs.
+  schedule:
+    - cron: '*/15 * * * *'
 
 permissions:
   contents: read
@@ -112,5 +121,5 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const { run } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/review-gate.cjs`);
-            await run({ github, context, core });
+            const { run, sweep } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/review-gate.cjs`);
+            await (context.eventName === 'schedule' ? sweep : run)({ github, context, core });

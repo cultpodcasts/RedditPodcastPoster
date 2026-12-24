@@ -54,6 +54,14 @@
 // Comment and review bodies are only matched against the regexes here; they are never passed to
 // a shell or a workflow expression. This is a process interlock, not a security boundary: every
 // agent and Jon post as the same OWNER account.
+// REVIEW THREADS (cultpodcasts/RedditPodcastPoster#2091): a head that passes all of the above is
+// still red unless EVERY review thread on the PR (outdated ones included) has at least one later
+// comment and is resolved. With no threads at all, the verdict that counts must also carry, on its
+// own line, "No findings on head <full sha>" (for a carried head, the anchor's). Fail closed: if the
+// threads, comments or reviews cannot be read, or there are more than MAX_THREAD_PAGES pages of
+// threads, the status is failure. Resolving or unresolving a thread raises no workflow event, so the
+// workflow also runs `sweep` on a schedule, which re-evaluates every open PR and posts a status only
+// when it differs (GitHub allows 1000 statuses per commit and context).
 // Mirrored across RedditPodcastPoster, Api and website. Tests: review-gate.test.cjs.
 
 const { walkMergeOnlyChain } = require('./merge-only-tip.cjs');
@@ -68,6 +76,10 @@ const ACCEPT_RE = /^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,3}[.)][ \t]+)?[*_]{0,
 // Loose form, used only to report / withdraw on a body that is not safely renderable.
 const LOOSE_ACCEPT_RE = /\bAcceptable to merge on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
 const CHANGES_RE = /\bChanges requested on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
+// Same shape as ACCEPT_RE: its own line.
+const NO_FINDINGS_RE = /^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,3}[.)][ \t]+)?[*_]{0,3}[ \t]*No findings on head[ \t]+([0-9a-f]{40})[*_]{0,3}[ \t]*[.!]?[ \t]*$/gim;
+const THREADS_PER_PAGE = 100;
+const MAX_THREAD_PAGES = 10;
 // Characters of rendered review text (verdict phrase, whitespace and markdown punctuation
 // excluded) a verdict body needs before it counts as a review rather than a stamp.
 const MIN_REVIEW_CHARS = 200;
@@ -189,7 +201,7 @@ function decodeEntities(text) {
 
 // Does the rendered text, besides the verdict phrase, look like a review rather than a stamp?
 function substantiveLength(rendered) {
-  const text = decodeEntities(rendered.replace(ACCEPT_RE, '').replace(CHANGES_RE, ''))
+  const text = decodeEntities(rendered.replace(ACCEPT_RE, '').replace(CHANGES_RE, '').replace(NO_FINDINGS_RE, ''))
     .replace(/https?:\/\/\S+/gi, ' ');
   const words = text.match(/[\p{L}\p{N}]+/gu) || [];
   const distinct = new Set(words.filter((w) => /^\p{L}{3,}$/u.test(w)).map((w) => w.toLowerCase()));
@@ -209,7 +221,8 @@ const isTrusted = (association) => TRUSTED_ASSOCIATIONS.has(String(association |
 
 // entries: [{ at, association, body, kind?: 'comment'|'review', state?, commitId? }] (see
 // commentEntries / reviewEntries). Returns what the trusted entries establish, per SHA:
-//   bySha        Map sha -> { verdict: 'acceptable' | 'changes-requested', fromReview } (latest wins)
+//   bySha        Map sha -> { verdict: 'acceptable' | 'changes-requested', fromReview, noFindings }
+//                (latest wins; noFindings: that same body says "No findings on head <sha>")
 //   hiddenOnly   shas that only have a hidden `acceptable` marker somewhere (never a verdict)
 //   thin         shas with a visible "Acceptable to merge on head" whose body lacks review text
 //   bareApprove  head shas of APPROVED reviews that carry no visible acceptable verdict
@@ -253,7 +266,10 @@ function analyze(entries) {
       if (state === 'CHANGES_REQUESTED') note(commit, 'changes-requested');
       else if (state === 'APPROVED' && found.get(commit) !== 'acceptable') bareApprove.add(commit);
     }
-    for (const [sha, verdict] of found) bySha.set(sha, { verdict, fromReview: e.kind === 'review' });
+    const noFindings = new Set([...rendered.matchAll(NO_FINDINGS_RE)].map((m) => m[1].toLowerCase()));
+    for (const [sha, verdict] of found) {
+      bySha.set(sha, { verdict, fromReview: e.kind === 'review', noFindings: noFindings.has(sha) });
+    }
   }
   return { bySha, hiddenOnly, thin, bareApprove, unsafe };
 }
@@ -269,6 +285,7 @@ function latestVerdict(entries, headSha) {
   return {
     verdict: hit ? hit.verdict : null,
     fromReview: hit ? hit.fromReview : false,
+    noFindings: hit ? hit.noFindings : false,
     staleMarker: others,
     hiddenOnly: a.hiddenOnly.has(sha),
     thin: a.thin.has(sha),
@@ -290,9 +307,62 @@ function truncate(s) {
 
 const headVerdict = ({ entries, headSha }) => latestVerdict(entries, headSha);
 
+// Applied only to a result that would otherwise pass. threads: see readThreads; absent or
+// unreadable fails closed.
+function threadGate(result, { threads, noFindings, short }) {
+  if (result.state !== 'success') return result;
+  const fail = (description) => ({ state: 'failure', description: truncate(description) });
+  if (!threads || threads.error) return fail(`Could not read review threads for ${short} (API error); re-run`);
+  if (threads.truncated) return fail(`Too many review threads to check on ${short}`);
+  const many = (n) => `${n} review thread${n === 1 ? '' : 's'}`;
+  if (threads.unanswered > 0) return fail(`${many(threads.unanswered)} ${threads.unanswered === 1 ? 'has' : 'have'} no reply`);
+  if (threads.unresolved > 0) return fail(`${many(threads.unresolved)} ${threads.unresolved === 1 ? 'is' : 'are'} not resolved`);
+  if (threads.total === 0 && !noFindings) {
+    return fail(`No review threads on ${short}: the verdict needs its own line "No findings on head <full sha>"`);
+  }
+  return result;
+}
+
+// Counts over every review thread of the PR, or { error } / { truncated } when that is unknown.
+async function readThreads({ github, owner, repo, number, core }) {
+  const query = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+    repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+      reviewThreads(first: ${THREADS_PER_PAGE}, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { isResolved comments { totalCount } }
+      } } } }`;
+  const counts = { total: 0, unanswered: 0, unresolved: 0 };
+  let cursor = null;
+  try {
+    for (let page = 0; page < MAX_THREAD_PAGES; page++) {
+      const data = await github.graphql(query, { owner, repo, number, cursor });
+      const connection = data.repository.pullRequest.reviewThreads;
+      for (const thread of connection.nodes) {
+        counts.total++;
+        if (!(thread.comments.totalCount >= 2)) counts.unanswered++;
+        if (thread.isResolved !== true) counts.unresolved++;
+      }
+      if (!connection.pageInfo.hasNextPage) return counts;
+      cursor = connection.pageInfo.endCursor;
+    }
+    return { truncated: true };
+  } catch (err) {
+    core.info(`Could not read review threads: ${err.message || err}`);
+    return { error: true };
+  }
+}
+
 // Pure decision. labels: string[]; pushed: true when this run is for a new push.
 // carry: result of the merge-from-base chain walk (see resolveCarry), or null when not attempted.
-function evaluate({ labels, headSha, entries, pushed, carry }) {
+function evaluate({ labels, headSha, entries, pushed, carry, threads }) {
+  const short = String(headSha || '').slice(0, 7);
+  // The verdict that counts is the head's own, or the anchor's when it is carried.
+  const verdictSha = carry && carry.ok ? carry.anchor : headSha;
+  const { noFindings } = latestVerdict(entries, verdictSha);
+  return threadGate(evaluateVerdict({ labels, headSha, entries, pushed, carry }), { threads, noFindings, short });
+}
+
+function evaluateVerdict({ labels, headSha, entries, pushed, carry }) {
   const short = String(headSha || '').slice(0, 7);
   const hasLabel = (labels || []).includes(LABEL);
   if (carry && carry.ok) {
@@ -421,7 +491,7 @@ function prNumberFromContext(context) {
   if (context.eventName === 'issue_comment') {
     return p.issue && p.issue.pull_request ? p.issue.number : null;
   }
-  if (context.eventName === 'pull_request_target' || context.eventName === 'pull_request_review') {
+  if (['pull_request_target', 'pull_request_review', 'pull_request_review_comment'].includes(context.eventName)) {
     return p.pull_request ? p.pull_request.number : null;
   }
   return null;
@@ -431,8 +501,9 @@ function prNumberFromContext(context) {
  * @param {object} opts
  * @param {number} [opts.pullNumber] — override PR number (e.g. update-open-prs republish)
  * @param {boolean} [opts.pushed] — override synchronize semantics (merge-from-base tip update)
+ * @param {boolean} [opts.onlyIfChanged] — post no status when the current one already says the same
  */
-async function run({ github, context, core, walk, pullNumber, pushed: pushedOverride }) {
+async function run({ github, context, core, walk, pullNumber, pushed: pushedOverride, onlyIfChanged }) {
   const number = pullNumber ?? prNumberFromContext(context);
   if (!number) {
     core.info('Not a pull request event; nothing to do.');
@@ -450,12 +521,45 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
     : (context.eventName === 'pull_request_target' && context.payload.action === 'synchronize');
   let labels = (pr.labels || []).map((l) => l.name);
 
-  const comments = await github.paginate(github.rest.issues.listComments, {
-    owner, repo, issue_number: number, per_page: 100,
-  });
-  const reviews = await github.paginate(github.rest.pulls.listReviews, {
-    owner, repo, pull_number: number, per_page: 100,
-  });
+  const serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com';
+  const targetUrl = context.runId
+    ? `${serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`
+    : pr.html_url;
+  const publish = async (result) => {
+    if (!onlyIfChanged || !(await statusIs({ github, owner, repo, sha: headSha, result }))) {
+      await github.rest.repos.createCommitStatus({
+        owner, repo, sha: headSha, state: result.state, context: STATUS_CONTEXT,
+        description: result.description, target_url: targetUrl,
+      });
+    }
+    core.info(`review-gate ${result.state} on ${headSha}: ${result.description}`);
+    if (core.summary) {
+      await core.summary
+        .addRaw(`review-gate **${result.state}** on PR #${number} @ \`${headSha}\`: ${result.description}\n`)
+        .write();
+    }
+    if (result.state !== 'success' && typeof core.setFailed === 'function') {
+      core.setFailed(result.description);
+    }
+    return { headSha, ...result };
+  };
+
+  let comments;
+  let reviews;
+  try {
+    comments = await github.paginate(github.rest.issues.listComments, {
+      owner, repo, issue_number: number, per_page: 100,
+    });
+    reviews = await github.paginate(github.rest.pulls.listReviews, {
+      owner, repo, pull_number: number, per_page: 100,
+    });
+  } catch (err) {
+    core.info(`Could not read comments or reviews: ${err.message || err}`);
+    return publish({
+      state: 'failure',
+      description: truncate(`Could not read PR comments or reviews for ${headSha.slice(0, 7)} (API error); re-run`),
+    });
+  }
   const entries = [...commentEntries(comments), ...reviewEntries(reviews)];
 
   // Review path: a visible acceptable verdict posted as a PR review auto-adds the label.
@@ -501,7 +605,8 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
     }
   }
 
-  let result = evaluate({ labels, headSha, entries, pushed, carry });
+  const threads = await readThreads({ github, owner, repo, number, core });
+  let result = evaluate({ labels, headSha, entries, pushed, carry, threads });
   // A failed removal must never pass the gate: the label is still stale, or the
   // verdict is missing. evaluate() already fails in those cases; this is a guard.
   if (removalFailed && result.state === 'success') {
@@ -510,29 +615,40 @@ async function run({ github, context, core, walk, pullNumber, pushed: pushedOver
       description: truncate(`Failed to remove stale ${LABEL}; ${String(headSha || '').slice(0, 7)} not cleared`),
     };
   }
-  const serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com';
-  const targetUrl = context.runId
-    ? `${serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`
-    : pr.html_url;
-  await github.rest.repos.createCommitStatus({
-    owner, repo, sha: headSha, state: result.state, context: STATUS_CONTEXT,
-    description: result.description, target_url: targetUrl,
-  });
-  core.info(`review-gate ${result.state} on ${headSha}: ${result.description}`);
-  if (core.summary) {
-    await core.summary
-      .addRaw(`review-gate **${result.state}** on PR #${number} @ \`${headSha}\`: ${result.description}\n`)
-      .write();
+  return publish(result);
+}
+
+// True only when the newest review-gate status on the commit already says exactly this.
+async function statusIs({ github, owner, repo, sha, result }) {
+  try {
+    const { data } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: sha, per_page: 100 });
+    const current = data.find((s) => s.context === STATUS_CONTEXT);
+    return Boolean(current) && current.state === result.state && current.description === result.description;
+  } catch {
+    return false;
   }
-  if (result.state !== 'success' && typeof core.setFailed === 'function') {
-    core.setFailed(result.description);
+}
+
+// Scheduled re-evaluation of every open PR (thread resolution raises no event). A red PR does not
+// fail the job; a PR that could not be evaluated does, after the others are done.
+async function sweep({ github, context, core, walk }) {
+  const { owner, repo } = context.repo;
+  const pulls = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
+  const quiet = { info: (message) => core.info(message) };
+  const broken = [];
+  for (const { number } of pulls) {
+    try {
+      await run({ github, context, core: quiet, walk, pullNumber: number, pushed: false, onlyIfChanged: true });
+    } catch (err) {
+      broken.push(`#${number}: ${err.message || err}`);
+    }
   }
-  return { headSha, ...result };
+  if (broken.length > 0) core.setFailed(`review-gate sweep could not evaluate ${broken.join('; ')}`);
 }
 
 module.exports = {
   LABEL, STATUS_CONTEXT, MARKER_RE, ACCEPT_RE, CHANGES_RE, MIN_REVIEW_CHARS, MIN_REVIEW_WORDS,
   stripQuotedAndFenced, renderedText, parseMarkers, analyze, latestVerdict, latestVerdictsBySha,
   headVerdict, evaluate, commentEntries, reviewEntries, shouldRemoveLabel, resolveCarry,
-  prNumberFromContext, run,
+  prNumberFromContext, run, sweep, threadGate, readThreads, NO_FINDINGS_RE, MAX_THREAD_PAGES,
 };
