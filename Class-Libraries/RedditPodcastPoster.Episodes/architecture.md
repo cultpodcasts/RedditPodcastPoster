@@ -426,7 +426,7 @@ episode-number match uses the regex number. An equal number is title evidence, n
 gives it the title slot (`FuzzyTitlePoints`) only when both lengths are known and agree within max(60 s, 5%), and every
 strategy still needs the existing duration gate and the threshold score (`requireStrongScore` is unchanged). So a
 compilation, a livestream replay or a shorter other-season upload of the same number is rejected; a same-length upload of
-the same number from another season cannot be told apart and needs a curator to attach the right video. A podcast without a
+the same number from another season cannot be told apart and needs a curator to attach the right video. This is an accepted limitation (#1677 item 1, option B): requiring the number to be unique in the podcast, or comparing a captured season, could drop true matches. A podcast without a
 regex keeps its existing matching, with no new veto. The catalogue matcher (`CatalogueLookup.EpisodeMatchRegex`) uses the
 regex first and falls back to the ep / # / part markers. A YouTube video already carried (`ids.youtube`, or the video id in `services.youtube.url` for a pre-backfill row) by any other
 episode of the podcast, read by an id-only projection in `YouTubeItemResolver` (not just the episodes in the request),
