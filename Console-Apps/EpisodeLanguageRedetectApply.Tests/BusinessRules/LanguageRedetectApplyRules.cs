@@ -56,9 +56,10 @@ public sealed class LanguageRedetectApplyRules : IDisposable
     public void Dispose() => Directory.Delete(_directory, true);
 
     private string PlanFile => Path.Combine(_directory, "plan.json");
-    private string RevertFile(LanguagePlan plan) =>
-        Path.Combine(_directory, $"plan.revert-{plan.ApprovalPhrase().Split(' ')[^1]}.json");
+    private string[] Records(string kind) =>
+        Directory.GetFiles(_directory, $"plan.{kind}-*.json").Order(StringComparer.Ordinal).ToArray();
 
+    private static LanguagePlan Load(string file) => LanguagePlan.FromJson(File.ReadAllText(file));
     private string Backup => Path.Combine(_directory, "dump");
 
     private Episode GivenEpisode(string? language = null)
@@ -81,8 +82,8 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         _mocker.GetMock<IEpisodeRepository>()
             .Setup(r => r.GetByPodcastId(_podcast.Id, It.IsAny<Expression<Func<Episode, bool>>>(),
                 It.IsAny<Expression<Func<Episode, EpisodeLanguageRow>>>()))
-            .Returns(_episodes.Values.Select(e => new EpisodeLanguageRow
-                { Id = e.Id, Title = e.Title, Description = e.Description, Language = e.Language }).ToAsyncEnumerable());
+            .Returns((Guid _, Expression<Func<Episode, bool>> where, Expression<Func<Episode, EpisodeLanguageRow>> select) =>
+                _episodes.Values.AsQueryable().Where(where).Select(select).ToArray().ToAsyncEnumerable());
     }
 
     private LanguagePlan GivenPlan(string? newLanguage, params Episode[] episodes)
@@ -123,6 +124,27 @@ public sealed class LanguageRedetectApplyRules : IDisposable
             customise?.Invoke(r);
         });
 
+    private Task<(int Exit, string Output)> Revert(string record)
+    {
+        File.Copy(record, PlanFile, true);
+        return Apply(Load(record));
+    }
+
+    private void GivenWriteOutcome(Guid? refused, bool accepted) =>
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>()
+            .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Uri _, Guid _, Guid id, string? language, CancellationToken _) =>
+            {
+                if (!accepted && id == refused)
+                {
+                    return false;
+                }
+
+                _episodes[id].Language = language;
+                return true;
+            });
+
     private void VerifyNothingWritten()
     {
         _mocker.GetMock<ICuratorEpisodeLanguageClient>().Verify(
@@ -141,13 +163,18 @@ public sealed class LanguageRedetectApplyRules : IDisposable
     }
 
     [Fact(DisplayName =
-        "A plan holds only authoritative disagreements in the asked-for language, and making it writes nothing to " +
-        "the catalogue, because a curator reviews every episode before any write (#1966).")]
+        "A plan holds only authoritative disagreements in the asked-for language, never a weak one or a removed " +
+        "episode, and making it writes nothing to the catalogue (#1966).")]
     public async Task plan_holds_authoritative_rows_only_and_writes_nothing()
     {
         // Arrange
-        var english = GivenEpisode();
-        var alreadySwahili = GivenEpisode("sw");
+        var first = GivenEpisode();
+        var second = GivenEpisode();
+        var weak = GivenEpisode();
+        weak.Description = "na ya";
+        var removed = GivenEpisode();
+        removed.Removed = true;
+        GivenEpisode("sw");
         GivenDetection("sw");
 
         // Act
@@ -155,10 +182,9 @@ public sealed class LanguageRedetectApplyRules : IDisposable
 
         // Assert
         exit.Should().Be(LanguageApplyProcessor.ExitOk);
-        var item = LanguagePlan.FromJson(File.ReadAllText(PlanFile)).Items.Should().ContainSingle().Subject;
-        item.EpisodeId.Should().Be(english.Id).And.NotBe(alreadySwahili.Id);
-        item.OldLanguage.Should().BeNull();
-        item.NewLanguage.Should().Be("sw");
+        var items = Load(PlanFile).Items;
+        items.Select(i => i.EpisodeId).Should().BeEquivalentTo([first.Id, second.Id]);
+        items.Should().OnlyContain(i => i.OldLanguage == null && i.NewLanguage == "sw");
         VerifyNothingWritten();
     }
 
@@ -195,8 +221,8 @@ public sealed class LanguageRedetectApplyRules : IDisposable
     }
 
     [Fact(DisplayName =
-        "Without --apply a plan is only dry-run: nothing is written to the catalogue, a revert file holds the old " +
-        "values and the approval phrase for that exact list is printed.")]
+        "Without --apply a plan is only dry-run: nothing is written to the catalogue, no revert record is made and " +
+        "the approval phrase for that exact list is printed.")]
     public async Task dry_run_is_the_default()
     {
         // Arrange
@@ -208,10 +234,7 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         // Assert
         exit.Should().Be(LanguageApplyProcessor.ExitOk);
         output.Should().Contain("DRY RUN").And.Contain(plan.ApprovalPhrase()).And.Contain("1 of 1 would change");
-        var revert = LanguagePlan.FromJson(File.ReadAllText(RevertFile(plan)));
-        revert.Revert.Should().BeTrue();
-        revert.Items.Single().NewLanguage.Should().BeNull();
-        revert.Items.Single().OldLanguage.Should().Be("sw");
+        Records("revert").Should().BeEmpty();
         VerifyNothingWritten();
     }
 
@@ -297,7 +320,7 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         output.Should().Contain("1 written and read back");
         _mocker.GetMock<ICuratorEpisodeLanguageClient>().Verify(c => c.SetLanguage(
             It.IsAny<Uri>(), _podcast.Id, episode.Id, "sw", It.IsAny<CancellationToken>()), Times.Once);
-        File.Exists(RevertFile(plan)).Should().BeTrue();
+        Records("revert").Should().ContainSingle();
         VerifyNoCosmosWrite();
     }
 
@@ -347,41 +370,271 @@ public sealed class LanguageRedetectApplyRules : IDisposable
     }
 
     [Fact(DisplayName =
-        "Dry-running an edited plan leaves the earlier revert file in place, so old values already needed are kept.")]
-    public async Task an_edited_plan_keeps_the_earlier_revert_file()
+        "The revert record holds only what the run wrote, so an episode a curator had already set keeps that " +
+        "language when the record is reverted.")]
+    public async Task revert_leaves_a_curators_own_change()
     {
         // Arrange
-        var first = GivenPlan("sw", GivenEpisode(), GivenEpisode());
-        await Run();
+        var byTool = GivenEpisode();
+        var byCurator = GivenEpisode();
+        var plan = GivenPlan("sw", byTool, byCurator);
+        GivenBackup(byTool, byCurator);
+        byCurator.Language = "sw";
+        await Apply(plan);
+        var record = Records("revert").Single();
 
         // Act
-        var second = GivenPlan("sw", GivenEpisode());
-        await Run();
-
-        // Assert
-        LanguagePlan.FromJson(File.ReadAllText(RevertFile(first))).Items.Should().HaveCount(2);
-        File.Exists(RevertFile(second)).Should().BeTrue();
-    }
-
-    [Fact(DisplayName =
-        "A revert plan puts the old language back, with null meaning English, after its own approval phrase.")]
-    public async Task revert_restores_english_as_null()
-    {
-        // Arrange
-        var episode = GivenEpisode("sw");
-        var revert = new LanguagePlan(false,
-                [new LanguagePlanItem(_podcast.Id, _podcast.Name, episode.Id, episode.Title, "", null, "sw", "")])
-            .Reversed();
-        File.WriteAllText(PlanFile, revert.ToJson());
-
-        // Act
-        var (exit, _) = await Apply(revert, r => r.BackupDirectory = null);
+        var (exit, _) = await Revert(record);
 
         // Assert
         exit.Should().Be(LanguageApplyProcessor.ExitOk);
-        revert.ApprovalPhrase().Should().StartWith("REVERT-LANGUAGE 1 ");
+        Load(record).Items.Select(i => i.EpisodeId).Should().Equal(byTool.Id);
+        byTool.Language.Should().BeNull();
+        byCurator.Language.Should().Be("sw");
+    }
+
+    [Fact(DisplayName =
+        "A run that stopped and was run again keeps each run's record, so reverting them restores every episode " +
+        "either run wrote.")]
+    public async Task revert_covers_a_partial_stop_and_rerun()
+    {
+        // Arrange
+        var first = GivenEpisode();
+        var second = GivenEpisode();
+        var plan = GivenPlan("sw", first, second);
+        GivenBackup(first, second);
+        GivenWriteOutcome(second.Id, accepted: false);
+        var (stopped, _) = await Apply(plan);
+        GivenWriteOutcome(null, accepted: true);
+        await Apply(plan);
+        var records = Records("revert");
+
+        // Act
+        foreach (var record in records)
+        {
+            await Revert(record);
+        }
+
+        // Assert
+        stopped.Should().Be(LanguageApplyProcessor.ExitFailed);
+        records.Should().HaveCount(2);
+        records.SelectMany(r => Load(r).Items).Select(i => i.EpisodeId).Should().BeEquivalentTo([first.Id, second.Id]);
+        first.Language.Should().BeNull();
+        second.Language.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "A refused, failed or timed-out write stops the run with a STOPPED line; a write that may have landed stays " +
+        "in the record and a refused one does not.")]
+    [InlineData("refused", 0)]
+    [InlineData("failed", 1)]
+    [InlineData("timeout", 1)]
+    public async Task a_write_that_does_not_succeed_stops_the_run(string outcome, int recorded)
+    {
+        // Arrange
+        var first = GivenEpisode();
+        var second = GivenEpisode();
+        var plan = GivenPlan("sw", first, second);
+        GivenBackup(first, second);
+        var setup = _mocker.GetMock<ICuratorEpisodeLanguageClient>()
+            .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()));
+        if (outcome == "refused")
+        {
+            setup.ReturnsAsync(false);
+        }
+        else
+        {
+            setup.ThrowsAsync(outcome == "failed" ? new HttpRequestException("down") : new TaskCanceledException("slow"));
+        }
+
+        // Act
+        var (exit, output) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitFailed);
+        output.Should().Contain("STOPPED").And.Contain("0 written before it");
+        Records("revert").SelectMany(r => Load(r).Items).Should().HaveCount(recorded);
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>().Verify(c => c.SetLanguage(
+            It.IsAny<Uri>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A revert puts the old language back, with null meaning English, after its own approval phrase, and writes " +
+        "a record that applies it again.")]
+    public async Task revert_restores_english_and_records_a_redo()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        GivenBackup(episode);
+        await Apply(plan);
+        var record = Records("revert").Single();
+
+        // Act
+        var (exit, _) = await Revert(record);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitOk);
+        Load(record).ApprovalPhrase().Should().StartWith("REVERT-LANGUAGE 1 ");
         episode.Language.Should().BeNull();
+        var redo = Load(Records("redo").Single());
+        redo.Revert.Should().BeFalse();
+        redo.Items.Single().NewLanguage.Should().Be("sw");
         VerifyNoCosmosWrite();
+    }
+
+    [Fact(DisplayName =
+        "A revert may use the apply's dump however old it is, but is refused when the dump does not hold the " +
+        "language being restored, so a hand-made revert file cannot set any language.")]
+    public async Task revert_needs_the_dump_that_holds_the_restored_language()
+    {
+        // Arrange
+        var episode = GivenEpisode("sw");
+        var forged = new LanguagePlan(true,
+            [new LanguagePlanItem(_podcast.Id, _podcast.Name, episode.Id, episode.Title, "", "sw", "fr", "")]);
+        File.WriteAllText(PlanFile, forged.ToJson());
+        GivenBackup(episode);
+
+        // Act
+        var (exit, output) = await Apply(forged);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitRefused);
+        output.Should().Contain("The backup holds");
+        VerifyNothingWritten();
+    }
+
+    [Fact(DisplayName =
+        "Apply is refused when the backup holds a different language from the one the plan replaces.")]
+    public async Task apply_needs_a_backup_that_matches_the_old_language()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        episode.Language = "fr";
+        GivenBackup(episode);
+        episode.Language = null;
+
+        // Act
+        var (exit, _) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitRefused);
+        VerifyNothingWritten();
+    }
+
+    [Fact(DisplayName =
+        "An approval phrase is bound to the exact list: after one item changes, with the same count, the old phrase " +
+        "is refused.")]
+    public async Task an_old_phrase_is_refused_after_the_plan_changes()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var approved = GivenPlan("sw", episode);
+        GivenPlan("fr", episode);
+        GivenBackup(episode);
+
+        // Act
+        var (exit, _) = await Apply(approved);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitRefused);
+        VerifyNothingWritten();
+    }
+
+    [Fact(DisplayName = "Apply is refused without a curator token.")]
+    public async Task apply_needs_a_token()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        GivenBackup(episode);
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>().Setup(c => c.HasToken).Returns(false);
+
+        // Act
+        var (exit, _) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitRefused);
+        VerifyNothingWritten();
+    }
+
+    [Fact(DisplayName = "Apply is refused for a non-https API, because the token is sent to it.")]
+    public async Task apply_needs_https()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        GivenBackup(episode);
+
+        // Act
+        var (exit, _) = await Apply(plan, r => r.Api = "http://api.example.test");
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitRefused);
+        VerifyNothingWritten();
+    }
+
+    [Theory(DisplayName =
+        "A hand-edited plan cannot set an unreviewed language, English or a code the detector never returns.")]
+    [InlineData("da")]
+    [InlineData("st")]
+    [InlineData("en")]
+    [InlineData("xx")]
+    [InlineData(null)]
+    public async Task apply_refuses_a_language_it_does_not_set(string? language)
+    {
+        // Arrange
+        var episode = GivenEpisode("fr");
+        var plan = GivenPlan(language, episode);
+        GivenBackup(episode);
+
+        // Act
+        var (exit, _) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitRefused);
+        VerifyNothingWritten();
+    }
+
+    [Fact(DisplayName = "A plan that lists an episode twice is refused.")]
+    public async Task apply_refuses_a_duplicate_episode()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode, episode);
+        GivenBackup(episode);
+
+        // Act
+        var (exit, _) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitRefused);
+        VerifyNothingWritten();
+    }
+
+    [Theory(DisplayName = "Apply skips an episode that is removed or already in the target language, without writing.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task apply_skips_removed_and_already_set(bool removed)
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        GivenBackup(episode);
+        episode.Removed = removed;
+        episode.Language = removed ? null : "sw";
+
+        // Act
+        var (exit, output) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitOk);
+        output.Should().Contain("1 skipped");
+        Records("revert").Should().BeEmpty();
+        VerifyNothingWritten();
     }
 
     [Theory(DisplayName =

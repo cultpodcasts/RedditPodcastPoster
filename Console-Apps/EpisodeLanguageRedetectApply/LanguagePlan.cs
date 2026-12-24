@@ -35,8 +35,9 @@ public sealed record LanguagePlan(bool Revert, List<LanguagePlanItem> Items)
         return $"{(Revert ? "REVERT" : "APPLY")}-LANGUAGE {Items.Count} {hash[..12]}";
     }
 
+    /// <summary>The plan that undoes this one. Undoing a revert is an ordinary apply again.</summary>
     public LanguagePlan Reversed() =>
-        new(true, Items.Select(i => i with { OldLanguage = i.NewLanguage, NewLanguage = i.OldLanguage }).ToList());
+        new(!Revert, Items.Select(i => i with { OldLanguage = i.NewLanguage, NewLanguage = i.OldLanguage }).ToList());
 
     public string ToJson() => JsonSerializer.Serialize(this, Options);
 

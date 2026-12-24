@@ -25,7 +25,7 @@ public class LanguageApplyRequest
     public string? Approval { get; set; }
 
     [Option("backup-dir", Required = false,
-        HelpText = "CosmosDbDownloader folder made in the last 12 hours; must hold every planned episode.")]
+        HelpText = "CosmosDbDownloader folder holding every planned episode: under 12 hours old to apply; the apply's own dump to revert.")]
     public string? BackupDirectory { get; set; }
 
     [Option("max-per-podcast", Required = false, Default = 25, HelpText = "Most changes allowed for one podcast.")]

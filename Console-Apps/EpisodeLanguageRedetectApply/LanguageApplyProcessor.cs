@@ -1,16 +1,18 @@
+using System.Globalization;
 using System.Text.Json;
 using EpisodeLanguageRedetectReport;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.UrlSubmission.Languages;
 
 namespace EpisodeLanguageRedetectApply;
 
 /// <summary>
 /// #1966 (slice B of #1957): sets <c>Episode.Language</c> on reviewed episodes only. Three steps: make a plan from
-/// the report's authoritative disagreements; dry-run the (possibly edited) plan, which writes the revert file and
-/// prints its approval phrase; apply it with that phrase and a fresh backup. It never changes a podcast, its
+/// the report's authoritative disagreements; dry-run the (possibly edited) plan, which prints its approval phrase;
+/// apply it with that phrase and a backup. Each apply run records what it wrote, as the plan that undoes it. It never changes a podcast, its
 /// default language or any other episode field.
 /// </summary>
 public class LanguageApplyProcessor(
@@ -148,14 +150,10 @@ public class LanguageApplyProcessor(
         }
 
         output.WriteLine($"{changes} of {plan.Items.Count} would change.");
-        if (!plan.Revert)
-        {
-            var revertFile = await WriteRevert(request.Plan, plan, cancellationToken);
-            output.WriteLine($"Revert file: '{revertFile}'.");
-        }
-
-        output.WriteLine($"To apply exactly this list: --plan <file> --apply --approval \"{plan.ApprovalPhrase()}\"" +
-                         (plan.Revert ? string.Empty : " --backup-dir <today's CosmosDbDownloader folder>"));
+        output.WriteLine($"To apply exactly this list: --plan <file> --apply --approval \"{plan.ApprovalPhrase()}\" " +
+                         (plan.Revert
+                             ? "--backup-dir <the dump used for the apply being reverted>"
+                             : "--backup-dir <today's CosmosDbDownloader folder>"));
         return ExitOk;
     }
 
@@ -178,23 +176,31 @@ public class LanguageApplyProcessor(
             return Refuse(output, "No curator token: set the user secret 'curator:token' to a fresh one.");
         }
 
-        // A revert restores what the apply's backup and revert file recorded, so it needs no second backup.
-        if (!plan.Revert && BackupProblem(request.BackupDirectory, plan) is { } problem)
+        if (BackupProblem(request.BackupDirectory, plan) is { } problem)
         {
             return Refuse(output, problem);
         }
 
-        if (!plan.Revert)
-        {
-            output.WriteLine($"Revert file: '{await WriteRevert(request.Plan, plan, cancellationToken)}'.");
-        }
+        return await Write(request.Plan, plan, api, output, cancellationToken);
+    }
 
-        var written = 0;
+    /// <summary>
+    /// Writes the plan's changes. The record of this run holds only what this run wrote, or may have written: an item
+    /// goes in before its request, so an interrupted run keeps it, and comes out if the route refused it and the
+    /// episode is unchanged. Skipped items never go in, so undoing the record leaves other people's edits alone.
+    /// </summary>
+    private async Task<int> Write(
+        string planFile, LanguagePlan plan, Uri api, TextWriter output, CancellationToken cancellationToken)
+    {
+        var record = NewRecordPath(planFile, plan);
+        var written = new List<LanguagePlanItem>();
+        var count = 0;
         var skipped = 0;
+        output.WriteLine($"Record of this run (the plan that undoes it): '{record}'.");
         foreach (var item in plan.Items)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (state, _) = await Check(item);
+            var (state, current) = await Check(item);
             if (state != ItemState.WouldChange)
             {
                 skipped++;
@@ -202,33 +208,47 @@ public class LanguageApplyProcessor(
                 continue;
             }
 
+            written.Add(item with { OldLanguage = current });
+            SaveRecord(record, plan, written);
+
             bool accepted;
             try
             {
                 accepted = await curator.SetLanguage(
                     api, item.PodcastId, item.EpisodeId, item.NewLanguage, cancellationToken);
             }
-            catch (HttpRequestException e)
+            catch (Exception e) when (e is HttpRequestException ||
+                                      (e is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
-                return Stop(output, item, $"the request failed ({e.Message})", written);
-            }
-
-            if (!accepted)
-            {
-                return Stop(output, item, "the PATCH was not accepted", written);
+                return Stop(output, item,
+                    $"the request failed or timed out, so this write is unconfirmed (it is in the record): {e.Message}",
+                    count, record);
             }
 
             var after = await episodeRepository.GetEpisode(item.PodcastId, item.EpisodeId);
-            if (after is null || !Same(after.Language, item.NewLanguage))
+            var changed = after is not null && Same(after.Language, item.NewLanguage);
+            if (!accepted)
             {
-                return Stop(output, item, "the read-back does not show the new language", written);
+                if (after is not null && !changed)
+                {
+                    written.RemoveAt(written.Count - 1);
+                    SaveRecord(record, plan, written);
+                }
+
+                return Stop(output, item, "the PATCH was not accepted", count, record);
             }
 
-            written++;
-            output.WriteLine($"    written {Label(item.OldLanguage)} -> {Label(item.NewLanguage)} | {item.Title} ({item.EpisodeId})");
+            if (!changed)
+            {
+                return Stop(output, item,
+                    "the read-back does not show the new language (the write is in the record)", count, record);
+            }
+
+            count++;
+            output.WriteLine($"    written {Label(current)} -> {Label(item.NewLanguage)} | {item.Title} ({item.EpisodeId})");
         }
 
-        output.WriteLine($"Done: {written} written and read back, {skipped} skipped.");
+        output.WriteLine($"Done: {count} written and read back, {skipped} skipped.");
         return ExitOk;
     }
 
@@ -270,12 +290,23 @@ public class LanguageApplyProcessor(
             return "The plan lists an episode twice.";
         }
 
-        if (!plan.Revert &&
-            plan.Items.FirstOrDefault(i => i.NewLanguage is not null &&
-                                           LanguageComparison.DefaultUnreviewed.Contains(
-                                               LanguageComparison.StoredCode(i.NewLanguage))) is { } unreviewed)
+        // A revert restores whatever was there, which the backup proves; only an apply chooses a language.
+        if (!plan.Revert)
         {
-            return $"'{unreviewed.NewLanguage}' has no native-reviewed word list: it cannot be applied (#1966).";
+            if (plan.Items.FirstOrDefault(i => i.NewLanguage is not null &&
+                                               LanguageComparison.DefaultUnreviewed.Contains(i.NewLanguage)) is
+                { } unreviewed)
+            {
+                return $"'{unreviewed.NewLanguage}' has no native-reviewed word list: it cannot be applied (#1966).";
+            }
+
+            if (plan.Items.FirstOrDefault(i => i.NewLanguage is null ||
+                                               !CatalogueLanguageDetector.DetectableCodes.Contains(i.NewLanguage)) is
+                { } unknown)
+            {
+                return $"'{Label(unknown.NewLanguage)}' is not a language code this tool sets " +
+                       $"(episode {unknown.EpisodeId}).";
+            }
         }
 
         var over = plan.Items.GroupBy(i => i.PodcastId).FirstOrDefault(g => g.Count() > maxPerPodcast);
@@ -284,12 +315,17 @@ public class LanguageApplyProcessor(
             : $"'{over.First().PodcastName}' has {over.Count()} changes, over the cap of {maxPerPodcast} (--max-per-podcast).";
     }
 
-    /// <summary>Every planned episode must be in the dump, written recently, with the language the plan replaces.</summary>
+    /// <summary>
+    /// Every planned episode must be in the dump with the language from before the apply: the one an apply replaces,
+    /// or the one a revert restores. An apply also needs the dump to be recent; a revert uses the apply's dump.
+    /// </summary>
     private string? BackupProblem(string? directory, LanguagePlan plan)
     {
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
         {
-            return "--apply needs --backup-dir: a CosmosDbDownloader folder made in the last 12 hours.";
+            return plan.Revert
+                ? "A revert needs --backup-dir: the dump used for the apply it reverts."
+                : "--apply needs --backup-dir: a CosmosDbDownloader folder made in the last 12 hours.";
         }
 
         var oldest = timeProvider.GetUtcNow().UtcDateTime - BackupAge;
@@ -301,7 +337,7 @@ public class LanguageApplyProcessor(
                 return $"The backup has no file for episode {item.EpisodeId}.";
             }
 
-            if (File.GetLastWriteTimeUtc(file) < oldest)
+            if (!plan.Revert && File.GetLastWriteTimeUtc(file) < oldest)
             {
                 return $"The backup file for episode {item.EpisodeId} is over 12 hours old. Take a new dump.";
             }
@@ -317,31 +353,49 @@ public class LanguageApplyProcessor(
                 return $"The backup file for episode {item.EpisodeId} is not readable JSON.";
             }
 
-            if (!Same(backedUp, item.OldLanguage))
+            var expected = plan.Revert ? item.NewLanguage : item.OldLanguage;
+            if (!Same(backedUp, expected))
             {
-                return $"The backup holds '{Label(backedUp)}' for episode {item.EpisodeId}, not '{Label(item.OldLanguage)}'.";
+                return $"The backup holds '{Label(backedUp)}' for episode {item.EpisodeId}, not '{Label(expected)}'.";
             }
         }
 
         return null;
     }
 
-    /// <summary>
-    /// Written before anything changes. The name carries the plan's hash, so a later edit of the plan cannot
-    /// overwrite the revert file of an earlier apply. Items never applied show as already set when it is run.
-    /// </summary>
-    private static async Task<string> WriteRevert(
-        string planFile, LanguagePlan plan, CancellationToken cancellationToken)
+    /// <summary>One record per run, so a rerun or an edited plan never overwrites what an earlier run wrote.</summary>
+    private string NewRecordPath(string planFile, LanguagePlan plan)
     {
-        var path = Path.ChangeExtension(planFile, $".revert-{plan.ApprovalPhrase().Split(' ')[^1]}.json");
-        await File.WriteAllTextAsync(path, plan.Reversed().ToJson(), cancellationToken);
+        var kind = plan.Revert ? "redo" : "revert";
+        var stamp = timeProvider.GetUtcNow().UtcDateTime.ToString("yyyyMMddTHHmmssfff'Z'", CultureInfo.InvariantCulture);
+        var path = Path.ChangeExtension(planFile, $".{kind}-{stamp}.json");
+        for (var n = 2; File.Exists(path); n++)
+        {
+            path = Path.ChangeExtension(planFile, $".{kind}-{stamp}-{n}.json");
+        }
+
         return path;
     }
 
-    private int Stop(TextWriter output, LanguagePlanItem item, string reason, int written)
+    private static void SaveRecord(string path, LanguagePlan plan, List<LanguagePlanItem> written)
+    {
+        if (written.Count == 0)
+        {
+            File.Delete(path);
+            return;
+        }
+
+        var temporary = path + ".tmp";
+        File.WriteAllText(temporary, new LanguagePlan(plan.Revert, written).Reversed().ToJson());
+        File.Move(temporary, path, true);
+    }
+
+    private int Stop(TextWriter output, LanguagePlanItem item, string reason, int written, string record)
     {
         logger.LogError("Language apply stopped at episode {EpisodeId}: {Reason}.", item.EpisodeId, reason);
-        output.WriteLine($"STOPPED at {item.Title} ({item.EpisodeId}): {reason}. {written} written before it.");
+        output.WriteLine(
+            $"STOPPED at {item.Title} ({item.EpisodeId}): {reason}. {written} written before it. " +
+            (File.Exists(record) ? $"Record: '{record}'." : "Nothing to undo from this run."));
         return ExitFailed;
     }
 

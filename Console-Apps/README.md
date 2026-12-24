@@ -382,7 +382,7 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 | `-l, --language` | Target language code; repeatable. Unreviewed lists are refused |
 | `--apply` | Write. Without it nothing is written to the catalogue |
 | `--approval` | The phrase the dry run printed for this exact plan |
-| `--backup-dir` | CosmosDbDownloader folder under 12 hours old (not needed to revert) |
+| `--backup-dir` | CosmosDbDownloader folder: under 12 hours old to apply; the apply's own dump to revert |
 | `--max-per-podcast` | Cap per podcast (default `25`) |
 | `--api` | Curator API (default `https://api.cultpodcasts.com`) |
 
