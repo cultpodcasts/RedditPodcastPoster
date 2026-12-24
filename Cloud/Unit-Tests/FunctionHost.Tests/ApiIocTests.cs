@@ -27,6 +27,7 @@ public class ApiIocTests
     public static IEnumerable<object[]> EntryPoints =>
     [
         [typeof(IGetPodcastHandler)],
+        [typeof(IGetPodcastMergePreviewHandler)],
         [typeof(IPostPodcastHandler)],
         [typeof(IGetTvShowHandler)],
         [typeof(IPostTvShowHandler)],
@@ -70,6 +71,7 @@ public class ApiIocTests
         [typeof(IPutDiscoveryScheduleHandler)],
         [typeof(IGetXPostOrderHandler)],
         [typeof(IPutXPostOrderHandler)],
+        [typeof(IGetXPostQueueHandler)],
         [typeof(IGetSupportedLanguagesHandler)],
         [typeof(IPostSupportedLanguagesHandler)],
         [typeof(IDeleteSupportedLanguagesHandler)],
