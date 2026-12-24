@@ -4,6 +4,7 @@
 
 Azure `HandleRequest` checks JWT **`permissions`** / OAuth **`scope`** via `ClientPrincipal.HasScope` — not ID-token roles. Submit URL: `["curate", "submit"]` on `SubmitUrlController`.
 
+- **MCP read routes** (cultpodcasts/Api#455): `GET elimination-terms` and `GET title-casing-rules/{language}` use `HandleMcpReadRequest`. They take an Api-audience token with `admin` or `read:mcp`, or a token for the MCP resource (`<api audience>/mcp`) with `use:mcp` **and** `admin`. Every other route accepts the Api audience alone; never use it for a command.
 - Cross-repo map: [`website/cultpodcasts/docs/auth0-roles-and-permissions.md`](../../website/cultpodcasts/docs/auth0-roles-and-permissions.md)
 - Discovery curation: [`docs/discovery-curation-api.md`](docs/discovery-curation-api.md)
 - Weekly hubs-only sitemap (R2 publisher, served by the website): [`docs/sitemap.md`](docs/sitemap.md)
