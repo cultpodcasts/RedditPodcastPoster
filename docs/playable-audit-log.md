@@ -1,6 +1,6 @@
 # Playable audit log: design and cost note (#1937)
 
-Status: **revised 22 Dec 2026 (#1988), awaiting Jon on the open items below. No code, no infra.** Slice 1 of #1937. Build slices are separate tickets, created only after the open items are answered. The first version (PR #1969) proposed a dedicated `PlayableAuditLog` container; Jon replaced it with an embedded member (below).
+Status: **updated 24 Dec 2026 with Jon's 23 Dec decisions and the agent audit plan (Api#412). The original open items are all answered; three new ones are listed below. No code, no infra.** Slice 1 of #1937. Build slices are separate tickets. The first version (PR #1969) proposed a dedicated `PlayableAuditLog` container; Jon replaced it with an embedded member (#1988).
 
 Jon, 20 Dec 2026: every update to a playable (episode, TV episode, news report, film) gains an audit entry (who / what / when / details); curator edits and every system write count; **no no-op writes** (a write that changes nothing must not happen, so no `_ts` bump and no entry). Lazy start: the log begins on a playable's first update after the feature ships; no backfill.
 
@@ -8,28 +8,32 @@ Jon, 22 Dec 2026 (side chat): "no auditEntry container. let's have it as a membe
 
 ## Decisions
 
-Signed by Jon (22 Dec 2026), no longer open:
+Signed by Jon, no longer open (22 Dec 2026 in a side chat; 23 Dec 2026 in comments on #1937):
 
 | # | Decision | Outcome |
 |---|----------|---------|
-| D1 | Storage | **Embedded** `auditLog: AuditRecord[]` on each playable. No `PlayableAuditLog` container, no bicep, no `CosmosDbSettings` entry |
+| D1 | Storage | **Embedded** `auditLog: AuditRecord[]` on each playable. No `PlayableAuditLog` container |
 | D2 | Failure semantics | Moot: the record is in the same document write as the update, so they succeed or fail together |
-| D3 | Retention | No per-item `ttl`. Cap the array and prune the oldest on write (cap value still open, see below) |
+| D3 | Retention | **Full history: no cap, no pruning, no `ttl`** (23 Dec; replaces the capped array). "we are only logging when a change is made" |
 | D4 | `lastUpdate` stamp | Dropped. The newest `auditLog` entry stands for it |
-| D6 | Backups | Included automatically: CosmosDbDownloader dumps the playable containers, so the member goes with them. No catalogue change |
+| D5 | Unattributed writes | Save, record `system:unattributed`, warn. A business-rules test fails the build for any known host that does not set an actor |
+| D6 | Backups | Included automatically: CosmosDbDownloader dumps the playable containers |
 | D7 | Diff policy | 256 chars per value, 1 KB per record |
-| Saves | Full-entity saves | Accepted for now. Patch-based writes are a later follow-up and do not block this work |
+| D8 | Read surface | Per playable only. No cross-playable feed or projection |
+| D9 | Build order | The no-op write skip ships first, on its own, after the read-only write probe |
+| D10 | Curator edit that changes nothing | **An outcome saying nothing changed** (no write, no record), and the website shows it. Website edit forms that send a whole record are to be found and changed to send only the change |
+| D11 | Task names | The proposed set (under Who) |
+| Saves | Full-entity saves | Accepted for now. Patch-based writes are a later follow-up |
 
-**Still open for Jon** (only these):
+## Open decisions
 
-| # | Decision | Recommendation |
+Raised by "no cap" and by the agent audit plan. None blocks the probe or the no-op skip.
+
+| # | Question | Recommendation |
 |---|----------|----------------|
-| Cap | Cap on `auditLog` length per playable | 50 records (Jon expects few; at 1 KB max per record the worst case is about 50 KB per playable, typical far less) |
-| D5 | Unattributed writes (no actor set by the host): refuse, or record `system:unattributed` and warn | Record and warn; a business-rules test fails the build for any known host that does not set an actor |
-| D8 | Read surface: per-playable history only, or also a cross-playable "recent activity" feed | Per-playable first. With the log embedded a cross-playable feed has no index to read; it would need a separate projection, so only if Jon wants it |
-| D9 | The no-op skip lands first as its own slice, or inside the audit change | First, on its own (it saves RU with no audit dependency; see Slices) |
-| D10 | A curator `PATCH` that changes nothing: same 202 with no write, or a distinct outcome | Same 202, no write |
-| D11 | The stable task-name set | As listed under Who; Jon edits the set |
+| O1 | Exclude `/auditLog/*` from the indexing policy of the four playable containers? None of them declares a policy, so every path of every record would be indexed and each write would pay for it | **Yes.** Nothing queries the log across playables (D8). It is an `Infrastructure/cosmos-db.bicep` change, so it needs a provision run; land it before the writer |
+| O2 | What happens as a playable nears the 2 MB item limit? Past it every save of that item fails | **Warn at 500 KB. At 1.5 MB stop appending, log an Error and keep saving the playable.** This loses records, against "no pruning", for one broken item only, until it is looked at. The alternative is to let saves fail |
+| O3 | Does the agent audit log's copy of a deleted record (Api#412 D6) include the record's `auditLog`? | **Yes**, so an undo restores the history too. The copy then holds curator Auth0 subject ids outside Cosmos, in `cultpodcasts-mcp-audit`; no read tool may return them |
 
 ## Where updates happen today
 
@@ -70,13 +74,14 @@ A move into another container is a create on the target plus a delete on the sou
     "at":    "2026-12-21T10:15:00Z",        // UTC, ISO-8601 with Z (UtcDateTimes rule)
     "actor": { "kind": "person | system", "subject": "auth0|...", "task": "IndexerEnrichment", "clientId": "<m2m client id|null>" },
     "op":    "update | moved-in | restored | removed | unremoved",
+    "ref":   "<agent audit id, agent writes only>",
     "fields":[ { "f": "title", "b": "old", "a": "new" }, { "f": "description", "changed": true } ],
     "truncated": false
   }
 ]
 ```
 
-- Type name `AuditRecord`; names are short and compact (same spirit as `CompactSearchRecord`); no `V2` / `Legacy` names. No `id` and no `ttl`: the record is not a Cosmos item, and a write is one document write so a retry cannot half-apply (D2 moot). A retried write whose ETag guard already succeeded is a 412 and re-reads, so it does not append twice.
+- Type name `AuditRecord`; names are short and compact (same spirit as `CompactSearchRecord`); no `V2` / `Legacy` names. The list has no cap. No `id` and no `ttl`: the record is not a Cosmos item, and a write is one document write so a retry cannot half-apply (D2 moot). A retried write whose ETag guard already succeeded is a 412 and re-reads, so it does not append twice.
 - **Serializer and naming:** the Models use System.Text.Json (`[JsonPropertyName("podcastId")]` etc. in `Episode.cs`), camelCase names. The property is `[JsonPropertyName("auditLog")] public List<AuditRecord>? AuditLog`, **omitted when null/empty** (`JsonIgnore(Condition = WhenWritingNull)`; null until the first update, so legacy rows and the lazy start need no migration and an untouched row stays byte-identical). It must be declared on `Playable` **and** on `Film` (or a shared interface/base both take), because `Film` is not a `Playable`. Check the Cosmos serializer options used by the split-container repositories honour the attribute (unverified: not read).
 - **`[ExportContract]` implication:** `[ExportContract]` types are DTOs in `Api.Dtos` (`Cloud/Api/Contracts/ExportContractAttribute.cs`); generated TypeScript, JSON Schema and Zod come only from those DTOs. Models are not exported, so adding `AuditLog` to the model does not by itself reach the contracts. The risk is a DTO mapper that copies every model property or a DTO that derives from / embeds a model. Rule: `auditLog` must **not** appear on any existing exported/public DTO (`EpisodeDto`, `TvShowEpisode*`, `NewsReport*`, `Film*`, the `Public*` DTOs, the post projections). The read API (D8) adds its own **separate** DTO (`AuditRecordDto`) on a dedicated route; it is not a field of the playable DTOs. A contract test asserts no exported DTO has a property named `auditLog` (see the matrix).
 
@@ -92,7 +97,7 @@ Every ACTUAL update appends one record (after no-op detection). A create is not 
 
 ### Stable task-name set (proposal for D11)
 
-`IndexerEnrichment`, `IndexerParentIndexing`, `IndexerPodcastMerge`, `YouTubeThumbnailRecheck`, `YouTubeCategoriser`, `ParentMetadataRefresh`, `SocialPostTweet`, `SocialPostBluesky`, `SocialPostCatalogue`, `DiscoveryFunction`, `ApiInternalJob`, and console tools by project name (`Poster`, `IndexConsole`, `FilmSearchPusher`, `CategorisePodcastEpisodes`, `EnrichExistingEpisodes`, `EpisodeLanguageBackfill`, `FindDuplicateEpisodes`, `RemoveEpisodes`, `MergeTvShows`, ...). Implemented as a closed set of string constants (one static class), with a business-rules test that every host (Indexer functions, Discovery functions, each console `Program`) registers exactly one.
+`IndexerEnrichment`, `IndexerParentIndexing`, `IndexerPodcastMerge`, `YouTubeThumbnailRecheck`, `YouTubeCategoriser`, `ParentMetadataRefresh`, `SocialPostTweet`, `SocialPostBluesky`, `SocialPostCatalogue`, `DiscoveryFunction`, `ApiInternalJob`, `McpCuratorData` (agent writes, see the reconciliation below; added after D11), and console tools by project name (`Poster`, `IndexConsole`, `FilmSearchPusher`, `CategorisePodcastEpisodes`, `EnrichExistingEpisodes`, `EpisodeLanguageBackfill`, `FindDuplicateEpisodes`, `RemoveEpisodes`, `MergeTvShows`, ...). Implemented as a closed set of string constants (one static class), with a business-rules test that every host (Indexer functions, Discovery functions, each console `Program`) registers exactly one.
 
 ### Details: before/after diff policy (D7)
 
@@ -104,7 +109,7 @@ Every ACTUAL update appends one record (after no-op detection). A create is not 
 
 ## Write path (read-modify-write append)
 
-The record is appended inside the repository layer, so a caller cannot skip it. One shared component (`PlayableWritePolicy`, name provisional) used by the four repositories: get the before-image, decide no-op, compute the diff, append the `AuditRecord`, prune to the cap, write. The playable and its record are one document, so the write is atomic (no outbox, no second container, no ordering problem).
+The record is appended inside the repository layer, so a caller cannot skip it. One shared component (`PlayableWritePolicy`, name provisional) used by the four repositories: get the before-image, decide no-op, compute the diff, append the `AuditRecord`, warn on size, write. The playable and its record are one document, so the write is atomic (no outbox, no second container, no ordering problem).
 
 Actor: an ambient `IAuditActorAccessor` (an `AsyncLocal` scope). The Api handler sets it from `ClientPrincipal`; each Function activity / console `Program` sets its task name at startup. Repositories never take the actor as a parameter, so no caller can pass the wrong one by omission (D5 for the unset case).
 
@@ -112,22 +117,23 @@ Per write path (which are blind, and what changes):
 
 | Write path | Today | Change |
 |------------|-------|--------|
-| `EpisodeRepository.Save` | upsert after `GetEpisode` | **Not blind.** Reuse the before-image; append and prune on the in-memory document, then upsert. No extra read |
-| `TvShowEpisodeRepository.Save`, `NewsReportRepository.Save`, `FilmRepository.Save` | **Blind upsert**, no before-image | **Blind, must change:** a blind upsert from a caller's in-memory object would overwrite the stored `auditLog` with whatever the caller loaded (possibly older, or null for a freshly built object). The save does a point read (`ReadItemAsync`), takes the stored `auditLog`, appends, prunes, upserts. Cost: one read per save (see Cost). The read also supplies the no-op comparison |
-| `EpisodeRepository.TryReplace`, `FilmRepository.TryReplace`, TV / news patch helpers | ETag-guarded replace on a document already read | Not blind. Append on the document read for the ETag; the ETag guard prevents losing a concurrent record. The patch helpers that use `PatchOperation` must either become replace-with-ETag for the append, or add `Add /auditLog/-` plus a pruning `Remove` in the same patch (decide in the build slice; a patch has a 10-operation limit) |
-| `EpisodeRepository.PatchGuests` | `PatchOperation.Set("/guests")` | Add `Add /auditLog/-` to the same patch (atomic with the guests change); prune by a follow-up only when the length exceeds the cap |
+| `EpisodeRepository.Save` | upsert after `GetEpisode` | **Not blind.** Reuse the before-image; append on the in-memory document, then upsert. No extra read |
+| `TvShowEpisodeRepository.Save`, `NewsReportRepository.Save`, `FilmRepository.Save` | **Blind upsert**, no before-image | **Blind, must change:** a blind upsert from a caller's in-memory object would overwrite the stored `auditLog` with whatever the caller loaded (possibly older, or null for a freshly built object). The save does a point read (`ReadItemAsync`), takes the stored `auditLog`, appends, upserts. Cost: one read per save (see Cost). The read also supplies the no-op comparison |
+| `EpisodeRepository.TryReplace`, `FilmRepository.TryReplace`, TV / news patch helpers | ETag-guarded replace on a document already read | Not blind. Append on the document read for the ETag; the ETag guard prevents losing a concurrent record. The patch helpers that use `PatchOperation` must either become replace-with-ETag for the append, or add `Add /auditLog/-` to the same patch (the add fails when the array does not exist yet, so the first record needs a `Set`; decide in the build slice; a patch has a 10-operation limit) |
+| `EpisodeRepository.PatchGuests` | `PatchOperation.Set("/guests")` | Add `Add /auditLog/-` to the same patch (atomic with the guests change) |
 
 Caller-held `auditLog` is never trusted: the repository always sources the log from the stored document, and a caller's in-memory `AuditLog` is ignored on save (a test below). This is the one property that makes the blind saves safe.
 
-Concurrency: blind upserts have no ETag, so two concurrent saves can still lose one record (last writer wins). Accepted, with "saves are ok": records are few and the lost-update window already exists for the playable fields today. Where the ETag is held (replace paths) it is honoured.
+Concurrency: blind upserts have no ETag, so two concurrent saves can still lose one record (last writer wins). Accepted, with "saves are ok": records are few, although this means "full history" can miss a change lost to a concurrent save and the lost-update window already exists for the playable fields today. Where the ETag is held (replace paths) it is honoured.
 
 Full-entity saves stay for now. Replacing them with patch writes (so the record append becomes a single `Add` and no read is needed) is a **follow-up**, not part of this design's slices.
 
-## Cap and prune (D3)
+## Full history and the 2 MB limit (D3)
 
-- After appending, if `auditLog.Count > cap`, remove the oldest records from the front. The cap value is the open item (recommended 50).
-- Pruning is on write only; there is no daily trim job and no `ttl`. A playable that is never updated again keeps its log forever (bounded by the cap and the 1 KB record limit: at most cap x 1 KB).
-- Coalesce the changes of one save into one record, so a pass that fixes several fields does not use several slots.
+- Nothing is pruned or expired. One save makes one record however many fields changed.
+- A Cosmos item cannot exceed 2 MB, after which saves of it fail. The writer measures the serialised size and warns long before that (`PlayableAudit.LogNearLimit`, kind, id, bytes); what it does close to the limit is O2.
+- Arithmetic, not measurement: at 0.5 KB per record about 4,000 records fill an item, at 1 KB under 2,000. A playable changed once a day takes years. One that a system task rewrites **every hour** with a flipping value gets 24 records a day and fills in 3 to 6 months.
+- So the real guard is finding writers that churn. The write probe (slice 0) also reports the most-written ids per task, and a churning writer is fixed as a bug before the audit writer is turned on.
 
 ## Publication exclusion (MUST)
 
@@ -154,7 +160,7 @@ Mechanism per repository:
 
 - `EpisodeRepository.Save`: the before-image is already read (`GetEpisode`); compare it, skip the upsert, and still evaluate the homepage-count and podcast latest-release side effects only if the stored state differs.
 - TV episode, news report, film `Save`: the new point read (needed for the append anyway) is also the before-image, so the no-op comparison is free once the audit read is paid. Read ~1 RU per KB vs write ~5.5 RU per KB (rules of thumb, unverified): a skipped no-op saves about 4 RU per KB, and the read is paid on every save.
-- ETag-guarded: compare against the document read for the ETag; on a no-op skip return the same success. A 412 on a real write is unchanged.
+- ETag-guarded: compare against the document read for the ETag; on a no-op skip return success to system callers (a curator edit returns the D10 outcome). A 412 on a real write is unchanged.
 - `ParentMetadataVersion` is a real stored field, so it takes part in the comparison. A child is rewritten when the parent's `_ts` moved since the child last recorded it; if the parent write is itself skipped as a no-op, the parent's `_ts` does not move and the child is left alone.
 
 ### Trace of which paths can save an unchanged playable
@@ -172,7 +178,7 @@ Statically traced (file:line above). Measured volume and RU are not available wi
 | Parent-metadata refresh (`Playable.ApplyParentMetadata` family; `Episode.cs:207`, `NewsReport.cs:108,168`) | `ParentMetadataVersion` is the parent's `_ts`; a parent write bumps every child's version, so a no-op parent write cascades into a rewrite of every child | A parent no-op skip is the highest-leverage place. Out of the playable scope but listed so the build slices include it |
 | `TweetPoster.cs:118,153`, `BlueskyPoster.cs:94` | Save after post; the flags change | No (a real change) |
 | Console tools | On demand | Not hourly |
-| Curator PATCH (`EpisodeUpdateService.cs:242`) | A form submit with unchanged fields | Yes, curator-visible (D10) |
+| Curator PATCH (`EpisodeUpdateService.cs:242`) | A form submit with unchanged fields | Yes. Returns "nothing changed" (D10) |
 
 Cosmos cost reduction: skipping no-ops is a standalone saving (it also cuts Azure pull-indexer and D1 reconcile work, which key off `_ts`). Add to `docs/post-migration/cost-analysis.md` once the probe has run: the measured no-op fraction and RU saved per day.
 
@@ -186,6 +192,12 @@ Cosmos cost reduction: skipping no-ops is a standalone saving (it also cuts Azur
 - **Discovery results** use `_ts` for the overdue clock (`DiscoveryResultsRepository.cs:84,108`); not playables, out of scope.
 - **Optimistic concurrency:** a skipped no-op leaves the ETag unchanged, so a concurrent writer is not spuriously rejected.
 
+## Unchanged curator edits (D10)
+
+- The command still changes nothing and returns a command outcome, not the playable (CQRS). Proposed shape, to settle in the build slice: an unchanged edit answers `200` with `{ "outcome": "noChange" }`; a real change keeps today's response.
+- Routes: every curator edit of a playable. Deploy RPP, then Api (which must pass the status and body through), then website (which shows the message).
+- Website follow-up: find the edit forms that send a whole record instead of only the changed fields, and make them send the change. Which forms do is not yet known. The no-op skip does not depend on it, because the comparison is made against the stored document.
+
 ## "Last updated" semantics
 
 - No log yet for a playable: show `_ts` as **"last written (inferred)"** (moves on system rewrites; never a curator edit time).
@@ -196,40 +208,64 @@ Cosmos cost reduction: skipping no-ops is a standalone saving (it also cuts Azur
 No production data was read. Estimates are stated-assumption; the `PlayableWriteProbe` replaces them.
 
 - **Infra:** nothing new. No container, no indexing policy, no RU provisioning, no backup entry. The container design's extra write per update (about 5 RU) is gone.
-- **Write size:** a record is at most 1 KB, typically about 0.3 to 0.6 KB. The extra bytes ride in the playable write that happens anyway, about 5.5 RU per KB (rule of thumb), so about 2 to 5 RU extra per real update, and the document is larger by at most cap x 1 KB (50 KB at cap 50; typical a few records, a few KB).
-- **Read size:** every read of a playable (point read or query that selects `*`) now carries the log. Bounded by the cap; at the expected few records it is small. Queries that project fields (counts, lists) do not read it. Where a heavy `SELECT *` over playables exists, project the fields instead of widening the read (build slice check).
-- **Per-save read (the real cost):** the blind saves (TV, news, film) gain one point read (~1 RU per KB, about 2 to 4 RU for a 2 to 4 KB row) on every save, including skipped no-ops. Jon accepts full-entity saves; patch-based writes later remove this read. The no-op skip recovers the cost where a meaningful fraction of saves change nothing (the break-even is when about a fifth of saves are no-ops, from read cost / write cost; the probe measures it).
-- **Storage:** bounded by the cap. Worst case at cap 50 is 50 KB per playable; with Jon's expectation of few records it is a small fraction of the playable data. No standing meter for a container, and the data is in the continuous backup already.
+- **Write size:** a record is at most 1 KB, typically about 0.3 to 0.6 KB. The extra bytes ride in the playable write that happens anyway, about 5.5 RU per KB (rule of thumb), so about 2 to 5 RU extra per real update, and the whole log is written again with every later update (next point).
+- **Growth with no cap:** a write is priced on the whole item. Using the same rule of thumb and 0.5 KB records, a log of 10 records adds about 28 RU to every write, 100 records about 275 RU, 1,000 records about 2,750 RU. Few records, as Jon expects, cost little; a churning item gets steadily more expensive. Indexing the log would add to this (O1).
+- **Read size:** every read of a playable (point read or `SELECT *`) carries the whole log, in RU and in Function memory. Queries that project fields do not. Where a heavy `SELECT *` over playables exists, project the fields (build slice check).
+- **Per-save read (the real cost):** the blind saves (TV, news, film) gain one point read (~1 RU per KB, about 2 to 4 RU for a 2 to 4 KB row, more as the log grows) on every save, including skipped no-ops. Jon accepts full-entity saves; patch-based writes later remove this read. The no-op skip recovers the cost where a meaningful fraction of saves change nothing (the break-even is when about a fifth of saves are no-ops, from read cost / write cost; the probe measures it).
+- **Storage:** not bounded except by 2 MB per item. With few records per playable it is a small fraction of the playable data. No standing meter for a container, and the data is in the continuous backup already.
 - **Compared with the container design:** it estimated about £0.02 to £2.11 per month of entry RU and storage plus a trim job; the embedded design has no entry RU of its own and no trim, adds RU only through bytes in the existing write and the per-save read on TV, news and film. Add the measured figures to `docs/post-migration/cost-analysis.md` (the cost note) after the probe; until then this note records the mechanism and the estimate method, not a bill figure. (Rates are not stated here: the old table's rates were recalled, not verified.)
 
-## Read surface (D8, open)
+## Read surface (D8)
 
-- **Slice 3 (per-playable history):** `GET api/{kind}/{id}/audit?cursor=...` reads the playable and returns its `auditLog` newest first, paged (50). Scope: `curate`. A query (CQRS: no state change). A separate `[ExportContract]` DTO (`AuditRecordDto`) on its own route; the playable DTOs do not carry it.
+- **Per-playable history only:** `GET api/{kind}/{id}/audit?cursor=...` reads the playable and returns its `auditLog` newest first, paged (50). Scope: `curate`. A query (CQRS: no state change). A separate `[ExportContract]` DTO (`AuditRecordDto`) on its own route; the playable DTOs do not carry it.
 - A curator view (website) shows who / when / what with `fields[]` where present. Out of scope for this repo's slice.
-- **Cross-playable feed: not recommended.** Embedded records have no cross-document index; a feed needs a new projection, not in scope unless Jon wants it.
+- No cross-playable feed or projection.
 
-## Rollout slices (each is its own ticket; each PR closes its own ticket; none filed until Jon answers)
+## Reconciliation with the agent audit log (Api#412)
+
+Api#412 plans MCP tools through which agents change curator data, with its own audit log. Its decisions (24 Dec 2026) do not change this design; the two logs answer different questions and both are kept.
+
+| | Playable `auditLog` (this note) | `cultpodcasts-mcp-audit` (Api#412) |
+|---|---|---|
+| Question | What happened to this item, from any writer? | What did an agent ask for, including dry runs and refusals? |
+| Where | Embedded in the playable (Cosmos) | A separate D1 database written by the Api Worker |
+| Writes recorded | Every actual change to a playable | Every MCP tool call, reads included |
+| Kept | Full history, as long as the item | Apply and refused rows indefinitely, others 400 days |
+| Old values | 256 chars per value, 1 KB per record; names only for large fields | A full copy of any record a change deletes; minimal before-values for other changes |
+| Read by | Curators (`curate`) | `audit_recent` (`read:mcp`) |
+
+How they meet:
+
+- **Actor.** An agent write reaches Azure with `write:mcp` plus the Worker-only proof (Api#412 D1). The playable record is `kind: system`, task `McpCuratorData`, with the M2M `clientId`. It is never recorded as a person, although the agent log names who approved it.
+- **Link.** The Worker sends its audit id with the write and the record keeps it in `ref`, so "who asked for this?" is one lookup. Accept `ref` only on the proven `write:mcp` path.
+- **Undo.** A playable log entry is not an undo source: its values are cut at 256 chars and a delete leaves no record. Undo uses the agent log's copy (Api#412 D7) or a 7-day point-in-time restore. A restored playable appends `restored` to whatever history came back with it (O3).
+- **Preview routes** (Api#412 D2) cannot write, so they add no record. An apply that changes nothing also adds none; the agent log records the call.
+- **Deletes** of a playable remove its history. Who deleted it is known from the agent log for agent deletes only.
+
+## Rollout slices (each is its own ticket; each PR closes its own ticket; none filed yet)
 
 Deploy order across repos: **RPP, then Api, then website**. Each slice reaches Ready For Review alone.
 
-0. **RPP: probe (read-only):** `PlayableWriteProbe` at the persistence layer: saves, no-op candidates and RU per task, Warning-level, stable prefix. No behaviour change. Depends on nothing.
+0. **RPP: probe (read-only):** `PlayableWriteProbe` at the persistence layer: saves, no-op candidates and RU per task, Warning-level, stable prefix. No behaviour change. It also reports the most-written ids per task (see the 2 MB limit). Depends on nothing.
 1. **RPP: no-op skip (D9):** the shared compare-and-skip in the four repositories (and the parent writes that cascade through `ParentMetadataVersion`), with business-rules tests ("a save that changes nothing does not write and does not move _ts"). Depends on slice 0 for the measured fraction (not for the code). Re-check the risk list including a grep of refresh-by-resave callers.
+1a. **RPP, then Api, then website: "nothing changed" outcome (D10)** for curator edits, plus the website audit of forms that send whole records. Depends on slice 1.
 2. **RPP: actor plumbing:** `IAuditActorAccessor`, the task-name constants, every host sets its actor, a test that every host registers one. Add a `ClientPrincipal` accessor for the M2M `azp` / `client_id` claim (only `Subject` and `HasScope` exist today) with a real-shaped M2M token test. Depends on nothing; can run beside slice 1.
 3. **RPP: exclusion guards first:** the publication-exclusion tests and the `AuditLog` mapper/DTO guards, written against a model that already has the member (property added, never written). Lands **before** any writer so no release can publish a record. Depends on slice 2 only for the type name; add the empty member here.
-4. **RPP: writer:** `AuditRecord`, `PlayableWritePolicy`, read-modify-write in the four repositories (blind saves gain the point read), cap and prune, move-carry next to `PostStateCarry.Carry`, behind a config flag (default off; absent = off, so it ships dark). Depends on slices 1, 2 and 3. Tests first (below). Add an ADR (0008 is taken by the open #1986 PR: use the next free number at write time) recording the signed decisions.
+4. **RPP: writer:** `AuditRecord`, `PlayableWritePolicy`, read-modify-write in the four repositories (blind saves gain the point read), size warning (and O2), move-carry next to `PostStateCarry.Carry`, behind a config flag (default off; absent = off, so it ships dark). The indexing exclusion (O1) is provisioned first. Depends on slices 1, 2 and 3. Tests first (below). Add an ADR (0008 is taken by the open #1986 PR: use the next free number at write time) recording the signed decisions.
 5. **Api: read endpoint + `ExportContract` DTO** for per-playable history (`AuditRecordDto`). Depends on slice 4 deployed. Deploy after RPP.
 6. **Website: curator view.** Depends on slice 5 deployed (companion ticket, website repo). Deploy last.
-7. **Later, not scheduled:** patch-based writes replacing full-entity saves (removes the per-save read); raise or drop the cap if the log proves more useful than expected.
+7. **Later, not scheduled:** patch-based writes replacing full-entity saves (removes the per-save read); move the log out of the item if real histories approach the limit.
 
-No provisioning is needed for any slice (no container), so the provision latch (AGENTS.md) is not involved.
+The only provisioning is the indexing exclusion (O1), a bicep change to the four playable containers, so the provision latch (AGENTS.md) applies to that slice.
 
 ## Tests to write first (slices 3 and 4)
 
 - A save that changes nothing does not write, does not move `_ts`, adds no record; a save whose only difference would be the record does not write.
 - A curator PATCH appends exactly one record with the token subject; an Indexer enrichment appends one with the task name and no subject.
-- An M2M token's `client_id` is recorded on a system record.
+- An M2M token's `client_id` is recorded on a system record; an agent write records `McpCuratorData` and `ref`, and `ref` from any other caller is ignored.
+- A curator edit that changes nothing returns the "nothing changed" outcome and writes nothing.
 - A blind save (TV, news, film) with a caller-held stale or null `auditLog` keeps the stored log and appends to it.
-- The array is pruned to the cap, oldest first; a record over 1 KB is truncated and flagged; a value over 256 chars is recorded by name only.
+- No record is ever pruned; an item over the warning size warns (and behaves as O2 decides near the limit); a record over 1 KB is truncated and flagged; a value over 256 chars is recorded by name only.
 - Each publication surface in the matrix has no `auditLog` (one test per surface, DisplayName states the rule); no exported DTO has an `auditLog` property; the Azure index schema has no `auditLog` field.
 - A move carries the log to the target and appends `moved-in`.
 - A legacy playable (no log) serialises without an `auditLog` property; before its first update it reports "last written (inferred)"; after, the newest record time.
@@ -239,5 +275,6 @@ No provisioning is needed for any slice (no container), so the provision latch (
 - RU figures are rules of thumb, not measurements; no rates are asserted.
 - Whether each of `ChangedPlayables`, `MergedEpisodes` and `UpdatedEpisodes` includes unchanged rows (static reading only; the probe settles it).
 - The Cosmos serializer options honouring `JsonIgnore(WhenWritingNull)` on the split repositories; the PublishR2 / DatabasePublisher / `ContentPublisher` mappers (directories listed, mappers not read line by line) and whether they copy the model wholesale; the Azure pull-indexer data-source and index definitions (see [search-platform/sync-and-replication.md](search-platform/sync-and-replication.md)).
-- Whether the TV / news patch helpers can combine the append and prune within the 10-operation patch limit.
+- Whether the TV / news patch helpers can take the append within the 10-operation patch limit.
+- The write cost of an uncapped log, and what indexing it adds (O1). The playable containers' lack of an indexing policy was read from `Infrastructure/cosmos-db.bicep`, not from the live account.
 - The exact list of console hosts and Function activities that write playables (the caller table is from a grep, not a proof of completeness).
