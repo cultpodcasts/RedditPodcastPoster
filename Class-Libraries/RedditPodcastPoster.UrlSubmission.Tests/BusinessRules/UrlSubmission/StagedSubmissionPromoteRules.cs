@@ -273,6 +273,21 @@ public class StagedSubmissionPromoteRules
         _saved.Should().BeEmpty();
     }
 
+    [Fact(DisplayName =
+        "when a promoted link from another service hits a missing Spotify episode on the way, then it is not reported " +
+        "as that link being gone from Spotify, because the link is not a Spotify link")]
+    public async Task missing_spotify_episode_for_another_services_link_is_not_blamed_on_the_link()
+    {
+        // Arrange
+        GivenRoutingThrows(new EpisodeNotFoundException(_fixture.Create<string>(), Service.Spotify));
+
+        // Act
+        var act = () => Sut().StagePromoted(IplayerUrl(), Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        await act.Should().ThrowAsync<EpisodeNotFoundException>();
+    }
+
     private void GivenRoutingThrows(Exception exception) =>
         _mocker.GetMock<IEpisodeUrlRouter>()
             .Setup(x => x.RouteByOwner(It.IsAny<Uri>(), It.IsAny<IndexingContext>()))

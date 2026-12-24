@@ -1,3 +1,4 @@
+using RedditPodcastPoster.PodcastServices.Spotify;
 using RedditPodcastPoster.UrlSubmission.Exceptions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Exceptions;
 using Microsoft.Extensions.Options;
@@ -83,6 +84,10 @@ public sealed class StagedSubmissionService(
     public const string SupervisedNotStagedMessage =
         "Nothing was submitted: this link is already in the catalogue or would change it, and a supervised curator cannot.";
 
+    /// <summary>A supervised curator's link that only a full curator can submit.</summary>
+    public const string SupervisedNeedsCuratorMessage =
+        "Nothing was submitted: a curator must submit this link.";
+
     private async Task<StageOutcome> StageCore(
         Uri url,
         IReadOnlyList<Uri> allUrls,
@@ -157,7 +162,8 @@ public sealed class StagedSubmissionService(
         }
         // A promoted link nobody can ever resolve is an answer, not a failure (#2066). Anything that might pass
         // on a retry is left to fail.
-        catch (Exception ex) when (promoting && ex is IUnresolvableLink or EpisodeNotFoundException)
+        catch (Exception ex) when (promoting && (ex is IUnresolvableLink ||
+                                   ex is EpisodeNotFoundException && SpotifyPodcastServiceMatcher.IsMatch(url)))
         {
             return StageOutcome.Rejected(ex is IUnresolvableLink link
                 ? link.UserMessage
@@ -214,7 +220,12 @@ public sealed class StagedSubmissionService(
 
         var hasPlan = planned.Plan is { IsEmpty: false };
         var hasGateHold = planned.LanguageHold != null || planned.IdentityHold != null;
-        if (promoting)
+        if (mayNotPersist && planned.RequiresCurator)
+        {
+            return StageOutcome.Rejected(SupervisedNeedsCuratorMessage);
+        }
+
+        if (promoting || mayNotPersist)
         {
             // An enrich has a plan but changes a stored item, so the result state decides, not the plan.
             var stored = planned;
@@ -231,24 +242,29 @@ public sealed class StagedSubmissionService(
             if (stored.EpisodeResult is SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists
                 || stored.PodcastResult == SubmitResultState.PodcastRemoved)
             {
-                return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
+                return promoting
+                    ? new StageOutcome(StageOutcomeKind.AlreadyInCatalogue)
+                    : StageOutcome.Rejected(SupervisedNotStagedMessage);
             }
 
             // No new item and no question to answer (a swallowed lookup error, or one that needs a curator): never
             // reported as in the catalogue, so the queue row is kept.
             if (!hasGateHold && (!hasPlan || planned.EpisodeResult != SubmitResultState.Created))
             {
-                return StageOutcome.Rejected(NothingToStageMessage);
+                if (promoting)
+                {
+                    return StageOutcome.Rejected(NothingToStageMessage);
+                }
+
+                if (!hasPlan)
+                {
+                    return StageOutcome.Rejected(SupervisedNotStagedMessage);
+                }
             }
         }
         else if (!hasPlan && !hasGateHold)
         {
             // Enrich, already-exists or removed: no plan, so the persisting submit runs as today.
-            if (mayNotPersist)
-            {
-                return StageOutcome.Rejected(SupervisedNotStagedMessage);
-            }
-
             return StageOutcome.Immediate(await urlSubmitter.Submit(
                 url,
                 indexingContext,

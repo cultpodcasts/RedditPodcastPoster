@@ -131,7 +131,7 @@ The answer is a command outcome `{ outcome, staged?, message? }`, never the docu
 | `Staged` | 200 | `{ id, kind, confidence }` | Staged now: mark it promoted. |
 | `AlreadyStaged` | 200 | `{ id, kind, confidence }` | An active item (anyone's) holds the URL: mark it promoted. |
 | `AlreadyInCatalogue` | 200 | omitted | Already stored, or its owner is removed: mark it promoted. |
-| `Rejected` | 422 | omitted | Refused (BBC News and other refusals), an ambiguous parent name, a link that can never be resolved (unsupported site, a show or channel link, a video or episode the platform does not have), or nothing found to add: keep it; `message` says why. |
+| `Rejected` | 422 | omitted | Refused (BBC News and other refusals), an ambiguous parent name, a link that can never be resolved (unsupported site, a show or channel link, a YouTube video or Spotify episode the platform says it does not have; an Apple episode that cannot be found still fails and can be retried, as Apple's lookup does not say whether it was asked), or nothing found to add: keep it; `message` says why. |
 | `InProgress` | 409 | omitted | Another request holds the staging claim: keep it and retry. |
 
 A lookup that could not be made (provider error, quota) is not `Rejected`: the request fails and can be retried.
