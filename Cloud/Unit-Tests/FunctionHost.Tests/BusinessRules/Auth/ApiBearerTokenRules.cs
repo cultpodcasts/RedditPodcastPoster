@@ -1,10 +1,12 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using Api.Configuration;
 using Api.Factories;
 using FluentAssertions;
 using FunctionHost.Tests.Api;
 using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Auth0.Models;
@@ -19,7 +21,16 @@ public class ApiBearerTokenRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
 
-    private ClientPrincipalFactory Sut => _mocker.CreateInstance<ClientPrincipalFactory>();
+    private readonly HostingOptions _hosting = new();
+
+    private ClientPrincipalFactory Sut
+    {
+        get
+        {
+            _mocker.Use(Options.Create(_hosting));
+            return _mocker.CreateInstance<ClientPrincipalFactory>();
+        }
+    }
 
     private string Bearer(string permission)
     {
@@ -71,6 +82,47 @@ public class ApiBearerTokenRules
 
         // Assert
         principal.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "App Service Authentication support is off unless configured.")]
+    public void app_service_authentication_is_off_by_default()
+    {
+        // Arrange
+        var options = new HostingOptions();
+
+        // Act
+        var enabled = options.UseAppServiceAuthentication;
+
+        // Assert
+        enabled.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "With App Service Authentication on, the principal it supplies identifies the caller.")]
+    public async Task the_supplied_principal_identifies_the_caller_when_on()
+    {
+        // Arrange
+        _hosting.UseAppServiceAuthentication = true;
+        var request = Request(("X-MS-CLIENT-PRINCIPAL", EncodedPrincipal()));
+
+        // Act
+        var principal = await Sut.CreateAsync(request);
+
+        // Assert
+        principal!.HasScope("admin").Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "With App Service Authentication on, a request without its principal uses the bearer token.")]
+    public async Task the_bearer_token_is_used_when_on_without_a_supplied_principal()
+    {
+        // Arrange
+        _hosting.UseAppServiceAuthentication = true;
+        var request = Request(("Authorization", $"Bearer {Bearer("curate")}"));
+
+        // Act
+        var principal = await Sut.CreateAsync(request);
+
+        // Assert
+        principal!.HasScope("curate").Should().BeTrue();
     }
 
     [Fact(DisplayName = "Only the bearer token's permissions apply when other headers are also present.")]
