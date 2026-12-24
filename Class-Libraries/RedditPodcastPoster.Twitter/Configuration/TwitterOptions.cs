@@ -54,8 +54,8 @@ public class TwitterOptions
     public const int MaxFailuresLimit = 20;
 
     /// <summary>
-    /// Maximum tweets sent in one run. Podcast episodes are posted first; TV, news and film items
-    /// fill any remaining slots. Defaults to 1, which is the historical one-tweet-per-run cadence.
+    /// Maximum tweets sent in one run. Podcast episodes and TV, news and film items are ranked together
+    /// for X (see <c>XPostRanker</c>). Defaults to 1, which is the historical one-tweet-per-run cadence.
     /// Must be between 1 and <see cref="MaxPostsLimit"/> inclusive. Production Functions set this
     /// with <c>twitter__MaxPosts</c>.
     /// </summary>
