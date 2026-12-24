@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Moq;
+using Moq.AutoMock;
 using RedditPodcastPoster.Persistence.Lookups;
 using RedditPodcastPoster.Text.EliminationTerms;
 using Xunit;
@@ -14,11 +15,13 @@ public class EliminationTermsExpiryRules
     public async Task terms_are_re_read_after_their_lifetime()
     {
         // Arrange
-        var factory = new Mock<IEliminationTermsProviderFactory>();
-        factory.Setup(x => x.Create(It.IsAny<CancellationToken>()))
+        var mocker = new AutoMocker();
+        mocker.GetMock<IEliminationTermsProviderFactory>()
+            .Setup(x => x.Create(It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => Mock.Of<IEliminationTermsProvider>());
         var time = new ManualTime();
-        var sut = new ExpiringEliminationTermsProvider(factory.Object, time);
+        mocker.Use<TimeProvider>(time);
+        var sut = mocker.CreateInstance<ExpiringEliminationTermsProvider>();
 
         // Act
         var first = await sut.GetAsync();
