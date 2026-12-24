@@ -52,6 +52,11 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
         "ko", "ja", "zh", "th", "el", "he", "gu", "ta", "te", "bn", "pa", "si", "hi", "fa", "ur", "ar", "uk", "bg", "sr", "ru"
     ];
 
+    /// <summary>Every non-English code <see cref="Detect"/> can return: the word lists and the scripts.</summary>
+    public static IReadOnlySet<string> DetectableCodes =>
+        LatinWords.Keys.Concat(ScriptOrder).Append("mr").Where(code => code != "en")
+            .ToHashSet(StringComparer.Ordinal);
+
     public CatalogueLanguageDetection Detect(CatalogueLanguageTexts texts)
     {
         var fields = texts.Fields
