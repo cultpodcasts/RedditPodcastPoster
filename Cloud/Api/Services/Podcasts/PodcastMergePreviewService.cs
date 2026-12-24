@@ -1,0 +1,216 @@
+using System.Globalization;
+using Api.Dtos;
+using Api.Models;
+using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Models.Serialization;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.PodcastServices.Abstractions.Matching;
+
+namespace Api.Services.Podcasts;
+
+/// <summary>
+/// The dry run of merging one podcast into another (#2036, first slice of #1921). A query: it reads both podcasts and
+/// their episodes and writes nothing. Matching is <see cref="IEpisodeMerger.FindMatch"/>, the indexer's own.
+/// </summary>
+public class PodcastMergePreviewService(
+    IPodcastRepository podcastRepository,
+    IEpisodeRepository episodeRepository,
+    IEpisodeMerger episodeMerger,
+    ILogger<PodcastMergePreviewService> logger) : IPodcastMergePreviewService
+{
+    public async Task<PodcastMergePreviewResult> PreviewAsync(
+        Guid targetId, Guid sourceId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (targetId == sourceId)
+            {
+                return new PodcastMergePreviewResult(
+                    PodcastMergePreviewStatus.BadRequest, Error: "A podcast cannot be merged into itself");
+            }
+
+            var target = await podcastRepository.GetPodcast(targetId);
+            var source = await podcastRepository.GetPodcast(sourceId);
+            if (target is null || source is null)
+            {
+                return new PodcastMergePreviewResult(PodcastMergePreviewStatus.NotFound, Error: "Podcast not found");
+            }
+
+            if (target.IsRemoved() || source.IsRemoved())
+            {
+                return new PodcastMergePreviewResult(
+                    PodcastMergePreviewStatus.BadRequest, Error: "A removed podcast cannot be merged");
+            }
+
+            var targetEpisodes = await episodeRepository.GetByPodcastId(targetId).ToListAsync(cancellationToken);
+            var sourceEpisodes = await episodeRepository.GetByPodcastId(sourceId).ToListAsync(cancellationToken);
+
+            var rows = sourceEpisodes
+                .OrderByDescending(x => x.ReleaseUtc)
+                .ThenBy(x => x.Id)
+                .Select(x => Plan(target, x, targetEpisodes))
+                .ToList();
+            var claimedTwice = rows
+                .Where(x => x.Action == PodcastMergeActionDto.Merge)
+                .GroupBy(x => x.TargetEpisodeId)
+                .Where(x => x.Count() > 1)
+                .Select(x => x.Key)
+                .ToHashSet();
+
+            return new PodcastMergePreviewResult(PodcastMergePreviewStatus.Ok, new PodcastMergePreviewResponse
+            {
+                TargetPodcastId = target.Id,
+                TargetPodcastName = target.Name,
+                SourcePodcastId = source.Id,
+                SourcePodcastName = source.Name,
+                Episodes = rows
+                    .Select(x => x.Action == PodcastMergeActionDto.Merge && claimedTwice.Contains(x.TargetEpisodeId)
+                        ? With(x, PodcastMergeActionDto.Conflict, PodcastMergeReasonDto.SameTargetAsAnother)
+                        : x)
+                    .ToArray(),
+                Differences = Differences(source, target)
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failure to preview merging podcast '{sourceId}' into '{targetId}'.", sourceId,
+                targetId);
+            return new PodcastMergePreviewResult(PodcastMergePreviewStatus.Failed);
+        }
+    }
+
+    private PodcastMergePreviewEpisodeDto Plan(Podcast target, Episode episode, IReadOnlyList<Episode> targetEpisodes)
+    {
+        if (episode.Removed)
+        {
+            return Row(episode, PodcastMergeActionDto.LeftBehind, PodcastMergeReasonDto.Removed);
+        }
+
+        if (episode.IsHeldForApproval())
+        {
+            return Row(episode, PodcastMergeActionDto.LeftBehind, PodcastMergeReasonDto.HeldForApproval);
+        }
+
+        var lookup = episodeMerger.FindMatch(target, episode, targetEpisodes);
+        if (lookup.Ambiguous)
+        {
+            return Row(episode, PodcastMergeActionDto.Conflict, PodcastMergeReasonDto.SeveralMatches);
+        }
+
+        if (lookup.Match is not { } match)
+        {
+            return Row(episode, PodcastMergeActionDto.Move, null);
+        }
+
+        var reason = Refusal(episode, match);
+        return Row(
+            episode,
+            reason is null ? PodcastMergeActionDto.Merge : PodcastMergeActionDto.Conflict,
+            reason,
+            match);
+    }
+
+    private static PodcastMergeReasonDto? Refusal(Episode source, Episode match)
+    {
+        if (match.Removed)
+        {
+            return PodcastMergeReasonDto.TargetRemoved;
+        }
+
+        if (match.IsHeldForApproval())
+        {
+            return PodcastMergeReasonDto.TargetHeldForApproval;
+        }
+
+        if (Differ(EpisodeServicePresence.SpotifyEpisodeId(source), EpisodeServicePresence.SpotifyEpisodeId(match)))
+        {
+            return PodcastMergeReasonDto.DifferentSpotifyId;
+        }
+
+        if (Differ(
+                EpisodeServicePresence.AppleEpisodeId(source)?.ToString(CultureInfo.InvariantCulture),
+                EpisodeServicePresence.AppleEpisodeId(match)?.ToString(CultureInfo.InvariantCulture)))
+        {
+            return PodcastMergeReasonDto.DifferentAppleId;
+        }
+
+        return Differ(EpisodeServicePresence.YouTubeEpisodeId(source), EpisodeServicePresence.YouTubeEpisodeId(match))
+            ? PodcastMergeReasonDto.DifferentYouTubeId
+            : null;
+    }
+
+    private static bool Differ(string? source, string? match) =>
+        !string.IsNullOrWhiteSpace(source) && !string.IsNullOrWhiteSpace(match) &&
+        !string.Equals(source, match, StringComparison.Ordinal);
+
+    private static PodcastMergePreviewEpisodeDto Row(
+        Episode episode, PodcastMergeActionDto action, PodcastMergeReasonDto? reason, Episode? match = null) =>
+        new()
+        {
+            EpisodeId = episode.Id,
+            Title = episode.Title,
+            Release = UtcDateTimes.ToUtcOffset(episode.ReleaseUtc),
+            Action = action,
+            Reason = reason,
+            TargetEpisodeId = match?.Id,
+            TargetTitle = match?.Title,
+            HasPostState = episode.Posted || episode.Tweeted || episode.BlueskyPosted
+        };
+
+    private static PodcastMergePreviewEpisodeDto With(
+        PodcastMergePreviewEpisodeDto row, PodcastMergeActionDto action, PodcastMergeReasonDto reason) =>
+        new()
+        {
+            EpisodeId = row.EpisodeId,
+            Title = row.Title,
+            Release = row.Release,
+            Action = action,
+            Reason = reason,
+            TargetEpisodeId = row.TargetEpisodeId,
+            TargetTitle = row.TargetTitle,
+            HasPostState = row.HasPostState
+        };
+
+    private static IReadOnlyList<PodcastMergeDifferenceDto> Differences(Podcast source, Podcast target)
+    {
+        (string Field, Func<Podcast, object?> Value)[] settings =
+        [
+            ("name", x => x.Name),
+            ("publisher", x => x.PublisherName),
+            ("language", x => x.Language),
+            ("titleRegex", x => x.TitleRegex),
+            ("descriptionRegex", x => x.DescriptionRegex),
+            ("episodeMatchRegex", x => x.EpisodeMatchRegex),
+            ("episodeIncludeTitleRegex", x => x.EpisodeIncludeTitleRegex),
+            ("spotifyId", x => x.SpotifyId),
+            ("appleId", x => x.AppleId),
+            ("youTubeChannelId", x => x.YouTubeChannelId),
+            ("youTubePlaylistId", x => x.YouTubePlaylistId),
+            ("additionalYouTubeChannelIds", x => string.Join(",", x.AdditionalYouTubeChannelIdList())),
+            ("releaseAuthority", x => x.ReleaseAuthority),
+            ("primaryPostService", x => x.PrimaryPostService),
+            ("indexAllEpisodes", x => x.IndexAllEpisodes),
+            ("bypassShortEpisodeChecking", x => x.BypassShortEpisodeChecking),
+            ("minimumDuration", x => x.MinimumDuration),
+            ("twitterHandle", x => x.TwitterHandle),
+            ("blueskyHandle", x => x.BlueskyHandle),
+            ("hashTag", x => x.HashTag),
+            ("defaultSubject", x => x.DefaultSubject)
+        ];
+
+        return settings
+            .Select(x => (x.Field, Source: Text(x.Value(source)), Target: Text(x.Value(target))))
+            .Where(x => !string.Equals(x.Source, x.Target, StringComparison.Ordinal))
+            .Select(x => new PodcastMergeDifferenceDto { Field = x.Field, Source = x.Source, Target = x.Target })
+            .ToArray();
+    }
+
+    /// <summary>Unset and empty are the same setting.</summary>
+    private static string? Text(object? value)
+    {
+        var text = Convert.ToString(value, CultureInfo.InvariantCulture);
+        return string.IsNullOrEmpty(text) ? null : text;
+    }
+}
