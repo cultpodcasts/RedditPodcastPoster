@@ -120,9 +120,11 @@ Per write path (which are blind, and what changes):
 | `EpisodeRepository.Save` | upsert after `GetEpisode` | **Not blind.** Reuse the before-image; append on the in-memory document, then upsert. No extra read |
 | `TvShowEpisodeRepository.Save`, `NewsReportRepository.Save`, `FilmRepository.Save` | **Blind upsert**, no before-image | **Blind, must change:** a blind upsert from a caller's in-memory object would overwrite the stored `auditLog` with whatever the caller loaded (possibly older, or null for a freshly built object). The save does a point read (`ReadItemAsync`), takes the stored `auditLog`, appends, upserts. Cost: one read per save (see Cost). The read also supplies the no-op comparison |
 | `EpisodeRepository.TryReplace`, `FilmRepository.TryReplace`, TV / news patch helpers | ETag-guarded replace on a document already read | Not blind. Append on the document read for the ETag; the ETag guard prevents losing a concurrent record. The patch helpers that use `PatchOperation` must either become replace-with-ETag for the append, or add `Add /auditLog/-` to the same patch (the add fails when the array does not exist yet, so the first record needs a `Set`; decide in the build slice; a patch has a 10-operation limit) |
-| `EpisodeRepository.PatchGuests` | `PatchOperation.Set("/guests")` | Add `Add /auditLog/-` to the same patch (atomic with the guests change) |
+| `EpisodeRepository.PatchGuests` | `PatchOperation.Set("/guests")` | A patch has no before-image and `Add /auditLog/-` fails when the array does not exist yet (which would fail the guests change too). So: point read, the same write policy (no-op skip, old and new values), then an ETag-guarded patch that `Set`s `/auditLog` when it is absent and `Add`s to it otherwise. The method has no callers found; removing it is the alternative |
 
-Caller-held `auditLog` is never trusted: the repository always sources the log from the stored document, and a caller's in-memory `AuditLog` is ignored on save (a test below). This is the one property that makes the blind saves safe.
+Caller-held `auditLog` is never trusted on an **update**: the repository sources the log from the stored document, and a caller's in-memory `AuditLog` is ignored (a test below). This is the one property that makes the blind saves safe.
+
+A **create** has no stored document, so a route that carries history into a new row (a move between containers, a restore, an undo) passes the earlier log to the repository as an explicit argument of the create, next to `PostStateCarry.Carry`. The repository takes it only when no document exists, and appends `moved-in` or `restored`. The model member is ignored there too, so an ordinary create starts with no log.
 
 Concurrency: blind upserts have no ETag, so two concurrent saves can still lose one record (last writer wins). Accepted, with "saves are ok": records are few, although this means "full history" can miss a change lost to a concurrent save and the lost-update window already exists for the playable fields today. Where the ETag is held (replace paths) it is honoured.
 
@@ -267,7 +269,8 @@ The only provisioning is the indexing exclusion (O1), a bicep change to the four
 - A blind save (TV, news, film) with a caller-held stale or null `auditLog` keeps the stored log and appends to it.
 - No record is ever pruned; an item over the warning size warns (and behaves as O2 decides near the limit); a record over 1 KB is truncated and flagged; a value over 256 chars is recorded by name only.
 - Each publication surface in the matrix has no `auditLog` (one test per surface, DisplayName states the rule); no exported DTO has an `auditLog` property; the Azure index schema has no `auditLog` field.
-- A move carries the log to the target and appends `moved-in`.
+- A move carries the log to the target and appends `moved-in`; a restore or undo carries it and appends `restored`; an ordinary create with a caller-set `auditLog` stores none.
+- A guests patch on a playable with no log yet succeeds and starts the log.
 - A legacy playable (no log) serialises without an `auditLog` property; before its first update it reports "last written (inferred)"; after, the newest record time.
 
 ## Unverified in this note
