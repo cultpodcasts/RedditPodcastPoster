@@ -15,7 +15,7 @@ Scope rules (Jon, 23 Dec 2026): correct old episodes only and leave the show lan
    `-- --plan lang.json --apply --approval "APPLY-LANGUAGE <n> <hash>" --backup-dir <dump folder>`
 6. **Revert** if needed. Each apply run writes `lang.revert-<time>.json`: the plan that undoes what that run wrote, and nothing it skipped. A run that stopped and was run again leaves one file per run, so revert each. Dry-run the file, then apply it with its `REVERT-LANGUAGE` phrase and `--backup-dir` set to the dump used for that apply (its age does not matter). A revert run writes `....redo-<time>.json`, which applies again like any plan.
 
-A write that timed out or could not be read back is unconfirmed: it stays in the record, so check that episode before reverting.
+A write that timed out, got an answer other than 202 or a 4xx refusal (a 502 or 504, say) or could not be read back is unconfirmed: it stays in the record, so check that episode before reverting.
 
 ## Safeguards
 
