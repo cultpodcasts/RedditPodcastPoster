@@ -303,6 +303,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IXPostOrderGetService, XPostOrderGetService>()
             .AddScoped<IXPostOrderUpdateService, XPostOrderUpdateService>()
             .AddScoped<IGetXPostOrderHandler, GetXPostOrderHandler>()
+            .AddScoped<IXPostQueueGetService, XPostQueueGetService>()
+            .AddScoped<IGetXPostQueueHandler, GetXPostQueueHandler>()
             .AddScoped<IPutXPostOrderHandler, PutXPostOrderHandler>()
             .AddTimeProviderIfMissing();
 
