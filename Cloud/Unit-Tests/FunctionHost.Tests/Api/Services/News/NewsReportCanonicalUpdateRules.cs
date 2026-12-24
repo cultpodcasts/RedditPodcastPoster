@@ -1,3 +1,5 @@
+using RedditPodcastPoster.Models.TvShows;
+using Api.Services.Catalogue;
 using System.Globalization;
 using System.Linq.Expressions;
 using Azure;
@@ -345,5 +347,50 @@ public class NewsReportCanonicalUpdateRules
         dto.Duration.Should().Be(report.Length.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture));
         dto.Subjects.Should().Equal("Synthetic Cult");
         dto.Guests.Should().Equal("Synthetic Reporter");
+    }
+
+
+    [Fact(DisplayName =
+        "A news report accepts a year-only release: it is stored with year precision, sorts as 1 January of that " +
+        "year and is returned as the year alone (#2024).")]
+    public async Task update_accepts_a_year_only_release()
+    {
+        // Arrange
+        var report = CreateReport();
+        var year = DomainTestFixture.UtcDateDaysAgo(3650).Year;
+
+        // Act
+        var result = await Update(report, new NewsReportChangeRequest
+        {
+            Release = year.ToString(CultureInfo.InvariantCulture)
+        });
+
+        // Assert
+        result.Status.Should().Be(NewsReportUpdateStatus.Accepted);
+        _saved!.Release!.Precision.Should().Be(CatalogueReleasePrecision.Year);
+        _saved.Release.Year.Should().Be(year);
+        _saved.ReleaseSort.Should().Be(new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        CatalogueDtoMapping.FormatRelease(_saved.Release).Should().Be(year.ToString(CultureInfo.InvariantCulture));
+    }
+
+    [Fact(DisplayName =
+        "Only news reports and films take a year-only release: a TV episode still needs a calendar date (#2024).")]
+    public void tv_episode_still_rejects_a_year_only_release()
+    {
+        // Arrange
+        var episode = new TvShowEpisode(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var year = DomainTestFixture.UtcDateDaysAgo(3650).Year;
+
+        // Act
+        var applied = PlayableChangeApplier.TryApply(
+            episode,
+            new NewsReportChangeRequest { Release = year.ToString(CultureInfo.InvariantCulture) },
+            out _,
+            out var error);
+
+        // Assert
+        applied.Should().BeFalse();
+        error.Should().Contain("yyyy-MM-dd");
+        episode.Release.Should().BeNull();
     }
 }

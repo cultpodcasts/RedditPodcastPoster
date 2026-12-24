@@ -86,6 +86,12 @@ public class NewsReportTvShowMoveService(
                 return TvShowMoveTarget.BadRequest("A removed news report cannot be moved to a TV show");
             }
 
+            if (existing is null && report.Release?.Precision == CatalogueReleasePrecision.Year)
+            {
+                return TvShowMoveTarget.BadRequest(
+                    "A TV episode needs a full release date: give the news report one before moving it to a TV show");
+            }
+
             if (existing is not null && !TvShowMoveTarget.Targets(request, existing, existingShow))
             {
                 return TvShowMoveTarget.Conflict(existing, "The news report id is already a TV episode of another show");
