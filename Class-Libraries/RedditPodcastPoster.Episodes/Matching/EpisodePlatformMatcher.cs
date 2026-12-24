@@ -88,7 +88,8 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
                     return EpisodeMatchKind.Certain;
                 }
 
-                return EpisodeMatchKind.None;
+                // A late YouTube upload (#1806) is exactly the pair whose releases cannot align (#2076).
+                return Heuristic(MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast));
             }
 
             return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
