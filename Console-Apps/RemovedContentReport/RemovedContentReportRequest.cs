@@ -4,12 +4,23 @@ namespace RemovedContentReport;
 
 public class RemovedContentReportRequest
 {
-    [Option('i', "podcast-id", Required = false, HelpText = "Podcast GUID. Give this or --podcast.")]
+    [Option('i', "podcast-id", Required = false, HelpText = "Podcast GUID (same as --type podcast --id).")]
     public Guid? PodcastId { get; set; }
 
     [Option('p', "podcast", Required = false,
         HelpText = "Exact podcast name, or its file key (for example 'jenesis_productions'). Must match exactly one podcast.")]
     public string? Podcast { get; set; }
+
+    [Option('t', "type", Required = false,
+        HelpText = "Series type: podcast (default), tv-show, news-organisation or news-show.")]
+    public string? Type { get; set; }
+
+    [Option('n', "name", Required = false,
+        HelpText = "Exact series name or file key, within --type. Must match exactly one.")]
+    public string? Name { get; set; }
+
+    [Option("id", Required = false, HelpText = "Series GUID, within --type. Never a short id.")]
+    public Guid? Id { get; set; }
 
     [Option("max-quota-units", Required = false, Default = 50,
         HelpText = "Most YouTube quota units to spend (one videos.list call of up to 50 ids is one unit). Videos beyond the budget are reported NotChecked.")]
