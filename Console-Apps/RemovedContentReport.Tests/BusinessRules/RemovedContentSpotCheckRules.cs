@@ -299,7 +299,7 @@ public class RemovedContentSpotCheckRules
             x => x.Log(
                 LogLevel.Warning,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((state, _) => state.ToString()!.StartsWith(prefix)),
+                It.Is<It.IsAnyType>((state, _) => state!.ToString()!.StartsWith(prefix)),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             times);
