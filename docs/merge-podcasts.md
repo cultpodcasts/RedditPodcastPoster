@@ -14,7 +14,7 @@ Each source episode gets one `action`:
 | --- | --- |
 | `Move` | No target episode matches |
 | `Merge` | One target episode matches, by the indexer's own matching (`IEpisodeMerger.FindMatch`, using the target's `episodeMatchRegex`) |
-| `Conflict` | `SeveralMatches`; the match is removed or held (`TargetRemoved`, `TargetHeldForApproval`); the two carry different Spotify, Apple or YouTube ids; or two source episodes match one target (`SameTargetAsAnother`) |
+| `Conflict` | `SeveralMatches`; the match is removed or held (`TargetRemoved`, `TargetHeldForApproval`); the two carry different Spotify, Apple or YouTube ids (the indexer's matcher never matches those, so the preview looks again by title, length and release without the source's platform ids); or two source episodes match one target (`SameTargetAsAnother`) |
 | `LeftBehind` | The source episode is `Removed` or `HeldForApproval`, as move-to-podcast refuses these |
 
 `hasPostState` marks episodes that were posted, tweeted or posted to Bluesky; a merge must carry that state (`PostStateCarry.Carry`).

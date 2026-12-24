@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Api.Dtos;
 using Api.Models;
 using Microsoft.Extensions.Logging;
@@ -101,7 +102,7 @@ public class PodcastMergePreviewService(
 
         if (lookup.Match is not { } match)
         {
-            return Row(episode, PodcastMergeActionDto.Move, null);
+            return PlanUnmatched(target, episode, targetEpisodes);
         }
 
         var reason = Refusal(episode, match);
@@ -110,6 +111,36 @@ public class PodcastMergePreviewService(
             reason is null ? PodcastMergeActionDto.Merge : PodcastMergeActionDto.Conflict,
             reason,
             match);
+    }
+
+    /// <summary>
+    /// The indexer's matcher never matches two episodes whose platform ids differ, so the same episode held under
+    /// two ids would look like a plain move. Look again without the source's platform identity, and report a
+    /// conflict when the look-alike differs by id (or is otherwise not mergeable).
+    /// </summary>
+    private PodcastMergePreviewEpisodeDto PlanUnmatched(
+        Podcast target, Episode episode, IReadOnlyList<Episode> targetEpisodes)
+    {
+        var lookAlike = episodeMerger.FindMatch(target, WithoutPlatformIdentity(episode), targetEpisodes);
+        if (lookAlike.Ambiguous)
+        {
+            return Row(episode, PodcastMergeActionDto.Conflict, PodcastMergeReasonDto.SeveralMatches);
+        }
+
+        return lookAlike.Match is { } twin && Refusal(episode, twin) is { } reason
+            ? Row(episode, PodcastMergeActionDto.Conflict, reason, twin)
+            : Row(episode, PodcastMergeActionDto.Move, null);
+    }
+
+    /// <summary>A detached copy holding only what the episode says about itself, not where it is published.</summary>
+    private static Episode WithoutPlatformIdentity(Episode episode)
+    {
+        var copy = JsonSerializer.Deserialize<Episode>(JsonSerializer.Serialize(episode))!;
+        copy.Ids = null;
+        copy.Services?.Remove(ServiceKeys.Spotify);
+        copy.Services?.Remove(ServiceKeys.Apple);
+        copy.Services?.Remove(ServiceKeys.YouTube);
+        return copy;
     }
 
     private static PodcastMergeReasonDto? Refusal(Episode source, Episode match)
