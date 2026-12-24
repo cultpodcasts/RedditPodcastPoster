@@ -97,7 +97,8 @@ public sealed record EpisodeSignals(
     IReadOnlyList<YouTubeUploadSignal> YouTube,
     ServiceState Spotify,
     ServiceState Apple,
-    ThumbnailState Thumbnail);
+    ThumbnailState Thumbnail,
+    IReadOnlyList<string>? OtherServices = null);
 
 public sealed record Evidence(EvidenceStrength Strength, string Signal, string Detail);
 

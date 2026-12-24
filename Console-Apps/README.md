@@ -351,7 +351,7 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 
 ### RemovedContentReport
 
-**Purpose:** Read-only report of episodes a publisher has removed from one podcast (#1935 slice A): batched YouTube `videos.list` availability (50 ids a call, quota units counted and capped), a weak stored-thumbnail signal, per-episode verdict, confidence and evidence, and a series-level publisher-purge pattern. Never writes Cosmos, search, D1, short links or posts. Spotify and Apple are a documented gap. See [docs/removed-content-detection.md](../docs/removed-content-detection.md).
+**Purpose:** Read-only report of items a publisher has removed from one series, a podcast, TV show, news organisation or news show (`--type`, `--name` or `--id`) (#1935): batched YouTube `videos.list` availability (50 ids a call, quota units counted and capped), a weak stored-thumbnail signal, per-episode verdict, confidence and evidence, and a series-level publisher-purge pattern. Never writes Cosmos, search, D1, short links or posts. Spotify and Apple are a documented gap. See [docs/removed-content-detection.md](../docs/removed-content-detection.md).
 
 **Run:** `dotnet run --project Console-Apps/RemovedContentReport --` · PATH: `RemovedContentReport`
 
