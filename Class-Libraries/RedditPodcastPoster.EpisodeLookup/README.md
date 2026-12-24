@@ -91,7 +91,8 @@ Before an Apple episode lookup, `AppleUrlCategoriser.Resolve` finds the Apple **
 name search by the stored podcast name (a YouTube-first podcast's name is often the channel title). When that finds no show
 and the source show name (for a Spotify submit, the Spotify show name) differs from the stored name, it retries once by the
 source show name and publisher, logged at Information with the prefix `Apple show lookup retry:`. A show found this way
-back-fills `podcast.AppleId`; title and release gates apply unchanged. The Warning `Could not find podcast with name`
+gives `podcast.AppleId` only once one of its episodes matches: `EpisodeEnricher` sets the id and marks the podcast
+enriched, so it is saved. Title and release gates apply unchanged. A podcast with a stored `AppleId` is never retried. The Warning `Could not find podcast with name`
 fires only if the retry also finds nothing.
 
 ## Late YouTube upload of a numbered audio episode (#1806)
