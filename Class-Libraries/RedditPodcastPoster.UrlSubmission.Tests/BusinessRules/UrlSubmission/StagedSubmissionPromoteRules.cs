@@ -9,6 +9,7 @@ using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.PodcastServices.Abstractions.Categorisers;
+using RedditPodcastPoster.PodcastServices.Abstractions.Exceptions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
 using RedditPodcastPoster.UrlSubmission.Tests.Support;
 using RedditPodcastPoster.Models.Catalogue;
@@ -21,6 +22,7 @@ using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
+using RedditPodcastPoster.UrlSubmission.Exceptions;
 using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Planning;
@@ -222,6 +224,59 @@ public class StagedSubmissionPromoteRules
         _saved.Should().BeEmpty();
         _submitCalls.Should().OnlyContain(x => x.PlanOnly);
     }
+
+    [Fact(DisplayName =
+        "when a promoted link can never be resolved, then it is rejected with a readable reason and nothing is " +
+        "staged, because retrying cannot help")]
+    public async Task promoted_unresolvable_link_is_rejected()
+    {
+        // Arrange
+        var message = _fixture.Create<string>();
+        GivenRoutingThrows(new UnsupportedLinkException(_fixture.Create<string>(), message));
+
+        // Act
+        var outcome = await Promote(Submitter());
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(message);
+        _saved.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "when Spotify has no episode for a promoted link, then it is rejected rather than failing")]
+    public async Task promoted_missing_spotify_episode_is_rejected()
+    {
+        // Arrange
+        GivenRoutingThrows(new EpisodeNotFoundException(_fixture.Create<string>(), Service.Spotify));
+
+        // Act
+        var outcome = await Promote(Submitter());
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Contain("Spotify");
+    }
+
+    [Fact(DisplayName =
+        "when the owner of a promoted link could not be checked, then the failure is not turned into a rejection, " +
+        "because the link may be fine on a retry")]
+    public async Task promoted_link_with_a_transient_failure_stays_retryable()
+    {
+        // Arrange
+        GivenRoutingThrows(new InvalidOperationException(_fixture.Create<string>()));
+
+        // Act
+        var act = () => Promote(Submitter());
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        _saved.Should().BeEmpty();
+    }
+
+    private void GivenRoutingThrows(Exception exception) =>
+        _mocker.GetMock<IEpisodeUrlRouter>()
+            .Setup(x => x.RouteByOwner(It.IsAny<Uri>(), It.IsAny<IndexingContext>()))
+            .ThrowsAsync(exception);
 
     private Uri IplayerUrl() => new($"https://www.bbc.co.uk/iplayer/episode/{_fixture.Create<Guid>():N}");
 

@@ -1,3 +1,5 @@
+using RedditPodcastPoster.UrlSubmission.Exceptions;
+using RedditPodcastPoster.PodcastServices.Abstractions.Exceptions;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -140,14 +142,28 @@ public sealed class StagedSubmissionService(
         // Route and categorise once for an owner-routed submit (#1697). Only that submit takes its podcast from the
         // owner route, so only that case passes the route on; every other submit routes and categorises in the submitter.
         var ownerRouted = IsOwnerRouted(submitOptions);
-        var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
-        var categorised = await urlCategoriser.Categorise(
-            ownerRouted ? route.Podcast : null,
-            url,
-            indexingContext,
-            submitOptions.MatchOtherServices,
-            submitOptions.PrefetchedMeta,
-            forceMetaExtract: submitOptions.RefreshMeta);
+        EpisodeUrlRoute route;
+        CategorisedItem categorised;
+        try
+        {
+            route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
+            categorised = await urlCategoriser.Categorise(
+                ownerRouted ? route.Podcast : null,
+                url,
+                indexingContext,
+                submitOptions.MatchOtherServices,
+                submitOptions.PrefetchedMeta,
+                forceMetaExtract: submitOptions.RefreshMeta);
+        }
+        // A promoted link nobody can ever resolve is an answer, not a failure (#2066). Anything that might pass
+        // on a retry is left to fail.
+        catch (Exception ex) when (promoting && ex is IUnresolvableLink or EpisodeNotFoundException)
+        {
+            return StageOutcome.Rejected(ex is IUnresolvableLink link
+                ? link.UserMessage
+                : "Spotify has no episode at this link. It may have been removed.");
+        }
+
         var precomputed = ownerRouted
             ? new SubmitPrecomputed(
                 url,

@@ -131,8 +131,10 @@ The answer is a command outcome `{ outcome, staged?, message? }`, never the docu
 | `Staged` | 200 | `{ id, kind, confidence }` | Staged now: mark it promoted. |
 | `AlreadyStaged` | 200 | `{ id, kind, confidence }` | An active item (anyone's) holds the URL: mark it promoted. |
 | `AlreadyInCatalogue` | 200 | omitted | Already stored, or its owner is removed: mark it promoted. |
-| `Rejected` | 422 | omitted | Refused (BBC News and other refusals), an ambiguous parent name, or nothing found to add: keep it; `message` says why. |
+| `Rejected` | 422 | omitted | Refused (BBC News and other refusals), an ambiguous parent name, a link that can never be resolved (unsupported site, a show or channel link, a video or episode the platform does not have), or nothing found to add: keep it; `message` says why. |
 | `InProgress` | 409 | omitted | Another request holds the staging claim: keep it and retry. |
+
+A lookup that could not be made (provider error, quota) is not `Rejected`: the request fails and can be retried.
 
 A body without a usable `url`, or a token without a subject, is 400 `{ message }`. Marking the row is the Worker's job (Api#353). Stored links are checked under every recognised service key, streaming services included, on films (and film and TV show trailers), TV episodes, news reports and podcast episodes, whether or not `submitContentTypes:Enabled` is on.
 
