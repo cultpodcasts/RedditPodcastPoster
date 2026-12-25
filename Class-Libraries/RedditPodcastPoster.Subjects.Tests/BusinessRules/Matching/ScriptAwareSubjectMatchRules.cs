@@ -134,6 +134,34 @@ public class ScriptAwareSubjectMatchRules
         count.Should().Be(expected);
     }
 
+    [Theory(DisplayName =
+        "Only full-width and half-width characters are folded: a symbol such as the trade mark or a superscript " +
+        "beside a Latin term does not become part of the word, even with kana in the same text.")]
+    [InlineData("Scientology", "Scientology™ today ツ")]
+    [InlineData("Scientology", "Scientology™の闇")]
+    [InlineData("NXIVM", "NXIVM¹ ・ ＶＯＬ５")]
+    [InlineData("オウム", "ｵｳﾑ™事件")]
+    public async Task symbols_are_not_folded(string term, string title)
+    {
+        // Arrange
+        // Act
+        var count = await Count(term, title);
+
+        // Assert
+        count.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "A half-width kana voiced mark folds together with its letter.")]
+    public async Task half_width_voiced_kana_matches()
+    {
+        // Arrange
+        // Act
+        var count = await Count("グル", "ｸﾞﾙの話");
+
+        // Assert
+        count.Should().Be(1);
+    }
+
     [Fact(DisplayName = "Text with a broken character pair is still matched rather than failing the episode.")]
     public async Task invalid_unicode_does_not_fail()
     {

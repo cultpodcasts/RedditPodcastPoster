@@ -27,6 +27,9 @@ public static partial class SubjectTermCounter
     [GeneratedRegex("[" + Unspaced + @"]$|[\uD840-\uD8BF][\uDC00-\uDFFF]$")]
     private static partial Regex EndsUnspaced();
 
+    [GeneratedRegex(@"[\uFF01-\uFF9F]+")]
+    private static partial Regex WidthForms();
+
     public static int Count(string term, string sentence)
     {
         if (!NeedsScriptAwareness().IsMatch(term) && !NeedsScriptAwareness().IsMatch(sentence))
@@ -46,16 +49,8 @@ public static partial class SubjectTermCounter
         return Regex.Matches(sentence, before + Regex.Escape(term) + after, RegexOptions.IgnoreCase).Count;
     }
 
-    private static string Fold(string value)
-    {
-        try
-        {
-            return value.Normalize(NormalizationForm.FormKC);
-        }
-        catch (ArgumentException)
-        {
-            // A lone surrogate in scraped text: match it unfolded.
-            return value;
-        }
-    }
+    // Only the full-width and half-width forms: folding the whole text would also turn symbols such as the trade
+    // mark into letters. Runs keep a half-width voiced mark together with its letter.
+    private static string Fold(string value) =>
+        WidthForms().Replace(value, run => run.Value.Normalize(NormalizationForm.FormKC));
 }
