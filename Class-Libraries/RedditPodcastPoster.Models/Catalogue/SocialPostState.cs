@@ -35,6 +35,12 @@ public sealed class SocialPostState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? BlueskyPost { get; set; }
 
+    /// <summary>Posted to X, by post id or the legacy flag. A skip reason is not a post (#1911).</summary>
+    public bool HasTweet() => OldTweeted == true || !string.IsNullOrWhiteSpace(TweetPost);
+
+    /// <summary>Posted to Bluesky, by post or the legacy flag.</summary>
+    public bool HasBlueskyPost() => OldBlueskyPosted == true || !string.IsNullOrWhiteSpace(BlueskyPost);
+
     /// <summary>
     /// The state of <paramref name="source"/>, or null when nothing was posted or tweeted. #1911: a skip reason is not a
     /// post and is never recorded (<see cref="TweetSkipReason"/> stays on the type to read documents stored earlier).
