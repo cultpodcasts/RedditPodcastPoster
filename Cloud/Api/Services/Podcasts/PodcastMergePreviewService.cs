@@ -102,9 +102,29 @@ public class PodcastMergePreviewService(
 
         if (lookup.Match is not { } match)
         {
-            return PlanUnmatched(target, episode, targetEpisodes);
+            var reversed = ReverseMatches(target, episode, targetEpisodes);
+            if (reversed.Count > 1)
+            {
+                return Row(episode, PodcastMergeActionDto.Conflict, PodcastMergeReasonDto.SeveralMatches);
+            }
+
+            return reversed.Count == 1
+                ? Matched(episode, reversed[0])
+                : PlanUnmatched(target, episode, targetEpisodes);
         }
 
+        return Matched(episode, match);
+    }
+
+    /// <summary>
+    /// Some of the indexer's rules match one way round only (a late YouTube upload matches stored audio, not the
+    /// reverse), so ask again with each target episode as the incoming one.
+    /// </summary>
+    private List<Episode> ReverseMatches(Podcast target, Episode episode, IReadOnlyList<Episode> targetEpisodes) =>
+        targetEpisodes.Where(x => episodeMerger.FindMatch(target, x, [episode]).Match is not null).ToList();
+
+    private static PodcastMergePreviewEpisodeDto Matched(Episode episode, Episode match)
+    {
         var reason = Refusal(episode, match);
         return Row(
             episode,

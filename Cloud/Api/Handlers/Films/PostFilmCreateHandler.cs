@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using Api.Dtos;
@@ -31,6 +32,8 @@ public class PostFilmCreateHandler(
                 await ctx.NotFound(ApiErrorResponse.Failure(result.Error ?? "No film found"), cancellationToken),
             FilmCreateStatus.BadRequest =>
                 await ctx.BadRequest(ApiErrorResponse.Failure(result.Error ?? "Invalid request"), cancellationToken),
+            FilmCreateStatus.IdentityUnavailable =>
+                await ctx.Json(HttpStatusCode.ServiceUnavailable, result.ToDto(), cancellationToken),
             // ToDto so failureIndexing reaches the client.
             FilmCreateStatus.Failed => await ctx.InternalError(result.ToDto(), cancellationToken),
             _ => await LogAndFail(ctx, cancellationToken)

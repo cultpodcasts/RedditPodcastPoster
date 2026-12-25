@@ -56,6 +56,11 @@ public enum FilmCreateStatus
     /// <summary>Curator cancelled the identity prompt; nothing was created.</summary>
     Cancelled,
 
+    /// <summary>
+    /// TMDB could not be read for an IMDb id sent alone, so nothing was written: re-send shortly (RPP #2118).
+    /// </summary>
+    IdentityUnavailable,
+
     /// <summary>A write or the search push failed. With <c>FailureIndexing</c> the film exists but is not indexed.</summary>
     Failed
 }

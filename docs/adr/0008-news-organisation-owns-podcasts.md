@@ -1,6 +1,6 @@
 # ADR 0008: A news organisation owns podcasts, as a NewsPodcast entity
 
-- **Status:** Accepted: Jon answered all ten choices on 24 Dec 2026 (see [Jon's decisions](#jons-decisions)); two follow-on questions are [open](#open-questions). Design only; nothing implemented, nothing written to production. Implementation waits for D1 search (#1672).
+- **Status:** Accepted: Jon answered all ten choices on 24 Dec 2026 (see [Jon's decisions](#jons-decisions)); one follow-on question is [open](#open-questions). Design only; nothing implemented, nothing written to production. Implementation waits for D1 search (#1672).
 - **Date:** 2026-12-21; revised 2026-12-22 (#1986) and 2026-12-24 (#2062)
 - **Related:** #1672 (this design), #1986 (this revision), #1616 (NewsShow epic), #1652 (nested NewsShow routes), #1414 (NewsShow rename and redirect), #1761 (TvShow-owned-by-org removed), #1665 (kind-transfer job), #1898 (post state goes with the item), #1370 / #1615 (additional YouTube channels), #1765 (backup catalogue), [ADR 0002](0002-separate-catalogue-content-containers.md), [ADR 0003](0003-unified-playable-search-document.md)
 
@@ -148,7 +148,7 @@ A command returns an empty 202 or a command outcome, never the resource; the cli
 - Transfer to NewsPodcast uses the existing kind-transfer enqueue (`ParentKindTransferJobs`, #1665) with target `NewsPodcast` and a required `newsOrganisationId`; status is the existing job read. Permission `curate`, as the shows list. Final route names are a slice decision.
 - `GET newsorganisation/{id}/podcasts` (curate) beside `.../shows`: id, name, file key, latest released, removed (a single-partition-free query over `NewsPodcasts` by `newsOrganisationId`; the volume is small, unverified).
 - Organisation delete gains `HasPodcasts` (409) beside `HasShows`, through `INewsOrganisationChild`.
-- Refused (400/404/409): organisation unknown or removed; podcast removed; name that decodes as a short id; the nested key is a live redirect source. A transfer back whose name is taken in the flat podcast space is [open question 2](#open-questions).
+- Refused (400/404/409): organisation unknown or removed; podcast removed; name that decodes as a short id; the nested key is a live redirect source. A transfer back whose name is taken in the flat podcast space (already a standalone podcast, or a flat redirect for another organisation's podcast) is refused (409); the curator renames it first ([Jon's decision](#jons-decisions) 11).
 - The generic `PATCH podcast/{podcastId}` keeps working on a NewsPodcast through the all-kinds repository (both kinds share `PodcastBase`); `PATCH` of `newsOrganisationId` is **not** accepted there (moving between organisations is its own command with the redirect work).
 
 ### 8. Search
@@ -192,13 +192,13 @@ Answered 24 Dec 2026 (quoted in the #1672 comments).
 8. **Names that decode as a short id:** refused at transfer.
 9. **Rename keys:** per organisation; a move between organisations rewrites them.
 10. **Migration:** one at a time, each with a backup and Jon's OK. Not approval to run any of it.
+11. **Transfer back to a taken name:** refused (409); rename first. Answered 25 Dec 2026 (#1672 comment): "Refuse (Recommended)".
 
 ## Open questions
 
-For Jon; the ten answers do not settle these.
+For Jon; not yet decided.
 
 1. A news podcast and a show share a name in one organisation and one of them is renamed. The hub `/news/{org}/{name}` still belongs to the other, so no hub redirect can be written for the old name. Recommended: the page stays with the one that keeps the name, and old episode links of the renamed one are followed by their id.
-2. A news podcast is transferred back to a standalone podcast, but its name is already a standalone podcast or a flat redirect for another organisation's podcast (names need only be unique per organisation). Recommended: refuse (409) and ask the curator to rename it first, so no old link changes hands.
 
 ## Consequences
 
