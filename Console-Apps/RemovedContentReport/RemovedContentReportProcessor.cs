@@ -214,13 +214,18 @@ public partial class RemovedContentReportProcessor(
             (statuses.BudgetReached ? "; BUDGET REACHED, remaining videos NotChecked" : string.Empty) +
             (statuses.QuotaExhausted ? "; QUOTA EXHAUSTED, remaining videos Error (Unknown, never removed)" : string.Empty));
         output.WriteLine(
-            "Spotify: " + Asked(request.CheckSpotify, audio.SpotifyRequests, request.MaxSpotifyChecks, "--check-spotify") +
-            "; Apple: " + Asked(request.CheckApple, audio.AppleRequests, request.MaxAppleChecks, "--check-apple") +
+            "Spotify: " + Asked(request.CheckSpotify, audio.SpotifyRequests, request.MaxSpotifyChecks, "--check-spotify",
+                audio.SpotifyStopped) +
+            "; Apple: " + Asked(request.CheckApple, audio.AppleRequests, request.MaxAppleChecks, "--check-apple",
+                audio.AppleStopped) +
             ". An item with a gone YouTube video and an unchecked Spotify, Apple or other service link is " +
             "PartiallyUnavailable, never LikelyRemoved.");
 
-        static string Asked(bool enabled, int requests, int cap, string flag) =>
-            enabled ? $"{requests} episode request(s) of cap {cap}" : $"not checked (give {flag})";
+        static string Asked(bool enabled, int requests, int cap, string flag, string? stopped) =>
+            enabled
+                ? $"{requests} episode request(s) of cap {cap}" +
+                  (stopped is null ? string.Empty : $", STOPPED: {stopped}, remaining items not asked")
+                : $"not checked (give {flag})";
     }
 
     private static void WriteAssessment(TextWriter output, EpisodeAssessment assessment)

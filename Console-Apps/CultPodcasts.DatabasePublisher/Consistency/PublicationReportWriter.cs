@@ -65,8 +65,8 @@ public static class PublicationReportWriter
     }
 
     /// <summary>
-    /// Children that left a still-published file are deleted in Cosmos (the source of truth) and never block the
-    /// run; their ids and the per-file counts are printed so that a bulk loss is visible.
+    /// Children that left a still-published file are removed or deleted in Cosmos (the source of truth) and never
+    /// block the run; their ids and the per-file counts are printed so that a bulk loss is visible.
     /// </summary>
     private static void WriteVanishedChildren(PublicationReport report)
     {
@@ -76,8 +76,9 @@ public static class PublicationReportWriter
         }
 
         AnsiConsole.MarkupLine(
-            $"[yellow]{report.VanishedChildren.Count} episode(s) or report(s) are no longer in Cosmos and were dropped " +
-            $"from files that are still published (information only, nothing was blocked).[/]");
+            $"[yellow]{report.VanishedChildren.Select(v => v.ChildId).Distinct().Count()} episode(s) or report(s) are " +
+            "no longer published (removed or deleted in Cosmos) and were dropped from files that are still published " +
+            "(information only, nothing was blocked).[/]");
         WriteList(
             "Child count per file that changed (before -> after)",
             report.ChildCounts.Select(c => $"'{c.FileKey}.json': {c.Before} -> {c.After}"),

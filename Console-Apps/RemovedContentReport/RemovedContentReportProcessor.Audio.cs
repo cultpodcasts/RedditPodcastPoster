@@ -13,7 +13,9 @@ public partial class RemovedContentReportProcessor
         IReadOnlyDictionary<Guid, ServiceState> Spotify,
         IReadOnlyDictionary<Guid, ServiceState> Apple,
         int SpotifyRequests,
-        int AppleRequests);
+        int AppleRequests,
+        string? SpotifyStopped,
+        string? AppleStopped);
 
     private async Task<AudioChecks> CheckAudio(
         IReadOnlyList<CheckedItem> items,
@@ -38,10 +40,11 @@ public partial class RemovedContentReportProcessor
             candidates.Where(x => x.AppleId is not null).Select(x => (x.Id, x.AppleId!.Value.ToString())),
             request.CheckApple ? request.MaxAppleChecks : 0,
             cancellationToken);
-        return new AudioChecks(spotify.States, apple.States, spotify.Requests, apple.Requests);
+        return new AudioChecks(
+            spotify.States, apple.States, spotify.Requests, apple.Requests, spotify.Stopped, apple.Stopped);
     }
 
-    private async Task<(IReadOnlyDictionary<Guid, ServiceState> States, int Requests)> CheckPlatform(
+    private async Task<(IReadOnlyDictionary<Guid, ServiceState> States, int Requests, string? Stopped)> CheckPlatform(
         string platform,
         IEnumerable<(Guid ItemId, string EpisodeId)> held,
         int maxRequests,
@@ -50,6 +53,7 @@ public partial class RemovedContentReportProcessor
         var states = new Dictionary<Guid, ServiceState>();
         var requests = 0;
         var failuresInARow = 0;
+        string? stopped = null;
         foreach (var (itemId, episodeId) in held)
         {
             if (requests >= maxRequests || failuresInARow >= MaxFailuresInARow)
@@ -65,6 +69,15 @@ public partial class RemovedContentReportProcessor
                 CatalogueExistence.NotFound => ServiceState.Missing,
                 _ => ServiceState.Error
             };
+            if (result.State == CatalogueExistence.RateLimited)
+            {
+                stopped = "RATE LIMITED";
+            }
+            else if (result.State == CatalogueExistence.Error && failuresInARow + 1 >= MaxFailuresInARow)
+            {
+                stopped = $"{MaxFailuresInARow} FAILURES IN A ROW";
+            }
+
             failuresInARow = result.State switch
             {
                 CatalogueExistence.RateLimited => MaxFailuresInARow,
@@ -73,6 +86,6 @@ public partial class RemovedContentReportProcessor
             };
         }
 
-        return (states, requests);
+        return (states, requests, stopped);
     }
 }

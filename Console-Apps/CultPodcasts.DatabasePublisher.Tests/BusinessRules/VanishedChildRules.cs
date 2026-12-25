@@ -119,4 +119,32 @@ public sealed class VanishedChildRules : IDisposable
         report.VanishedChildren.Should().BeEmpty();
         report.ChildCounts.Should().BeEmpty();
     }
+
+    [Fact(DisplayName =
+        "Vanished children: when an item is renamed onto a key another file held, then the children it lost are " +
+        "still listed, because the previous file is found by the item's id (#1953).")]
+    public async Task a_rename_onto_an_occupied_key_still_reports_lost_children()
+    {
+        // Arrange
+        var renamed = _scenario.GivenPodcast();
+        var other = _scenario.GivenPodcast();
+        var kept = _scenario.GivenEpisode(renamed, releasedDaysAgo: 1);
+        var deletedId = _fixture.CreateGuid();
+        var oldKey = renamed.FileKey;
+        _scenario.GivenExistingFileWithChildren(oldKey, renamed.Id, "episodes", (kept.Id, null), (deletedId, null));
+        var others = _scenario.GivenEpisode(other, releasedDaysAgo: 2);
+        _scenario.GivenExistingFileWithChildren(other.FileKey, other.Id, "episodes", (others.Id, null));
+        renamed.FileKey = other.FileKey;
+        other.FileKey = oldKey;
+
+        var blocked = await _scenario.Publish();
+
+        // Act: the curator accepts the two keys changing hands.
+        var report = await _scenario.Publish(new PublishOptions(
+            AcceptedRemovals: blocked.Plan.Unexplained.Select(x => x.FileKey).ToList()));
+
+        // Assert
+        report.Applied.Should().BeTrue();
+        report.VanishedChildren.Should().ContainSingle().Which.ChildId.Should().Be(deletedId);
+    }
 }

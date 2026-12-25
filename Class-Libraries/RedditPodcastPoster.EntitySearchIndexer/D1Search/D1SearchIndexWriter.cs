@@ -256,7 +256,7 @@ public sealed partial class D1SearchIndexWriter(
                     "Worker set up for Entra tokens?)",
                 HttpStatusCode.Forbidden =>
                     " (no write:search-index grant on this client, or no search app role on the managed identity? " +
-                    "see the api Worker's search_admin.forbidden log)",
+                    "see the api Worker's log: search_admin.forbidden for Auth0, entra.forbidden for the managed identity)",
                 _ => string.Empty
             };
         return $"HTTP {(int)status}{hint}: {CloudflareChallengeResponse.TruncateBody(body)}";
@@ -298,6 +298,12 @@ public sealed partial class D1SearchIndexWriter(
     {
         if (!_connection.Enabled || Interlocked.Exchange(ref _loggedUnusable, 1) == 1)
         {
+            return;
+        }
+
+        if (_connection.UsesManagedIdentity)
+        {
+            logger.LogWarning("D1 search sync is enabled but has no api:Endpoint; nothing is sent.");
             return;
         }
 

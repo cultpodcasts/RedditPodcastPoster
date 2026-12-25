@@ -28,14 +28,7 @@ public static class HostFactory
 
         if (settings.EnableAzureMonitorExporter)
         {
-            builder.Services.Configure<HostStartupSettings>(builder.Configuration);
-            builder.Services
-                .AddReducedAzureMonitorTelemetry()
-                .AddOpenTelemetry()
-                .UseFunctionsWorkerDefaults()
-                .UseAzureMonitorExporter();
-            builder.Services.AddOptions<AzureMonitorExporterOptions>()
-                .Configure<IOptions<HostStartupSettings>>(ConfigureAzureMonitorExporter);
+            builder.Services.AddHostAzureMonitorTelemetry(builder.Configuration);
         }
         else
         {
@@ -46,6 +39,24 @@ public static class HostFactory
         configureServices(builder.Services);
         configureWorker?.Invoke(builder);
         return builder.Build();
+    }
+
+    /// <summary>
+    /// The exporter and its settings. The settings are registered after the library's own configuration, so ours win.
+    /// </summary>
+    public static IServiceCollection AddHostAzureMonitorTelemetry(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        services.Configure<HostStartupSettings>(configuration);
+        services
+            .AddReducedAzureMonitorTelemetry()
+            .AddOpenTelemetry()
+            .UseFunctionsWorkerDefaults()
+            .UseAzureMonitorExporter();
+        services.AddOptions<AzureMonitorExporterOptions>()
+            .Configure<IOptions<HostStartupSettings>>(ConfigureAzureMonitorExporter);
+        return services;
     }
 
     private static void ConfigureAzureMonitorExporter(

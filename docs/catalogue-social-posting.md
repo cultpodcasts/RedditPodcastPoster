@@ -1,6 +1,6 @@
 # Catalogue social posting eligibility (X and Bluesky)
 
-TV episodes, news reports and films are posted to X and Bluesky by the same Tweet and Bluesky indexer activities as podcast episodes, after the podcast episodes and inside the same max-posts / failure budget (`twitter__MaxPosts`, Bluesky `MaxPosts`). Candidates come from `CataloguePlayableSocialPosts` (`GetUntweeted`, `GetBlueskyReady`) and are filtered by `PodcastEpisodeFilter`.
+TV episodes, news reports and films are posted to X and Bluesky by the same Tweet and Bluesky indexer activities as podcast episodes (Bluesky posts them after the podcast episodes; X ranks them together with podcast episodes, [budgeted-x-posting.md](budgeted-x-posting.md) D5) and inside the same max-posts / failure budget (`twitter__MaxPosts`, Bluesky `MaxPosts`). Candidates come from `CataloguePlayableSocialPosts` (`GetUntweeted`, `GetBlueskyReady`) and are filtered by `PodcastEpisodeFilter`.
 
 ## Rule (#1674)
 
@@ -45,6 +45,6 @@ Posting eligibility reads the target's own flags (`Tweeted`, `BlueskyPosted`), s
 
 Each URL post costs about $0.20 on X. Widening eligibility does not change the shared max-posts budget; see #1203 for the X cost work.
 
-Volume bound on the first run after deploy: candidates are only unposted catalogue items released within `postingCriteria__TweetDays` / `BlueSkyDays` (2 in `Infrastructure/functions.bicep`); podcasts go first; each Indexer run posts at most `twitter__MaxPosts` (2, about $0.40) to X, and the day at most `twitter__DailyBudgetDollars` / 0.20 URL posts ([x-daily-spend-guard.md](x-daily-spend-guard.md)) and `bluesky__MaxPosts` (5) to Bluesky; posted flags (`TweetPost`, `BlueskyPost`) stop repeats. A service key from a host the catalogue does not know also counts as a watch/listen URL. X still signs with OAuth 1.0a (`TwitterAuthMode.OAuth1`).
+Volume bound on the first run after deploy: candidates are only unposted catalogue items released within `postingCriteria__TweetDays` / `BlueSkyDays` (2 in `Infrastructure/functions.bicep`); Bluesky posts podcasts first, X ranks both together; each Indexer run posts at most `twitter__MaxPosts` (2, about $0.40) to X, and the day at most `twitter__DailyBudgetDollars` / 0.20 URL posts ([x-daily-spend-guard.md](x-daily-spend-guard.md)) and `bluesky__MaxPosts` (5) to Bluesky; posted flags (`TweetPost`, `BlueskyPost`) stop repeats. A service key from a host the catalogue does not know also counts as a watch/listen URL. X still signs with OAuth 1.0a (`TwitterAuthMode.OAuth1`).
 
 Tests: `CatalogueSocialPostRules` (Reddit.Tests) and `PodcastEpisodeFilterRules` (PodcastServices.Tests), `BusinessRules/**`.

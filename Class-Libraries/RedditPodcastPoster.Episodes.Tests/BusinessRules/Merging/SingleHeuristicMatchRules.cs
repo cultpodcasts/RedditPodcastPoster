@@ -7,6 +7,8 @@ using RedditPodcastPoster.Episodes.Extensions;
 using RedditPodcastPoster.Episodes.Matching;
 using RedditPodcastPoster.Episodes.Merging;
 using RedditPodcastPoster.Episodes.TestSupport;
+using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Episodes.TestSupport;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
@@ -63,7 +65,9 @@ public class SingleHeuristicMatchRules
         return episode;
     }
 
-    private static EpisodeMerger Merger(Action<EpisodeMergeTieBreakOptions>? configure = null)
+    private static EpisodeMerger Merger(
+        Action<EpisodeMergeTieBreakOptions>? configure = null,
+        ILogger<EpisodeMerger>? logger = null)
     {
         var services = new ServiceCollection();
         services.AddEpisodesDomain().AddEpisodeLookup();
@@ -77,7 +81,7 @@ public class SingleHeuristicMatchRules
             provider.GetRequiredService<IEpisodePlatformMatcher>(),
             provider.GetRequiredService<IEpisodePlatformMerger>(),
             provider.GetRequiredService<IEpisodeMergeCandidateScorer>(),
-            NullLogger<EpisodeMerger>.Instance);
+            logger ?? NullLogger<EpisodeMerger>.Instance);
     }
 
     private Episode WeakLookalikeRecap(Podcast podcast) =>
@@ -106,6 +110,36 @@ public class SingleHeuristicMatchRules
         result.MergedEpisodes.Should().BeEmpty();
         result.AddedEpisodes.Should().ContainSingle().Which.Should().BeSameAs(incoming);
         EpisodeServicePresence.SpotifyEpisodeId(recap).Should().BeNullOrEmpty();
+    }
+
+    [Theory(DisplayName =
+        "A rejected lookalike is logged by a merge and not by the preview lookup, because a preview adds nothing and " +
+        "a line saying it did would mislead (#2037).")]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public void only_a_merge_logs_the_rejection(bool preview, int lines)
+    {
+        // Arrange
+        var podcast = NotesToSelf444();
+        var youTube = YouTubeOnly(podcast, "RY7nt6KFpdA", "TikTok Live chat about Sister Wives",
+            new TimeSpan(1, 35, 34), _incomingRelease.AddHours(1), TikTokIntro);
+        var incoming = IncomingSpotify("Sister Wives New Season TikTok Live chat about", new TimeSpan(1, 35, 31),
+            _incomingRelease, TikTokIntro);
+        var logger = new RecordingLogger<EpisodeMerger>();
+        var sut = Merger(o => o.SingleHeuristicMinScore = 100, logger);
+
+        // Act
+        if (preview)
+        {
+            sut.FindMatch(podcast, incoming, [youTube]);
+        }
+        else
+        {
+            sut.MergeEpisodes(podcast, [youTube], [incoming]);
+        }
+
+        // Assert
+        logger.Entries.Count(x => x.Message.Contains("single heuristic match rejected")).Should().Be(lines);
     }
 
     [Fact(DisplayName =

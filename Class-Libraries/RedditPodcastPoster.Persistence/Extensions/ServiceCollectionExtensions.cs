@@ -245,7 +245,9 @@ public static class ServiceCollectionExtensions
             return services
                 .AddSingleton<IEliminationTermsProviderFactory, EliminationTermsProviderFactory>()
                 .AddSingleton<IAsyncInstance<IEliminationTermsProvider>>(s =>
-                    new AsyncInstance<IEliminationTermsProvider>(s.GetRequiredService<IEliminationTermsProviderFactory>()))
+                    new ExpiringEliminationTermsProvider(
+                        s.GetRequiredService<IEliminationTermsProviderFactory>(),
+                        s.GetService<TimeProvider>() ?? TimeProvider.System))
                 .AddStartupWarmer<EliminationTermsStartupWarmer>();
         }
 
