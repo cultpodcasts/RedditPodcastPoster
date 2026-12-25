@@ -38,9 +38,11 @@ public class EliminationTermsControllerAuthTests
     [InlineData("curate", "GET")]
     [InlineData("curate", "POST")]
     [InlineData("curate", "DELETE")]
+    [InlineData("curate", "MATCHES")]
     [InlineData("curate:supervised", "GET")]
     [InlineData("curate:supervised", "POST")]
     [InlineData("curate:supervised", "DELETE")]
+    [InlineData("curate:supervised", "MATCHES")]
     public async Task routes_reject_non_admin_callers(string permission, string method)
     {
         // Arrange
@@ -53,6 +55,7 @@ public class EliminationTermsControllerAuthTests
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        _mocker.GetMock<IGetEliminationTermMatchesHandler>().VerifyNoOtherCalls();
         _mocker.GetMock<IGetEliminationTermsHandler>().Verify(
             h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<CancellationToken>()), Times.Never);
         _mocker.GetMock<IPostEliminationTermHandler>().Verify(
@@ -68,6 +71,7 @@ public class EliminationTermsControllerAuthTests
     [InlineData("GET")]
     [InlineData("POST")]
     [InlineData("DELETE")]
+    [InlineData("MATCHES")]
     public async Task routes_allow_admin(string method)
     {
         // Arrange
@@ -81,6 +85,9 @@ public class EliminationTermsControllerAuthTests
             .ReturnsAsync((IHandlerContext ctx, global::Api.Dtos.AddEliminationTermRequest _, CancellationToken _) =>
                 ctx.Ok());
         _mocker.GetMock<IDeleteEliminationTermHandler>()
+            .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IHandlerContext ctx, string _, CancellationToken _) => ctx.Ok());
+        _mocker.GetMock<IGetEliminationTermMatchesHandler>()
             .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((IHandlerContext ctx, string _, CancellationToken _) => ctx.Ok());
         var sut = _mocker.CreateInstance<global::Api.Controllers.EliminationTermsController>();
@@ -100,6 +107,7 @@ public class EliminationTermsControllerAuthTests
             "GET" => sut.Get(req, null!, CancellationToken.None),
             "POST" => sut.Post(req, null!, new global::Api.Dtos.AddEliminationTermRequest { Term = "bible study" },
                 CancellationToken.None),
+            "MATCHES" => sut.GetMatches(req, "bible study", null!, CancellationToken.None),
             _ => sut.Delete(req, "bible study", null!, CancellationToken.None)
         };
 

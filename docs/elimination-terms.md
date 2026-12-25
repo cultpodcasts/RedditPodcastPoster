@@ -9,12 +9,13 @@ Elimination terms are words or phrases that make the indexer drop a candidate ep
 - Each host keeps the list for 5 minutes (`ExpiringEliminationTermsProvider`), so a change reaches a running Indexer or Api instance within that time, without a restart.
 - `PodcastFilter` compares `title.ToLower()` with the stored term **as stored**. A mixed-case stored term can therefore never match. Every write through these routes stores the added term trimmed and lower-cased, de-duplicates case-insensitively, and lower-cases any legacy mixed-case entries already in the list. Existing entries keep leading and trailing spaces (a padded term matches a whole word).
 
-## Routes (all `admin`; the GET also takes MCP read callers)
+## Routes (all `admin`; the list GET also takes MCP read callers)
 
 | Route | Kind | Result |
 |-------|------|--------|
 | `GET elimination-terms` | Query | `200` `{ "terms": ["alpha", "beta"] }` (lower-cased, distinct, ordinal-sorted) |
 | `POST elimination-terms` body `{ "term": "Bible Study", "applyRetroactively": false }` | Command | empty `202`; `400` `{ "error" }` for a bad term; `503` `{ "error" }` when the term was saved but its sweep could not be queued |
+| `GET elimination-terms/{term}/matches` | Query (`admin` only) | `200` `{ "term", "episodes", "tvShowEpisodes", "newsReports" }`; `400` `{ "error" }` for a term that could not be added |
 | `DELETE elimination-terms/{term}` | Command | empty `202` (a missing term is a no-op `202`); `400` for a bad term |
 
 Commands never return the list: the client GETs it after the `202`. `409` means other admins changed the list concurrently on every attempt (nothing saved; retry).
@@ -38,9 +39,13 @@ The job marks removed every stored podcast episode, TV episode and news report, 
 - A failed job is retried by the queue (3 attempts, then `elimination-term-sweep-poison`). Items already removed are skipped, so a retry carries on. Send the add again to restart a poisoned job.
 - `503` on the add means the term is saved but no job was queued: send the same request again.
 
+### Match count
+
+`GET elimination-terms/{term}/matches` (#2120; URL-encode the term) says how many stored items a retroactive add would mark removed now, per kind, with the sweep's own match rule, whether or not the term is listed. It changes nothing. Ask before saving with `applyRetroactively`, and do not save retroactively if it fails. It reads every stored item, so call it on demand, never per keystroke. Items indexed between the count and the sweep can change the number.
+
 ## Permissions
 
-`admin` for all three routes (Jon: admin, not curator). A caller holding only `curate` or `curate:supervised` gets `401`; `admin` is the JWT permission (or a configured `UserRoles` entry), checked through `ClientPrincipal.HasScope`. Pinned by `EliminationTermsControllerAuthTests`.
+`admin` for all routes (Jon: admin, not curator). A caller holding only `curate` or `curate:supervised` gets `401`; `admin` is the JWT permission (or a configured `UserRoles` entry), checked through `ClientPrincipal.HasScope`. Pinned by `EliminationTermsControllerAuthTests`.
 
 **MCP read (cultpodcasts/Api#455).** `GET elimination-terms`, and `GET title-casing-rules/{language}` in the same way, also accept an Api-audience token with `read:mcp` (the M2M client), or a token for the MCP resource (`<auth0__Audience without a trailing slash>/mcp`) carrying both `use:mcp` and `admin`. A `read:mcp` caller reading title-casing rules directly gets the whole document. `api-preview` uses its own MCP audience (`https://api-preview.cultpodcasts.com/mcp`), which is not accepted. POST, PUT and DELETE are unchanged. Pinned by `McpReadRouteRules`.
 

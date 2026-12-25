@@ -37,6 +37,34 @@ public class GetEliminationTermsHandler(
     }
 }
 
+/// <summary>Query: what a retroactive add of the term would remove (#2120), changes nothing.</summary>
+public interface IGetEliminationTermMatchesHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, string term, CancellationToken c);
+}
+
+public class GetEliminationTermMatchesHandler(IEliminationTermSweep sweep) : IGetEliminationTermMatchesHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, string term, CancellationToken c)
+    {
+        var invalid = EliminationTermsRules.ValidateForAdd(term);
+        if (invalid is not null)
+        {
+            return await ctx.BadRequest(ApiErrorResponse.Failure(invalid), c);
+        }
+
+        var normalised = EliminationTermsRules.Normalise(term);
+        var counts = await sweep.Count(normalised, c);
+        return await ctx.Ok(new EliminationTermMatchesResponse
+        {
+            Term = normalised,
+            Episodes = counts.Episodes,
+            TvShowEpisodes = counts.TvShowEpisodes,
+            NewsReports = counts.NewsReports
+        }, c);
+    }
+}
+
 public class PostEliminationTermHandler(
     IEliminationTermsRepository repository,
     IEliminationTermSweepQueue sweepQueue,

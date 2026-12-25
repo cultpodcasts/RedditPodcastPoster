@@ -1,6 +1,10 @@
+using System.Linq.Expressions;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Services.EliminationTerms;
@@ -22,6 +26,39 @@ public class EliminationTermSweep(
     /// <summary>Items taken out of search together before they are saved as removed.</summary>
     private const int BatchSize = 100;
 
+    /// <summary>The match rule, one definition for the sweep and the count.</summary>
+    private static Expression<Func<T, bool>> Mentions<T>(string term) where T : Playable =>
+        x => x.Title.ToLower().Contains(term) || x.Description.ToLower().Contains(term);
+
+    public async Task<EliminationTermSweepCounts> Count(string term, CancellationToken cancellationToken) =>
+        new(
+            await CountLive(
+                episodes.GetAllBy(Mentions<Episode>(term), x => new EliminationTermMatch { Removed = x.Removed }),
+                cancellationToken),
+            await CountLive(
+                tvShowEpisodes.GetAllBy(
+                    Mentions<TvShowEpisode>(term), x => new EliminationTermMatch { Removed = x.Removed }),
+                cancellationToken),
+            await CountLive(
+                newsReports.GetAllBy(
+                    Mentions<NewsReport>(term), x => new EliminationTermMatch { Removed = x.Removed }),
+                cancellationToken));
+
+    private static async Task<int> CountLive(
+        IAsyncEnumerable<EliminationTermMatch> matches, CancellationToken cancellationToken)
+    {
+        var live = 0;
+        await foreach (var match in matches.WithCancellation(cancellationToken))
+        {
+            if (!match.Removed)
+            {
+                live++;
+            }
+        }
+
+        return live;
+    }
+
     public async Task<EliminationTermSweepCounts?> Sweep(string term, CancellationToken cancellationToken)
     {
         if ((await terms.Get())?.Terms.Contains(term, StringComparer.Ordinal) != true)
@@ -33,19 +70,19 @@ public class EliminationTermSweep(
 
         var episodeCount = await Remove(
             term,
-            episodes.GetAllBy(x => x.Title.ToLower().Contains(term) || x.Description.ToLower().Contains(term)),
+            episodes.GetAllBy(Mentions<Episode>(term)),
             x => episodes.GetEpisode(x.PodcastId, x.Id),
             x => episodes.Save([x]),
             cancellationToken);
         var tvShowEpisodeCount = await Remove(
             term,
-            tvShowEpisodes.GetAllBy(x => x.Title.ToLower().Contains(term) || x.Description.ToLower().Contains(term)),
+            tvShowEpisodes.GetAllBy(Mentions<TvShowEpisode>(term)),
             x => tvShowEpisodes.GetTvShowEpisode(x.TvShowId, x.Id),
             x => tvShowEpisodes.Save([x]),
             cancellationToken);
         var newsReportCount = await Remove(
             term,
-            newsReports.GetAllBy(x => x.Title.ToLower().Contains(term) || x.Description.ToLower().Contains(term)),
+            newsReports.GetAllBy(Mentions<NewsReport>(term)),
             x => newsReports.GetNewsReport(x.NewsOrganisationId, x.Id),
             x => newsReports.Save([x]),
             cancellationToken);
