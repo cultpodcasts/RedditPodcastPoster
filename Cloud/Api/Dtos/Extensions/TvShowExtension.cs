@@ -20,7 +20,9 @@ public static class TvShowExtension
                     Url = trailer.Url,
                     Image = trailer.Image,
                     Release = trailer.Release,
-                    Duration = CatalogueDtoMapping.FormatDuration(trailer.Length)
+                    Duration = CatalogueDtoMapping.FormatDuration(trailer.Length),
+                    Tweeted = trailer.PostState?.HasTweet() ?? false,
+                    BlueskyPosted = trailer.PostState?.HasBlueskyPost() ?? false
                 }).ToArray()
                 : null
         }.WithPublisherFields(show).WithServiceIds(show.Indexing);
