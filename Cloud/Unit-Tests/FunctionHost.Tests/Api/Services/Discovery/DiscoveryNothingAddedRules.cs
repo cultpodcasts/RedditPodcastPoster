@@ -39,9 +39,6 @@ public class DiscoveryNothingAddedRules
         var sut = _mocker.CreateDiscoveryCurationSubmitService();
 
         // Act
-        var result = await sut.ApplyHeldAsync(
-            new DiscoverySubmitRequest { DiscoveryResultsDocumentIds = [documentId], ResultIds = [kept.Id] },
-            CancellationToken.None);
         var submitted = await sut.SubmitAsync(
             new DiscoverySubmitRequest { DiscoveryResultsDocumentIds = [documentId], ResultIds = [kept.Id] },
             CancellationToken.None);
