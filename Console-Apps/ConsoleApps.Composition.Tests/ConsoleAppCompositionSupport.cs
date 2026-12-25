@@ -24,11 +24,13 @@ internal static class ConsoleAppCompositionSupport
 {
     private const string CosmosTestAuthKey = "dGVzdC1jb3Ntb3Mta2V5";
 
-    internal static ServiceCollection CreateServiceCollection(Action<IServiceCollection> configure)
+    internal static ServiceCollection CreateServiceCollection(
+        Action<IServiceCollection> configure,
+        IDictionary<string, string?>? settings = null)
     {
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Warning));
-        services.AddSingleton(CreateSyntheticConfiguration());
+        services.AddSingleton(CreateSyntheticConfiguration(settings));
         configure(services);
         var mocker = new AutoMocker();
         ReplaceCosmosWithTestDoubles(services, mocker);
@@ -49,7 +51,7 @@ internal static class ConsoleAppCompositionSupport
         provider.GetRequiredService(entryPointType);
     }
 
-    private static IConfiguration CreateSyntheticConfiguration()
+    private static IConfiguration CreateSyntheticConfiguration(IDictionary<string, string?>? settings)
     {
         var values = new Dictionary<string, string?>
         {
@@ -135,6 +137,7 @@ internal static class ConsoleAppCompositionSupport
 
         return new ConfigurationBuilder()
             .AddInMemoryCollection(values)
+            .AddInMemoryCollection(settings ?? new Dictionary<string, string?>())
             .Build();
     }
 

@@ -158,8 +158,8 @@ dotnet user-secrets set "cosmosdb:LookUpsContainer" "LookUps" --project Cloud/In
 
   "auth0client:Domain": "xxxx.auth0.com",
   "auth0client:Audience": "https://xxxx",
-  "auth0client:ClientId": "xxxx",
-  "auth0client:ClientSecret": "xxxx",
+  "entra:Scope": "api://xxxx/.default",
+  "entra:TenantId": "xxxx",
 
   "tmdb:ApiKey": "xxxx",
 
@@ -171,7 +171,7 @@ dotnet user-secrets set "cosmosdb:LookUpsContainer" "LookUps" --project Cloud/In
 
 `thetvdb:ApiKey` (Azure app setting `thetvdb__ApiKey`, Key Vault secret `TheTvdb-ApiKey`) is the TheTVDB API v4 project key. It is sent in the login body, then calls use the returned bearer token.
 
-`Index` / `SubmitUrl` (and Cloud Indexer/Api) call the edge hero API via `AddEdgeApiClient`. Committed `api:Endpoint` / source defaults stay **`https://api.cultpodcasts.com`**. Production `api__Endpoint` is a **Key Vault secret** (`Api-Endpoint` → `@secure()` bicep param) — same deploy-time pattern as other secrets. **Never commit personal `*.workers.dev` hosts** (or any alternate edge host) in bicep, appsettings, or docs; set them only in KV / Azure app settings / local user-secrets when Free-plan Bot Fight Mode blocks M2M against the custom domain. Long-term: Pro WAF skip for Bearer on `/hero-curation` so M2M can use `api.cultpodcasts.com`. See [docs/deployment.md](docs/deployment.md) (§ Edge API endpoint) and Api `docs/hero-curation-m2m-edge.md`. M2M Auth0 (`auth0client:*`) belongs in user-secrets (same shared `UserSecretsId`).
+`Index` / `SubmitUrl` (and Cloud Indexer/Api) call the edge hero API via `AddEdgeApiClient`. Committed `api:Endpoint` / source defaults stay **`https://api.cultpodcasts.com`**. Production `api__Endpoint` is a **Key Vault secret** (`Api-Endpoint` → `@secure()` bicep param) — same deploy-time pattern as other secrets. **Never commit personal `*.workers.dev` hosts** (or any alternate edge host) in bicep, appsettings, or docs; set them only in KV / Azure app settings / local user-secrets when Free-plan Bot Fight Mode blocks machine calls against the custom domain. Long-term: Pro WAF skip for Bearer on `/hero-curation` so M2M can use `api.cultpodcasts.com`. See [docs/deployment.md](docs/deployment.md) (§ Edge API endpoint) and Api `docs/hero-curation-m2m-edge.md`. In `Index` / `SubmitUrl` those hero calls use your own Azure CLI sign-in, not Auth0 ([Console-Apps/README.md](Console-Apps/README.md#hero-promotion-sign-in-index-submiturl)).
 
 Additional production-only settings (Auth0, YouTube, Listen Notes, Taddy, push notification keys, etc.) are in `Infrastructure/functions.bicep`. Production secrets are read from Key Vault at **deploy time** (`functions.bicepparam`) and written as **literal** app-setting values — the running app never calls Key Vault. For YouTube key layout, local user-secrets, and interim manual apply steps, see [docs/youtube-keys.md](docs/youtube-keys.md).
 
