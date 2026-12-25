@@ -32,7 +32,7 @@ Option A: hold a submit in a dedicated `StagedSubmissions` Cosmos container unti
 
 Decisions 1 to 6 stand as written; nothing in the rollout changed them. State on `main`: RPP children S1 to S9 merged; the Api Worker routes and `/submit` passthrough (Api#351, Api#352) merged; the website Add dialog and pending page (#756, #757) merged. The flag is still off everywhere (`submitStaging` is not in `Infrastructure/functions.bicep`). Remaining: the flip PR (#1954, Jon merges) and the smoke checklist on epic #1211 (Jon runs it after RPP, Api and website are deployed, in that order). Deployment of each repo is not recorded here. Detail and the checklist: [staged-submissions.md](../staged-submissions.md#rollout-status-20-dec-2026).
 
-Two behaviours added after the first draft of this ADR and now part of the contract: a caller without `curate` is always staged when the flag is on (#1864), and the read scopes include `supervise` (#1867).
+Two behaviours added after the first draft of this ADR and now part of the contract: a caller without `curate`, or holding `curate:supervised` (even alongside `curate`, #2021), is always staged when the flag is on (#1864) and is recorded as supervised in the latter case; with the flag off a supervised curator's Submit URL is refused (400), and the read scopes include `supervise` (#1867).
 
 ## Rejected options
 
