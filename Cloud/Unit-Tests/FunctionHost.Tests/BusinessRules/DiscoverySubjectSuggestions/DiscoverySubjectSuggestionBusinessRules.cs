@@ -500,4 +500,19 @@ public class DiscoverySubjectSuggestionBusinessRules
             ResultIds = [report.DiscoveryResults.First().Id],
             SubjectSuggestions = suggestions
         };
+
+    [Fact(DisplayName = "A null suggestion entry is reported as required, not an unhandled error.")]
+    public void a_null_entry_is_reported()
+    {
+        // Arrange
+        var request = new global::Api.Dtos.DiscoverySubmitRequest { SubjectSuggestions = [null!] };
+
+        // Act
+        var errors = DiscoverySubjectSuggestionRules.Validate(
+            global::Api.Dtos.Extensions.RequestModelExtensions.ToModel(request).SubjectSuggestions,
+            new HashSet<Guid>());
+
+        // Assert
+        errors.Should().ContainSingle().Which.Should().Be("subjectSuggestions[0]: entry is required.");
+    }
 }

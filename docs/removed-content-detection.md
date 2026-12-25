@@ -24,7 +24,7 @@ must match one series; `--id` is its GUID, never a short id. Film is not a serie
 reports, its news shows' included; a news show covers only its own reports. Items already removed are left out.
 
 Catalogue items hold links rather than Spotify or Apple ids. A held Spotify or Apple link, or a link on any other
-service (for example Netflix or BBC), on a catalogue item or a podcast episode, counts as held and unchecked, so it
+service (for example Netflix or BBC), on a catalogue item or a podcast episode, counts as held and unchecked (with `--check-spotify` / `--check-apple`, a Spotify or Apple link that names an episode id is asked about, up to the caps), so it
 can make an item PartiallyUnavailable but never LikelyRemoved.
 
 ## Spot check (#2040, read-only)
@@ -55,6 +55,8 @@ has not been measured in request units. Nothing runs it on a schedule yet.
 | Stored YouTube thumbnail serves no real image | `IYouTubeThumbnailResolver.IsStoredImageUsableAsync` (no quota); a timeout is a failed check, never "unusable" | weak: corroborates, never decides |
 | Series pattern | more than half of the conclusive episodes LikelyRemoved (gone from every held service; PartiallyUnavailable never counts), at least 5 conclusive, and not more Unknown than conclusive. The report also prints the YouTube-side share (LikelyRemoved + PartiallyUnavailable) separately, labelled as such | corroborates every candidate (confidence to High) |
 
+A stored YouTube id and the linked video (services.youtube.url) can differ. Both are asked, and one available upload keeps the item available.
+
 Rules (pure, `Console-Apps/RemovedContentReport/Detection/RemovedContentAssessor.cs`, tests `RemovedContentAssessorRules`):
 an episode is **Available** if any held service (a YouTube upload including an `additionalYouTube` alternate, Spotify, Apple) has it;
 **LikelyRemoved** only when every held service says gone; **PartiallyUnavailable** when one is gone and the rest were not checked
@@ -75,6 +77,8 @@ dotnet run --project Console-Apps/RemovedContentReport -- --podcast "<name>" --c
 `--check-spotify` needs the `spotify:*` settings; Apple needs none (the token is read from Apple's page).
 A platform's checks stop at its cap, at the first rate limit, or after three failures in a row; unasked items stay
 `NotChecked`. The requests also work with `--spot-check`. Request caps count ids asked, not the client's own retries.
+
+An Apple episode the US storefront does not have is asked for in the GB storefront too; only a 404 from both is read as gone.
 
 Not verified against the real services: that Apple's amp-api answers 404 (rather than an empty list, which is read as an
 error) for a removed episode, and that a Spotify episode merely unavailable in market GB is not answered as not found.
@@ -119,8 +123,9 @@ Jon's typed approval. Also: running the spot check on a schedule.
 
 `AddRepositories()` registers write-capable Cosmos repositories, so the guarantee is not that writing is impossible: it is that the
 processor has no write path, backed by structure rules (`RemovedContentReportStructureRules`): the console's real
-`AddRemovedContentReportConsoleServices()` registrations contain no search, D1, shortener, posting, EpisodeLookup, Spotify, Apple,
-content-publisher or Cloudflare namespace, and the processor's constructor dependencies are pinned by reflection, so adding a
+`AddRemovedContentReportConsoleServices()` registrations contain no search, D1, shortener, posting,
+content-publisher or Cloudflare namespace (the one allowed exception to reading only Cosmos and YouTube is the
+read-only episode existence check behind `--check-spotify` / `--check-apple`, with its Spotify and Apple clients), and the processor's constructor dependencies are pinned by reflection, so adding a
 writer fails a test. A read-only repository wrapper would make it structural; it is a follow-up, not in this slice.
 
 ## Thumbnail probe bounds

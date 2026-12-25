@@ -176,12 +176,23 @@ public class LanguageApplyProcessor(
             return Refuse(output, "No curator token: set the user secret 'curator:token' to a fresh one.");
         }
 
-        if (BackupProblem(request.BackupDirectory, plan) is { } problem)
+        // Only what this run would write: after a partial run a new dump already holds the new language for the rest.
+        var toWrite = new List<LanguagePlanItem>();
+        foreach (var item in plan.Items)
+        {
+            if ((await Check(item)).State == ItemState.WouldChange)
+            {
+                toWrite.Add(item);
+            }
+        }
+
+        if (BackupProblem(request.BackupDirectory, plan, toWrite) is { } problem)
         {
             return Refuse(output, problem);
         }
 
-        return await Write(request.Plan, plan, api, output, cancellationToken);
+        return await Write(
+            request.Plan, plan, toWrite.Select(x => x.EpisodeId).ToHashSet(), api, output, cancellationToken);
     }
 
     /// <summary>
@@ -190,66 +201,103 @@ public class LanguageApplyProcessor(
     /// episode is unchanged. Skipped items never go in, so undoing the record leaves other people's edits alone.
     /// </summary>
     private async Task<int> Write(
-        string planFile, LanguagePlan plan, Uri api, TextWriter output, CancellationToken cancellationToken)
+        string planFile,
+        LanguagePlan plan,
+        IReadOnlySet<Guid> backedUp,
+        Uri api,
+        TextWriter output,
+        CancellationToken cancellationToken)
     {
         var record = NewRecordPath(planFile, plan);
         var written = new List<LanguagePlanItem>();
         var count = 0;
         var skipped = 0;
+        var notReindexed = new List<string>();
         output.WriteLine($"Record of this run (the plan that undoes it): '{record}'.");
-        foreach (var item in plan.Items)
+        // Printed on every way out, a stopped or cancelled run included: a rerun skips these as already set, so this
+        // list is the only record of what search still shows wrongly.
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var (state, current) = await Check(item);
-            if (state != ItemState.WouldChange)
+            foreach (var item in plan.Items)
             {
-                skipped++;
-                output.WriteLine($"    skipped [{Describe(state)}] {item.Title} ({item.EpisodeId})");
-                continue;
-            }
-
-            written.Add(item with { OldLanguage = current });
-            SaveRecord(record, plan, written);
-
-            bool accepted;
-            try
-            {
-                accepted = await curator.SetLanguage(
-                    api, item.PodcastId, item.EpisodeId, item.NewLanguage, cancellationToken);
-            }
-            catch (Exception e) when (e is HttpRequestException ||
-                                      (e is OperationCanceledException && !cancellationToken.IsCancellationRequested))
-            {
-                return Stop(output, item,
-                    $"the request failed or timed out, so this write is unconfirmed (it is in the record): {e.Message}",
-                    count, record);
-            }
-
-            var after = await episodeRepository.GetEpisode(item.PodcastId, item.EpisodeId);
-            var changed = after is not null && Same(after.Language, item.NewLanguage);
-            if (!accepted)
-            {
-                if (after is not null && !changed)
+                cancellationToken.ThrowIfCancellationRequested();
+                var (state, current) = await Check(item);
+                // An item that became writable after the backup check has no checked backup, so it waits for a rerun.
+                if (state != ItemState.WouldChange || !backedUp.Contains(item.EpisodeId))
                 {
-                    written.RemoveAt(written.Count - 1);
-                    SaveRecord(record, plan, written);
+                    skipped++;
+                    var why = state == ItemState.WouldChange ? "changed during the run" : Describe(state);
+                    output.WriteLine($"    skipped [{why}] {item.Title} ({item.EpisodeId})");
+                    continue;
                 }
 
-                return Stop(output, item, "the PATCH was not accepted", count, record);
+                written.Add(item with { OldLanguage = current });
+                SaveRecord(record, plan, written);
+
+                LanguageWriteResult result;
+                bool changed;
+                try
+                {
+                    result = await curator.SetLanguage(
+                        api, item.PodcastId, item.EpisodeId, item.NewLanguage, cancellationToken);
+                    var after = await episodeRepository.GetEpisode(item.PodcastId, item.EpisodeId);
+                    changed = after is not null && Same(after.Language, item.NewLanguage);
+                    if (!result.Accepted)
+                    {
+                        if (after is not null && !changed)
+                        {
+                            written.RemoveAt(written.Count - 1);
+                            SaveRecord(record, plan, written);
+                        }
+
+                        return Stop(output, item, $"the PATCH was not accepted (the route answered {result.Status})",
+                            count, record);
+                    }
+                }
+                // Whatever failed, after the request went out the write is unconfirmed; say so, cancellation included.
+                catch (Exception e)
+                {
+                    return Stop(output, item,
+                        $"the request or its read-back failed, was cancelled or timed out, so this write is unconfirmed (it is in the record): {e.Message}",
+                        count, record);
+                }
+
+                if (!changed)
+                {
+                    return Stop(output, item,
+                        "the read-back does not show the new language (the write is in the record)", count, record);
+                }
+
+                count++;
+                output.WriteLine($"    written {Label(current)} -> {Label(item.NewLanguage)} | {item.Title} ({item.EpisodeId})");
+                if (!result.Reindexed)
+                {
+                    notReindexed.Add(
+                        $"{item.EpisodeId} (indexer: {result.SearchIndexerState ?? "not reported"}) {item.Title}");
+                }
             }
 
-            if (!changed)
-            {
-                return Stop(output, item,
-                    "the read-back does not show the new language (the write is in the record)", count, record);
-            }
+            output.WriteLine($"Done: {count} written and read back, {skipped} skipped.");
+            return notReindexed.Count == 0 ? ExitOk : ExitFailed;
+        }
+        finally
+        {
+            ReportNotReindexed(output, notReindexed);
+        }
+    }
 
-            count++;
-            output.WriteLine($"    written {Label(current)} -> {Label(item.NewLanguage)} | {item.Title} ({item.EpisodeId})");
+    private static void ReportNotReindexed(TextWriter output, IReadOnlyCollection<string> notReindexed)
+    {
+        if (notReindexed.Count == 0)
+        {
+            return;
         }
 
-        output.WriteLine($"Done: {count} written and read back, {skipped} skipped.");
-        return ExitOk;
+        output.WriteLine($"NOT RE-INDEXED: {notReindexed.Count} written but not re-indexed in search:");
+        foreach (var line in notReindexed)
+        {
+            output.WriteLine($"    {line}");
+        }
     }
 
     private enum ItemState
@@ -319,7 +367,7 @@ public class LanguageApplyProcessor(
     /// Every planned episode must be in the dump with the language from before the apply: the one an apply replaces,
     /// or the one a revert restores. An apply also needs the dump to be recent; a revert uses the apply's dump.
     /// </summary>
-    private string? BackupProblem(string? directory, LanguagePlan plan)
+    private string? BackupProblem(string? directory, LanguagePlan plan, IReadOnlyList<LanguagePlanItem> toWrite)
     {
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
         {
@@ -329,7 +377,7 @@ public class LanguageApplyProcessor(
         }
 
         var oldest = timeProvider.GetUtcNow().UtcDateTime - BackupAge;
-        foreach (var item in plan.Items)
+        foreach (var item in toWrite)
         {
             var file = Path.Combine(directory, "episode", $"{item.EpisodeId}.json");
             if (!File.Exists(file))
@@ -405,8 +453,15 @@ public class LanguageApplyProcessor(
         return ExitRefused;
     }
 
+    /// <summary>
+    /// The stored strings, with null, empty and any English tag as one value. A region a curator added (sw to sw-KE)
+    /// is an edit; only the report grades by language alone.
+    /// </summary>
     private static bool Same(string? left, string? right) =>
-        LanguageComparison.StoredCode(left) == LanguageComparison.StoredCode(right);
+        string.Equals(Comparable(left), Comparable(right), StringComparison.OrdinalIgnoreCase);
+
+    private static string Comparable(string? language) =>
+        LanguageComparison.StoredCode(language) == "en" ? "en" : language!.Trim();
 
     private static string Label(string? language) => LanguageComparison.StoredLabel(language);
 

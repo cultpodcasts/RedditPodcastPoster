@@ -2,13 +2,20 @@ using Api.Dtos;
 using Api.Models;
 using Api.Services.Podcasts;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Moq.AutoMock;
+using RedditPodcastPoster.EpisodeLookup.Extensions;
+using RedditPodcastPoster.Episodes.Extensions;
+using RedditPodcastPoster.Episodes.Matching;
+using RedditPodcastPoster.Episodes.Merging;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Matching;
+using RedditPodcastPoster.PodcastServices.Merging;
 using Xunit;
 
 namespace FunctionHost.Tests.Api.Services;
@@ -148,6 +155,84 @@ public class PodcastMergePreviewServiceRules
         row.Reason.Should().Be(PodcastMergeReasonDto.DifferentSpotifyId);
     }
 
+    private void GivenTheIndexersMerger()
+    {
+        var services = new ServiceCollection();
+        services.AddEpisodesDomain().AddEpisodeLookup();
+        var provider = services.BuildServiceProvider();
+        _mocker.Use<IEpisodeMerger>(new EpisodeMerger(
+            provider.GetRequiredService<IEpisodePlatformMatcher>(),
+            provider.GetRequiredService<IEpisodePlatformMerger>(),
+            provider.GetRequiredService<IEpisodeMergeCandidateScorer>(),
+            NullLogger<EpisodeMerger>.Instance));
+    }
+
+    [Theory(DisplayName =
+        "The same episode held under two different platform ids is a conflict, although the indexer's matcher " +
+        "finds no match, because moving it would leave both copies.")]
+    [InlineData(PodcastMergeReasonDto.DifferentSpotifyId)]
+    [InlineData(PodcastMergeReasonDto.DifferentAppleId)]
+    [InlineData(PodcastMergeReasonDto.DifferentYouTubeId)]
+    public async Task look_alike_with_different_ids_is_a_conflict(PodcastMergeReasonDto expected)
+    {
+        // Arrange
+        GivenTheIndexersMerger();
+        var title = _fixture.CreateTitle();
+        var length = _fixture.CreateDuration();
+        var release = DomainTestFixture.UtcAtTime(-30, _fixture.CreateNonMidnightTimeOfDay());
+        void Twin(Episode e)
+        {
+            e.Title = title;
+            e.Length = length;
+            e.ReleaseUtc = release;
+            e.Services = null;
+            e.Ids = null;
+            switch (expected)
+            {
+                case PodcastMergeReasonDto.DifferentSpotifyId:
+                    var spotifyId = _fixture.CreateSpotifyId();
+                    EpisodeServicePresence.SetSpotifyIdentity(e, spotifyId);
+                    EpisodeServicePresence.Upsert(e, ServiceKeys.Spotify, _fixture.DefaultSpotifyUrl(spotifyId), null);
+                    break;
+                case PodcastMergeReasonDto.DifferentAppleId:
+                    EpisodeServicePresence.SetAppleIdentity(e, _fixture.CreateAppleId());
+                    break;
+                default:
+                    var youTubeId = _fixture.CreateYouTubeId();
+                    EpisodeServicePresence.SetYouTubeIdentity(e, youTubeId);
+                    EpisodeServicePresence.Upsert(e, ServiceKeys.YouTube, _fixture.DefaultYouTubeUrl(youTubeId), null);
+                    break;
+            }
+        }
+
+        Stored(_sourceEpisodes, _source, Twin);
+        var kept = Stored(_targetEpisodes, _target, Twin);
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        var row = result.Preview!.Episodes.Single();
+        row.Action.Should().Be(PodcastMergeActionDto.Conflict);
+        row.Reason.Should().Be(expected);
+        row.TargetEpisodeId.Should().Be(kept.Id);
+    }
+
+    [Fact(DisplayName = "A source episode that only shares no title, length or release with the target still moves.")]
+    public async Task unrelated_episode_still_moves()
+    {
+        // Arrange
+        GivenTheIndexersMerger();
+        Stored(_sourceEpisodes, _source);
+        Stored(_targetEpisodes, _target);
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        result.Preview!.Episodes.Single().Action.Should().Be(PodcastMergeActionDto.Move);
+    }
+
     [Fact(DisplayName =
         "A match that is removed is a conflict, because merging into it would hide the source episode.")]
     public async Task removed_target_is_a_conflict()
@@ -269,5 +354,57 @@ public class PodcastMergePreviewServiceRules
             .OnlyContain(x => x.Method.Name == nameof(IEpisodeRepository.GetByPodcastId));
         _mocker.GetMock<IPodcastRepository>().Invocations.Should()
             .OnlyContain(x => x.Method.Name == nameof(IPodcastRepository.GetPodcast));
+    }
+
+    [Fact(DisplayName =
+        "Every podcast setting is compared, or is named here as not a setting, so an admin sees what a merge would " +
+        "lose and a new setting cannot be left out unnoticed (#2036).")]
+    public async Task every_setting_is_compared_or_excluded()
+    {
+        // Arrange: identity, stored indexing state and caches, which a merge does not take from the source.
+        string[] notSettings =
+        [
+            "Id", "FileKey", "ModelType", "Timestamp", "Removed", "IndexRemoved", "Created",
+            "SpotifyEpisodesQueryIsExpensive", "SpotifyEpisodeCount", "AppleEpisodeCount",
+            "YouTubePlaylistOwnerChannelId", "YouTubePlaylistIdHistory", "YouTubePlaylistQueryIsExpensive",
+            "YouTubeChannelSearchForbidden", "YouTubeIndexingHints", "YouTubeNotificationSubscriptionLeaseExpiry",
+            "CatalogueParentSameTitleMatching", "Description", "SortName", "LatestReleased", "LastIndexed"
+        ];
+        var fixture = new AutoFixture.Fixture();
+        var specimens = new AutoFixture.Kernel.SpecimenContext(fixture);
+        var settings = typeof(Podcast).GetProperties()
+            .Where(x => x.SetMethod is {IsPublic: true} && !notSettings.Contains(x.Name))
+            .ToArray();
+        var sut = _mocker.CreateInstance<PodcastMergePreviewService>();
+        var missed = new List<string>();
+
+        // Act
+        foreach (var setting in settings)
+        {
+            var target = Podcast(_target.Name);
+            var source = Podcast(_target.Name);
+            _mocker.GetMock<IEpisodeRepository>().Setup(x => x.GetByPodcastId(It.IsAny<Guid>()))
+                .Returns(() => Array.Empty<Episode>().ToAsyncEnumerable());
+            foreach (var other in settings)
+            {
+                other.SetValue(target, null);
+                other.SetValue(source, null);
+            }
+
+            var type = Nullable.GetUnderlyingType(setting.PropertyType) ?? setting.PropertyType;
+            setting.SetValue(source, type == typeof(bool)
+                ? true
+                : type.IsEnum
+                    ? Enum.GetValues(type).GetValue(Enum.GetValues(type).Length - 1)
+                    : specimens.Resolve(setting.PropertyType));
+            var result = await sut.PreviewAsync(target.Id, source.Id, CancellationToken.None);
+            if (result.Preview!.Differences.Count == 0)
+            {
+                missed.Add(setting.Name);
+            }
+        }
+
+        // Assert
+        missed.Should().BeEmpty();
     }
 }
