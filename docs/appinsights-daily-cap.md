@@ -2,9 +2,13 @@
 
 Repo-side analysis. Nothing here was read from Azure, so the cause is **likely, not confirmed**.
 
+**Decision (Jon, 24 December 2026):** raise the cap from 0.2 to **0.5 GB** a day for two weeks from the day it is deployed,
+while the source of the volume is found, then set it again from the measured figures. At most about US$13 for the
+fortnight at the approximate list prices below. The queries still need Jon's approval.
+
 ## Likely cause
 
-`Infrastructure/function-application-insights.bicep` caps the Log Analytics workspace (`PerGB2018`, 30 days retention) at `dailyQuotaGb` **0.2**. When a workspace reaches its cap, ingestion stops until the workspace's reset hour. That matches a gap of several hours ending at about the same time each day. While it is stopped, errors are lost and the alerts in `functions.bicep`, which query this workspace, cannot see anything (the hourly indexer miss alert may fire although the run happened).
+`Infrastructure/function-application-insights.bicep` capped the Log Analytics workspace (`PerGB2018`, 30 days retention) at `dailyQuotaGb` **0.2** when the gaps were seen. When a workspace reaches its cap, ingestion stops until the workspace's reset hour. That matches a gap of several hours ending at about the same time each day. While it is stopped, errors are lost and the alerts in `functions.bicep`, which query this workspace, cannot see anything (the hourly indexer miss alert may fire although the run happened).
 
 ## What is sent
 
@@ -74,4 +78,4 @@ Prices are approximate list prices for Analytics Logs, about US$2.30 to 3.00 per
 3. If losing errors in the gap matters before then, raise the cap to 0.5 for one or two weeks (a few US dollars for a week even if every day reaches it), then set it from the measured volume after C.
 4. Leave sampling at 25%.
 
-**Jon's choices:** whether to raise the cap and to what, whether to add the cap alert, and approval for the queries (or running them himself).
+**Jon's choices still open:** whether to add the cap alert, and approval for the queries (or running them himself).

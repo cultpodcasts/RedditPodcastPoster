@@ -16,7 +16,8 @@ resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09
     }
     retentionInDays: 30
     workspaceCapping: {
-      dailyQuotaGb: json('0.2') 
+      // #2027: raised from 0.2 for two weeks from deployment, then set again from the measured volume.
+      dailyQuotaGb: json('0.5')
     }
   }
 }
