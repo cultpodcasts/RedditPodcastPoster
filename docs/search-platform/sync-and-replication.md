@@ -76,8 +76,10 @@ above. Azure.Identity caches the token in memory; no token is persisted.
 
 - **No fallback:** with an `api://` scope, a token failure is logged at Warning (`Api Worker token: the managed
   identity could not get an Entra token`) and the call fails as an Auth0 failure would. A 401 is not retried.
-- **Consoles** (`D1SearchReconcile`, `Index`, `SubmitUrl`, ...) never use managed identity; they stay on Auth0.
-- The Auth0 settings and Key Vault secrets stay for the off switch and the consoles.
+- **Consoles** (`D1SearchReconcile`, `Index`, `SubmitUrl`, ...) never use managed identity. Their search writes stay on Auth0.
+  `Index` and `SubmitUrl` send hero curation with the developer's Azure CLI Entra token (#2023;
+  [Console-Apps/README.md](../../Console-Apps/README.md#hero-promotion-sign-in-index-submiturl)).
+- The Auth0 settings and Key Vault secrets stay for the off switch and the consoles' search writes.
 
 #### Key Vault secret
 
