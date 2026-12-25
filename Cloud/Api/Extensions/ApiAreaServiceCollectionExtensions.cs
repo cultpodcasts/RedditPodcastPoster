@@ -333,6 +333,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IGetEliminationTermsHandler, GetEliminationTermsHandler>()
             .AddScoped<IPostEliminationTermHandler, PostEliminationTermHandler>()
             .AddScoped<IDeleteEliminationTermHandler, DeleteEliminationTermHandler>()
+            .AddScoped<IGetEliminationTermMatchesHandler, GetEliminationTermMatchesHandler>()
             .AddScoped<IEliminationTermSweep, EliminationTermSweep>()
             .AddSingleton<IEliminationTermSweepQueue>(_ => new EliminationTermSweepQueue(
                 new Lazy<QueueClient>(() =>
