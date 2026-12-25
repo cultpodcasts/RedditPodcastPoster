@@ -6,6 +6,7 @@ using Api.Dtos;
 using Api.Factories;
 using Api.Handlers;
 using Api.Handlers.EliminationTerms;
+using Api.Services.EliminationTerms;
 using Azure.Diagnostics;
 using FluentAssertions;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -46,7 +47,8 @@ public class EliminationTermsRoutesRules
     private static IHandlerContext Context() => new HandlerContext(HttpTestHelpers.CreateRequestResponse("POST").Item1.Object, null);
 
     private async Task<HttpResponseData> Add(string term) =>
-        await new PostEliminationTermHandler(_repository).Handle(Context(),
+        await new PostEliminationTermHandler(
+            _repository, Mock.Of<IEliminationTermSweepQueue>(), NullLogger<PostEliminationTermHandler>.Instance).Handle(Context(),
             new AddEliminationTermRequest { Term = term }, CancellationToken.None);
 
     private async Task<HttpResponseData> Remove(string term) =>

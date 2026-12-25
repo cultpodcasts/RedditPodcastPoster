@@ -171,8 +171,9 @@ resource discoverySubmissionApplyPoisonQueue 'Microsoft.Storage/storageAccounts/
 // controller calls GetProperties on each trigger queue on every host start, and the
 // producers only CreateIfNotExists on first enqueue, so a missing queue logs
 // "Error querying for queue scale status" (404). Names mirror
-// DiscoverySubmissionApplyQueueMessage.QueueName, PodcastBacklogConfirmQueueMessage.QueueName
-// and PodcastKindTransferQueueMessage.QueueName; a FunctionHost.Tests business rule
+// DiscoverySubmissionApplyQueueMessage.QueueName, PodcastBacklogConfirmQueueMessage.QueueName,
+// PodcastKindTransferQueueMessage.QueueName
+// and EliminationTermSweepQueueMessage.QueueName; a FunctionHost.Tests business rule
 // (QueueTriggerDeclarationRules) fails when a trigger queue is not declared here.
 // The -poison queues are declared too so the host never meets a 404 on them.
 resource discoverySubmissionApplyQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
@@ -198,6 +199,16 @@ resource podcastKindTransferQueue 'Microsoft.Storage/storageAccounts/queueServic
 resource podcastKindTransferPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
   parent: storageQueueService
   name: 'podcast-kind-transfer-poison'
+}
+
+resource eliminationTermSweepQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'elimination-term-sweep'
+}
+
+resource eliminationTermSweepPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'elimination-term-sweep-poison'
 }
 
 resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing = {
