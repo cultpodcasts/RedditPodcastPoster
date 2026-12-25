@@ -39,6 +39,7 @@ public static class SubmitUrlServices
             .AddCatalogueServices()
             .AddPodcastServices()
             .AddEdgeApiClient(bypassCertificateValidation: false)
+            .AddHeroCurationAzureCliSignIn()
             .AddSpotifyServices()
             .AddAppleServices()
             .AddYouTubeServices(ApplicationUsage.Cli)
