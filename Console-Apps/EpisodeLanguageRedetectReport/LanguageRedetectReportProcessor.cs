@@ -68,7 +68,10 @@ public class LanguageRedetectReportProcessor(
         var names = request.Podcasts.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToArray();
         if (names.Length == 0)
         {
-            var all = await podcastRepository.GetAllBy(_ => true).ToListAsync(cancellationToken);
+            // A removed podcast is only reported when it is named.
+            var all = (await podcastRepository.GetAllBy(_ => true).ToListAsync(cancellationToken))
+                .Where(p => !p.IsRemoved())
+                .ToList();
             if (all.Count == 0)
             {
                 await output.WriteLineAsync("No podcasts found.");
@@ -120,7 +123,7 @@ public class LanguageRedetectReportProcessor(
         {
             var counts = CountVerdicts(r.Rows);
             output.WriteLine(
-                $"{r.Podcast.Name} ({r.Podcast.Id}); podcast default language: {LanguageComparison.StoredLabel(r.Podcast.Language)}; " +
+                $"{r.Podcast.Name}{(r.Podcast.IsRemoved() ? " (removed)" : string.Empty)} ({r.Podcast.Id}); podcast default language: {LanguageComparison.StoredLabel(r.Podcast.Language)}; " +
                 $"episodes {r.Rows.Count}{(r.Truncated ? " (CAPPED, more exist)" : string.Empty)}; " +
                 $"agree {counts[LanguageVerdict.Agree]}; disagree {counts[LanguageVerdict.Disagree]}; " +
                 $"disagree-unreviewed {counts[LanguageVerdict.DisagreeUnreviewed]}; undetected {counts[LanguageVerdict.Undetected]}; " +

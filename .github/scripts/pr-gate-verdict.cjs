@@ -13,7 +13,7 @@
 // Runs from the PR's merge ref like the rest of PR gate; see docs/deployment.md § PR gate.
 // Tests: pr-gate-verdict.test.cjs.
 
-const REQUIRED_JOBS = ['detect', 'build', 'actionlint', 'bicep'];
+const REQUIRED_JOBS = ['detect', 'build', 'actionlint', 'bicep', 'scripts'];
 
 // True when a skipped `build` is acceptable.
 function skipAccepted({ skipHeavy, detectResult }) {

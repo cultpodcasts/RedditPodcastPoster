@@ -421,4 +421,19 @@ public class EliminationTermsRoutesRules
             Writes++;
         }
     }
+
+    [Fact(DisplayName =
+        "Adding a term keeps the spaces of the terms already stored, because a padded term matches a whole word and " +
+        "trimming it would match far more (#1983).")]
+    public void adding_keeps_stored_whitespace()
+    {
+        // Arrange
+        string[] stored = [" abc "];
+
+        // Act
+        var change = global::Api.Services.EliminationTerms.EliminationTermsRules.Add(stored, "  Word ");
+
+        // Assert
+        change.Terms.Should().BeEquivalentTo([" abc ", "word"]);
+    }
 }

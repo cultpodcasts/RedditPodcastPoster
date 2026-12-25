@@ -45,7 +45,7 @@ public sealed class LanguageRedetectApplyRules : IDisposable
             .ReturnsAsync((Uri _, Guid _, Guid id, string? language, CancellationToken _) =>
             {
                 _episodes[id].Language = language;
-                return true;
+                return Written();
             });
         _mocker.Use<TimeProvider>(new FixedTime(_now));
     }
@@ -140,12 +140,16 @@ public sealed class LanguageRedetectApplyRules : IDisposable
             {
                 if (!accepted && id == refused)
                 {
-                    return false;
+                    return Refused();
                 }
 
                 _episodes[id].Language = language;
-                return true;
+                return Written();
             });
+
+    private static LanguageWriteResult Written(string? indexerState = "Executed") => new(true, 202, indexerState);
+
+    private static LanguageWriteResult Refused(int status = 404) => new(false, status);
 
     private void VerifyNothingWritten()
     {
@@ -358,7 +362,7 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         _mocker.GetMock<ICuratorEpisodeLanguageClient>()
             .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+            .ReturnsAsync(Written());
 
         // Act
         var (exit, output) = await Apply(plan);
@@ -443,7 +447,7 @@ public sealed class LanguageRedetectApplyRules : IDisposable
                 It.IsAny<CancellationToken>()));
         if (outcome == "refused")
         {
-            setup.ReturnsAsync(false);
+            setup.ReturnsAsync(Refused());
         }
         else
         {
@@ -659,7 +663,7 @@ public sealed class LanguageRedetectApplyRules : IDisposable
             new Uri("https://api.example.test/"), podcastId, episodeId, language, CancellationToken.None);
 
         // Assert
-        accepted.Should().BeTrue();
+        accepted.Accepted.Should().BeTrue();
         handler.Method.Should().Be(HttpMethod.Patch);
         handler.Url!.AbsolutePath.Should().Be($"/episode/{podcastId}/{episodeId}");
         handler.Token.Should().Be(token);
@@ -682,16 +686,17 @@ public sealed class LanguageRedetectApplyRules : IDisposable
             new Uri("https://api.example.test/"), Guid.NewGuid(), Guid.NewGuid(), "sw", CancellationToken.None);
 
         // Assert
-        accepted.Should().BeFalse();
+        accepted.Accepted.Should().BeFalse();
     }
 
     [Theory(DisplayName =
-        "Any other answer than 202 or 4xx is unconfirmed, not a refusal, because behind a gateway the write may " +
+        "Any answer other than 202 or a 4xx refusal (a 408 is not one) is unconfirmed, not a refusal, because behind a gateway the write may " +
         "still land, so the item must stay in the revert record.")]
     [InlineData(HttpStatusCode.OK)]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.BadGateway)]
     [InlineData(HttpStatusCode.GatewayTimeout)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
     public async Task client_throws_for_an_unconfirmed_answer(HttpStatusCode status)
     {
         // Arrange
@@ -743,6 +748,7 @@ public sealed class LanguageRedetectApplyRules : IDisposable
         public Uri? Url { get; private set; }
         public string? Token { get; private set; }
         public string? Body { get; private set; }
+        public string? ResponseBody { get; init; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
@@ -751,7 +757,176 @@ public sealed class LanguageRedetectApplyRules : IDisposable
             Url = request.RequestUri;
             Token = request.Headers.Authorization?.Parameter;
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
-            return new HttpResponseMessage(Status);
+            var response = new HttpResponseMessage(Status);
+            if (ResponseBody is not null)
+            {
+                response.Content = new StringContent(ResponseBody);
+            }
+
+            return response;
         }
+    }
+
+    [Theory(DisplayName =
+        "A write accepted without search being re-indexed is listed and fails the run, because a rerun would skip the " +
+        "episode as already set (#2051).")]
+    [InlineData("Failure")]
+    [InlineData(null)]
+    public async Task a_write_that_is_not_reindexed_is_listed(string? indexerState)
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        GivenBackup(episode);
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>()
+            .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Uri _, Guid _, Guid id, string? language, CancellationToken _) =>
+            {
+                _episodes[id].Language = language;
+                return Written(indexerState);
+            });
+
+        // Act
+        var (exit, output) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitFailed);
+        output.Should().Contain("NOT RE-INDEXED").And.Contain(episode.Id.ToString());
+    }
+
+    [Theory(DisplayName =
+        "Episodes written but not re-indexed are listed however the run ends, because a rerun skips them: a later " +
+        "item's failed request, or cancellation, still prints the list.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task not_reindexed_is_listed_when_the_run_stops(bool cancelled)
+    {
+        // Arrange
+        var first = GivenEpisode();
+        var second = GivenEpisode();
+        var plan = GivenPlan("sw", first, second);
+        GivenBackup(first, second);
+        using var source = new CancellationTokenSource();
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>()
+            .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), first.Id, It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                first.Language = "sw";
+                if (cancelled)
+                {
+                    source.Cancel();
+                }
+
+                return new LanguageWriteResult(true, 202, "Failure");
+            });
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>()
+            .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), second.Id, It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("unreachable"));
+        var output = new StringWriter();
+        var request = new LanguageApplyRequest
+        {
+            Plan = PlanFile, Apply = true, Approval = plan.ApprovalPhrase(), BackupDirectory = Backup
+        };
+        _mocker.Use(_mocker.CreateInstance<LanguageRedetectClassifier>());
+        var sut = _mocker.CreateInstance<LanguageApplyProcessor>();
+
+        // Act
+        var run = () => sut.Run(request, output, source.Token);
+        if (cancelled)
+        {
+            await run.Should().ThrowAsync<OperationCanceledException>();
+        }
+        else
+        {
+            await run();
+        }
+
+        // Assert
+        output.ToString().Should().Contain("NOT RE-INDEXED").And.Contain(first.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "A read-back that throws stops the run saying the write is unconfirmed, rather than ending on an unhandled " +
+        "error (#2051).")]
+    public async Task a_read_back_that_throws_is_reported()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        GivenBackup(episode);
+        _mocker.GetMock<ICuratorEpisodeLanguageClient>()
+            .Setup(c => c.SetLanguage(It.IsAny<Uri>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                _mocker.GetMock<IEpisodeRepository>()
+                    .Setup(r => r.GetEpisode(_podcast.Id, episode.Id))
+                    .ThrowsAsync(new InvalidOperationException("throttled"));
+                return Written();
+            });
+
+        // Act
+        var (exit, output) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitFailed);
+        output.Should().Contain("STOPPED").And.Contain("unconfirmed");
+    }
+
+    [Fact(DisplayName = "The indexer outcome is read from the accepted answer's body (#2051).")]
+    public async Task client_reads_the_indexer_state()
+    {
+        // Arrange
+        var sut = CreateClient(new RecordingHandler { ResponseBody = """{"searchIndexerState":"Failure"}""" });
+
+        // Act
+        var result = await sut.SetLanguage(
+            new Uri("https://api.example.test/"), Guid.NewGuid(), Guid.NewGuid(), "sw", CancellationToken.None);
+
+        // Assert
+        result.SearchIndexerState.Should().Be("Failure");
+        result.Reindexed.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A rerun is checked against the backup only for what it would still write, so a new dump holding the language " +
+        "already written does not refuse the whole plan (#2051).")]
+    public async Task a_rerun_ignores_the_backup_of_written_items()
+    {
+        // Arrange
+        var written = GivenEpisode();
+        var left = GivenEpisode();
+        var plan = GivenPlan("sw", written, left);
+        written.Language = "sw";
+        GivenBackup(written, left);
+
+        // Act
+        var (exit, _) = await Apply(plan);
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitOk);
+        left.Language.Should().Be("sw");
+    }
+
+    [Fact(DisplayName =
+        "A region a curator added to an applied language is an edit, so a revert leaves the episode alone (#2051).")]
+    public async Task a_region_edit_is_not_reverted()
+    {
+        // Arrange
+        var episode = GivenEpisode();
+        var plan = GivenPlan("sw", episode);
+        GivenBackup(episode);
+        await Apply(plan);
+        var record = Records("revert").Single();
+        episode.Language = "sw-KE";
+
+        // Act
+        await Revert(record);
+
+        // Assert
+        episode.Language.Should().Be("sw-KE");
     }
 }
