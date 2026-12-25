@@ -465,4 +465,22 @@ public class TwitterOptionsValidatorRules
             .Which.Failures.Should().Contain(f =>
                 f.Contains($"{TwitterOptions.SectionName}__{nameof(TwitterOptions.ConsumerKey)}"));
     }
+
+    [Fact(DisplayName =
+        "A budget and price that together allow more than 100 posts a day are refused, because a mistyped price " +
+        "would lift the spend guard while each post is still billed at the real price.")]
+    public void a_mistyped_price_is_refused()
+    {
+        // Arrange
+        var options = CreateValidOAuth2Options();
+        options.DailyBudgetDollars = 2.00m;
+        options.UrlPostCostDollars = 0.0002m;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("URL posts a day");
+    }
 }

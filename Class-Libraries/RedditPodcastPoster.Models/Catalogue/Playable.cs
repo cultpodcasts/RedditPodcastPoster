@@ -230,6 +230,18 @@ public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IP
 
     public void SetRelease(CatalogueRelease? release) => Release = release;
 
+    /// <summary>
+    /// The release an enrichment found. A year-only release is a curator's statement that the day is unknown, so an
+    /// upload time never fills it (#2024).
+    /// </summary>
+    public void SetEnrichedRelease(CatalogueRelease? release)
+    {
+        if (Release?.Precision != CatalogueReleasePrecision.Year)
+        {
+            Release = release;
+        }
+    }
+
     public void ClearBlueskyPostState()
     {
         BlueskyPost = null;

@@ -14,7 +14,7 @@ fortnight at the approximate list prices below. The queries still need Jon's app
 
 | Signal | Sampling | Set by |
 |---|---|---|
-| Requests and dependencies | 25% | `APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE` (`functions.bicep`), read by `Cloud/Azure/HostFactory.cs` |
+| Requests and dependencies | 25% | `APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE` (`functions.bicep`), read by `Cloud/Azure/HostStartupSettings.cs` |
 | Logs and exceptions | **none: every line** | `AzureMonitorExporterPolicy.EnableTraceBasedLogsSampler = false`, so an error is never sampled away (the 2026-10-04 SubmitUrl 500) |
 | Metrics | n/a | The noisiest runtime metrics are already dropped (`OpenTelemetryConfiguration.cs`) |
 
@@ -54,7 +54,9 @@ Volume by log source:
 AppTraces
 | where TimeGenerated > ago(1d)
 | summarize MB = sum(_BilledSize) / 1e6, Records = count()
-    by AppRoleName, Category = tostring(Properties.CategoryName), SeverityLevel
+    by AppRoleName,
+       Source = iff(Message startswith "MemoryProbe.", "MemoryProbe", tostring(Properties.CategoryName)),
+       SeverityLevel
 | top 25 by MB
 ```
 
@@ -68,7 +70,7 @@ Prices are approximate list prices for Analytics Logs, about US$2.30 to 3.00 per
 | B. Turn the api memory probe off once #1949 has enough data | None | Two fewer Warning records per request |
 | C. Move busy Information categories to Warning, or single lines to Debug, after the volume query | None | Probably the largest saving, but these categories were made Information to explain merges, lookups and hero skips. Choose from the numbers |
 | D. Lower trace sampling from 25% | None | Does not touch logs. The failed-execution and hourly indexer miss alerts count sampled requests, so they would miss more and false-alarm more |
-| E. Raise the cap to 0.5 GB a day | At most about US$25 a month if every day reaches it | Removes or shortens the gap. The bill follows what is actually sent |
+| E. Raise the cap to 0.5 GB a day | About US$23 to 30 a month if every day reaches it | Removes or shortens the gap. The bill follows what is actually sent |
 | F. Alert when the cap is reached | A log alert rule, about US$1 a month or less | No more silent gaps. Does not recover anything |
 
 ## Recommendation

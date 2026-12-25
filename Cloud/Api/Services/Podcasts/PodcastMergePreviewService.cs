@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Api.Dtos;
 using Api.Models;
 using Microsoft.Extensions.Logging;
@@ -101,7 +102,7 @@ public class PodcastMergePreviewService(
 
         if (lookup.Match is not { } match)
         {
-            return Row(episode, PodcastMergeActionDto.Move, null);
+            return PlanUnmatched(target, episode, targetEpisodes);
         }
 
         var reason = Refusal(episode, match);
@@ -110,6 +111,36 @@ public class PodcastMergePreviewService(
             reason is null ? PodcastMergeActionDto.Merge : PodcastMergeActionDto.Conflict,
             reason,
             match);
+    }
+
+    /// <summary>
+    /// The indexer's matcher never matches two episodes whose platform ids differ, so the same episode held under
+    /// two ids would look like a plain move. Look again without the source's platform identity, and report a
+    /// conflict when the look-alike differs by id (or is otherwise not mergeable).
+    /// </summary>
+    private PodcastMergePreviewEpisodeDto PlanUnmatched(
+        Podcast target, Episode episode, IReadOnlyList<Episode> targetEpisodes)
+    {
+        var lookAlike = episodeMerger.FindMatch(target, WithoutPlatformIdentity(episode), targetEpisodes);
+        if (lookAlike.Ambiguous)
+        {
+            return Row(episode, PodcastMergeActionDto.Conflict, PodcastMergeReasonDto.SeveralMatches);
+        }
+
+        return lookAlike.Match is { } twin && Refusal(episode, twin) is { } reason
+            ? Row(episode, PodcastMergeActionDto.Conflict, reason, twin)
+            : Row(episode, PodcastMergeActionDto.Move, null);
+    }
+
+    /// <summary>A detached copy holding only what the episode says about itself, not where it is published.</summary>
+    private static Episode WithoutPlatformIdentity(Episode episode)
+    {
+        var copy = JsonSerializer.Deserialize<Episode>(JsonSerializer.Serialize(episode))!;
+        copy.Ids = null;
+        copy.Services?.Remove(ServiceKeys.Spotify);
+        copy.Services?.Remove(ServiceKeys.Apple);
+        copy.Services?.Remove(ServiceKeys.YouTube);
+        return copy;
     }
 
     private static PodcastMergeReasonDto? Refusal(Episode source, Episode match)
@@ -197,7 +228,23 @@ public class PodcastMergePreviewService(
             ("twitterHandle", x => x.TwitterHandle),
             ("blueskyHandle", x => x.BlueskyHandle),
             ("hashTag", x => x.HashTag),
-            ("defaultSubject", x => x.DefaultSubject)
+            ("defaultSubject", x => x.DefaultSubject),
+            ("youTubePublicationOffset", x => x.YouTubePublicationOffset),
+            ("youTubePlaylistOrder", x => x.YouTubePlaylistOrder),
+            ("additionalYouTubePlaylists", x => string.Join(",",
+                (x.AdditionalYouTubeChannels ?? []).Select(c => $"{c.YouTubeChannelId}:{c.YouTubePlaylistId}"))),
+            ("ignoreAllEpisodes", x => x.IgnoreAllEpisodes),
+            ("bbcSoundsBrandPid", x => x.BbcSoundsBrandPid),
+            ("searchTerms", x => x.SearchTerms),
+            ("knownTerms", x => Joined(x.KnownTerms)),
+            ("ignoredSubjects", x => Joined(x.IgnoredSubjects)),
+            ("ignoredAssociatedSubjects", x => Joined(x.IgnoredAssociatedSubjects)),
+            ("enrichmentHashTags", x => Joined(x.EnrichmentHashTags)),
+            ("skipEnrichingFromYouTube", x => x.SkipEnrichingFromYouTube),
+            ("spotifyMarket", x => x.SpotifyMarket),
+            ("carriesFilms", x => x.CarriesFilms),
+            ("alwaysPromoteAsHero", x => x.AlwaysPromoteAsHero),
+            ("bundles", x => x.Bundles)
         ];
 
         return settings
@@ -206,6 +253,8 @@ public class PodcastMergePreviewService(
             .Select(x => new PodcastMergeDifferenceDto { Field = x.Field, Source = x.Source, Target = x.Target })
             .ToArray();
     }
+
+    private static string? Joined(IEnumerable<string>? values) => values is null ? null : string.Join(",", values);
 
     /// <summary>Unset and empty are the same setting.</summary>
     private static string? Text(object? value)

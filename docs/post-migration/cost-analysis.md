@@ -26,11 +26,12 @@ The account `cultpodcasts-db` (RG `automateddata`, UK South, serverless) was on 
 
 - Docs: the 7-day continuous tier is not charged for backup storage (30/35-day are; restore is always charged, one-off per restore). Expected saving: up to the ~£6/month backup meter. The actual saving is **unverified** until the first bills after the migration; if the meter does not fall, check #1937 (no-op writes) and the tier on the account.
 - Periodic -> Continuous is one-way. Periodic restores need a support request; continuous restores are self-service into a new account (7-day window).
-- Unverified: that serverless accounts accept continuous backup (the docs consulted do not say either way; a rejected provision would show the answer without changing the account), and the exact restore price.
-- CosmosDbDownloader dumps stay the real backup.
+- The provision run succeeded, so serverless accepts continuous backup. The exact restore price is unverified.
+- Continuous backups stay in the account's own region (locally redundant; zone redundant where zones are enabled) and this cannot be changed. The account has one region, so losing the region loses these backups too, where the old Periodic policy was geo-redundant. Jon accepted this (24 Dec 2026).
+- CosmosDbDownloader dumps stay the real backup and are the only copy outside the region, so take them regularly.
 
 ## Next step
 
-After the migration completes, run a restore drill into a throwaway account (Jon's call; a restore costs a little) and record the result on #1948. Then the parallel-pass soak below.
+After the migration completes, run a restore drill into a throwaway account (Jon's call; a restore costs a little) and record the result on #1948. Then the parallel-pass soak below. Restored containers keep their TTL settings and can expire items: restore with `--disable-ttl True`.
 
 Soak `indexer__ParallelPasses` (OddHours → All) and decide whether to leave All on; do not tune Spotify/Apple rate limits in place if 429s appear — roll back to Off and report on #1560.

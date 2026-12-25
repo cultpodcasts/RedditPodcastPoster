@@ -222,4 +222,19 @@ public class RemovedContentAudioExistenceRules
         _mocker.GetMock<ICatalogueExistenceCheck>().Verify(x => x.Check(
             CataloguePlatforms.Spotify, spotifyId, It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact(DisplayName = "The report says why a platform's checks stopped early, so a run that gave up is not read as finished.")]
+    public async Task a_stopped_platform_says_why()
+    {
+        // Arrange
+        GivenEpisode(spotify: true);
+        GivenEpisode(spotify: true);
+        GivenAnswer(CataloguePlatforms.Spotify, CatalogueExistence.RateLimited);
+
+        // Act
+        var report = await Run(Request());
+
+        // Assert
+        report.Should().Contain("STOPPED: RATE LIMITED");
+    }
 }
