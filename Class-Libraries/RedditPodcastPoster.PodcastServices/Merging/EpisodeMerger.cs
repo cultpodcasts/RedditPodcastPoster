@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RedditPodcastPoster.Episodes.Matching;
 using RedditPodcastPoster.Episodes.Merging;
 using RedditPodcastPoster.Models.Catalogue;
@@ -39,7 +40,8 @@ public class EpisodeMerger(
 
         foreach (var episodeToMerge in episodesToMerge)
         {
-            var (existingEpisode, ambiguity) = Resolve(podcast, episodeToMerge, existingList, episodeMatchRegex);
+            var (existingEpisode, ambiguity) =
+                Resolve(podcast, episodeToMerge, existingList, episodeMatchRegex, logger);
             if (ambiguity != null)
             {
                 failedEpisodes.Add(ambiguity.Candidates);
@@ -73,8 +75,10 @@ public class EpisodeMerger(
 
     public EpisodeMatchLookup FindMatch(Podcast podcast, Episode incoming, IReadOnlyList<Episode> existingEpisodes)
     {
+        // Silent: a preview merges and adds nothing, so it must not log that it did.
         var (match, ambiguity) = Resolve(
-            podcast, incoming, existingEpisodes.ToList(), EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex));
+            podcast, incoming, existingEpisodes.ToList(), EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex),
+            NullLogger.Instance);
         return new EpisodeMatchLookup(match, ambiguity != null);
     }
 
@@ -82,7 +86,8 @@ public class EpisodeMerger(
         Podcast podcast,
         Episode episodeToMerge,
         List<Episode> existingList,
-        Regex? episodeMatchRegex)
+        Regex? episodeMatchRegex,
+        ILogger log)
     {
         var classified = existingList
             .Select(x => (Episode: x, Kind: platformMatcher.Classify(
@@ -108,7 +113,7 @@ public class EpisodeMerger(
                 var single = candidateScorer.DecideSingleHeuristic(podcast, episodeToMerge, existingEpisode);
                 if (!single.Accepted)
                 {
-                    logger.LogWarning(
+                    log.LogWarning(
                         "Episode merge single heuristic match rejected: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' not merged into '{CandidateTitle}' ({CandidateId}); score {Score} below minimum {MinScore}. Added as a new episode.",
                         podcast.Name,
                         podcast.Id,
@@ -129,7 +134,7 @@ public class EpisodeMerger(
                 return (null, new Ambiguity(matchingExisting, decision));
             }
 
-            logger.LogInformation(
+            log.LogInformation(
                 "Episode merge tie-broken: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' merged into '{WinnerTitle}' ({WinnerId}). Candidate scores: {CandidateScores}.",
                 podcast.Name,
                 podcast.Id,

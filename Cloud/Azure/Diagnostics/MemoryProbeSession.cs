@@ -20,13 +20,14 @@ public sealed class MemoryProbeSession : IMemoryProbeScope
         _start = MemoryProbeSnapshot.Capture();
 
         _logger.LogWarning(
-            "MemoryProbe.Start function-name='{FunctionName}' invocation-id='{InvocationId}' phase='start' managed-bytes='{ManagedBytes}' heap-bytes='{HeapSizeBytes}' working-set-bytes='{WorkingSetBytes}' private-bytes='{PrivateBytes}'.",
+            "MemoryProbe.Start function-name='{FunctionName}' invocation-id='{InvocationId}' phase='start' managed-bytes='{ManagedBytes}' heap-bytes='{HeapSizeBytes}' working-set-bytes='{WorkingSetBytes}' private-bytes='{PrivateBytes}' peak-working-set-bytes='{PeakWorkingSetBytes}'.",
             _functionName,
             _invocationId,
             _start.ManagedBytes,
             _start.HeapSizeBytes,
             _start.WorkingSetBytes,
-            _start.PrivateBytes);
+            _start.PrivateBytes,
+            _start.PeakWorkingSetBytes);
     }
 
     public void End()
@@ -44,7 +45,7 @@ public sealed class MemoryProbeSession : IMemoryProbeScope
         if (string.IsNullOrWhiteSpace(errorType))
         {
             _logger.LogWarning(
-                "MemoryProbe.Complete function-name='{FunctionName}' invocation-id='{InvocationId}' phase='complete' success='{Success}' elapsed-ms='{ElapsedMs}' managed-bytes='{ManagedBytes}' heap-bytes='{HeapSizeBytes}' working-set-bytes='{WorkingSetBytes}' private-bytes='{PrivateBytes}' managed-delta-bytes='{ManagedDeltaBytes}' heap-delta-bytes='{HeapDeltaBytes}' working-set-delta-bytes='{WorkingSetDeltaBytes}' private-delta-bytes='{PrivateDeltaBytes}'.",
+                "MemoryProbe.Complete function-name='{FunctionName}' invocation-id='{InvocationId}' phase='complete' success='{Success}' elapsed-ms='{ElapsedMs}' managed-bytes='{ManagedBytes}' heap-bytes='{HeapSizeBytes}' working-set-bytes='{WorkingSetBytes}' private-bytes='{PrivateBytes}' peak-working-set-bytes='{PeakWorkingSetBytes}' managed-delta-bytes='{ManagedDeltaBytes}' heap-delta-bytes='{HeapDeltaBytes}' working-set-delta-bytes='{WorkingSetDeltaBytes}' private-delta-bytes='{PrivateDeltaBytes}'.",
                 _functionName,
                 _invocationId,
                 success,
@@ -53,6 +54,7 @@ public sealed class MemoryProbeSession : IMemoryProbeScope
                 memoryEnd.HeapSizeBytes,
                 memoryEnd.WorkingSetBytes,
                 memoryEnd.PrivateBytes,
+                memoryEnd.PeakWorkingSetBytes,
                 memoryEnd.ManagedBytes - _start.ManagedBytes,
                 memoryEnd.HeapSizeBytes - _start.HeapSizeBytes,
                 memoryEnd.WorkingSetBytes - _start.WorkingSetBytes,
@@ -61,7 +63,7 @@ public sealed class MemoryProbeSession : IMemoryProbeScope
         }
 
         _logger.LogWarning(
-            "MemoryProbe.Complete function-name='{FunctionName}' invocation-id='{InvocationId}' phase='complete' success='{Success}' elapsed-ms='{ElapsedMs}' managed-bytes='{ManagedBytes}' heap-bytes='{HeapSizeBytes}' working-set-bytes='{WorkingSetBytes}' private-bytes='{PrivateBytes}' managed-delta-bytes='{ManagedDeltaBytes}' heap-delta-bytes='{HeapDeltaBytes}' working-set-delta-bytes='{WorkingSetDeltaBytes}' private-delta-bytes='{PrivateDeltaBytes}' error-type='{ErrorType}'.",
+            "MemoryProbe.Complete function-name='{FunctionName}' invocation-id='{InvocationId}' phase='complete' success='{Success}' elapsed-ms='{ElapsedMs}' managed-bytes='{ManagedBytes}' heap-bytes='{HeapSizeBytes}' working-set-bytes='{WorkingSetBytes}' private-bytes='{PrivateBytes}' peak-working-set-bytes='{PeakWorkingSetBytes}' managed-delta-bytes='{ManagedDeltaBytes}' heap-delta-bytes='{HeapDeltaBytes}' working-set-delta-bytes='{WorkingSetDeltaBytes}' private-delta-bytes='{PrivateDeltaBytes}' error-type='{ErrorType}'.",
             _functionName,
             _invocationId,
             success,
@@ -70,6 +72,7 @@ public sealed class MemoryProbeSession : IMemoryProbeScope
             memoryEnd.HeapSizeBytes,
             memoryEnd.WorkingSetBytes,
             memoryEnd.PrivateBytes,
+                memoryEnd.PeakWorkingSetBytes,
             memoryEnd.ManagedBytes - _start.ManagedBytes,
             memoryEnd.HeapSizeBytes - _start.HeapSizeBytes,
             memoryEnd.WorkingSetBytes - _start.WorkingSetBytes,
