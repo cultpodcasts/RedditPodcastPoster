@@ -123,7 +123,6 @@ public static class ApiAreaServiceCollectionExtensions
             .AddSingleton<IPodcastKindTransferQueue, PodcastKindTransferQueue>()
             .AddScoped<IPodcastIndexService, PodcastIndexService>()
             .AddScoped<IPodcastBacklogConfirmEnqueueService, PodcastBacklogConfirmEnqueueService>()
-            .AddScoped<IPodcastBacklogConfirmSyncShim, PodcastBacklogConfirmSyncShim>()
             .AddScoped<IPodcastBacklogConfirmStatusService, PodcastBacklogConfirmStatusService>()
             .AddScoped<IPodcastBacklogConfirmProcessor, PodcastBacklogConfirmProcessor>()
             .AddSingleton<IPodcastBacklogConfirmQueue>(sp => new PodcastBacklogConfirmQueue(

@@ -187,14 +187,15 @@ public class SingleHeuristicMatchRules
     }
 
     [Fact(DisplayName =
-        "An exact title with a far release does not Certain-merge — the incoming episode is added " +
-        "and the lookalike is untouched, because title alone must not override the calendar-day gate.")]
+        "An exact title with a far release and a different length does not merge — the incoming episode is added " +
+        "and the lookalike is untouched, because title alone must not override the calendar-day gate. With a tight " +
+        "length it is republished audio and attaches (RepublishedAudioIndexerRules, #1889).")]
     public void Exact_title_far_release_does_not_certain_merge()
     {
         // Arrange
         var podcast = NotesToSelf444();
         var recap = WeakLookalikeRecap(podcast);
-        var incoming = IncomingSpotify(recap.Title, new TimeSpan(1, 38, 12),
+        var incoming = IncomingSpotify(recap.Title, new TimeSpan(1, 33, 12),
             _incomingRelease, TikTokIntro);
 
         // Act
