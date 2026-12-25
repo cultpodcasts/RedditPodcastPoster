@@ -17,6 +17,12 @@ public abstract class BaseHttpFunction(
 {
     private readonly HostingOptions _hostingOptions = hostingOptions.Value;
 
+    /// <summary>
+    /// The level of the line naming a request's url and method. A controller whose routes are polled lowers it,
+    /// because logs are not sampled and count against the workspace's daily cap (#2115).
+    /// </summary>
+    protected virtual LogLevel RequestLineLevel => LogLevel.Information;
+
     protected virtual async Task<HttpResponseData> HandleRequest(
         HttpRequestData req,
         string[] roles,
@@ -24,7 +30,7 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandleRequest), req.Url, req.Method);
         var isAuthorised = false;
         var roleCtr = 0;
@@ -63,7 +69,7 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandleRequest), req.Url, req.Method);
         var isAuthorised = false;
         var roleCtr = 0;
@@ -98,7 +104,7 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandlePublicRequest), req.Url, req.Method);
         var clientPrincipal = await clientPrincipalFactory.CreateAsync(req);
         var ctx = new HandlerContext(req, clientPrincipal);
@@ -140,7 +146,7 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandleMcpReadRequest), req.Url, req.Method);
         var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
         var ctx = new HandlerContext(req, caller?.Principal);

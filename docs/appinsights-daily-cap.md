@@ -12,11 +12,13 @@ Repo-side analysis. Nothing here was read from Azure, so the cause is **likely, 
 |---|---|---|
 | Requests and dependencies | 25% | `APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE` (`functions.bicep`), read by `Cloud/Azure/HostStartupSettings.cs` |
 | Logs and exceptions | **none: every line** | `AzureMonitorExporterPolicy.EnableTraceBasedLogsSampler = false`, so an error is never sampled away (the 2026-10-04 SubmitUrl 500) |
-| Metrics | n/a | The noisiest runtime metrics are already dropped (`OpenTelemetryConfiguration.cs`) |
+| Metrics | n/a | The worker drops the noisiest runtime metrics (`OpenTelemetryConfiguration.cs`). The workspace drops the runtime metrics and process counters the Functions host sends (`log-analytics-workspace-transforms.bicep`, #2115) |
 
 - Log levels are Warning, except these categories at Information: `Api`, `Indexer`, `Discovery`, `RedditPodcastPoster.EpisodeLookup`, `...PodcastServices.Merging`, `...PodcastServices.YouTube.CandidatePreference`, `...Heroes`.
 - Levels are set in code (`Cloud/Azure/ApplicationLogLevels.cs`), added after configuration. By .NET's filter rules the later rule for the same category wins, so changing a `Logging__LogLevel__*` app setting for one of those categories would not change the worker's level. Not tested against a running app.
-- The api memory probe (#1949, on since #2047) writes two Warning records per probed HTTP request.
+- The api memory probe (#1949, on since #2047) writes two Warning records per probed HTTP request. Both are kept (#2115): a request killed before it ends still leaves its start line.
+- The api discovery routes write their request line at Debug, and the Api and Discovery hosts keep `Host.Startup` lines from Warning (#2115). The Indexer host keeps them, for the queries in `indexing-app-insights-queries.md`.
+- The temporary Cosmos diagnostics export is off by default (`cosmos-db-diagnostics.bicep`). An incremental deployment does not delete an existing diagnostic setting: `scripts/disable-cosmos-diagnostics.ps1` does.
 - The Legacy `Logging__ApplicationInsights__SamplingSettings__*` settings have no effect in OpenTelemetry mode.
 - The repo cannot say how much each source sends.
 

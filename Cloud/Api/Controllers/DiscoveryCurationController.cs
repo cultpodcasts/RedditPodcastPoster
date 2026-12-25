@@ -28,6 +28,8 @@ public class DiscoveryCurationController(
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
+    protected override LogLevel RequestLineLevel => LogLevel.Debug;
+
     private const string? Route = "DiscoveryCuration";
 
     [Function("DiscoveryCurationGet")]

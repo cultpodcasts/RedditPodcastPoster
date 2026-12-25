@@ -45,7 +45,7 @@ public class ClientPrincipalFactory(
         {
             if (claims != null && claims.Any())
             {
-                logger.LogInformation("Has Authorization header.");
+                logger.LogDebug("Has Authorization header.");
                 return await GetAuth0ClientPrincipalAsync(claims, validate);
             }
 
