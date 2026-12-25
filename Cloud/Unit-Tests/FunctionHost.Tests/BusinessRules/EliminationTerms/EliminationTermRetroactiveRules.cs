@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Net;
+using System.Text.Json;
 using Api.Dtos;
 using Api.Handlers;
 using Api.Handlers.EliminationTerms;
@@ -9,6 +10,7 @@ using Api.Services.Episodes;
 using Azure;
 using Azure.Search.Documents;
 using Azure.Search.Documents.Models;
+using Microsoft.Azure.Functions.Worker.Http;
 using FluentAssertions;
 using FunctionHost.Tests.Api;
 using FunctionHost.Tests.Api.Services;
@@ -74,6 +76,22 @@ public class EliminationTermRetroactiveRules
         newsReports.Setup(r => r.Save(It.IsAny<IEnumerable<NewsReport>>()))
             .Callback((IEnumerable<NewsReport> x) => _writes.AddRange(x.Select(e => $"save {e.Id}")))
             .Returns(Task.CompletedTask);
+
+        episodes.Setup(r => r.GetAllBy(
+                It.IsAny<Expression<Func<Episode, bool>>>(),
+                It.IsAny<Expression<Func<Episode, EliminationTermMatch>>>()))
+            .Returns((Expression<Func<Episode, bool>> x, Expression<Func<Episode, EliminationTermMatch>> p) =>
+                Stream(_episodes.Where(x.Compile()).Select(p.Compile())));
+        tvShowEpisodes.Setup(r => r.GetAllBy(
+                It.IsAny<Expression<Func<TvShowEpisode, bool>>>(),
+                It.IsAny<Expression<Func<TvShowEpisode, EliminationTermMatch>>>()))
+            .Returns((Expression<Func<TvShowEpisode, bool>> x, Expression<Func<TvShowEpisode, EliminationTermMatch>> p) =>
+                Stream(_tvShowEpisodes.Where(x.Compile()).Select(p.Compile())));
+        newsReports.Setup(r => r.GetAllBy(
+                It.IsAny<Expression<Func<NewsReport, bool>>>(),
+                It.IsAny<Expression<Func<NewsReport, EliminationTermMatch>>>()))
+            .Returns((Expression<Func<NewsReport, bool>> x, Expression<Func<NewsReport, EliminationTermMatch>> p) =>
+                Stream(_newsReports.Where(x.Compile()).Select(p.Compile())));
 
         var search = new SearchCleanupMock();
         search.Client
@@ -213,13 +231,7 @@ public class EliminationTermRetroactiveRules
                 return Stream(Array.Empty<Episode>());
             });
         await Sweep();
-        using var client = new CosmosClient(
-            "https://synthetic.documents.example:443/",
-            Convert.ToBase64String(_fixture.CreateGuid().ToByteArray()),
-            new CosmosClientOptions
-            {
-                UseSystemTextJsonSerializerWithOptions = new JsonSerializerOptionsProvider().GetJsonSerializerOptions()
-            });
+        using var client = CreateClient();
 
         // Act
         var query = client.GetContainer("db", "episodes").GetItemLinqQueryable<Episode>()
@@ -228,6 +240,104 @@ public class EliminationTermRetroactiveRules
         // Assert
         query.Should().Contain("LOWER(root[\"title\"])").And.Contain("LOWER(root[\"description\"])");
     }
+
+    private async Task<HttpResponseData> GetMatches(string term)
+    {
+        _mocker.Use<IEliminationTermSweep>(_mocker.CreateInstance<EliminationTermSweep>());
+        var context = new HandlerContext(HttpTestHelpers.CreateRequestResponse("GET").Item1.Object, null);
+        return await _mocker.CreateInstance<GetEliminationTermMatchesHandler>()
+            .Handle(context, term, CancellationToken.None);
+    }
+
+    [Fact(DisplayName =
+        "The match count for a term, listed or not, says per kind how many items a retroactive add would mark " +
+        "removed: the stored form of the term, items already removed left out, and nothing changed (#2120).")]
+    public async Task matches_count_what_the_sweep_would_remove()
+    {
+        // Arrange
+        _mocker.GetMock<IEliminationTermsRepository>()
+            .Setup(r => r.Get())
+            .ReturnsAsync(new EliminationTermsDocument { Terms = [] });
+        var removed = Episode(_term, _fixture.CreateTitle());
+        removed.Removed = true;
+        _episodes.AddRange([
+            Episode($"a {_term.ToUpperInvariant()}", _fixture.CreateTitle()),
+            Episode(_fixture.CreateTitle(), _term),
+            Episode(_fixture.CreateTitle(), _fixture.CreateTitle()),
+            removed
+        ]);
+        _tvShowEpisodes.Add(new TvShowEpisode { Id = _fixture.CreateGuid(), Title = _term });
+
+        // Act
+        var response = await GetMatches($"  {_term.ToUpperInvariant()} ");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(response.Body);
+        body.RootElement.GetProperty("term").GetString().Should().Be(_term);
+        body.RootElement.GetProperty("episodes").GetInt32().Should().Be(2);
+        body.RootElement.GetProperty("tvShowEpisodes").GetInt32().Should().Be(1);
+        body.RootElement.GetProperty("newsReports").GetInt32().Should().Be(0);
+        _writes.Should().BeEmpty();
+        _episodes.Count(x => x.Removed).Should().Be(1);
+    }
+
+    [Theory(DisplayName =
+        "A term that could not be added is not counted: the match count answers 400 and reads nothing (#2120).")]
+    [InlineData("")]
+    [InlineData("ab")]
+    [InlineData("a/bc")]
+    public async Task unaddable_term_is_not_counted(string term)
+    {
+        // Arrange
+        _episodes.Add(Episode(term, term));
+
+        // Act
+        var response = await GetMatches(term);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _mocker.GetMock<IEpisodeRepository>().Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "The match count's Cosmos query filters on lower-cased title and description and reads only the removed " +
+        "flag, because it scans every stored item (#2120).")]
+    public async Task count_query_projects_only_the_removed_flag()
+    {
+        // Arrange
+        Expression<Func<Episode, bool>>? selector = null;
+        Expression<Func<Episode, EliminationTermMatch>>? projection = null;
+        _mocker.GetMock<IEpisodeRepository>()
+            .Setup(r => r.GetAllBy(
+                It.IsAny<Expression<Func<Episode, bool>>>(),
+                It.IsAny<Expression<Func<Episode, EliminationTermMatch>>>()))
+            .Returns((Expression<Func<Episode, bool>> x, Expression<Func<Episode, EliminationTermMatch>> p) =>
+            {
+                (selector, projection) = (x, p);
+                return Stream(Array.Empty<EliminationTermMatch>());
+            });
+        await GetMatches(_term);
+        using var client = CreateClient();
+
+        // Act
+        var query = client.GetContainer("db", "episodes").GetItemLinqQueryable<Episode>()
+            .Where(selector!).Select(projection!).ToQueryDefinition().QueryText;
+
+        // Assert
+        query.Should().Contain("LOWER(root[\"title\"])").And.Contain("LOWER(root[\"description\"])")
+            .And.Contain("\"removed\": root[\"removed\"]");
+    }
+
+    private CosmosClient CreateClient() =>
+        new(
+            "https://synthetic.documents.example:443/",
+            Convert.ToBase64String(_fixture.CreateGuid().ToByteArray()),
+            new CosmosClientOptions
+            {
+                UseSystemTextJsonSerializerWithOptions = new JsonSerializerOptionsProvider().GetJsonSerializerOptions()
+            });
 
     private async Task<HttpResponseStatus> Post(bool? applyRetroactively, EliminationTermsChangeResult change)
     {

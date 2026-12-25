@@ -30,6 +30,7 @@ public class ContractWireRules
                 "ApprovalStatusDto",
                 "ContentKindDto",
                 "EpisodeDto",
+                "EliminationTermMatchesResponse",
                 "EliminationTermsResponse",
                 "DiscoveryIdentityHoldCandidateDto",
                 "DiscoveryIdentityHoldDto",

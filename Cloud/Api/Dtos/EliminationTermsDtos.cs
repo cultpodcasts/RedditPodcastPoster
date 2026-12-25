@@ -17,6 +17,31 @@ public sealed class EliminationTermsResponse
     public string[] Terms { get; init; } = [];
 }
 
+/// <summary>
+/// Query read model of <c>GET elimination-terms/{term}/matches</c> (#2120): how many stored items adding the term with
+/// <see cref="AddEliminationTermRequest.ApplyRetroactively"/> would mark removed.
+/// </summary>
+[ExportContract]
+public sealed class EliminationTermMatchesResponse
+{
+    /// <summary>The term as it would be stored (trimmed, lower-cased).</summary>
+    [JsonPropertyName("term")]
+    [JsonPropertyOrder(10)]
+    public required string Term { get; init; }
+
+    [JsonPropertyName("episodes")]
+    [JsonPropertyOrder(20)]
+    public required int Episodes { get; init; }
+
+    [JsonPropertyName("tvShowEpisodes")]
+    [JsonPropertyOrder(30)]
+    public required int TvShowEpisodes { get; init; }
+
+    [JsonPropertyName("newsReports")]
+    [JsonPropertyOrder(40)]
+    public required int NewsReports { get; init; }
+}
+
 /// <summary>Command body of <c>POST elimination-terms</c>. The term is trimmed and stored lower-cased.</summary>
 [ExportContract]
 public sealed class AddEliminationTermRequest
