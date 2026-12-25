@@ -24,6 +24,11 @@ public sealed class D1SearchDocument
     /// <summary>ISO-8601 with a zone; the Worker stores it as UTC.</summary>
     [JsonPropertyName("release")] public required DateTimeOffset Release { get; init; }
 
+    /// <summary>News report only: the release is only a year (#2024). Omitted unless true.</summary>
+    [JsonPropertyName("releaseYearOnly")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReleaseYearOnly { get; init; }
+
     /// <summary>.NET <see cref="TimeSpan"/> string, as Azure has it.</summary>
     [JsonPropertyName("duration")] public required string Duration { get; init; }
 

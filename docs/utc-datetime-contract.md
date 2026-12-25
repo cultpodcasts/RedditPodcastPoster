@@ -26,8 +26,11 @@ episodes keep a date). TV episodes still need `yyyy-MM-dd`.
   (`releaseSort`).
 - Indexing and resubmits never replace it with an upload time.
 - A year-only news report cannot move to a TV show until it has a full date. It can move to a film.
-- **Not yet shown as a year in search results or on the website:** search documents carry only the sort instant
-  (1 January). Do not date live reports this way until the search and website parts of #2024 have shipped.
+- Search documents mark it with `releaseYearOnly: true` (Azure and D1; omitted otherwise, and the news pull query
+  projects true or false so a full date clears it). **Do not date live reports this way yet.** Before a year-only
+  report can be indexed: the Api search Worker must accept the field (D1), and the live index and news data source
+  must be updated with `CreateSearchIndex --update-existing --all-playables --index cultpodcasts --datasource cultpodcasts-ds`
+  (both reject or drop it otherwise). The website display and curator editor are still to come (#2024).
 
 ## Hop map
 
