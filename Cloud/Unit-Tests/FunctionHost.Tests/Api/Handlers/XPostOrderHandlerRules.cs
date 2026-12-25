@@ -164,4 +164,27 @@ public class XPostOrderHandlerRules
         items[1].GetProperty("kind").GetString().Should().Be("Film");
         DateTimeOffset.Parse(doc.RootElement.GetProperty("updatedUtc").GetString()!).Offset.Should().Be(TimeSpan.Zero);
     }
+
+    [Theory(DisplayName =
+        "An order body whose items are null, or hold a null, is refused with 400 and stores nothing, because only an " +
+        "empty list clears the saved order (#1998).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task put_with_null_items_is_refused(bool wholeListNull)
+    {
+        // Arrange
+        var handler = _mocker.CreateInstance<PutXPostOrderHandler>();
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("PUT");
+
+        // Act
+        var result = await handler.Handle(new HandlerContext(req.Object, null),
+            new global::Api.Dtos.XPostOrderUpdateRequest { Items = wholeListNull ? null! : [null!] },
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _mocker.GetMock<IXPostOrderUpdateService>().Verify(
+            s => s.UpdateAsync(It.IsAny<IReadOnlyList<XPostOrderItemRef>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
 }

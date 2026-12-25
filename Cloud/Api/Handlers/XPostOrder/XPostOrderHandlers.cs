@@ -53,7 +53,7 @@ public class GetXPostOrderHandler(
                 Items = items,
                 UpdatedUtc = result.Order == null
                     ? null
-                    : new DateTimeOffset(DateTime.SpecifyKind(result.Order.UpdatedUtc, DateTimeKind.Utc))
+                    : UtcDateTimes.ToUtcOffset(result.Order.UpdatedUtc)
             },
             c);
     }
@@ -96,8 +96,14 @@ public class PutXPostOrderHandler(
 {
     public async Task<HttpResponseData> Handle(IHandlerContext ctx, XPostOrderUpdateRequest body, CancellationToken c)
     {
+        // Only an empty list clears the order: a body without a list of items is malformed, not a clear.
+        if (body.Items is null || body.Items.Any(x => x is null))
+        {
+            return await ctx.BadRequest(ApiErrorResponse.Failure("items must be a list of items"), c);
+        }
+
         var result = await updateService.UpdateAsync(
-            (body.Items ?? []).Select(x => new XPostOrderItemRef(x.Id, x.Kind.ToString())).ToArray(), c);
+            body.Items.Select(x => new XPostOrderItemRef(x.Id, x.Kind.ToString())).ToArray(), c);
         return result.Status switch
         {
             XPostOrderUpdateStatus.Ok => ctx.Accepted(),

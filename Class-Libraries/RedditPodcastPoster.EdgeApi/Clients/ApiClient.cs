@@ -98,7 +98,10 @@ public class ApiClient(
     /// console developer's Azure CLI sign-in (#2023). Otherwise Auth0.
     /// </summary>
     private Task<string> GetToken(CancellationToken cancellationToken) =>
-        identityToken.IsEnabled ? identityToken.GetToken(cancellationToken) : auth0Client.GetClientToken();
+        identityToken.IsEnabled
+            ? identityToken.GetToken(cancellationToken)
+            // The mint takes no token: stop waiting at the caller's limit; the mint carries on and fills the cache.
+            : auth0Client.GetClientToken().WaitAsync(cancellationToken);
 
     private void InvalidateTokenOnUnauthorized(HttpStatusCode statusCode, string rejectedToken)
     {
