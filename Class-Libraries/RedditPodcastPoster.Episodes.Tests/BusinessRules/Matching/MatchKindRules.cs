@@ -131,7 +131,8 @@ public class MatchKindRules
 
     [Fact(DisplayName =
         "A near-exact or case-variant title with matching duration but without release alignment " +
-        "must not Heuristic-merge on YouTube↔audio, because recycled titles are not the same episode.")]
+        "must not Heuristic-merge on YouTube↔audio when the audio is older than the video or within 30 days of it, " +
+        "because recycled titles are not the same episode. Later audio is covered by RepublishedAudioIndexerRules (#1889).")]
     public void Near_exact_title_matching_duration_misaligned_release_is_none()
     {
         // Arrange — case variant skips byte-exact Certain and would otherwise Fuzzy+duration Heuristic-merge.
