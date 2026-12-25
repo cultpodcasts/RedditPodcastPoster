@@ -1,6 +1,7 @@
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Api.Configuration;
 using Api.Controllers;
 using Api.Factories;
@@ -65,9 +66,9 @@ public class LogAnalyticsVolumeRules
     }
 
     [Fact(DisplayName =
-        "The memory probe's start line is Debug: the complete line carries the peak and every change since the " +
-        "start, so only one probe line per request is kept (#2115, #1949).")]
-    public void only_the_probes_complete_line_is_kept()
+        "Both memory probe lines are Warning, so an invocation killed before it ends, for example out of memory, " +
+        "still leaves a record naming the function (#1949, #2115).")]
+    public void both_probe_lines_are_warnings()
     {
         // Arrange
         var logger = _mocker.GetMock<ILogger>();
@@ -77,10 +78,7 @@ public class LogAnalyticsVolumeRules
         new MemoryProbeSession(logger.Object, "probe", Guid.NewGuid().ToString("N")).End();
 
         // Assert
-        lines.Where(x => x.Level >= LogLevel.Information)
-            .Should().ContainSingle().Which.Message.Should().StartWith("MemoryProbe.Complete");
-        lines.Where(x => x.Level == LogLevel.Debug)
-            .Should().ContainSingle().Which.Message.Should().StartWith("MemoryProbe.Start");
+        lines.Should().HaveCount(2).And.OnlyContain(x => x.Level == LogLevel.Warning);
     }
 
     [Theory(DisplayName =
@@ -120,11 +118,11 @@ public class LogAnalyticsVolumeRules
         "The workspace drops the runtime metrics and process counters the Functions host sends before they are " +
         "ingested, so they do not count against the daily cap (#2115).")]
     [InlineData("'Microsoft-Table-AppMetrics'")]
-    [InlineData("Name startswith \"dotnet.\"")]
-    [InlineData("Name startswith \"process.\"")]
-    [InlineData("Name startswith \"kestrel.\"")]
-    [InlineData("Name startswith \"aspnetcore.\"")]
-    [InlineData("Name startswith \"http.\"")]
+    [InlineData("where Name !startswith \"dotnet.\"")]
+    [InlineData("where Name !startswith \"process.\"")]
+    [InlineData("where Name !startswith \"kestrel.\"")]
+    [InlineData("where Name !startswith \"aspnetcore.\"")]
+    [InlineData("where Name !startswith \"http.\"")]
     [InlineData("'Microsoft-Table-AppPerformanceCounters'")]
     [InlineData("source | where Category != \"Process\"")]
     [InlineData("defaultDataCollectionRuleResourceId: workspaceTransforms.id")]
@@ -139,6 +137,24 @@ public class LogAnalyticsVolumeRules
         // Assert
         main.Should().Contain("'log-analytics-workspace-transforms.bicep'");
         transform.Should().Contain(expected);
+    }
+
+    [Fact(DisplayName =
+        "The workspace transformations use only operators Microsoft lists as supported in transformations, " +
+        "because the bicep compile does not check them and a rejected one fails the provision (#2115).")]
+    public void transformations_use_supported_operators()
+    {
+        // Arrange
+        var transform = ReadRepoFile("Infrastructure", "log-analytics-workspace-transforms.bicep");
+        var queries = Regex.Matches(transform, "transformKql: '([^']*)'").Select(x => x.Groups[1].Value).ToList();
+
+        // Act
+        var clauses = queries.SelectMany(x => x.Split(" | ")).ToList();
+
+        // Assert
+        queries.Should().HaveCount(2);
+        clauses.Should().OnlyContain(x =>
+            x == "source" || Regex.IsMatch(x, "^where [A-Za-z]+ (!startswith|!=) \"[A-Za-z.]+\"$"));
     }
 
     private static List<(LogLevel Level, string Message)> Capture(Mock<ILogger> logger)

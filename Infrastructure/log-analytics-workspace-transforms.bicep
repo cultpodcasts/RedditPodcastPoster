@@ -28,7 +28,7 @@ resource workspaceTransforms 'Microsoft.Insights/dataCollectionRules@2023-03-11'
       {
         streams: [ 'Microsoft-Table-AppMetrics' ]
         destinations: [ 'workspace' ]
-        transformKql: 'source | where not(Name startswith "dotnet." or Name startswith "process." or Name startswith "kestrel." or Name startswith "aspnetcore." or Name startswith "http.")'
+        transformKql: 'source | where Name !startswith "dotnet." | where Name !startswith "process." | where Name !startswith "kestrel." | where Name !startswith "aspnetcore." | where Name !startswith "http."'
       }
       {
         streams: [ 'Microsoft-Table-AppPerformanceCounters' ]

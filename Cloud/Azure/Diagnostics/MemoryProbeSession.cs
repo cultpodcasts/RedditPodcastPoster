@@ -19,8 +19,7 @@ public sealed class MemoryProbeSession : IMemoryProbeScope
         _stopwatch = Stopwatch.StartNew();
         _start = MemoryProbeSnapshot.Capture();
 
-        // Debug: the complete line has the peak and the changes since the start (#2115).
-        _logger.LogDebug(
+        _logger.LogWarning(
             "MemoryProbe.Start function-name='{FunctionName}' invocation-id='{InvocationId}' phase='start' managed-bytes='{ManagedBytes}' heap-bytes='{HeapSizeBytes}' working-set-bytes='{WorkingSetBytes}' private-bytes='{PrivateBytes}' peak-working-set-bytes='{PeakWorkingSetBytes}'.",
             _functionName,
             _invocationId,
