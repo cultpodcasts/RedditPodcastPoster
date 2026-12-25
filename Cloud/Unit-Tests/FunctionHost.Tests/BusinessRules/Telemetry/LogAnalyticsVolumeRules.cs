@@ -148,7 +148,7 @@ public class LogAnalyticsVolumeRules
                 It.IsAny<LogLevel>(), It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(), It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
             .Callback((IInvocation call) =>
-                lines.Add(((LogLevel)call.Arguments[0], Convert.ToString(call.Arguments[2])!)));
+                lines.Add(((LogLevel)call.Arguments[0]!, Convert.ToString(call.Arguments[2])!)));
         return lines;
     }
 
