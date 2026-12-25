@@ -24,7 +24,8 @@ public sealed record PlayableKind(
     string Slug,
     string Path,
     Uri? IdentityImage = null,
-    string[]? AlternativeTitles = null)
+    string[]? AlternativeTitles = null,
+    bool ReleaseYearOnly = false)
 {
     public static PlayableKind ForPodcastEpisode(Guid episodeId, Podcast podcast)
     {
@@ -45,7 +46,8 @@ public sealed record PlayableKind(
             resolution.Slug,
             PathFor(resolution),
             resolution.IdentityImage,
-            resolution.AlternativeTitles);
+            resolution.AlternativeTitles,
+            resolution.ReleaseYearOnly);
 
     /// <summary>
     /// A news report under a show is nested under its outlet, <c>/news/{outlet}/{show}/{shortId}</c> (RPP #1652;
