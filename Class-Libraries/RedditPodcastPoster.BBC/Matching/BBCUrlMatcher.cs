@@ -5,9 +5,7 @@ namespace RedditPodcastPoster.BBC.Matching;
 
 public static class BBCUrlMatcher
 {
-    public static bool IsBBCUrl(Uri url) =>
-        url.Host.Contains("bbc.co.uk", StringComparison.OrdinalIgnoreCase) ||
-        url.Host.Contains("bbc.com", StringComparison.OrdinalIgnoreCase);
+    public static bool IsBBCUrl(Uri url) => IsBbcHost(url);
 
     public static bool IsSoundsPlayUrl(Uri url) =>
         url.IsAbsoluteUri
