@@ -21,4 +21,4 @@ Each source episode gets one `action`:
 
 `differences` lists the podcast settings that differ (name, publisher, language, the regexes, service ids, channels and handles, and similar). Empty and unset count as the same.
 
-Not modelled: two source episodes that duplicate each other but match nothing in the target both show as `Move`. 
+Not modelled: two source episodes that duplicate each other but match nothing in the target both show as `Move`.
