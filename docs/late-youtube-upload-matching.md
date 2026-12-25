@@ -82,11 +82,22 @@ Evidence (no release window, so the bar is exact): the title stems are equal (ca
 marker and a leading `N.` ordinal removed; punctuation collapsed), the stem has at least 3 words, no part / episode /
 ordinal number differs (an unnumbered side is fine: a one-sided leading ordinal such as `2024 - Year in Review` vs `Year in Review` is accepted by design), a podcast `EpisodeMatchRegex` verdict of `Different` vetoes it,, and both durations are known and within the tight cross-platform
 band (greater of 2 minutes or 3%, not the 5 min / 12% title-supported band). Stored episode must hold YouTube and lack
-the incoming audio platform. Used by `EpisodeHelper.IsMatchingEpisode` only (submit, discovery accept, staged commit; Spotify
-or Apple authority), where a curator submitted the URL. **Not** used by the indexer (`EpisodePlatformMatcher`): its
-`MatchKindRules` pin that a case-variant title with matching duration and no release alignment is `None` (recycled
-titles, Ágora class), and an unattended index run has no curator intent. Not used by the Spotify/Apple catalogue
-enrichers (`CatalogueEpisodeMatcher`). Follow-up for the indexer: #1889.
+the incoming audio platform. Used by `EpisodeHelper.IsMatchingEpisode` (submit, discovery accept, staged commit; Spotify
+or Apple authority) and by the indexer (`EpisodePlatformMatcher`, #1889, Jon 24 Dec 2026). Not used by the
+Spotify/Apple catalogue enrichers (`CatalogueEpisodeMatcher`).
+
+In the indexer it applies only to audio released **more than 30 days after** the video (Jon, 25 Dec 2026;
+`RepublishedAudioMatch.MinReleaseGap`; exactly 30 days does not count). URL submit has no such gap. It is a fallback: it counts only when no stored
+episode matches by another rule, so it cannot make this week's release-aligned episode ambiguous against last week's
+under a recurring title. It is guarded by the merge scorer. Audio older than the video, or within 30 days of it, stays behind the release gate, and a title stem of fewer than 3 words (a recycled
+short title) still does not match. Limits:
+
+- A single candidate must score 36. With years between the releases the score is duration plus title, so a pair near the
+  edge of the duration band can be matched and then rejected by the scorer, and added as a new episode.
+- A recurring title of 3 or more words with a near-identical length will attach to a YouTube-only episode that has it
+  and is more than 30 days older. A week whose video has not arrived does not attach to last week's by this rule (the
+  other rules' release windows still apply).
+- Several qualifying episodes go to the tie-break (minimum 60), so they usually fail as ambiguous: nothing is added.
 
 The stored side must be a single match: when several stored episodes qualify, the existing fuzzy pick in `PodcastProcessor` chooses.
 
