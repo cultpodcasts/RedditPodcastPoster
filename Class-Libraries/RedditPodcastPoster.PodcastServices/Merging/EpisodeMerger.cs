@@ -17,6 +17,7 @@ namespace RedditPodcastPoster.PodcastServices.Merging;
 /// <see cref="IEpisodePlatformMatcher"/>, <see cref="IEpisodeMergeCandidateScorer"/> may pick a clear winner;
 /// otherwise the incoming episode is recorded as failed. A single certain match (platform id, exact title,
 /// EpisodeMatchRegex) is never scored; a single heuristic match is scored and, below the minimum, treated as no match.
+/// A republished-audio match (#1889) counts only when no stored episode matches by another rule.
 /// </summary>
 public class EpisodeMerger(
     IEpisodePlatformMatcher platformMatcher,
@@ -98,6 +99,12 @@ public class EpisodeMerger(
                 existingList)))
             .Where(x => x.Kind != EpisodeMatchKind.None)
             .ToList();
+        // #1889: republished audio is a fallback, so it cannot make a match by another rule ambiguous.
+        if (classified.Any(x => x.Kind != EpisodeMatchKind.RepublishedAudio))
+        {
+            classified.RemoveAll(x => x.Kind == EpisodeMatchKind.RepublishedAudio);
+        }
+
         var matchingExisting = classified.Select(x => x.Episode).ToList();
 
         Episode? existingEpisode;
@@ -108,7 +115,7 @@ public class EpisodeMerger(
         else if (matchingExisting.Count == 1)
         {
             existingEpisode = matchingExisting[0];
-            if (classified[0].Kind == EpisodeMatchKind.Heuristic)
+            if (classified[0].Kind != EpisodeMatchKind.Certain)
             {
                 var single = candidateScorer.DecideSingleHeuristic(podcast, episodeToMerge, existingEpisode);
                 if (!single.Accepted)

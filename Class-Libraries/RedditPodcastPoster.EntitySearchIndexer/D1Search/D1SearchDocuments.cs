@@ -72,6 +72,7 @@ public static class D1SearchDocuments
             NewsShowName = record.NewsShowName,
             Description = fullDescription?.Trim() ?? string.Empty,
             Release = record.Release,
+            ReleaseYearOnly = record.ReleaseYearOnly,
             Duration = record.Duration,
             SpotifyId = record.SpotifyId,
             AppleId = record.AppleId,
