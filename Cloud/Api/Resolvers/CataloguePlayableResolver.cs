@@ -91,6 +91,8 @@ public class CataloguePlayableResolver(
                                Removed = report.ParentRemoved
                            };
 
+        var releaseYearOnly = report.Release?.Precision == CatalogueReleasePrecision.Year;
+
         // #1616 slice 4: a report under a show resolves under the show, not the desk organisation. #1652: its site
         // path is nested under the owning outlet, /news/{outlet}/{show}/{id}, so the projection carries the
         // organisation name (the organisation document is authoritative). The show document is authoritative for
@@ -113,7 +115,8 @@ public class CataloguePlayableResolver(
                 showName,
                 showName,
                 report.IsRemoved() || showParentRemoved,
-                showParentRemoved);
+                showParentRemoved,
+                ReleaseYearOnly: releaseYearOnly);
         }
 
         var name = organisation.Name.Trim();
@@ -125,7 +128,8 @@ public class CataloguePlayableResolver(
             name,
             name,
             report.IsRemoved() || parentRemoved,
-            parentRemoved);
+            parentRemoved,
+            ReleaseYearOnly: releaseYearOnly);
     }
 
     private async Task<CataloguePlayableResolution> ToTvResolution(TvShowEpisode tvEpisode)
