@@ -66,6 +66,20 @@ public class AppleEpisodeExistenceSourceRules
         result.State.Should().Be(CatalogueExistence.NotFound);
     }
 
+    [Fact(DisplayName = "An id the US storefront does not have but the GB storefront does is found, not removed.")]
+    public async Task a_gb_only_episode_is_found()
+    {
+        // Arrange
+        var body = $$"""{"data":[{"id":"{{_id}}","type":"podcast-episodes"}]}""";
+
+        // Act
+        var result = await Exists(() => _requested.Count == 1 ? new HttpResponseMessage(HttpStatusCode.NotFound) : Json(body));
+
+        // Assert
+        result.State.Should().Be(CatalogueExistence.Found);
+        _requested.Last().AbsolutePath.Should().Contain("/catalog/gb/");
+    }
+
     [Theory(DisplayName = "Any other refusal is an error, never not-found; too many requests is rate limited.")]
     [InlineData(HttpStatusCode.Unauthorized, CatalogueExistence.Error)]
     [InlineData(HttpStatusCode.InternalServerError, CatalogueExistence.Error)]

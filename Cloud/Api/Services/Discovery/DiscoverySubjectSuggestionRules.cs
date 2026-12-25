@@ -35,6 +35,12 @@ public static class DiscoverySubjectSuggestionRules
         {
             var s = suggestions[i];
             var at = $"subjectSuggestions[{i}]";
+            if (s is null)
+            {
+                errors.Add($"{at}: entry is required.");
+                continue;
+            }
+
             if (!knownResultIds.Contains(s.ResultId))
             {
                 errors.Add($"{at}: resultId is not in the submitted reports.");
@@ -80,7 +86,7 @@ public static class DiscoverySubjectSuggestionRules
             }
         }
 
-        foreach (var group in suggestions.GroupBy(s => s.ResultId))
+        foreach (var group in suggestions.Where(s => s is not null).GroupBy(s => s.ResultId))
         {
             if (group.Count() > MaxSuggestionsPerResult)
             {
