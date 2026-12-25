@@ -6,7 +6,7 @@ Scope rules (Jon, 23 Dec 2026): correct old episodes only and leave the show lan
 
 ## Steps
 
-1. **Plan.** Name the shows and languages. Only `[disagree]` rows of the report's own classifier are taken: never weak or unreviewed ones, never a removed episode.
+1. **Plan.** Name the shows and languages. Only `[disagree]` rows of the report's own classifier are taken: never weak or unreviewed ones, never a removed episode. Naming a removed podcast is refused.
    `dotnet run --project Console-Apps/EpisodeLanguageRedetectApply -- --plan lang.json -p "<show>" -p "<show>" -l es -l it`
 2. **Review.** Read every episode in `lang.json` and delete any item that is not in that language. An existing plan file is never overwritten.
 3. **Dry run.** `-- --plan lang.json`. It shows what would change and prints the approval phrase. The phrase is a hash of the changes, so editing the plan needs a new one.
