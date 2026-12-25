@@ -96,9 +96,7 @@ public class PodcastController(
                     ctx,
                     new PodcastBacklogIndexRequest(
                         PodcastRouteNameNormalizer.Normalize(podcastName),
-                        body.Request.RequirePreview,
-                        PreferRespondAsync: req.Headers.TryGetValues(PreferHeader.HeaderName, out var prefer) &&
-                                            PreferHeader.WantsRespondAsync(prefer)),
+                        body.Request.RequirePreview),
                     token);
             },
             Unauthorised,
