@@ -5,6 +5,7 @@ Elimination terms are words or phrases that make the indexer drop a candidate ep
 ## Behaviour that matters
 
 - A term is applied when the indexer runs. That includes **episodes already stored inside the indexing window**: a stored episode that matches is saved as removed (Jon, 24 Dec 2026: keep this). Older stored episodes are not touched. Deleting a term does not bring back episodes it removed. A backlog confirm filters only the episodes it adds or merges, and an enrich-only TV or news pass filters nothing.
+- **Apply retroactively** (#2072, Jon, 25 Dec 2026): adding a term with `applyRetroactively: true` also marks older stored items removed. See below.
 - Each host keeps the list for 5 minutes (`ExpiringEliminationTermsProvider`), so a change reaches a running Indexer or Api instance within that time, without a restart.
 - `PodcastFilter` compares `title.ToLower()` with the stored term **as stored**. A mixed-case stored term can therefore never match. Every write through these routes stores the added term trimmed and lower-cased, de-duplicates case-insensitively, and lower-cases any legacy mixed-case entries already in the list. Existing entries keep leading and trailing spaces (a padded term matches a whole word).
 
@@ -13,7 +14,7 @@ Elimination terms are words or phrases that make the indexer drop a candidate ep
 | Route | Kind | Result |
 |-------|------|--------|
 | `GET elimination-terms` | Query | `200` `{ "terms": ["alpha", "beta"] }` (lower-cased, distinct, ordinal-sorted) |
-| `POST elimination-terms` body `{ "term": "Bible Study" }` | Command | empty `202`; `400` `{ "error" }` for a bad term |
+| `POST elimination-terms` body `{ "term": "Bible Study", "applyRetroactively": false }` | Command | empty `202`; `400` `{ "error" }` for a bad term; `503` `{ "error" }` when the term was saved but its sweep could not be queued |
 | `DELETE elimination-terms/{term}` | Command | empty `202` (a missing term is a no-op `202`); `400` for a bad term |
 
 Commands never return the list: the client GETs it after the `202`. `409` means other admins changed the list concurrently on every attempt (nothing saved; retry).
@@ -25,6 +26,17 @@ Term rules on **add**: trimmed, **3 to 100 characters** (the 3-character floor i
 **Legacy mixed-case terms are inert today** (`PodcastFilter` never matches them). They switch ON at the first write through these routes, which rewrites the whole list lower-cased, so review the list (GET) before the first add or remove.
 
 **Follow-up (not in this PR):** the routes lower-case with `ToLowerInvariant`, while `PodcastFilter` lower-cases titles with culture-sensitive `ToLower()`. They can differ for some Unicode (for example Turkish dotted/dotless i). `PodcastFilter` is deliberately unchanged here.
+
+## Apply retroactively
+
+`applyRetroactively` is optional. Absent or `false` changes nothing beyond the list: the term applies within the index period only. `true` queues a background job (queue `elimination-term-sweep`), also when the term was already listed, so sending it again runs it again. The `202` means queued, not finished.
+
+The job marks removed every stored podcast episode, TV episode and news report, of any age, whose lower-cased title or description contains the term (stored trimmed and lower-cased), and takes those items out of search first. Films are not swept, because terms never apply to films. It does not delete short links.
+
+- **Deleting the term later does not restore anything.** A term deleted before its queued job starts is not applied.
+- There is no status route. The job logs one Warning line per removed item and a closing count of episodes, TV episodes and news reports (`Elimination-term sweep for ...`).
+- A failed job is retried by the queue (3 attempts, then `elimination-term-sweep-poison`). Items already removed are skipped, so a retry carries on. Send the add again to restart a poisoned job.
+- `503` on the add means the term is saved but no job was queued: send the same request again.
 
 ## Permissions
 
