@@ -1,5 +1,8 @@
 using System.Net;
 using AutoFixture;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using RedditPodcastPoster.PushSubscriptions.Extensions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
@@ -112,5 +115,56 @@ public class DeadPushSubscriptionRules
         _mocker.GetMock<IPushSubscriptionRepository>()
             .Verify(x => x.Delete(It.IsAny<StoredSubscription>()), Times.Never);
         VerifyHealthySubscriptionWasSentTo();
+    }
+
+    [Fact(DisplayName =
+        "When sending to a subscription fails on the network, then it is kept and the others are still sent to.")]
+    public async Task network_failure_keeps_the_subscription()
+    {
+        // Arrange
+        _mocker.GetMock<IWebPushClient>()
+            .Setup(x => x.SendNotificationAsync(
+                It.Is<WebPushSubscription>(s => s.Endpoint == _failing.Endpoint.ToString()),
+                It.IsAny<string>(), It.IsAny<VapidDetails>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException(_fixture.Create<string>()));
+
+        // Act
+        await Send();
+
+        // Assert
+        _mocker.GetMock<IPushSubscriptionRepository>()
+            .Verify(x => x.Delete(It.IsAny<StoredSubscription>()), Times.Never);
+        VerifyHealthySubscriptionWasSentTo();
+    }
+
+    [Fact(DisplayName =
+        "When removing an expired subscription fails, then the remaining subscriptions are still sent to.")]
+    public async Task failed_removal_does_not_stop_the_others()
+    {
+        // Arrange
+        FailingSubscriptionAnswers(new HttpResponseMessage(HttpStatusCode.Gone));
+        _mocker.GetMock<IPushSubscriptionRepository>()
+            .Setup(x => x.Delete(_failing))
+            .ThrowsAsync(new InvalidOperationException(_fixture.Create<string>()));
+
+        // Act
+        await Send();
+
+        // Assert
+        VerifyHealthySubscriptionWasSentTo();
+    }
+
+    [Fact(DisplayName =
+        "The push client lives as long as the host, so a send still running when its scope is disposed is not cut off.")]
+    public void push_client_is_a_singleton()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        services.AddPushSubscriptions();
+
+        // Assert
+        services.Single(x => x.ServiceType == typeof(IWebPushClient)).Lifetime.Should().Be(ServiceLifetime.Singleton);
     }
 }

@@ -16,6 +16,7 @@ using RedditPodcastPoster.PodcastServices.YouTube.Resolvers;
 using RedditPodcastPoster.PodcastServices.YouTube.Video;
 using RedditPodcastPoster.PodcastServices.Abstractions.Categorisers;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.UrlSubmission.Exceptions;
 using RedditPodcastPoster.UrlSubmission.Models;
 using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 
@@ -270,7 +271,8 @@ public class PodcastService(
             var episodeId = SpotifyIdResolver.GetEpisodeId(url);
             if (string.IsNullOrWhiteSpace(episodeId))
             {
-                throw new ArgumentException($"Unable to extract spotify-episode-id from '{url}'.", nameof(url));
+                throw new UnsupportedLinkException($"Unable to extract spotify-episode-id from '{url}'.",
+                    "This is not a Spotify episode link. Use the link to one episode.");
             }
 
             var findSpotifyEpisodeRequest = new FindSpotifyEpisodeRequest(string.Empty, string.Empty,
@@ -290,14 +292,23 @@ public class PodcastService(
             var videoId = YouTubeIdResolver.Extract(url);
             if (string.IsNullOrWhiteSpace(videoId))
             {
-                throw new ArgumentException($"Unable to extract youtube-video-id from '{url}'.", nameof(url));
+                throw new UnsupportedLinkException($"Unable to extract youtube-video-id from '{url}'.",
+                    "This is not a YouTube video link. Use the link to one video.");
             }
 
             var episodes =
                 await youTubeVideoService.GetVideoContentDetails(youTubeService, [videoId], indexingContext, true);
-            if (episodes == null || !episodes.Any())
+            // Null means YouTube could not be asked (retryable); empty means it has no such video.
+            if (episodes == null)
             {
                 throw new InvalidOperationException($"Unable to find youtube-video for youtube-video-id '{videoId}'.");
+            }
+
+            if (!episodes.Any())
+            {
+                throw new LinkTargetNotFoundException(
+                    $"Unable to find youtube-video for youtube-video-id '{videoId}'.",
+                    "YouTube has no video at this link. It may have been removed or made private.");
             }
 
             var snippet = episodes.First().Snippet;
@@ -309,7 +320,8 @@ public class PodcastService(
             var podcastId = AppleIdResolver.GetPodcastId(url);
             if (podcastId == null)
             {
-                throw new ArgumentException($"Unable to extract apple-episode-id from '{url}'.", nameof(url));
+                throw new UnsupportedLinkException($"Unable to extract apple-episode-id from '{url}'.",
+                    "This is not an Apple Podcasts episode link. Use the link to one episode.");
             }
 
             return new EpisodeUrlOwnerIds(ApplePodcastId: podcastId);
@@ -320,7 +332,8 @@ public class PodcastService(
             return EpisodeUrlOwnerIds.None;
         }
 
-        throw new ArgumentException($"Unable to determine service for url '{url}'.", nameof(url));
+        throw new UnsupportedLinkException($"Unable to determine service for url '{url}'.",
+            "Links from this site are not supported.");
     }
 
     private async Task<Podcast?> MatchPodcast(EpisodeUrlOwnerIds ids)

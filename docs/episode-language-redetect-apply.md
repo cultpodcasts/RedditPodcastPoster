@@ -24,4 +24,5 @@ A write that timed out, got an answer other than 202 or a 4xx refusal (a 502 or 
 - At most `--max-per-podcast` changes (default 25) per podcast.
 - Each episode is read again first; one that is removed, already set or changed since the plan is skipped.
 - Each write is read back from Cosmos; the first refused, failed, timed-out or unconfirmed write stops the run.
+- A write the route accepts without reporting the search indexer as `Executed` is listed under `NOT RE-INDEXED` and the run exits non-zero. A rerun skips it as already set, so re-index those episodes from that list.
 - The only write is the curator PATCH, so search is re-indexed as for any curator edit (and the homepage is republished for a recent release). Reads are Cosmos point reads plus, when planning, one projected single-partition query per named podcast.

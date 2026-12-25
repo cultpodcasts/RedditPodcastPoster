@@ -17,10 +17,13 @@ public class ApiRequestLogVolumeRules
 {
     private readonly AutoMocker _mocker = new();
 
-    [Fact(DisplayName =
+    [Theory(DisplayName =
         "A successful api request writes one Information line, the one with its url and method, because logs are " +
         "not sampled and every line counts against the workspace's daily cap (#2027).")]
-    public async Task an_authorised_request_logs_one_information_line()
+    [InlineData("roles")]
+    [InlineData("model")]
+    [InlineData("public")]
+    public async Task an_authorised_request_logs_one_information_line(string path)
     {
         // Arrange
         var principal = new ClientPrincipal
@@ -34,7 +37,7 @@ public class ApiRequestLogVolumeRules
         var (request, _) = HttpTestHelpers.CreateRequestResponse("GET");
 
         // Act
-        await sut.Invoke(request.Object);
+        await sut.Invoke(path, request.Object);
 
         // Assert
         logger.Entries.Where(e => e.Level >= LogLevel.Information)
@@ -45,13 +48,20 @@ public class ApiRequestLogVolumeRules
         : global::Api.BaseHttpFunction(
             factory, Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }), logger)
     {
-        public Task<HttpResponseData> Invoke(HttpRequestData request) =>
-            HandleRequest(
-                request,
-                ["curate"],
-                (_, _) => Task.FromResult(request.CreateResponse(HttpStatusCode.Accepted)),
-                Unauthorised,
-                CancellationToken.None);
+        public Task<HttpResponseData> Invoke(string path, HttpRequestData request)
+        {
+            Task<HttpResponseData> Answer() => Task.FromResult(request.CreateResponse(HttpStatusCode.Accepted));
+
+            return path switch
+            {
+                "roles" => HandleRequest(
+                    request, ["curate"], (_, _) => Answer(), Unauthorised, CancellationToken.None),
+                "model" => HandleRequest(
+                    request, ["curate"], path, (_, _, _) => Answer(), (_, _, _) => Answer(), CancellationToken.None),
+                _ => HandlePublicRequest(
+                    request, path, (_, _, _) => Answer(), (_, _, _) => Answer(), CancellationToken.None)
+            };
+        }
     }
 
     private sealed class RecordingLogger : ILogger

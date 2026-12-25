@@ -120,9 +120,11 @@ Per write path (which are blind, and what changes):
 | `EpisodeRepository.Save` | upsert after `GetEpisode` | **Not blind.** Reuse the before-image; append on the in-memory document, then upsert. No extra read |
 | `TvShowEpisodeRepository.Save`, `NewsReportRepository.Save`, `FilmRepository.Save` | **Blind upsert**, no before-image | **Blind, must change:** a blind upsert from a caller's in-memory object would overwrite the stored `auditLog` with whatever the caller loaded (possibly older, or null for a freshly built object). The save does a point read (`ReadItemAsync`), takes the stored `auditLog`, appends, upserts. Cost: one read per save (see Cost). The read also supplies the no-op comparison |
 | `EpisodeRepository.TryReplace`, `FilmRepository.TryReplace`, TV / news patch helpers | ETag-guarded replace on a document already read | Not blind. Append on the document read for the ETag; the ETag guard prevents losing a concurrent record. The patch helpers that use `PatchOperation` must either become replace-with-ETag for the append, or add `Add /auditLog/-` to the same patch (the add fails when the array does not exist yet, so the first record needs a `Set`; decide in the build slice; a patch has a 10-operation limit) |
-| `EpisodeRepository.PatchGuests` | `PatchOperation.Set("/guests")` | Add `Add /auditLog/-` to the same patch (atomic with the guests change) |
+| `EpisodeRepository.PatchGuests` | `PatchOperation.Set("/guests")` | A patch has no before-image and `Add /auditLog/-` fails when the array does not exist yet (which would fail the guests change too). So: point read, the same write policy (no-op skip, old and new values), then an ETag-guarded patch that `Set`s `/auditLog` when it is absent and `Add`s to it otherwise. The method has no callers found; removing it is the alternative |
 
-Caller-held `auditLog` is never trusted: the repository always sources the log from the stored document, and a caller's in-memory `AuditLog` is ignored on save (a test below). This is the one property that makes the blind saves safe.
+Caller-held `auditLog` is never trusted on an **update**: the repository sources the log from the stored document, and a caller's in-memory `AuditLog` is ignored (a test below). This is the one property that makes the blind saves safe.
+
+A **create** has no stored document, so a route that carries history into a new row (a move between containers, a restore, an undo) passes the earlier log to the repository as an explicit argument of the create, next to `PostStateCarry.Carry`. The repository takes it only when no document exists, and appends `moved-in` or `restored`. The model member is ignored there too, so an ordinary create starts with no log.
 
 Concurrency: blind upserts have no ETag, so two concurrent saves can still lose one record (last writer wins). Accepted, with "saves are ok": records are few, although this means "full history" can miss a change lost to a concurrent save and the lost-update window already exists for the playable fields today. Where the ETag is held (replace paths) it is honoured.
 
@@ -207,7 +209,7 @@ Cosmos cost reduction: skipping no-ops is a standalone saving (it also cuts Azur
 
 No production data was read. Estimates are stated-assumption; the `PlayableWriteProbe` replaces them.
 
-- **Infra:** nothing new. No container, no indexing policy, no RU provisioning, no backup entry. The container design's extra write per update (about 5 RU) is gone.
+- **Infra:** nothing new apart from the O1 indexing exclusion, if accepted. No container, no RU provisioning, no backup entry. The container design's extra write per update (about 5 RU) is gone.
 - **Write size:** a record is at most 1 KB, typically about 0.3 to 0.6 KB. The extra bytes ride in the playable write that happens anyway, about 5.5 RU per KB (rule of thumb), so about 2 to 5 RU extra per real update, and the whole log is written again with every later update (next point).
 - **Growth with no cap:** a write is priced on the whole item. Using the same rule of thumb and 0.5 KB records, a log of 10 records adds about 28 RU to every write, 100 records about 275 RU, 1,000 records about 2,750 RU. Few records, as Jon expects, cost little; a churning item gets steadily more expensive. Indexing the log would add to this (O1).
 - **Read size:** every read of a playable (point read or `SELECT *`) carries the whole log, in RU and in Function memory. Queries that project fields do not. Where a heavy `SELECT *` over playables exists, project the fields (build slice check).
@@ -251,7 +253,7 @@ Deploy order across repos: **RPP, then Api, then website**. Each slice reaches R
 1a. **RPP, then Api, then website: "nothing changed" outcome (D10)** for curator edits, plus the website audit of forms that send whole records. Depends on slice 1.
 2. **RPP: actor plumbing:** `IAuditActorAccessor`, the task-name constants, every host sets its actor, a test that every host registers one. Add a `ClientPrincipal` accessor for the M2M `azp` / `client_id` claim (only `Subject` and `HasScope` exist today) with a real-shaped M2M token test. Depends on nothing; can run beside slice 1.
 3. **RPP: exclusion guards first:** the publication-exclusion tests and the `AuditLog` mapper/DTO guards, written against a model that already has the member (property added, never written). Lands **before** any writer so no release can publish a record. Depends on slice 2 only for the type name; add the empty member here.
-4. **RPP: writer:** `AuditRecord`, `PlayableWritePolicy`, read-modify-write in the four repositories (blind saves gain the point read), size warning (and O2), move-carry next to `PostStateCarry.Carry`, behind a config flag (default off; absent = off, so it ships dark). The indexing exclusion (O1) is provisioned first. Depends on slices 1, 2 and 3. Tests first (below). Add an ADR (0008 is taken by the open #1986 PR: use the next free number at write time) recording the signed decisions.
+4. **RPP: writer:** `AuditRecord`, `PlayableWritePolicy`, read-modify-write in the four repositories (blind saves gain the point read), size warning (and O2), move-carry next to `PostStateCarry.Carry`, behind a config flag (default off; absent = off, so it ships dark). The indexing exclusion (O1) is provisioned first. Depends on slices 1, 2 and 3. Tests first (below). Add an ADR (use the next free ADR number) recording the signed decisions.
 5. **Api: read endpoint + `ExportContract` DTO** for per-playable history (`AuditRecordDto`). Depends on slice 4 deployed. Deploy after RPP.
 6. **Website: curator view.** Depends on slice 5 deployed (companion ticket, website repo). Deploy last.
 7. **Later, not scheduled:** patch-based writes replacing full-entity saves (removes the per-save read); move the log out of the item if real histories approach the limit.
@@ -267,7 +269,8 @@ The only provisioning is the indexing exclusion (O1), a bicep change to the four
 - A blind save (TV, news, film) with a caller-held stale or null `auditLog` keeps the stored log and appends to it.
 - No record is ever pruned; an item over the warning size warns (and behaves as O2 decides near the limit); a record over 1 KB is truncated and flagged; a value over 256 chars is recorded by name only.
 - Each publication surface in the matrix has no `auditLog` (one test per surface, DisplayName states the rule); no exported DTO has an `auditLog` property; the Azure index schema has no `auditLog` field.
-- A move carries the log to the target and appends `moved-in`.
+- A move carries the log to the target and appends `moved-in`; a restore or undo carries it and appends `restored`; an ordinary create with a caller-set `auditLog` stores none.
+- A guests patch on a playable with no log yet succeeds and starts the log.
 - A legacy playable (no log) serialises without an `auditLog` property; before its first update it reports "last written (inferred)"; after, the newest record time.
 
 ## Unverified in this note

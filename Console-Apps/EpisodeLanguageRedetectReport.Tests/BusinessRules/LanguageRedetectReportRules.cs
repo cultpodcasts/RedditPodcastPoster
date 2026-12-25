@@ -342,4 +342,18 @@ public class LanguageRedetectReportRules
         EvidenceGrading.Final(LanguageEvidenceStrength.Strong, PodcastAgreement.Lone).Should().Be(LanguageEvidenceStrength.Moderate);
         EvidenceGrading.Final(LanguageEvidenceStrength.Weak, PodcastAgreement.Corroborated).Should().Be(LanguageEvidenceStrength.Weak);
     }
+
+    [Fact(DisplayName = "A removed podcast is left out of a report over all podcasts, so no language write is approved for it unawares.")]
+    public async Task removed_podcasts_are_left_out()
+    {
+        // Arrange
+        _podcast.Removed = true;
+        GivenEpisodes(Row(null));
+
+        // Act
+        var (_, report) = await Run();
+
+        // Assert
+        report.Should().NotContain(_podcast.Name);
+    }
 }
