@@ -842,7 +842,7 @@ review.`, tag `discovery-review`, link `/discovery-review`.
   Nothing is `required`, so no host fails at startup. The code default stays off, but Bicep
   sets `discoveryReviewNotifications__Enabled: 'true'` (`functions.bicep`), so the push is ON in production from #1783
   once the Actions provision applies it. `Enabled` is read only by the Api host (the new-review push); the overdue sweep in the
-  Discovery host has its own switch and stays OFF until `OverdueEnabled` is set (below). To turn the push off, set the app setting to
+  Discovery host has its own switch, `OverdueEnabled` (below). To turn the push off, set the app setting to
   `false` or remove it via Bicep. Verification is tracked on #1780.
 - The Api host registers `AddPushSubscriptions()` (publisher + options); the VAPID keys are already in `coreSettings`.
 - Follow-up (not in this slice): non-admin supervisor audience (slice 3).
@@ -866,7 +866,7 @@ Unprocessed report is curated).
 - Releasing a held report back to `Unprocessed` (`TryTransitionState` to `Unprocessed`) clears the marker; the write also
   moves `_ts`, so the 10 minutes restart.
 - Silent when `DiscoveryScheduleConfig.enabled=false`.
-- Own switch: `discoveryReviewNotifications:OverdueEnabled` (default `false`, bicep `'false'`). `Enabled` (the new-review
+- Own switch: `discoveryReviewNotifications:OverdueEnabled` (code default `false`; bicep `'true'`, so the sweep is ON in production once provisioned, #1777). `Enabled` (the new-review
   push) never turns the sweep on. Also `OverdueAfter` (default `00:10:00`) and `MaxAge` (default `12:00:00`); nothing is
   required, so no host fails at startup. Azure disable switch: `AzureWebJobs.DiscoveryReviewOverdue.Disabled` (set by
   `disableScheduledFunctions` in `functions.bicep`).
