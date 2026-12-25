@@ -9,7 +9,8 @@ namespace RedditPodcastPoster.Episodes.Tests.BusinessRules.Matching;
 
 /// <summary>
 /// #1889 (Jon, 24 Dec 2026): the indexer recognises Spotify/Apple audio republished long after a stored YouTube-only
-/// episode of the same recording, on <see cref="RepublishedAudioMatch"/> evidence, as a heuristic match.
+/// episode of the same recording, on <see cref="RepublishedAudioMatch"/> evidence, as a heuristic match. Audio is
+/// republished only when released more than 30 days after the video (Jon, 25 Dec 2026).
 /// </summary>
 public class RepublishedAudioIndexerRules
 {
@@ -150,10 +151,51 @@ public class RepublishedAudioIndexerRules
     }
 
     [Theory(DisplayName =
+        "Audio is republished audio only when released more than 30 days after the video: exactly 30 days is not a " +
+        "match, anything over 30 days is.")]
+    [InlineData(0, EpisodeMatchKind.None)]
+    [InlineData(1, EpisodeMatchKind.RepublishedAudio)]
+    public void thirty_day_gap_boundary(int secondsOver, EpisodeMatchKind expected)
+    {
+        // Arrange
+        var title = _fixture.CreateTitle(6);
+        var released = _videoRelease.AddDays(30).AddSeconds(secondsOver);
+
+        // Act
+        var kind = Classify(StoredVideo("48. " + title), Audio(title, _length, released));
+
+        // Assert
+        kind.Should().Be(expected);
+    }
+
+    [Fact(DisplayName =
+        "When this week's video has not arrived, its audio under a recurring title is added as a new episode and does " +
+        "not attach to last week's YouTube-only episode, because a week is not republished audio.")]
+    public void missing_video_week_is_added_not_attached_to_last_week()
+    {
+        // Arrange — the video goes up a day ahead of the audio, so last week's video is outside the release window
+        _podcast.ReleaseAuthority = Service.YouTube;
+        _podcast.YouTubePublicationOffset = TimeSpan.FromDays(-1).Ticks;
+        var title = _fixture.CreateTitle(6);
+        var lastWeek = StoredVideo(title);
+        lastWeek.ReleaseUtc = _republished.AddDays(-8);
+        var audio = Audio(title, _length, _republished);
+        var sut = EpisodeDomainTestServices.CreateMerger();
+
+        // Act
+        var result = sut.MergeEpisodes(_podcast, [lastWeek], [audio]);
+
+        // Assert
+        result.MergedEpisodes.Should().BeEmpty();
+        result.AddedEpisodes.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName =
         "A weekly episode with a recurring title goes to this week's row: a release-aligned match is used and last " +
         "week's YouTube-only episode, matching only as republished audio, does not make it ambiguous.")]
     [InlineData(7)]
     [InlineData(14)]
+    [InlineData(35)]
     public void release_aligned_match_wins_over_republished_audio(int daysBetween)
     {
         // Arrange — the video goes up a day ahead of the audio, so last week's video is outside the release window

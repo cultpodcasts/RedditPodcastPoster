@@ -131,8 +131,6 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         return ByDefaultHeuristics(existingEpisode, incomingEpisode, podcast);
     }
 
-    private static EpisodeMatchKind Heuristic(bool matched) =>
-        matched ? EpisodeMatchKind.Heuristic : EpisodeMatchKind.None;
     private EpisodeMatchKind ByDefaultHeuristics(
         Episode existingEpisode,
         Episode incomingEpisode,
@@ -168,18 +166,19 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     }
 
     /// <summary>
-    /// #1889: incoming Spotify or Apple audio released after a stored YouTube episode that lacks that platform. No
+    /// #1889: incoming Spotify or Apple audio released more than <see cref="RepublishedAudioMatch.MinReleaseGap"/> after a
+    /// stored YouTube episode that lacks that platform. No
     /// release window can hold for audio republished years later, so <see cref="RepublishedAudioMatch"/> (same title
     /// stem of three or more words, no number conflict, tight duration) stands in for it. The result is
-    /// <see cref="EpisodeMatchKind.RepublishedAudio"/>: a fallback the merge scorer still guards. Audio older than the video is not
-    /// republished audio and stays behind the release gate.
+    /// <see cref="EpisodeMatchKind.RepublishedAudio"/>: a fallback the merge scorer still guards. Audio older than the video, or
+    /// within that gap of it, is not republished audio and stays behind the release gate.
     /// </summary>
     private static bool MatchesByRepublishedAudio(
         Episode existingEpisode,
         Episode incomingEpisode,
         Podcast podcast) =>
         IsYouTubeToMissingAudioPlatformPair(existingEpisode, incomingEpisode) &&
-        incomingEpisode.ReleaseUtc > existingEpisode.ReleaseUtc &&
+        incomingEpisode.ReleaseUtc - existingEpisode.ReleaseUtc > RepublishedAudioMatch.MinReleaseGap &&
         RepublishedAudioMatch.IsSameEpisode(
             existingEpisode.Title,
             existingEpisode.Length,
