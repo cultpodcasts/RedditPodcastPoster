@@ -8,6 +8,7 @@ using FluentAssertions;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.Catalogue.Authority.Imdb;
 using RedditPodcastPoster.Catalogue.Identity;
 using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
@@ -386,6 +387,105 @@ public class FilmCreateServiceRules
         result.Status.Should().Be(FilmCreateStatus.IdentityNotFound);
         _created.Should().BeEmpty();
         _uploads.Should().BeEmpty();
+    }
+
+    private ImdbSuggestion ArrangeImdbTitle(string imdbId, string? type = ImdbSuggestion.TvMovieType, int? year = null)
+    {
+        var suggestion = new ImdbSuggestion(imdbId, _fixture.CreateTitle(), type, year, null, null);
+        _mocker.GetMock<IImdbSuggestionClient>()
+            .Setup(c => c.SuggestAsync(imdbId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([suggestion]);
+        return suggestion;
+    }
+
+    [Theory(DisplayName =
+        "When TMDB has no movie for an IMDb id, the film is created from IMDb's own title and year, so the curator needs only the IMDb id.")]
+    [InlineData(ImdbSuggestion.MovieType)]
+    [InlineData(ImdbSuggestion.TvMovieType)]
+    [InlineData("tvSpecial")]
+    [InlineData("short")]
+    [InlineData("video")]
+    public async Task imdb_only_film_is_created_from_imdb(string type)
+    {
+        // Arrange
+        _metadata = null;
+        var imdbId = _fixture.CreateImdbId();
+        var year = DomainTestFixture.UtcDateDaysAgo(3650).Year;
+        var suggestion = ArrangeImdbTitle(imdbId, type, year);
+
+        // Act
+        var result = await Create(new FilmCreateRequest { ImdbId = imdbId });
+
+        // Assert
+        result.Status.Should().Be(FilmCreateStatus.Accepted);
+        var film = Stored(result.FilmId!.Value)!;
+        film.Name.Should().Be(suggestion.Title);
+        film.ImdbId.Should().Be(imdbId);
+        film.TmdbId.Should().BeNull();
+        film.Release!.Year.Should().Be(year);
+        film.AlternativeTitles.Should().BeNull();
+        _uploads.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "A title sent with an IMDb id that only IMDb knows names the film, because the curator's title wins.")]
+    public async Task imdb_only_film_takes_the_request_title()
+    {
+        // Arrange
+        _metadata = null;
+        var imdbId = _fixture.CreateImdbId();
+        ArrangeImdbTitle(imdbId);
+        var title = _fixture.CreateTitle();
+
+        // Act
+        var result = await Create(new FilmCreateRequest { ImdbId = imdbId, Title = title });
+
+        // Assert
+        result.Status.Should().Be(FilmCreateStatus.Accepted);
+        Stored(result.FilmId!.Value)!.Name.Should().Be(title);
+    }
+
+    [Theory(DisplayName =
+        "An IMDb id that IMDb lists as something other than a film is refused and writes nothing, because a series or episode is not a film.")]
+    [InlineData(ImdbSuggestion.TvSeriesType)]
+    [InlineData(ImdbSuggestion.TvMiniSeriesType)]
+    [InlineData("tvEpisode")]
+    [InlineData("videoGame")]
+    [InlineData(null)]
+    public async Task imdb_non_film_is_refused(string? type)
+    {
+        // Arrange
+        _metadata = null;
+        var imdbId = _fixture.CreateImdbId();
+        ArrangeImdbTitle(imdbId, type);
+
+        // Act
+        var result = await Create(new FilmCreateRequest { ImdbId = imdbId });
+
+        // Assert
+        result.Status.Should().Be(FilmCreateStatus.BadRequest);
+        _created.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When neither TMDB nor IMDb returns the IMDb id, the create is IdentityNotFound and writes nothing, even with a title, because a mistyped id must not be stored.")]
+    public async Task id_unknown_to_tmdb_and_imdb_is_not_found()
+    {
+        // Arrange
+        _metadata = null;
+        var imdbId = _fixture.CreateImdbId();
+        _mocker.GetMock<IImdbSuggestionClient>()
+            .Setup(c => c.SuggestAsync(imdbId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ImdbSuggestion(
+                _fixture.CreateImdbId(), _fixture.CreateTitle(), ImdbSuggestion.MovieType, null, null, null)]);
+
+        // Act
+        var result = await Create(new FilmCreateRequest { ImdbId = imdbId, Title = _fixture.CreateTitle() });
+
+        // Assert
+        result.Status.Should().Be(FilmCreateStatus.IdentityNotFound);
+        _created.Should().BeEmpty();
     }
 
     [Fact(DisplayName =

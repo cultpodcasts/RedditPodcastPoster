@@ -5,6 +5,7 @@ using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.Catalogue.Authority.Imdb;
 using RedditPodcastPoster.Catalogue.Identity;
 using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
@@ -13,6 +14,7 @@ using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Tmdb.Models;
 using RedditPodcastPoster.UrlSubmission.Services;
 
 namespace Api.Services.Films;
@@ -24,7 +26,8 @@ namespace Api.Services.Films;
 /// <list type="number">
 /// <item>With <c>tmdbId</c> / <c>imdbId</c>: refuse when a film already has either id (409 naming that film), read the
 /// TMDB movie (<see cref="IIdentityMetadataEnricher"/>; none is 404; when both ids are sent they must name the same
-/// movie, else 400), then name, description, release, runtime, image,
+/// movie, else 400; an IMDb id sent alone that TMDB does not have takes its title and year from IMDb instead, with no
+/// TMDB id, and is refused when IMDb does not return it or lists it as something other than a film), then name, description, release, runtime, image,
 /// publisher and alternative titles come from it (<see cref="IdentityMetadataFill"/>, the same fill as Move to film
 /// and the film PATCH, so the release is the identity's date, or its year when only the year is known; RPP #1410).</item>
 /// <item>With a <c>title</c> and no ids: the same identity gate as Move to film (<see cref="FilmMoveTarget"/>): a
@@ -47,6 +50,7 @@ public partial class FilmCreateService(
     IFilmRepository filmRepository,
     ICatalogueIdentityEnricher identityEnricher,
     IIdentityMetadataEnricher identityMetadata,
+    IImdbSuggestionClient imdb,
     IFileKeyAllocator fileKeyAllocator,
     IPlayableSearchDocumentSwap searchSwap,
     ICatalogueNameRedirectGuard nameRedirectGuard,
@@ -110,6 +114,19 @@ public partial class FilmCreateService(
         }
 
         var metadata = await identityMetadata.FetchFilmAsync(tmdbId, imdbId, cancellationToken);
+        var fromImdb = false;
+        if (metadata is null && tmdbId is null && imdbId is not null)
+        {
+            var (stop, imdbMetadata) = await FetchImdbFilmAsync(imdbId, cancellationToken);
+            if (stop is not null)
+            {
+                return stop;
+            }
+
+            metadata = imdbMetadata;
+            fromImdb = true;
+        }
+
         if (metadata is null)
         {
             return new FilmCreateResult(
@@ -136,7 +153,7 @@ public partial class FilmCreateService(
         }
 
         // An IMDb-only request learns its TMDB id from the lookup; check that one too.
-        if (tmdbId is null && await FindIdentityClash(metadata.Id, null, cancellationToken) is { } late)
+        if (tmdbId is null && !fromImdb && await FindIdentityClash(metadata.Id, null, cancellationToken) is { } late)
         {
             return IdentityClash(late);
         }
@@ -168,8 +185,37 @@ public partial class FilmCreateService(
             film.PublisherName = publisher;
         }
 
-        IdentityMetadataFill.Fill(film, metadata);
+        // IMDb gives no alternative titles: leave them never-set, so a later TMDB id can still fill them.
+        IdentityMetadataFill.Fill(film, metadata, new IdentityFieldSkip(AlternativeTitles: fromImdb));
         return await PersistAsync(film, cancellationToken);
+    }
+
+    /// <summary>
+    /// The fallback for a film IMDb has and TMDB does not: IMDb's own title and year, under no TMDB id. The id must
+    /// come back from IMDb exactly, so a mistyped one is never stored.
+    /// </summary>
+    private async Task<(FilmCreateResult? Stop, TmdbMovieMetadata? Metadata)> FetchImdbFilmAsync(
+        string imdbId,
+        CancellationToken cancellationToken)
+    {
+        var suggestions = await imdb.SuggestAsync(imdbId, cancellationToken);
+        var match = suggestions.FirstOrDefault(x => string.Equals(x.ImdbId, imdbId, StringComparison.Ordinal));
+        if (match is null)
+        {
+            logger.LogWarning(
+                "{method}: Neither TMDB nor IMDb returned a film for '{imdbId}'.", nameof(FetchImdbFilmAsync), imdbId);
+            return (new FilmCreateResult(
+                FilmCreateStatus.IdentityNotFound,
+                Error: "Neither TMDB nor IMDb returned a film for that IMDb id"), null);
+        }
+
+        if (!match.IsFilm && match.Type is not ("tvSpecial" or "short" or "video"))
+        {
+            return (BadRequest($"That IMDb id is not a film (IMDb type: {match.Type ?? "unknown"})"), null);
+        }
+
+        return (null, new TmdbMovieMetadata(
+            0, match.Title, null, null, null, null, null, [], ReleaseYear: match.Year));
     }
 
     private async Task<FilmCreateResult> CreateFromTitleAsync(
