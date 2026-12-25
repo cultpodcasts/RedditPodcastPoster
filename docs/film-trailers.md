@@ -127,7 +127,9 @@ The trailer stores the attached episode's `posted` / `tweeted` / `tweetPost` / `
 | `services` | per key, as the episode edit: blank `url` and `image` removes the key; otherwise the key comes from the URL; URLs must be absolute http(s) |
 | `trailers` | `[{ id, title? }]`: the trailers to keep, in order, with optional rename; omitted ones are removed; an unknown or repeated id is a 400 |
 
-`GET film/{id}` returns `trailers` (`id`, `title`, `url`, `image`, `release`, `duration`).
+`GET film/{id}` returns `trailers` (`id`, `title`, `url`, `image`, `release`, `duration`, `tweeted`, `blueskyPosted`). The
+last two come from the trailer's `postState`, so a curator can see the video was posted (#1903); a skip reason or the
+Reddit flag does not set them. `GET tvshow/{id}` does the same. They are not in the public database or search.
 
 ## Public database
 
