@@ -32,7 +32,7 @@ Any service listed in contract `scrapeProfiles` or `defaultBrowserRenderingServi
 
 ## Submit latency attribution (#1865)
 
-Each awaited submit step logs `Submit step slow:` (Warning, only when at least 2 s) and the `Catalogue episode lookup:` line carries `elapsed-ms`, so a slow submit is attributable to a step. No contract change. See the [EpisodeLookup README](../Class-Libraries/RedditPodcastPoster.EpisodeLookup/README.md).
+Each awaited submit step logs `Submit step slow:` (Warning, only when at least 2 s), so a slow submit is attributable to a step. No contract change. See the [EpisodeLookup README](../Class-Libraries/RedditPodcastPoster.EpisodeLookup/README.md).
 
 ## Tests
 

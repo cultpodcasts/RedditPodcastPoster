@@ -4,9 +4,9 @@ Elimination terms are words or phrases that make the indexer drop a candidate ep
 
 ## Behaviour that matters
 
-- A term affects episodes **at index time only**. Adding one does **not** remove episodes that are already indexed (a retroactive sweep would be its own reviewed batch).
-- Each host reads the list once (cached `IAsyncInstance<IEliminationTermsProvider>`), so Indexer / Api instances pick up a change when they next start.
-- `PodcastFilter` compares `title.ToLower()` with the stored term **as stored**. A mixed-case stored term can therefore never match. Every write through these routes stores terms trimmed and lower-cased, de-duplicated case-insensitively, and re-normalises any legacy mixed-case entries already in the list.
+- A term is applied when the indexer runs. That includes **episodes already stored inside the indexing window**: a stored episode that matches is saved as removed (Jon, 24 Dec 2026: keep this). Older stored episodes are not touched. A backlog confirm filters only the episodes it adds or merges, and an enrich-only TV or news pass filters nothing.
+- Each host keeps the list for 5 minutes (`ExpiringEliminationTermsProvider`), so a change reaches a running Indexer or Api instance within that time, without a restart.
+- `PodcastFilter` compares `title.ToLower()` with the stored term **as stored**. A mixed-case stored term can therefore never match. Every write through these routes stores the added term trimmed and lower-cased, de-duplicates case-insensitively, and lower-cases any legacy mixed-case entries already in the list. Existing entries keep leading and trailing spaces (a padded term matches a whole word).
 
 ## Routes (all `admin`; the GET also takes MCP read callers)
 

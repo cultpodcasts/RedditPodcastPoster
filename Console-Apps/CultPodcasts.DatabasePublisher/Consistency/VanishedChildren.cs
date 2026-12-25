@@ -13,7 +13,8 @@ public static class VanishedChildren
         PublicationPlan plan,
         IReadOnlyDictionary<string, IReadOnlyList<Guid>> stagedChildIds)
     {
-        var baselineByKey = baseline.ToDictionary(b => b.FileKey, StringComparer.Ordinal);
+        // By item id, not key: a rename onto a key another file held would compare with the wrong file, or none.
+        var baselineById = baseline.Where(b => b.Id is not null).ToLookup(b => b.Id!.Value);
         // A child published in any file (or a film, which takes its episode's id) has moved, not vanished.
         var stillPublished = stagedChildIds.Values.SelectMany(ids => ids)
             .Concat(plan.Files.Where(f => f.Item.Kind == PublicKind.Film).Select(f => f.Item.Id))
@@ -23,8 +24,9 @@ public static class VanishedChildren
         var counts = new List<ChildCountChange>();
         foreach (var file in plan.Files.OrderBy(f => f.Item.FileKey, StringComparer.Ordinal))
         {
-            if (!baselineByKey.TryGetValue(file.MovedFromKey ?? file.Item.FileKey, out var previous) ||
-                previous.Id != file.Item.Id ||
+            var key = file.MovedFromKey ?? file.Item.FileKey;
+            var previous = baselineById[file.Item.Id].OrderByDescending(b => b.FileKey == key).FirstOrDefault();
+            if (previous is null ||
                 !stagedChildIds.TryGetValue(file.Item.FileKey, out var after))
             {
                 continue;

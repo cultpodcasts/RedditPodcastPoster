@@ -36,7 +36,8 @@ public static class ServiceCollectionExtensions
         {
             return services
                 .AddPushSubscriptionsRepository()
-                .AddTransient<IWebPushClient>(_ => new WebPushClient())
+                // One for the host: a send that outlives its caller's wait is not cut off when the scope is disposed.
+                .AddSingleton<IWebPushClient>(_ => new WebPushClient())
                 .AddScoped<INotificationPublisher, NotificationPublisher>()
                 .BindConfiguration<PushSubscriptionsOptions>("pushSubscriptions");
         }

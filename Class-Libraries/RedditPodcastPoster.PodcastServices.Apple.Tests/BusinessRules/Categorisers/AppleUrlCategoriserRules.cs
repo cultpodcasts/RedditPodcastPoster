@@ -137,7 +137,8 @@ public class AppleUrlCategoriserRules
         // Assert
         result.Should().NotBeNull();
         result!.EpisodeId.Should().Be(1000808628702);
-        podcast.AppleId.Should().Be(showId);
+        result.ShowId.Should().Be(showId);
+        podcast.AppleId.Should().BeNull("the enricher stores it, and saves the podcast, once an episode has matched");
     }
 
     [Fact(DisplayName =
@@ -201,6 +202,49 @@ public class AppleUrlCategoriserRules
 
         // Assert
         result.Should().NotBeNull();
+        _mocker.GetMock<IApplePodcastResolver>().Verify(
+            x => x.FindPodcast(It.IsAny<FindApplePodcastRequest>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A show found only by the retry is not tied to the podcast when none of its episodes matches (#1982).")]
+    public async Task Resolve_leaves_no_apple_id_when_the_retried_show_has_no_match()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcast(
+            _fixture.CreateYouTubeChannelId(), TimeSpan.Zero.Ticks, _fixture.CreateSpotifyId());
+        podcast.AppleId = null;
+        var criteria = SpotifyCriteria(_fixture.CreateTitle(), _fixture.CreateTitle());
+        _mocker.GetMock<IApplePodcastResolver>()
+            .Setup(x => x.FindPodcast(It.Is<FindApplePodcastRequest>(r => r.PodcastName == criteria.ShowName)))
+            .ReturnsAsync(new iTunesSearch.Library.Models.Podcast {Id = _fixture.CreateAppleId(), Name = criteria.ShowName});
+        var sut = _mocker.CreateInstance<AppleUrlCategoriser>();
+
+        // Act
+        var result = await sut.Resolve(criteria, podcast, new IndexingContext());
+
+        // Assert
+        result.Should().BeNull();
+        podcast.AppleId.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "A podcast whose stored Apple id finds nothing is not retried by show name, because a failed lookup must not " +
+        "move it to another show (#1982).")]
+    public async Task Resolve_does_not_retry_when_a_stored_apple_id_lookup_fails()
+    {
+        // Arrange
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcast(
+            _fixture.CreateYouTubeChannelId(), TimeSpan.Zero.Ticks, _fixture.CreateSpotifyId());
+        podcast.AppleId = _fixture.CreateAppleId();
+        var criteria = SpotifyCriteria(_fixture.CreateTitle(), _fixture.CreateTitle());
+        var sut = _mocker.CreateInstance<AppleUrlCategoriser>();
+
+        // Act
+        var result = await sut.Resolve(criteria, podcast, new IndexingContext());
+
+        // Assert
+        result.Should().BeNull();
         _mocker.GetMock<IApplePodcastResolver>().Verify(
             x => x.FindPodcast(It.IsAny<FindApplePodcastRequest>()), Times.Once);
     }

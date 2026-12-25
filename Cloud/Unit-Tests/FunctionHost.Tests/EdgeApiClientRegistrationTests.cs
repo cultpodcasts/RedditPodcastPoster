@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using RedditPodcastPoster.EdgeApi.Extensions;
 using RedditPodcastPoster.EdgeApi.Heroes;
+using RedditPodcastPoster.EdgeApi.Identity;
 using RedditPodcastPoster.PodcastServices.Abstractions.Heroes;
 using RedditPodcastPoster.PodcastServices.Extensions;
 using RedditPodcastPoster.PodcastServices.Heroes;
@@ -68,5 +69,24 @@ public class EdgeApiClientRegistrationTests
 
         // Assert
         promoter.Should().BeOfType<EdgeHeroEpisodePromoter>();
+    }
+
+    [Theory(DisplayName =
+        "The api and indexer hosts call the edge Worker with their managed identity, because without the opt-in they " +
+        "would silently go back to Auth0 tokens.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task hosts_resolve_the_managed_identity_token(bool api)
+    {
+        // Arrange
+        var services = FunctionHostTestSupport.CreateServiceCollection(
+            api ? global::Api.Ioc.ConfigureServices : global::Indexer.Ioc.ConfigureServices);
+
+        // Act
+        await using var provider = services.BuildServiceProvider();
+        var token = provider.GetRequiredService<IApiWorkerIdentityToken>();
+
+        // Assert
+        token.Should().BeOfType<ManagedIdentityApiWorkerToken>();
     }
 }

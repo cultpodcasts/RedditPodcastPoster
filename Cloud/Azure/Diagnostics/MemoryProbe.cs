@@ -11,7 +11,8 @@ public readonly record struct MemoryProbeSnapshot(
     long ManagedBytes,
     long HeapSizeBytes,
     long WorkingSetBytes,
-    long PrivateBytes)
+    long PrivateBytes,
+    long PeakWorkingSetBytes)
 {
     public static MemoryProbeSnapshot Capture()
     {
@@ -21,6 +22,8 @@ public readonly record struct MemoryProbeSnapshot(
             GC.GetTotalMemory(false),
             gcMemoryInfo.HeapSizeBytes,
             process.WorkingSet64,
-            process.PrivateMemorySize64);
+            process.PrivateMemorySize64,
+            // The process's high-water mark: it also holds spikes released between samples, and earlier queue work.
+            process.PeakWorkingSet64);
     }
 }

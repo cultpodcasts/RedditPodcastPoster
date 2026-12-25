@@ -146,11 +146,6 @@ public class TvShowService(
                 }
             }
 
-            if (request.Change.Services is not null)
-            {
-                show.Services = PlayableServicesChangeApplier.Apply(show.Services, request.Change.Services);
-            }
-
             PublisherChangeApplier.Apply(show, request.Change);
             await TryFillPublisherAsync(show, request.Change, cancellationToken);
             if (await serviceIdsUniqueness.FindConflict(show.Id, request.Change) is { } conflict)
@@ -277,6 +272,10 @@ public class TvShowService(
             }
 
             show.Trailers = latest.TvShow.Trailers;
+            // Links are applied to the stored map, so one written since the show was read is kept.
+            show.Services = change.Services is null
+                ? latest.TvShow.Services
+                : PlayableServicesChangeApplier.Apply(latest.TvShow.Services, change.Services);
             if (change.Trailers is not null)
             {
                 var unexpected = TvShowTrailerChangeApplier.TrailerIdsTheClientDidNotList(
