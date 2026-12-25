@@ -17,7 +17,7 @@ param logAnalyticsResourceGroupName string = 'AutomatedInfra'
 param logAnalyticsWorkspaceName string = 'loganalytics-infra'
 
 @description('TEMPORARY: export Cosmos DB data-plane and query-runtime logs to Log Analytics for RU attribution. Set false after investigation.')
-param enableDiagnostics bool = true
+param enableDiagnostics bool = false
 
 // Same RG as this deployment (DATABASE_RESOURCEGROUP_NAME / AutomatedData).
 resource cosmosDbAccount 'Microsoft.DocumentDB/databaseAccounts@2023-04-15' existing = {

@@ -12,11 +12,13 @@ Repo-side analysis. Nothing here was read from Azure, so the cause is **likely, 
 |---|---|---|
 | Requests and dependencies | 25% | `APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE` (`functions.bicep`), read by `Cloud/Azure/HostStartupSettings.cs` |
 | Logs and exceptions | **none: every line** | `AzureMonitorExporterPolicy.EnableTraceBasedLogsSampler = false`, so an error is never sampled away (the 2026-10-04 SubmitUrl 500) |
-| Metrics | n/a | The noisiest runtime metrics are already dropped (`OpenTelemetryConfiguration.cs`) |
+| Metrics | n/a | The worker drops the noisiest runtime metrics (`OpenTelemetryConfiguration.cs`). The workspace drops the runtime metrics and process counters the Functions host sends (`log-analytics-workspace-transforms.bicep`, #2115) |
 
 - Log levels are Warning, except these categories at Information: `Api`, `Indexer`, `Discovery`, `RedditPodcastPoster.EpisodeLookup`, `...PodcastServices.Merging`, `...PodcastServices.YouTube.CandidatePreference`, `...Heroes`.
 - Levels are set in code (`Cloud/Azure/ApplicationLogLevels.cs`), added after configuration. By .NET's filter rules the later rule for the same category wins, so changing a `Logging__LogLevel__*` app setting for one of those categories would not change the worker's level. Not tested against a running app.
-- The api memory probe (#1949, on since #2047) writes two Warning records per probed HTTP request.
+- The api memory probe (#1949, on since #2047) writes one Warning record (`MemoryProbe.Complete`) per probed HTTP request; the start line is Debug (#2115).
+- The api discovery routes write their request line at Debug, and the Api and Discovery hosts keep `Host.Startup` lines from Warning (#2115). The Indexer host keeps them, for the queries in `indexing-app-insights-queries.md`.
+- The temporary Cosmos diagnostics export is off by default (`cosmos-db-diagnostics.bicep`). An incremental deployment does not delete an existing diagnostic setting: `scripts/disable-cosmos-diagnostics.ps1` does.
 - The Legacy `Logging__ApplicationInsights__SamplingSettings__*` settings have no effect in OpenTelemetry mode.
 - The repo cannot say how much each source sends.
 
@@ -63,7 +65,7 @@ Prices are approximate list prices for Analytics Logs, about US$2.30 to 3.00 per
 | Option | Cost | Effect and risk |
 |---|---|---|
 | A. Stop writing lines that say nothing (done with this document) | None | The api's `Authorised.` and `Response Gathered.` lines are now Debug: two fewer records per request. The line with the url and method stays. Small saving on its own |
-| B. Turn the api memory probe off once #1949 has enough data | None | Two fewer Warning records per request |
+| B. Turn the api memory probe off once #1949 has enough data | None | One fewer Warning record per request |
 | C. Move busy Information categories to Warning, or single lines to Debug, after the volume query | None | Probably the largest saving, but these categories were made Information to explain merges, lookups and hero skips. Choose from the numbers |
 | D. Lower trace sampling from 25% | None | Does not touch logs. The failed-execution and hourly indexer miss alerts count sampled requests, so they would miss more and false-alarm more |
 | E. Raise the cap to 0.5 GB a day | About US$23 to 30 a month if every day reaches it | Removes or shortens the gap. The bill follows what is actually sent |
