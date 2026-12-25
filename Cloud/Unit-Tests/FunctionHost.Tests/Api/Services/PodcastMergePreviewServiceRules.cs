@@ -218,6 +218,74 @@ public class PodcastMergePreviewServiceRules
         row.TargetEpisodeId.Should().Be(kept.Id);
     }
 
+    /// <summary>One audio episode in the source and the late YouTube uploads of it in the target.</summary>
+    private (Episode Audio, Episode[] Uploads) LateUploads(int count)
+    {
+        GivenTheIndexersMerger();
+        var title = $"Episode {_fixture.CreateAppleId() % 900 + 100} - {_fixture.CreateTitle()}";
+        var length = _fixture.CreateDuration();
+        var release = DomainTestFixture.UtcAtTime(-200, _fixture.CreateNonMidnightTimeOfDay());
+        var audio = Stored(_sourceEpisodes, _source, e =>
+        {
+            e.Title = title;
+            e.Length = length;
+            e.ReleaseUtc = release;
+            e.Services = null;
+            e.Ids = null;
+            var spotifyId = _fixture.CreateSpotifyId();
+            EpisodeServicePresence.SetSpotifyIdentity(e, spotifyId);
+            EpisodeServicePresence.Upsert(e, ServiceKeys.Spotify, _fixture.DefaultSpotifyUrl(spotifyId), null);
+        });
+        var uploads = Enumerable.Range(0, count).Select(i => Stored(_targetEpisodes, _target, e =>
+        {
+            e.Title = title;
+            e.Length = length;
+            e.ReleaseUtc = release.AddDays(82 + i);
+            e.Services = null;
+            e.Ids = null;
+            var youTubeId = _fixture.CreateYouTubeId();
+            EpisodeServicePresence.SetYouTubeIdentity(e, youTubeId);
+            EpisodeServicePresence.Upsert(e, ServiceKeys.YouTube, _fixture.DefaultYouTubeUrl(youTubeId), null);
+        })).ToArray();
+        return (audio, uploads);
+    }
+
+    [Fact(DisplayName =
+        "A late YouTube upload held by the target and its audio held by the source are one episode, so which " +
+        "podcast is kept does not change what counts as a duplicate (#2068).")]
+    public async Task late_upload_held_by_the_target_merges()
+    {
+        // Arrange
+        var (audio, uploads) = LateUploads(1);
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        var row = result.Preview!.Episodes.Single();
+        row.EpisodeId.Should().Be(audio.Id);
+        row.Action.Should().Be(PodcastMergeActionDto.Merge);
+        row.TargetEpisodeId.Should().Be(uploads[0].Id);
+    }
+
+    [Fact(DisplayName =
+        "Source audio that several late uploads in the target match is a conflict for the admin to resolve, not " +
+        "merged into the first of them (#2068).")]
+    public async Task several_late_uploads_are_a_conflict()
+    {
+        // Arrange
+        LateUploads(2);
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        var row = result.Preview!.Episodes.Single();
+        row.Action.Should().Be(PodcastMergeActionDto.Conflict);
+        row.Reason.Should().Be(PodcastMergeReasonDto.SeveralMatches);
+        row.TargetEpisodeId.Should().BeNull();
+    }
+
     [Fact(DisplayName = "A source episode that only shares no title, length or release with the target still moves.")]
     public async Task unrelated_episode_still_moves()
     {

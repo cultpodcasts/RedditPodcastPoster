@@ -195,6 +195,26 @@ public sealed class LanguageRedetectApplyRules : IDisposable
     }
 
     [Fact(DisplayName =
+        "A plan naming a removed podcast is refused and no plan file is written, so no language write is approved " +
+        "for it unawares (#2079).")]
+    public async Task plan_refuses_a_removed_podcast()
+    {
+        // Arrange
+        _podcast.Removed = true;
+        GivenEpisode();
+        GivenDetection("sw");
+
+        // Act
+        var (exit, output) = await Run(r => { r.Podcasts = [_podcast.Name]; r.Languages = ["sw"]; });
+
+        // Assert
+        exit.Should().Be(LanguageApplyProcessor.ExitRefused);
+        output.Should().Contain("removed");
+        File.Exists(PlanFile).Should().BeFalse();
+        VerifyNothingWritten();
+    }
+
+    [Fact(DisplayName =
         "A plan cannot target a language whose word list has no native review, because those detections are not " +
         "authoritative.")]
     public async Task plan_refuses_an_unreviewed_language()

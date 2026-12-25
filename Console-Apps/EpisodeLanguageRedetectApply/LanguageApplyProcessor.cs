@@ -99,6 +99,11 @@ public class LanguageApplyProcessor(
                 return Refuse(output, $"'{name}' matches {matches.Count} podcasts; name exactly one.");
             }
 
+            if (matches[0].IsRemoved())
+            {
+                return Refuse(output, $"'{name}' is a removed podcast; no plan is made for one.");
+            }
+
             items.AddRange(await PlanPodcast(matches[0], targets, output, cancellationToken));
         }
 
