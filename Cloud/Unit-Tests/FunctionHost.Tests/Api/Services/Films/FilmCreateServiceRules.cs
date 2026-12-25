@@ -66,6 +66,9 @@ public class FilmCreateServiceRules
         _mocker.GetMock<IIdentityMetadataEnricher>()
             .Setup(e => e.FetchFilmAsync(It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _metadata);
+        _mocker.GetMock<IIdentityMetadataEnricher>()
+            .Setup(e => e.ReadFilmAsync(It.IsAny<int?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _metadata);
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ResolveFilmAsync(
                 It.IsAny<string>(),
@@ -190,7 +193,7 @@ public class FilmCreateServiceRules
         film.ImdbId.Should().Be(imdbId);
         film.TmdbId.Should().Be(tmdbId);
         _mocker.GetMock<IIdentityMetadataEnricher>().Verify(
-            e => e.FetchFilmAsync(null, imdbId, It.IsAny<CancellationToken>()), Times.Once);
+            e => e.ReadFilmAsync(null, imdbId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -387,6 +390,33 @@ public class FilmCreateServiceRules
         result.Status.Should().Be(FilmCreateStatus.IdentityNotFound);
         _created.Should().BeEmpty();
         _uploads.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When TMDB cannot be read for an IMDb id sent alone (error status, missing key, network fault or timeout), the " +
+        "create is retryable and writes nothing: a film TMDB has must not be stored from IMDb's title alone (#2118).")]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(HttpRequestException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task failed_tmdb_read_writes_nothing(Type fault)
+    {
+        // Arrange
+        var imdbId = _fixture.CreateImdbId();
+        ArrangeImdbTitle(imdbId);
+        _mocker.GetMock<IIdentityMetadataEnricher>()
+            .Setup(e => e.ReadFilmAsync(null, imdbId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync((Exception)Activator.CreateInstance(fault)!);
+
+        // Act
+        var result = await Create(new FilmCreateRequest { ImdbId = imdbId });
+
+        // Assert
+        result.Status.Should().Be(FilmCreateStatus.IdentityUnavailable);
+        result.Retryable.Should().BeTrue();
+        _created.Should().BeEmpty();
+        _uploads.Should().BeEmpty();
+        AssertNoFileKeyAllocated();
+        _mocker.GetMock<IImdbSuggestionClient>().VerifyNoOtherCalls();
     }
 
     private ImdbSuggestion ArrangeImdbTitle(string imdbId, string? type = ImdbSuggestion.TvMovieType, int? year = null)

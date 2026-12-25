@@ -27,7 +27,7 @@ namespace Api.Services.Films;
 /// <item>With <c>tmdbId</c> / <c>imdbId</c>: refuse when a film already has either id (409 naming that film), read the
 /// TMDB movie (<see cref="IIdentityMetadataEnricher"/>; none is 404; when both ids are sent they must name the same
 /// movie, else 400; an IMDb id sent alone that TMDB does not have takes its title and year from IMDb instead, with no
-/// TMDB id, and is refused when IMDb does not return it or lists it as something other than a film), then name, description, release, runtime, image,
+/// TMDB id (a TMDB read that fails is a retryable 503, never this fallback; RPP #2118), and is refused when IMDb does not return it or lists it as something other than a film), then name, description, release, runtime, image,
 /// publisher and alternative titles come from it (<see cref="IdentityMetadataFill"/>, the same fill as Move to film
 /// and the film PATCH, so the release is the identity's date, or its year when only the year is known; RPP #1410).</item>
 /// <item>With a <c>title</c> and no ids: the same identity gate as Move to film (<see cref="FilmMoveTarget"/>): a
@@ -113,11 +113,33 @@ public partial class FilmCreateService(
             return IdentityClash(early);
         }
 
-        var metadata = await identityMetadata.FetchFilmAsync(tmdbId, imdbId, cancellationToken);
-        var fromImdb = false;
-        if (metadata is null && tmdbId is null && imdbId is not null)
+        // An IMDb id sent alone may fall back to IMDb, so "TMDB has no movie" must be told apart from "TMDB could not
+        // be read": the read for it throws on failure.
+        var imdbAlone = tmdbId is null && imdbId is not null;
+        TmdbMovieMetadata? metadata;
+        try
         {
-            var (stop, imdbMetadata) = await FetchImdbFilmAsync(imdbId, cancellationToken);
+            metadata = imdbAlone
+                ? await identityMetadata.ReadFilmAsync(null, imdbId, cancellationToken)
+                : await identityMetadata.FetchFilmAsync(tmdbId, imdbId, cancellationToken);
+        }
+        catch (Exception ex) when (imdbAlone && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "{method}: TMDB could not be read for '{imdbId}'; nothing written.",
+                nameof(CreateFromIdentityIdsAsync), imdbId);
+            return new FilmCreateResult(
+                FilmCreateStatus.IdentityUnavailable,
+                Error: "TMDB could not be read, so nothing was created: send the request again shortly")
+            {
+                Retryable = true
+            };
+        }
+
+        var fromImdb = false;
+        if (metadata is null && imdbAlone)
+        {
+            var (stop, imdbMetadata) = await FetchImdbFilmAsync(imdbId!, cancellationToken);
             if (stop is not null)
             {
                 return stop;
