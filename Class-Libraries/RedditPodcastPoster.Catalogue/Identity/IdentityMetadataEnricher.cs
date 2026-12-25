@@ -18,17 +18,7 @@ public sealed class IdentityMetadataEnricher(
     {
         try
         {
-            var movieId = tmdbId is > 0
-                ? tmdbId
-                : string.IsNullOrWhiteSpace(imdbId)
-                    ? null
-                    : (await tmdb.FindMovieByImdbIdAsync(imdbId, cancellationToken).ConfigureAwait(false))?.Id;
-            if (movieId is not int id)
-            {
-                return null;
-            }
-
-            return await tmdb.GetMovieMetadataAsync(id, cancellationToken).ConfigureAwait(false);
+            return await ReadFilmAsync(tmdbId, imdbId, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -39,6 +29,24 @@ public sealed class IdentityMetadataEnricher(
                 imdbId);
             return null;
         }
+    }
+
+    public async Task<TmdbMovieMetadata?> ReadFilmAsync(
+        int? tmdbId,
+        string? imdbId,
+        CancellationToken cancellationToken = default)
+    {
+        var movieId = tmdbId is > 0
+            ? tmdbId
+            : string.IsNullOrWhiteSpace(imdbId)
+                ? null
+                : (await tmdb.FindMovieByImdbIdAsync(imdbId, cancellationToken).ConfigureAwait(false))?.Id;
+        if (movieId is not int id)
+        {
+            return null;
+        }
+
+        return await tmdb.GetMovieMetadataAsync(id, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<TmdbShowMetadata?> FetchTvShowAsync(
