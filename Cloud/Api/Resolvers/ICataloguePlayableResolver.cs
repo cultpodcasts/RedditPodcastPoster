@@ -17,6 +17,7 @@ namespace Api.Resolvers;
 /// The parent publisher is removed (News organisation / TV show). Always false for Film.
 /// Curator publish rejects only this — item-level <c>Removed</c> may still publish and clear.
 /// </param>
+/// <param name="ReleaseYearOnly">A news report whose release is only a year (#2024); false for every other item.</param>
 public record CataloguePlayableResolution(
     ContentKind ContentKind,
     PodcastEpisode Projection,
@@ -26,7 +27,8 @@ public record CataloguePlayableResolution(
     bool Removed,
     bool ParentRemoved = false,
     Uri? IdentityImage = null,
-    string[]? AlternativeTitles = null);
+    string[]? AlternativeTitles = null,
+    bool ReleaseYearOnly = false);
 
 public interface ICataloguePlayableResolver
 {
