@@ -52,7 +52,7 @@ public class BbcUrlMatcherRules
 
         // Assert
         matches.Should().BeFalse();
-        BBCUrlMatcher.IsBBCUrl(url).Should().BeTrue();
+        BBCUrlMatcher.IsBBCUrl(url).Should().BeFalse();
     }
 
     [Fact(DisplayName =
@@ -69,5 +69,39 @@ public class BbcUrlMatcherRules
         // Assert
         matches.Should().BeFalse();
         BBCUrlMatcher.IsBBCUrl(url).Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "bbc.co.uk, bbc.com and their subdomains are BBC URLs.")]
+    [InlineData("bbc.co.uk")]
+    [InlineData("www.bbc.co.uk")]
+    [InlineData("WWW.BBC.COM")]
+    [InlineData("news.bbc.co.uk")]
+    public void bbc_hosts_and_subdomains_match(string host)
+    {
+        // Arrange
+        var url = new Uri($"https://{host}/details/{_fixture.CreateYouTubeId()}");
+
+        // Act
+        var matches = BBCUrlMatcher.IsBBCUrl(url);
+
+        // Assert
+        matches.Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "A host that only contains a BBC domain name is not a BBC URL.")]
+    [InlineData("evilbbc.co.uk")]
+    [InlineData("bbc.co.uk.example.test")]
+    [InlineData("bbc.com.example.test")]
+    [InlineData("notbbc.com")]
+    public void other_hosts_do_not_match(string host)
+    {
+        // Arrange
+        var url = new Uri($"https://{host}/details/{_fixture.CreateYouTubeId()}");
+
+        // Act
+        var matches = BBCUrlMatcher.IsBBCUrl(url);
+
+        // Assert
+        matches.Should().BeFalse();
     }
 }
