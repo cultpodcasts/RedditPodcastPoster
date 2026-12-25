@@ -53,18 +53,21 @@ public static class EliminationTermsRules
 
     public static string Normalise(string term) => term.Trim().ToLowerInvariant();
 
-    /// <summary>Lower-cased, trimmed, case-insensitively distinct, ordinal-sorted.</summary>
+    /// <summary>
+    /// Lower-cased, case-insensitively distinct, ordinal-sorted. Stored entries keep their spaces: the filter matches
+    /// the stored string, so trimming a padded term would turn a whole-word match into a bare substring.
+    /// </summary>
     public static IReadOnlyList<string> NormaliseList(IEnumerable<string> terms) =>
         terms
             .Where(t => !string.IsNullOrWhiteSpace(t))
-            .Select(Normalise)
+            .Select(t => t.ToLowerInvariant())
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();
 
     public static EliminationTermsChange Add(IReadOnlyList<string> stored, string term)
     {
-        var next = NormaliseList(stored.Append(term));
+        var next = NormaliseList(stored.Append(Normalise(term)));
         if (next.Count > MaxTerms && next.Count > NormaliseList(stored).Count)
         {
             return EliminationTermsChange.Reject($"At most {MaxTerms} elimination terms are allowed.");
@@ -78,7 +81,12 @@ public static class EliminationTermsRules
     public static EliminationTermsChange Remove(IReadOnlyList<string> stored, string term)
     {
         var normalised = Normalise(term);
-        var next = NormaliseList(stored.Where(t => !Normalise(t).Equals(normalised, StringComparison.Ordinal)));
+        // The term exactly as listed goes first; only when none is, a padded entry that reads the same is removed.
+        var exact = term.ToLowerInvariant();
+        var hasExact = stored.Any(t => t.ToLowerInvariant().Equals(exact, StringComparison.Ordinal));
+        var next = NormaliseList(stored.Where(t => hasExact
+            ? !t.ToLowerInvariant().Equals(exact, StringComparison.Ordinal)
+            : !Normalise(t).Equals(normalised, StringComparison.Ordinal)));
         return stored.SequenceEqual(next, StringComparer.Ordinal)
             ? EliminationTermsChange.Unchanged
             : EliminationTermsChange.Replace(next);

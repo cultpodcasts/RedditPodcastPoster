@@ -1,8 +1,8 @@
 # Weekly hubs-only sitemap (#1771, part of #1414)
 
-RPP publishes the sitemap as files in the R2 `content` bucket once a week. **The website serves them** (slice S5, cultpodcasts/website#769: an R2 binding on the Pages project, `/sitemap.xml` and `/sitemap-*.xml` routed to a handler, with the static `sitemap.xml` asset as the fallback while the R2 object does not exist). Nothing in this repo serves HTTP for the sitemap and nothing here writes production from an agent session.
+RPP publishes the sitemap as files in the R2 `content` bucket once a week. **The website serves them** (slice S5, cultpodcasts/website#769: an R2 binding on the Pages project, `/sitemap.xml` and `/sitemap-hubs-{n}.xml` routed to a handler, with the static `sitemap.xml` asset as the fallback while the R2 object does not exist). Nothing in this repo serves HTTP for the sitemap and nothing here writes production from an agent session.
 
-**S5 hand-off (website#769):** the website's `cultpodcasts/src/_routes.json` `include` list has no sitemap paths and a static `src/sitemap.xml` exists, so Cloudflare Pages serves the static file until S5 adds `/sitemap.xml` and `/sitemap-*.xml` to `include` (plus the handler that reads these R2 keys). Until then the R2 objects are written but not served.
+**Serving (website#769, shipped):** the website reads these R2 objects and serves `/sitemap.xml` and `/sitemap-hubs-{n}.xml`, so what a publish writes is live from that publish. See `cultpodcasts/docs/sitemap.md` in the website repo.
 
 **Cache TTL:** the publisher sets no `Cache-Control` on the objects (no other `ContentPublisher` put does either), so the website/Pages layer owns the TTL it serves them with.
 
@@ -18,7 +18,8 @@ RPP publishes the sitemap as files in the R2 `content` bucket once a week. **The
 
 Rules (all pinned by `SitemapBuilderRules` / `SitemapPublisherRules`):
 
-- **No item pages** (no `/podcast/{name}/{id}`), and **no TV show, film, news or subject hubs**. No metadata about TV shows, films or news is published to R2: it waits for D1 search ([#2013](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2013)). News organisation and news show hubs, listed until then, drop out at the next weekly publish.
+- **No item pages** (no `/podcast/{name}/{id}`), and **no TV show, film, news or subject hubs**. The sitemap lists no TV show, film or news hubs (`homepage` / `homepage-ssr` still carry news reports, TV episodes and films, and `search-suggestions` still carries TV show, news organisation and film names): a TV, film or news page is found through D1 search ([#2013](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2013)). News organisation and news show hubs, listed until then, drop out at the next weekly publish.
+- **What stays outside search** (Jon, 24 Dec 2026): the homepage, search suggestions, rename redirects and the public database export stay as they are. Only `GET /public/episode/{id}` moves to D1, after the search switch ([#2096](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2096)).
 - A podcast that is `Removed`, has a blank name or has no `latestReleased` is not listed.
 - Names are display names, percent-encoded like the site's `encodeURIComponent` (`CatalogueShortId.PodcastHubPath`, the same encoder as every other site link), then XML-escaped by `XmlWriter` (`&` becomes `&amp;`).
 - `lastmod` is the podcast's latest release as a UTC **date** (`yyyy-MM-dd`), never the generation time. It is omitted when unknown.

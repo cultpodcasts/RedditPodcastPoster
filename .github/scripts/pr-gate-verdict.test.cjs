@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const v = require('./pr-gate-verdict.cjs');
 
 const needs = (over = {}) => {
-  const base = { detect: 'success', build: 'success', actionlint: 'success', bicep: 'success' };
+  const base = { detect: 'success', build: 'success', actionlint: 'success', bicep: 'success', scripts: 'success' };
   return Object.fromEntries(Object.entries({ ...base, ...over }).filter(([, r]) => r !== undefined).map(([k, r]) => [k, { result: r }]));
 };
 const failed = (n, skipHeavy, detectResult) => v.failedJobs({ needs: n, skipHeavy, detectResult: detectResult ?? n.detect?.result });
@@ -57,8 +57,8 @@ test('failedJobs: a failed or cancelled build fails even when skip_heavy=true', 
 test('failedJobs: a required job missing from needs fails the gate', () => {
   assert.deepEqual(failed(needs({ build: undefined }), 'true'), ['build']);
   assert.deepEqual(failed(needs({ bicep: undefined }), 'false'), ['bicep']);
-  assert.deepEqual(v.failedJobs({ needs: {}, skipHeavy: 'true', detectResult: 'success' }), ['detect', 'build', 'actionlint', 'bicep']);
-  assert.deepEqual(v.failedJobs({ needs: null, skipHeavy: 'true', detectResult: 'success' }).length, 4);
+  assert.deepEqual(v.failedJobs({ needs: {}, skipHeavy: 'true', detectResult: 'success' }), ['detect', 'build', 'actionlint', 'bicep', 'scripts']);
+  assert.deepEqual(v.failedJobs({ needs: null, skipHeavy: 'true', detectResult: 'success' }).length, 5);
 });
 
 test('parseNeeds: invalid JSON, arrays and scalars are rejected', () => {

@@ -649,7 +649,7 @@ flowchart LR
 | **G1** | Production-ready search Worker | Dedicated D1 (or confirmed `apiDB`); Sessions API reads; service binding from `api`; admin upsert/delete route; secrets parity planned; shape nits fixed; proxy error-forwarding shipped; schema includes full descriptions, guests, `alternativeTitles`, and identity ids |
 | **G2** | Backend drips into D1 | `SearchIndexerService` dual-writes Azure + D1 (full descriptions, guests, `alternativeTitles`, identity ids); weekly reconcile + shadow rebuild path; drift threshold defined; read replication `mode: auto` |
 | **G3** | Prove live equivalence | Shadow traffic (or sampled dual-query) drift-free for agreed soak window; overload/latency SLOs held under real load; soak corpus already has full descriptions and guests (SP-0.3, 16 Nov 2026) |
-| **G4** | Flip `searchPrimaryEngine` azure -> d1 | Preview cutover → soak → production cutover; rollback = flip `searchPrimaryEngine` back to `azure`; stale-client `podcastName` tolerated; **unquoted exact title/AKA phrase-first ranking in place** (SP-1.8; required) |
+| **G4** | Flip `searchPrimaryEngine` azure -> d1 | Preview cutover → soak → production cutover; rollback per Q-D (#1863): redeploy the previous production `api` version, then merge the revert PR; stale-client `podcastName` tolerated; **unquoted exact title/AKA phrase-first ranking in place** (SP-1.8; required) |
 | **G5** | Decommission + unlock §6A | Azure index + hourly indexer retired; leftover Azure cap-driven slimming dropped (SP-5.2); enhancements backlog unblocked. Guests and full descriptions are already live from G3. |
 
 ### 8.3 Ticket catalogue
