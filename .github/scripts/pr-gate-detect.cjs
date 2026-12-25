@@ -57,12 +57,14 @@ const NON_BUILD_PATTERNS = [
 // whatever its tip looks like. This is a POSITIVE allowlist (anything unlisted runs the build), wider than
 // NON_BUILD_PATTERNS for exactly two areas that the merge-from-main rule above keeps on the full build:
 //   - Infrastructure/** (bicep is verified by the `bicep` job, which always runs), EXCEPT the bicep files that C#
-//     tests read from disk (QueueTriggerDeclarationRules, ActivityBookingTtlRules): INFRA_READ_BY_TESTS;
+//     tests read from disk (QueueTriggerDeclarationRules, ActivityBookingTtlRules, AppInsightsDailyCapRules):
+//     INFRA_READ_BY_TESTS;
 //   - .github/workflows/** (verified by the `actionlint` job, which always runs), EXCEPT dotnet.yml (it IS the
 //     build) and pr-gate.yml (it is the gate).
 // Not allowlisted, so they run the build: any *.cs / *.csproj / *.slnx / *.props / *.targets / global.json /
 // nuget.config / *.json / scripts/** (Pester + guardrail inputs) / contracts/** / plans/** and every unknown path.
-const INFRA_READ_BY_TESTS = [/^Infrastructure\/functions\.bicep$/, /^Infrastructure\/cosmos-db\.bicep$/];
+const INFRA_READ_BY_TESTS = [/^Infrastructure\/functions\.bicep$/, /^Infrastructure\/cosmos-db\.bicep$/,
+  /^Infrastructure\/function-application-insights\.bicep$/];
 const PR_EXTRA_NON_BUILD_PATTERNS = [
   /^Infrastructure\//,
   /^\.github\/workflows\/(?!dotnet\.yml$|pr-gate\.yml$)[^/]+\.ya?ml$/,

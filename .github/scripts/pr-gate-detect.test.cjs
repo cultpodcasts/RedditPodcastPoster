@@ -301,6 +301,7 @@ test('isPrNonBuildPath: C#, projects, props, scripts, contracts, the build and g
     'Directory.Packages.props', 'global.json', 'nuget.config', 'NuGet.Config', '.editorconfig', 'scripts/assert-slnf.ps1', 'scripts/tests/x.Tests.ps1',
     'contracts/package.json', 'plans/episode-domain-refactor/coverage-baseline.json', 'docs/contracts/streaming-submit-contract.json',
     'docs/episode-language.md', 'Infrastructure/functions.bicep', 'Infrastructure/cosmos-db.bicep',
+    'Infrastructure/function-application-insights.bicep',
     '.github/workflows/dotnet.yml', '.github/workflows/pr-gate.yml', '.github/workflows/sub/x.yml', 'Console-Apps/X/appsettings.json',
     'Cloud/Api/host.json', 'unknown.bin', '', undefined, null]) {
     assert.equal(d.isPrNonBuildPath(p), false, String(p));
