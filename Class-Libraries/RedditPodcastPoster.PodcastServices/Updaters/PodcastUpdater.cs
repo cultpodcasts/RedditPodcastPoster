@@ -28,6 +28,7 @@ using RedditPodcastPoster.PodcastServices.YouTube.Quota;
 using RedditPodcastPoster.Text.EliminationTerms;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Services;
+using RedditPodcastPoster.Persistence.Abstractions.Auditing;
 
 namespace RedditPodcastPoster.PodcastServices.Updaters;
 
@@ -226,6 +227,8 @@ public class PodcastUpdater(
         {
             // Save the in-place merged existing episodes
             cancellationToken.ThrowIfCancellationRequested();
+            using var actor = AuditActorAccessor.Refine(
+                AuditTaskNames.IndexerPodcastMerge, AuditTaskNames.IndexerEnrichment);
             await episodeRepository.Save(mergeResult.MergedEpisodes.Select(x => x.Existing));
         }
         
