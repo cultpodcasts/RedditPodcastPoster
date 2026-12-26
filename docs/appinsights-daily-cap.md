@@ -22,6 +22,10 @@ Repo-side analysis. Nothing here was read from Azure, so the cause is **likely, 
 - The Legacy `Logging__ApplicationInsights__SamplingSettings__*` settings have no effect in OpenTelemetry mode.
 - The repo cannot say how much each source sends.
 
+## Alert when the cap is reached
+
+`functions.bicep` emails the alerts action group when the workspace stops collecting for the day (#2125). It reads the over-quota record in `_LogOperation`, checks every 15 minutes and sends at most one message per 6 hours, with no "resolved" message. Logging resumes at the workspace's reset hour. About US$0.50 a month. The record and the rule have not been observed in production.
+
 ## Confirm the cause
 
 Read-only queries for the `loganalytics-<suffix>` workspace. Jon runs them, or names them in an approval. Querying does not add ingestion.

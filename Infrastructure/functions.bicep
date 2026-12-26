@@ -940,6 +940,49 @@ resource indexerHourlyAppRequestsMissAlert 'Microsoft.Insights/scheduledQueryRul
   }
 }
 
+// The daily cap stops billable ingestion until the workspace's reset hour. The over-quota record is still written, so
+// this rule can see it (#2125). One email per stop: the record leaves the window after an hour, the mute covers repeats,
+// and there is no "resolved" message, because the rule going quiet does not mean logging has resumed.
+resource dailyCapReachedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts) {
+  name: 'functions-daily-cap-alert-${suffix}'
+  location: location
+  properties: {
+    displayName: 'Logging stopped: daily cap reached'
+    description: 'The Log Analytics workspace reached its daily cap. No logs are collected until the workspace reset hour, and the other log alerts cannot fire until then.'
+    enabled: true
+    scopes: [
+      logAnalyticsWorkspace.id
+    ]
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT1H'
+    severity: 2
+    autoMitigate: false
+    muteActionsDuration: 'PT6H'
+    criteria: {
+      allOf: [
+        {
+          query: '_LogOperation | where Category =~ "Ingestion" | where Detail contains "OverQuota"'
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        monitoringActionGroup.id
+      ]
+      customProperties: {
+        category: 'DailyCapReached'
+      }
+    }
+  }
+}
+
 var storageAccountName = storage.name
 var applicationInsightsConnectionString = applicationInsights.properties.ConnectionString
 var userAssignedIdentityId = userAssignedIdentity.id
