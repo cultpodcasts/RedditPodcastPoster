@@ -66,7 +66,7 @@ also removes the orphan rows from D1. Each apply needs Jon; run the reconcile dr
 | P8 | SP-4.1 ([Api#318](https://github.com/cultpodcasts/Api/pull/318)) and SP-4.3 | Met |
 | P9 | This runbook approved | **Unmet** (draft) |
 | P10 | Jon's approval of the flip merge | **Unmet** (by design) |
-| P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Unmet.** Not built |
+| P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Unmet.** Code merged 26 Dec 14:11Z ([Api#505](https://github.com/cultpodcasts/Api/pull/505)); the Cloudflare monitor is not created or tested |
 
 Api#231 records the unblock condition as: the green days, #2018 done, and Jon's approval. Jon added on
 26 Dec that drift is its own gate (P7) and that the alert (P11) comes before the flip.
@@ -84,8 +84,9 @@ Every "agent" step is read-only or a pull request that is not merged.
    dry run. This is the drift gate (P7): at most 0.5% drift and no orphans. Exact commands are on the
    ticket. Do not run
    them inside the flip window. Whether this may run during the soak is open (section 12).
-6. **Agent, then Jon:** build the alert (Api#503) in a PR; **Jon** approves its deploy and confirms the
-   test notification arrived (P11).
+6. **Jon:** create the alert's Cloudflare monitor and check the test email arrives (P11). The code is
+   merged (Api#505); follow "Outage alert" in Api
+   [`docs/search-post-flip-monitoring.md`](https://github.com/cultpodcasts/Api/blob/main/docs/search-post-flip-monitoring.md).
 7. **Jon:** approve and merge this runbook.
 8. **Jon:** pick the window (avoid the Sunday 07:37Z sitemap publisher), name a rollback owner, type
    **GO** naming the window; announce on [#1312](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1312)
@@ -317,8 +318,10 @@ ready for review, and have a reviewer who did not make it post the verdict on th
 **Triggers (Jon decides; nothing fires automatically):**
 
 0. **Roll back at once:** more than 5% of searches unavailable for 15 minutes in a row. The alert
-   (Api#503, precondition P11, not built yet) notifies Jon and rolls nothing back; queries S6 and S7
-   show the figures.
+   (Api#503, precondition P11, monitor not created yet) notifies Jon and rolls nothing back; queries S6
+   and S7 show the figures. The alert can fire on an outage of little more than 5 minutes (at least 10
+   searches in 15 minutes, a failure in each 5-minute slice; Jon, 26 Dec: keep it), so **check search is
+   still failing before rolling back**. Quiet hours are not covered.
 1. V1, V2 or V3 fails.
 2. 502/504 above 0.1% over 7 days (investigate), or a sustained burst.
 3. D1 p95 above the Azure baseline, if Jon enforces it.
@@ -373,13 +376,15 @@ PR; rollback; closing Api#231 and SP-4.x.
   most D1 rows).
 - Whether a preview D1 soak is still wanted (Api#230 closed without one).
 - Api#369 HCP token rotation.
+- Alert delivery: which address, and whether email is enough overnight.
 
 ## 13. UNVERIFIED
 
 - That `8a018449` is still the live search Worker, and the live `api` version.
 - Current drift and orphan count after 25 Dec; per-kind and film counts against Cosmos.
 - The version rollback: command, speed, restored vars, and that the next merge overwrites it.
-- That RPP#2134 is deployed, and how the Api#503 alert will be built (not investigated).
+- That RPP#2134 is deployed.
+- That Cloudflare Monitors (beta) is on the plan and accepts the alert's query and email destination.
 - The proof and replay blocks at `34801c0`, and the replay conversion against a real log export.
 - That no Api merge other than an `api` path deploys production (dashboard build-watch settings).
 
