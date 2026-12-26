@@ -108,3 +108,21 @@ title heuristics (`EpisodePlatformMatcher`) compare titles for equality (not con
  a YouTube title "...Inside a Trans Death Cult" and a Spotify title "...Inside a trans death cult" are the same title. The
 fuzzy bar (95 title-only, 70 cross-platform) and the release and duration evidence are unchanged. Pinned by
 `SubmitTitleCaseInsensitiveMatchRules`.
+
+## A later week's audio is not last week's video (#2107)
+
+The release windows are days wide (14 days with no publishing offset), so under a recurring title this week's audio
+could attach to last week's video-only episode when this week's video is missing. The indexer's `EpisodeMerger` (and
+the podcast merge preview, which asks it) now refuses that pair when the audio is at least one **usual release
+interval** later than the video's audio was expected (the video's release moved by the publishing offset), in calendar
+days (Jon, 26 Dec 2026). The audio is then added as its own episode.
+
+- The interval is the median gap between the latest 13 distinct release dates of the stored episodes, leaving out
+  removed and ignored ones. With fewer than 3 gaps there is no interval and nothing is refused
+  (`UsualReleaseInterval`).
+- Only a stored episode with video and no Spotify or Apple audio is covered. Republished audio (#1889) is its own rule
+  and is unchanged. URL submit and the Spotify/Apple enrichers are unchanged.
+- Accepted risk: a show that posts audio a full interval or more after its video on purpose gets two entries, which can
+  be seen and merged. On a daily show, audio dated the day after its video is a full interval.
+
+Refusals log `Episode merge refused a later release's audio:`.
