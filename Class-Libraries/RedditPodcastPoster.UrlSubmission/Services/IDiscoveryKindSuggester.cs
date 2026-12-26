@@ -13,4 +13,10 @@ public interface IDiscoveryKindSuggester
     /// film, TV show or news report. For a channel already mapped to a parent, only an existing film with an exact title (#1873). Null when nothing is worth offering.
     /// </summary>
     Task<DiscoveryKindHold?> SuggestAsync(DiscoveryResult discoveryResult, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The curator chose "Keep as podcast": record the catalogue films offered for this result on each live podcast
+    /// holding it, so they are not offered to that podcast again (#1938).
+    /// </summary>
+    Task RememberKeptAsPodcastAsync(DiscoveryResult discoveryResult, CancellationToken cancellationToken = default);
 }
