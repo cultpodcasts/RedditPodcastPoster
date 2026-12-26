@@ -51,7 +51,7 @@ public class PlayableWriteProbeRules
         logger.Setup(x => x.Log(It.IsAny<LogLevel>(), It.IsAny<EventId>(), It.IsAny<It.IsAnyType>(),
                 It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()))
             .Callback(new InvocationAction(call =>
-                _log.Add(((LogLevel)call.Arguments[0], call.Arguments[2].ToString()!))));
+                _log.Add(((LogLevel)call.Arguments[0]!, call.Arguments[2]!.ToString()!))));
         return logger.Object;
     }
 
