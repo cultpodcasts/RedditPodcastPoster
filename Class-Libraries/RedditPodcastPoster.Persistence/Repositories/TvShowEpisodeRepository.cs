@@ -6,6 +6,8 @@ using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Diagnostics;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class TvShowEpisodeRepository(
@@ -41,11 +43,12 @@ public class TvShowEpisodeRepository(
 
         try
         {
-            await container.ReplaceItemAsync(
+            var response = await container.ReplaceItemAsync(
                 episode,
                 episode.Id.ToString(),
                 ToPartitionKey(episode.TvShowId),
                 new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -132,7 +135,8 @@ public class TvShowEpisodeRepository(
             throw new ArgumentException("TvShowEpisode Id and TvShowId must be set before save.");
         }
 
-        await container.UpsertItemAsync(episode, ToPartitionKey(episode.TvShowId));
+        var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.TvShowId));
+        PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<TvShowEpisode> episodes)
