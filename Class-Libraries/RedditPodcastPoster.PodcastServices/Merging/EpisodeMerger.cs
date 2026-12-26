@@ -112,30 +112,26 @@ public class EpisodeMerger(
 
         // #2107: after the fallback above, so refusing last week's video does not hand the audio to an older one.
         // Republished audio is its own rule (#1889) and keeps its own much longer gap.
-        if (usualIntervalDays is { } interval)
+        for (var i = classified.Count - 1; i >= 0; i--)
         {
-            for (var i = classified.Count - 1; i >= 0; i--)
+            var (candidate, kind) = classified[i];
+            if (kind == EpisodeMatchKind.RepublishedAudio ||
+                !UsualReleaseInterval.IsLaterReleasesAudio(podcast, candidate, episodeToMerge, usualIntervalDays))
             {
-                var (candidate, kind) = classified[i];
-                if (kind == EpisodeMatchKind.RepublishedAudio ||
-                    !UsualReleaseInterval.IsAudioForStoredVideoOnly(candidate, episodeToMerge) ||
-                    !UsualReleaseInterval.IsAtLeastOneIntervalLater(podcast, candidate, episodeToMerge, interval))
-                {
-                    continue;
-                }
-
-                log.LogWarning(
-                    "Episode merge refused a later release's audio: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' released {IncomingRelease:O} not merged into video-only '{CandidateTitle}' ({CandidateId}) released {CandidateRelease:O}; usual release interval {IntervalDays} days.",
-                    podcast.Name,
-                    podcast.Id,
-                    episodeToMerge.Title,
-                    episodeToMerge.ReleaseUtc,
-                    candidate.Title,
-                    candidate.Id,
-                    candidate.ReleaseUtc,
-                    interval);
-                classified.RemoveAt(i);
+                continue;
             }
+
+            log.LogWarning(
+                "Episode merge refused a later release's audio: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' released {IncomingRelease:O} not merged into video-only '{CandidateTitle}' ({CandidateId}) released {CandidateRelease:O}; usual release interval {IntervalDays} days.",
+                podcast.Name,
+                podcast.Id,
+                episodeToMerge.Title,
+                episodeToMerge.ReleaseUtc,
+                candidate.Title,
+                candidate.Id,
+                candidate.ReleaseUtc,
+                usualIntervalDays);
+            classified.RemoveAt(i);
         }
 
         var matchingExisting = classified.Select(x => x.Episode).ToList();
