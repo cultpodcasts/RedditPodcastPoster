@@ -150,6 +150,9 @@ public static class CatalogueParentKindMapper
         film.YouTubeId = string.IsNullOrWhiteSpace(youTubeId) ? null : youTubeId;
         film.Guests = CloneArray(playable.Guests);
         film.Created = playable.Created;
+        // The source item's _ts: a move pushes this object to D1 before it is read back, and D1 drops an upsert
+        // older than the row it replaces (#2132). Cosmos sets its own _ts on save.
+        film.Timestamp = playable.Timestamp;
         return film;
     }
 
@@ -333,6 +336,8 @@ public static class CatalogueParentKindMapper
 
     private static void CopyPlayable(Playable source, Playable target)
     {
+        // See ToFilm: a moved item keeps the source _ts until Cosmos sets its own.
+        target.Timestamp = source.Timestamp;
         target.Created = source.Created;
         target.Title = source.Title;
         target.Description = source.Description;
