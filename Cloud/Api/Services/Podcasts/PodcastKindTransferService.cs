@@ -67,6 +67,7 @@ public partial class PodcastKindTransferService(
     ID1SearchSyncClient d1SearchSync,
     IFileKeyAllocator fileKeyAllocator,
     IParentKindTransferLockStore lockStore,
+    IParentKindTransferJobStore jobStore,
     IYouTubePlaylistGuard youTubePlaylistGuard,
     ICatalogueNameRedirectGuard nameRedirectGuard,
     IOptions<PostingCriteria> postingCriteria,

@@ -2,6 +2,7 @@ using Api.Dtos;
 using Api.Models;
 using Api.Services.Podcasts;
 using Microsoft.Azure.Functions.Worker.Http;
+using RedditPodcastPoster.Models.Catalogue;
 
 namespace Api.Handlers.Podcasts;
 
@@ -15,12 +16,14 @@ public class PostPodcastKindTransferPreviewHandler(IPodcastKindTransferService s
 {
     public async Task<HttpResponseData> Handle(IHandlerContext ctx, PodcastKindTransferCommand command, CancellationToken c)
     {
-        if (command.Request.TargetKind is not ({ } kind) || !Enum.IsDefined(kind))
+        // The kinds the enqueue accepts: a NewsShow is never a podcast's target.
+        if (command.Request.TargetKind is not ({ } kind and
+            (CatalogueParentKind.TvShow or CatalogueParentKind.NewsOrganisation)))
         {
             return await ctx.BadRequest(
                 ApiErrorResponse.Failure("targetKind must be TvShow or NewsOrganisation"), c);
         }
 
-        return await service.PreviewAsync(command.PodcastId, command.Request.TargetKind!.Value, c) is { } preview ? await ctx.Ok(preview, c) : ctx.InternalError();
+        return await service.PreviewAsync(command.PodcastId, kind, c) is { } preview ? await ctx.Ok(preview, c) : ctx.InternalError();
     }
 }

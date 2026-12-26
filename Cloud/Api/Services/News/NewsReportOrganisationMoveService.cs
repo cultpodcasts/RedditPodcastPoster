@@ -99,23 +99,14 @@ public class NewsReportOrganisationMoveService(
         MovePlan? plan = null;
         try
         {
-            var source = await newsOrganisationRepository.GetNewsOrganisation(command.SourceNewsOrganisationId);
-            if (source is null)
+            var (source, found, refusal) = await ResolveOrganisations(
+                command.SourceNewsOrganisationId, command.TargetNewsOrganisationId);
+            if (refusal is not null)
             {
-                return NotFound("Source news organisation not found");
+                return refusal;
             }
 
-            target = await newsOrganisationRepository.GetNewsOrganisation(command.TargetNewsOrganisationId);
-            if (target is null)
-            {
-                return NotFound("Target news organisation not found");
-            }
-
-            if (target.Removed == true)
-            {
-                return BadRequest("A removed news organisation cannot take reports");
-            }
-
+            target = found;
             await using var sourceLease = await TryLease(source.Id);
             if (sourceLease is null)
             {
@@ -280,8 +271,34 @@ public class NewsReportOrganisationMoveService(
         IReadOnlyList<Guid> reportIds,
         CancellationToken cancellationToken)
     {
+        var (_, _, refusal) = await ResolveOrganisations(sourceId, targetId);
+        if (refusal is not null)
+        {
+            return refusal.Status == NewsReportOrganisationMoveStatus.NotFound ? (reportIds, []) : ([], reportIds);
+        }
+
         var plan = await Plan(sourceId, targetId, reportIds, cancellationToken);
         return (plan.NotFound, plan.Conflicts);
+    }
+
+    /// <summary>The two organisations, both set unless there is a refusal. Reads only; the move and its check share it.</summary>
+    private async Task<(NewsOrganisation Source, NewsOrganisation Target, NewsReportOrganisationMoveResult? Refusal)>
+        ResolveOrganisations(Guid sourceId, Guid targetId)
+    {
+        var source = await newsOrganisationRepository.GetNewsOrganisation(sourceId);
+        if (source is null)
+        {
+            return (null!, null!, NotFound("Source news organisation not found"));
+        }
+
+        var target = await newsOrganisationRepository.GetNewsOrganisation(targetId);
+        if (target is null)
+        {
+            return (source, null!, NotFound("Target news organisation not found"));
+        }
+
+        return (source, target,
+            target.Removed == true ? BadRequest("A removed news organisation cannot take reports") : null);
     }
 
     private sealed record MovePlan(

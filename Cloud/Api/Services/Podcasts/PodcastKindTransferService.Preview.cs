@@ -38,8 +38,7 @@ public partial class PodcastKindTransferService
     {
         try
         {
-            var marker = await lockStore.TryGet(podcastId);
-            if (marker is not null && UtcNow() - marker.LastAliveUtc < LockStaleAfter)
+            if (await PodcastKindTransferInProgress.Find(lockStore, jobStore, podcastId, UtcNow()) is not null)
             {
                 return new PodcastKindTransferPreviewResponse
                 {
@@ -59,9 +58,9 @@ public partial class PodcastKindTransferService
                 Error = refusal is null ? null : refusal.Error ?? Reason(refusal.Status),
                 Code = refusal?.Code,
                 EpisodeCount = snapshot.Episodes.Count,
-                ResumesEarlierTransfer = targetKind == CatalogueParentKind.TvShow
+                ResumesEarlierTransfer = refusal is null && (targetKind == CatalogueParentKind.TvShow
                     ? snapshot.ExistingTvShow is not null
-                    : snapshot.ExistingNewsOrganisation is not null
+                    : snapshot.ExistingNewsOrganisation is not null)
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

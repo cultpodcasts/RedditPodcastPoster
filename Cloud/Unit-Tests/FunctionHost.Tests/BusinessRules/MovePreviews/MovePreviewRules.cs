@@ -4,6 +4,9 @@ using Api.Services;
 using Api.Services.Episodes;
 using Api.Services.News;
 using Api.Services.Podcasts;
+using Api.Handlers;
+using Api.Handlers.Podcasts;
+using RedditPodcastPoster.Persistence.Abstractions;
 using FluentAssertions;
 using Moq;
 using Moq.AutoMock;
@@ -87,6 +90,69 @@ public class MovePreviewRules
         // Assert
         preview!.WouldBeAccepted.Should().BeFalse();
         preview.Error.Should().Be("A removed news show cannot take reports");
+    }
+
+    [Fact(DisplayName = "A preview refuses a report whose organisation no longer exists, as the move would move nothing.")]
+    public async Task news_report_move_preview_refuses_a_report_of_a_missing_organisation()
+    {
+        // Arrange
+        var (show, report) = ArrangeShowAndReport();
+        report.NewsOrganisationId = _fixture.CreateGuid();
+        var organisationMove = _mocker.CreateInstance<NewsReportOrganisationMoveService>();
+        _mocker.Use<INewsReportOrganisationMoveService>(organisationMove);
+        var sut = _mocker.CreateInstance<NewsReportNewsShowMoveService>();
+
+        // Act
+        var preview = await sut.PreviewAsync(
+            new NewsReportNewsShowMoveCommand(show.Id, [report.Id]), CancellationToken.None);
+
+        // Assert
+        preview!.WouldBeAccepted.Should().BeFalse();
+        preview.NotFoundReportIds.Should().Equal(report.Id);
+    }
+
+    [Fact(DisplayName = "Previewing a kind transfer says one is already running while its job waits in the queue.")]
+    public async Task kind_transfer_preview_refuses_while_a_job_is_queued()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        _mocker.GetMock<TimeProvider>().Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UtcNow);
+        _mocker.GetMock<IParentKindTransferJobStore>()
+            .Setup(x => x.Get(podcastId))
+            .ReturnsAsync(new ParentKindTransferJob
+            {
+                PodcastId = podcastId,
+                TargetKind = CatalogueParentKind.TvShow,
+                Phase = ParentKindTransferJobPhase.Queued,
+                EnqueuedUtc = DateTime.UtcNow
+            });
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var preview = await sut.PreviewAsync(podcastId, CatalogueParentKind.TvShow, CancellationToken.None);
+
+        // Assert
+        preview!.WouldBeAccepted.Should().BeFalse();
+        preview.Error.Should().Be("A transfer of this podcast is already running");
+    }
+
+    [Fact(DisplayName = "A kind transfer preview to a news show is a bad request, as the transfer refuses that target.")]
+    public async Task kind_transfer_preview_to_a_news_show_is_refused()
+    {
+        // Arrange
+        var service = _mocker.GetMock<IPodcastKindTransferService>();
+        var context = _mocker.GetMock<IHandlerContext>();
+        var sut = _mocker.CreateInstance<PostPodcastKindTransferPreviewHandler>();
+
+        // Act
+        await sut.Handle(context.Object,
+            new PodcastKindTransferCommand(_fixture.CreateGuid(),
+                new global::Api.Models.PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsShow }),
+            CancellationToken.None);
+
+        // Assert
+        context.Verify(x => x.BadRequest(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+        service.Invocations.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "Previewing a news show edit lists the fields it would change and saves nothing.")]
