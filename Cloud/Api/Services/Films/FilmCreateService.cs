@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Text.RegularExpressions;
 using Api.Models;
 using Api.Services.Catalogue;
@@ -53,6 +54,7 @@ public partial class FilmCreateService(
     IImdbSuggestionClient imdb,
     IFileKeyAllocator fileKeyAllocator,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     ICatalogueNameRedirectGuard nameRedirectGuard,
     ILogger<FilmCreateService> logger) : IFilmCreateService
 {
@@ -309,7 +311,9 @@ public partial class FilmCreateService(
             "{method}: Created film '{filmId}' '{name}' (imdb={imdbId}, tmdb={tmdbId}) from identity.",
             nameof(PersistAsync), film.Id, film.Name, film.ImdbId, film.TmdbId);
 
-        if (!await searchSwap.UploadAsync([CataloguePlayableSearchDocument.For(film)], cancellationToken))
+        var pushed = await searchSwap.UploadAsync([CataloguePlayableSearchDocument.For(film)], cancellationToken);
+        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(PersistAsync), [D1SearchDocuments.For(film)]);
+        if (!pushed)
         {
             logger.LogError(
                 "{method}: Search push failed for new film '{filmId}'. The film is kept; a film save or the film push indexes it.",

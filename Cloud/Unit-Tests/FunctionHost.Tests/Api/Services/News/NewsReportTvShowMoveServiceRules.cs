@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Linq.Expressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -184,6 +185,24 @@ public class NewsReportTvShowMoveServiceRules
 
     private Task<EpisodeTvShowMoveResult> MoveToShow(Guid reportId, Guid showId, string? title = null) =>
         Move(reportId, new EpisodeTvShowMoveRequest { TvShowId = showId, Title = title });
+
+    [Fact(DisplayName =
+        "A TV episode made from a news report is pushed to D1 at once (#2132).")]
+    public async Task move_pushes_tv_episode_to_d1()
+    {
+        // Arrange
+        var show = SeedShow();
+        var report = SeedReport();
+
+        // Act
+        await MoveToShow(report.Id, show.Id);
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == report.Id.ToString() && d.ContentKind == SearchContentKind.TvShowEpisode)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact(DisplayName =
         "Moving a news report into an existing TV show saves a TV episode with the report id, the show's id and name, title, services, YouTube id and posted flags, then deletes only that report row.")]

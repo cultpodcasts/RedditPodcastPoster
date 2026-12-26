@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -291,6 +292,25 @@ public class TvShowNewsShowMoveServiceRules
         _mocker.CreateInstance<TvShowNewsShowMoveService>().MoveAsync(
             new TvShowNewsShowMoveCommand(tvShowId, organisationId, newsShowName),
             CancellationToken.None);
+
+    [Fact(DisplayName =
+        "Reports made by moving a TV show under a news organisation are pushed to D1 at once (#2132).")]
+    public async Task move_pushes_reports_to_d1()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        var episode = SeedEpisode(show);
+
+        // Act
+        await Move(show.Id, organisation.Id);
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == episode.Id.ToString() && d.ContentKind == SearchContentKind.NewsReport)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact(DisplayName =
         "Migrating a TV show saves news reports with the same ids under the target organisation carrying the new news show's id and name, switches their search documents to NewsReport, and deletes only that TV show's rows.")]

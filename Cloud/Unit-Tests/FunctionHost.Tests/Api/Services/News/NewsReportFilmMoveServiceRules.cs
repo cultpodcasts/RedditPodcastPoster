@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Linq.Expressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -163,6 +164,23 @@ public class NewsReportFilmMoveServiceRules
                 SelectedIdentityKey = selectedIdentityKey
             }),
             CancellationToken.None);
+
+    [Fact(DisplayName =
+        "A film made from a news report is pushed to D1 at once (#2132).")]
+    public async Task move_pushes_film_to_d1()
+    {
+        // Arrange
+        var report = SeedReport();
+
+        // Act
+        await Move(report.Id);
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == report.Id.ToString() && d.ContentKind == SearchContentKind.Film)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact(DisplayName =
         "Move to an existing film (filmId, RPP #1522) is podcast-episode only: a news report move with filmId is a 400 and the report stays.")]
