@@ -33,7 +33,7 @@ public class EliminationTermsController(
         HttpRequestData req,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleMcpReadRequest(req, getHandler.Handle, Unauthorised, ct);
+        HandleMcpReadRequest(req, "admin", getHandler.Handle, Unauthorised, ct);
 
     /// <summary>Admin only: it reads every stored item, so it is not open to the MCP read callers.</summary>
     [Function("EliminationTermMatchesGet")]
