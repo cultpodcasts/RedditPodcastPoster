@@ -30,7 +30,7 @@ public class DiscoveryCurationSubmitServiceRetryTests
             .ReturnsAsync(() => _results);
         _mocker.GetMock<IDiscoveryUrlSubmitter>()
             .Setup(s => s.Submit(It.IsAny<DiscoveryResult>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
-            .ReturnsAsync(new DiscoverySubmitResult(DiscoverySubmitResultState.NoUrls));
+            .ReturnsAsync(new DiscoverySubmitResult(DiscoverySubmitResultState.CreatedEpisode));
     }
 
     [Fact(DisplayName =
