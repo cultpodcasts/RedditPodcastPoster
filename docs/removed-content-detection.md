@@ -84,6 +84,26 @@ Not verified against the real services: that Apple's amp-api answers 404 (rather
 error) for a removed episode, and that a Spotify episode merely unavailable in market GB is not answered as not found.
 Check both on a first run before relying on a `LikelyRemoved` that rests on them.
 
+## Catalogue availability audit (#2145, slice of #1887)
+
+A second mode of the same tool. It reads an export of the search catalogue and checks every distinct video id once with
+YouTube's public oEmbed. It opens no database and writes only its own answers file.
+
+```powershell
+dotnet run --project Console-Apps/RemovedContentReport -- --availability-audit films.json episodes-1.json --results availability.jsonl
+# options: --max-checks 3000 (per run) · --delay-ms 1200 (floor) · --second-check [--max-quota-units 50]
+```
+
+- The export is the JSON answer of a read-only query of `search_docs`:
+  `SELECT id, kind, title, youtube_id, youtube_alternates, release FROM search_docs` (a production read, run by the
+  operator, not by the tool).
+- 200 is available, 404 is dead, 401 or 403 is **needs a look**: a video that only cannot be shown on other sites is
+  not dead. `--second-check` asks `videos.list` about those only; a video returned as public or unlisted is available,
+  one not returned, private, deleted or rejected is dead. It needs the CLI YouTube key.
+- A 429 or 5xx stops the run (exit 3). Run it again with the same `--results` file to resume. An answer in that file is
+  not asked for again, so delete the file to check afresh.
+- Items already marked removed are not in the search catalogue, so this does not find ones made public again (#1887).
+
 ## Trace: what exists today (file:line at `98a38b21`)
 
 **Flags**
