@@ -15,8 +15,8 @@ public sealed record SitemapFiles(SitemapFile Index, IReadOnlyList<SitemapFile> 
 /// <summary>
 /// Builds the hubs-only sitemap (#1771): the site's podcast (<c>/podcast/{name}</c>) hub pages, nothing else (no item
 /// pages, and no TV, film, news or subject hubs: the sitemap carries no metadata of those types ahead of D1 search,
-/// #2013). A podcast is listed only when it is not removed and has a <c>latestReleased</c> (an empty hub is not worth a
-/// crawl). Output is deterministic: URLs are ordered ordinally by <c>loc</c>, <c>lastmod</c> is the podcast's latest
+/// #2013; the homepage and search-suggestions publishers still do, see <c>docs/sitemap.md</c>). A podcast is
+/// listed only when it is not removed and has a <c>latestReleased</c> (an empty hub is not worth a crawl). Output is deterministic: URLs are ordered ordinally by <c>loc</c>, <c>lastmod</c> is the podcast's latest
 /// release as a UTC date (never the generation time), so an unchanged catalogue gives byte-identical files.
 /// </summary>
 public static class SitemapBuilder
