@@ -53,24 +53,29 @@ public sealed class DiscoveryKindSuggester(
         }
 
         var candidates = new List<CatalogueAuthorityCandidate>();
-        var podcastOwnership = mapped
-            ? PodcastOwnership.None
-            : await FindPodcastOwnership(discoveryResult, cancellationToken).ConfigureAwait(false);
-        if (mapped || podcastOwnership == PodcastOwnership.CarriesFilms)
+        IReadOnlyList<Podcast> holders = mapped
+            ? []
+            : await FindLivePodcastHolders(discoveryResult, cancellationToken).ConfigureAwait(false);
+        var carriesFilms = holders.Count > 0 && holders.All(x => x.CarriesFilms == true);
+
+        // #1938: "Keep as podcast" for a film + podcast pair stops that film being offered again, however it matches.
+        var declined = holders.SelectMany(x => x.DeclinedFilmIds ?? []).ToHashSet();
+        var allFilms = await LoadFilms(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<Film> offerable = declined.Count == 0
+            ? allFilms
+            : allFilms.Where(x => !declined.Contains(x.Id)).ToList();
+
+        if (mapped || carriesFilms)
         {
             // #1873: a mapped show keeps its routing; only an existing film with an exact title is offered.
             // #1872: the same strict rule for a result owned by a podcast the curator flagged carriesFilms.
-            candidates.AddRange(MatchFilmsOnMappedShow(
-                discoveryResult,
-                await LoadFilms(cancellationToken).ConfigureAwait(false)));
+            // #1938: only that flagged podcast also gets a distinctive film title found inside a longer title.
+            candidates.AddRange(MatchFilmsOnMappedShow(discoveryResult, offerable, allowWordMatch: carriesFilms));
             return candidates.Count == 0 ? null : Hold(discoveryResult, query, candidates);
         }
 
-        // #1872: the flag only adds the exact-title offer above; every other result keeps the rules it had.
-        candidates.AddRange(MatchFilms(
-            query,
-            discoveryResult.Length,
-            await LoadFilms(cancellationToken).ConfigureAwait(false)));
+        // #1872: the flag only adds the offer above; every other result keeps the rules it had.
+        candidates.AddRange(MatchFilms(query, discoveryResult.Length, offerable));
 
         candidates.AddRange(MatchTvShows(
             query,
@@ -83,8 +88,13 @@ public sealed class DiscoveryKindSuggester(
 
         if (discoveryResult.Length is { } duration && duration > TimeSpan.Zero)
         {
+            var declinedTmdbIds = allFilms
+                .Where(x => declined.Contains(x.Id) && x.TmdbId != null)
+                .Select(x => x.TmdbId)
+                .ToHashSet();
             candidates.AddRange(
-                await MatchTmdbFilms(query, duration, cancellationToken).ConfigureAwait(false));
+                (await MatchTmdbFilms(query, duration, cancellationToken).ConfigureAwait(false))
+                .Where(x => !declinedTmdbIds.Contains(x.TmdbId)));
         }
 
         return candidates.Count == 0 ? null : Hold(discoveryResult, query, candidates);
@@ -109,21 +119,56 @@ public sealed class DiscoveryKindSuggester(
         return new DiscoveryKindHold(target, query, distinct, discoveryResult.Id);
     }
 
-    private enum PodcastOwnership
+    public async Task RememberKeptAsPodcastAsync(
+        DiscoveryResult discoveryResult,
+        CancellationToken cancellationToken = default)
     {
-        /// <summary>No live podcast holds the result, or a live holder is not flagged: no extra offer.</summary>
-        None,
+        ArgumentNullException.ThrowIfNull(discoveryResult);
 
-        /// <summary>Live podcast(s) hold the result and every live holder is flagged <c>carriesFilms</c>.</summary>
-        CarriesFilms
+        var hold = await SuggestAsync(discoveryResult, cancellationToken).ConfigureAwait(false);
+        var filmIds = new List<Guid>();
+        foreach (var candidate in hold?.Candidates ?? [])
+        {
+            if (DiscoveryKindKeys.TryParseFilm(candidate.Key, out var filmId))
+            {
+                filmIds.Add(filmId);
+            }
+        }
+
+        if (filmIds.Count == 0)
+        {
+            return;
+        }
+
+        var holders = await FindLivePodcastHolders(discoveryResult, cancellationToken).ConfigureAwait(false);
+        foreach (var holder in holders)
+        {
+            var podcast = await podcasts.GetPodcast(holder.Id).ConfigureAwait(false);
+            if (podcast == null)
+            {
+                continue;
+            }
+
+            var added = filmIds.Except(podcast.DeclinedFilmIds ?? []).ToList();
+            if (added.Count == 0)
+            {
+                continue;
+            }
+
+            podcast.DeclinedFilmIds = [.. podcast.DeclinedFilmIds ?? [], .. added];
+            await podcasts.Save(podcast).ConfigureAwait(false);
+            logger.LogInformation(
+                "Podcast '{PodcastId}' will no longer be offered films '{FilmIds}' (kept as podcast).",
+                podcast.Id,
+                string.Join(",", added));
+        }
     }
 
     /// <summary>
     /// #1872: the live podcasts holding the result, as the union across its Spotify show, Apple show and YouTube
-    /// channel (main or additional). Every live holder must be flagged; a removed podcast is not an owner. The flag
-    /// only adds the exact-title offer, so <see cref="PodcastOwnership.None"/> leaves the result's rules as before.
+    /// channel (main or additional). A removed podcast is not an owner.
     /// </summary>
-    private async Task<PodcastOwnership> FindPodcastOwnership(
+    private async Task<IReadOnlyList<Podcast>> FindLivePodcastHolders(
         DiscoveryResult discoveryResult,
         CancellationToken cancellationToken)
     {
@@ -158,10 +203,7 @@ public sealed class DiscoveryKindSuggester(
                 .ConfigureAwait(false);
         }
 
-        var live = holders.Values.Where(x => !x.IsRemoved()).ToList();
-        return live.Count > 0 && live.TrueForAll(x => x.CarriesFilms == true)
-            ? PodcastOwnership.CarriesFilms
-            : PodcastOwnership.None;
+        return holders.Values.Where(x => !x.IsRemoved()).ToList();
     }
 
     private async Task<bool> IsMappedToParent(DiscoveryResult discoveryResult, CancellationToken cancellationToken)
@@ -332,9 +374,15 @@ public sealed class DiscoveryKindSuggester(
     /// candidate carries the film's release year so the curator sees it. Residual risk: a same-title,
     /// film-length, no-year episode is still offered; it is only a candidate and is never pre-selected.
     /// </summary>
+    /// <remarks>
+    /// #1938: with <paramref name="allowWordMatch"/> (a podcast flagged <c>carriesFilms</c>), a distinctive film
+    /// title found as whole words inside a longer title is offered too, after any exact match. A one-word title
+    /// is never offered that way. The duration and year rules are the same for both.
+    /// </remarks>
     private static IEnumerable<CatalogueAuthorityCandidate> MatchFilmsOnMappedShow(
         DiscoveryResult discoveryResult,
-        IReadOnlyList<Film> catalogue)
+        IReadOnlyList<Film> catalogue,
+        bool allowWordMatch)
     {
         var normalised = EpisodeTitleMatch.Normalise(discoveryResult.EpisodeName);
         var titleYear = TrailingYear(normalised);
@@ -345,11 +393,15 @@ public sealed class DiscoveryKindSuggester(
         }
 
         var resultYear = discoveryResult.Released == default ? (int?)null : discoveryResult.Released.Year;
+        var resultWords = $" {FoldWholeWords(TitleQuery(discoveryResult.EpisodeName))} ";
+        var exactMatches = new List<CatalogueAuthorityCandidate>();
+        var wordMatches = new List<CatalogueAuthorityCandidate>();
         foreach (var film in catalogue)
         {
-            var exact = FoldTitle(TitleQuery(film.Name)) == folded ||
-                        (film.AlternativeTitles?.Exists(t => FoldTitle(TitleQuery(t)) == folded) ?? false);
-            if (!exact || !DurationAgrees(discoveryResult.Length, film.Length))
+            string[] titles = [film.Name, .. film.AlternativeTitles ?? []];
+            var exact = titles.Any(t => FoldTitle(TitleQuery(t)) == folded);
+            var insideTitle = !exact && allowWordMatch && titles.Any(t => IsWordMatch(resultWords, t));
+            if ((!exact && !insideTitle) || !DurationAgrees(discoveryResult.Length, film.Length))
             {
                 continue;
             }
@@ -361,15 +413,71 @@ public sealed class DiscoveryKindSuggester(
                 continue;
             }
 
-            yield return new CatalogueAuthorityCandidate(
+            (exact ? exactMatches : wordMatches).Add(new CatalogueAuthorityCandidate(
                 DiscoveryKindKeys.Film(film.Id),
                 film.Name,
                 filmYear,
                 CatalogueAuthorityCandidate.FilmKind,
                 DiscoveryKindKeys.CatalogueSource,
                 film.TmdbId,
-                null);
+                null));
         }
+
+        foreach (var candidate in exactMatches.Concat(wordMatches))
+        {
+            yield return candidate;
+        }
+    }
+
+    /// <summary>
+    /// #1938: <paramref name="filmTitle"/> has at least two words with a letter in them (a leading article does
+    /// not count) and appears as whole words inside <paramref name="paddedResultWords"/>.
+    /// </summary>
+    private static bool IsWordMatch(string paddedResultWords, string filmTitle)
+    {
+        var words = FoldWholeWords(TitleQuery(filmTitle));
+        var distinctive = WithoutLeadingArticle(words)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Count(word => word.Any(char.IsLetter)) >= 2;
+        return distinctive && paddedResultWords.Contains($" {words} ", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// <see cref="FoldTitle"/>, except that an apostrophe or hyphen between two letters or digits stays inside the
+    /// word, so a title is not found inside a possessive ("Holy Hell's") or a compound ("Hell-raising").
+    /// </summary>
+    private static string FoldWholeWords(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return string.Empty;
+        }
+
+        var builder = new System.Text.StringBuilder(title.Length);
+        var pendingSpace = false;
+        for (var i = 0; i < title.Length; i++)
+        {
+            var ch = title[i];
+            var joiner = ch is '\'' or '\u2019' or '-' or '\u2010' or '\u2011' &&
+                         i > 0 && i < title.Length - 1 &&
+                         char.IsLetterOrDigit(title[i - 1]) && char.IsLetterOrDigit(title[i + 1]);
+            if (char.IsLetterOrDigit(ch) || joiner)
+            {
+                if (pendingSpace && builder.Length > 0)
+                {
+                    builder.Append(' ');
+                }
+
+                builder.Append(ch == '\u2019' ? '\'' : char.ToLowerInvariant(ch));
+                pendingSpace = false;
+            }
+            else
+            {
+                pendingSpace = true;
+            }
+        }
+
+        return builder.ToString();
     }
 
     internal static int? TrailingYear(string title)
