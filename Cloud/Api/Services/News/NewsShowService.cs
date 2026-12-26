@@ -53,26 +53,12 @@ public class NewsShowService(
     {
         try
         {
-            if (request is null)
+            if (NewsShowCreateChecks.Validate(request) is { } invalid)
             {
-                return new NewsShowCreateResult(NewsShowCreateStatus.BadRequest, Error: "Request body is required");
+                return invalid;
             }
 
-            var name = request.Name?.Trim() ?? string.Empty;
-            if (name.Length == 0)
-            {
-                return new NewsShowCreateResult(NewsShowCreateStatus.BadRequest, Error: "News show name is required");
-            }
-
-            if (name.Contains('/'))
-            {
-                return new NewsShowCreateResult(NewsShowCreateStatus.BadRequest, Error: "News show name cannot contain '/'");
-            }
-
-            if (request.NewsOrganisationId == Guid.Empty)
-            {
-                return new NewsShowCreateResult(NewsShowCreateStatus.BadRequest, Error: "newsOrganisationId is required");
-            }
+            var name = request.Name!.Trim();
 
             // Same lease NewsOrganisationDeleteService takes around its child count + delete: either the delete sees this
             // show (and refuses) or this create sees the organisation gone (404), never an orphaned show.
@@ -94,48 +80,12 @@ public class NewsShowService(
                     Error: "The news organisation is being indexed. Retry in a few minutes");
             }
 
-            var organisation = await newsOrganisationRepository.GetNewsOrganisation(request.NewsOrganisationId);
+            var (organisation, stop) = await NewsShowCreateChecks.Check(
+                request, name, newsOrganisationRepository, newsShowRepository, redirectGuard, logger,
+                cancellationToken);
             if (organisation is null)
             {
-                return new NewsShowCreateResult(NewsShowCreateStatus.OrganisationNotFound, Error: "News organisation was not found");
-            }
-
-            if (organisation.Removed == true)
-            {
-                return new NewsShowCreateResult(NewsShowCreateStatus.BadRequest, Error: "Cannot create a news show under a removed news organisation");
-            }
-
-            var clashes = await PublisherNameAttachLookup.FindByName(newsShowRepository, name, cancellationToken);
-            if (clashes.Count > 0)
-            {
-                var existing = clashes[0];
-                logger.LogWarning("{method}: A news show named '{name}' already exists ('{existingId}').",
-                    nameof(CreateAsync), name, existing.Id);
-                return new NewsShowCreateResult(
-                    NewsShowCreateStatus.Conflict,
-                    Id: existing.Id,
-                    Name: existing.Name,
-                    NewsOrganisationId: existing.NewsOrganisationId,
-                    NewsOrganisationName: existing.NewsOrganisationName,
-                    Error: "A news show with this name already exists");
-            }
-
-            // An earlier rename left newsshow/{name} -> {other}: the website would send this show's URLs to the other
-            // show. The shared guard (#1788; #1792 moved this site onto it) applies the rename loop guard's read and
-            // case rule, and an unreadable store refuses (like a rename, which fails and changes nothing).
-            var nameCheck = await redirectGuard.Check(CatalogueRedirectKind.NewsShow, name);
-            switch (nameCheck.Outcome)
-            {
-                case CatalogueNameRedirectOutcome.Unavailable:
-                    return new NewsShowCreateResult(
-                        NewsShowCreateStatus.RedirectCheckUnavailable,
-                        Error: nameCheck.Message);
-                case CatalogueNameRedirectOutcome.Blocked:
-                    return new NewsShowCreateResult(
-                        NewsShowCreateStatus.RedirectConflict,
-                        Error: nameCheck.Message,
-                        RedirectKey: nameCheck.RedirectKey,
-                        RedirectTarget: nameCheck.RedirectTarget);
+                return stop!;
             }
 
             var show = new NewsShow(name)
