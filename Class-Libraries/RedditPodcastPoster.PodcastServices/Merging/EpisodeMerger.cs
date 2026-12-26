@@ -114,24 +114,27 @@ public class EpisodeMerger(
         // Republished audio is its own rule (#1889) and keeps its own much longer gap.
         if (usualIntervalDays is { } interval)
         {
-            foreach (var later in classified
-                         .Where(x => x.Kind != EpisodeMatchKind.RepublishedAudio &&
-                                     UsualReleaseInterval.IsAudioForStoredVideoOnly(x.Episode, episodeToMerge) &&
-                                     UsualReleaseInterval.IsAtLeastOneIntervalLater(
-                                         podcast, x.Episode, episodeToMerge, interval))
-                         .ToList())
+            for (var i = classified.Count - 1; i >= 0; i--)
             {
+                var (candidate, kind) = classified[i];
+                if (kind == EpisodeMatchKind.RepublishedAudio ||
+                    !UsualReleaseInterval.IsAudioForStoredVideoOnly(candidate, episodeToMerge) ||
+                    !UsualReleaseInterval.IsAtLeastOneIntervalLater(podcast, candidate, episodeToMerge, interval))
+                {
+                    continue;
+                }
+
                 log.LogWarning(
                     "Episode merge refused a later release's audio: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' released {IncomingRelease:O} not merged into video-only '{CandidateTitle}' ({CandidateId}) released {CandidateRelease:O}; usual release interval {IntervalDays} days.",
                     podcast.Name,
                     podcast.Id,
                     episodeToMerge.Title,
                     episodeToMerge.ReleaseUtc,
-                    later.Episode.Title,
-                    later.Episode.Id,
-                    later.Episode.ReleaseUtc,
+                    candidate.Title,
+                    candidate.Id,
+                    candidate.ReleaseUtc,
                     interval);
-                classified.Remove(later);
+                classified.RemoveAt(i);
             }
         }
 

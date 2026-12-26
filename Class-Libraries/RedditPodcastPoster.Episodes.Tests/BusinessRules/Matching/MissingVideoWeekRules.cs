@@ -99,6 +99,39 @@ public class MissingVideoWeekRules
         result.MergedEpisodes.Should().ContainSingle().Which.Existing.Id.Should().Be(video.Id);
     }
 
+    [Fact(DisplayName =
+        "Republished audio still attaches to a much older video-only episode when the show has a usual release " +
+        "interval, because republished audio is its own rule (#1889).")]
+    public void republished_audio_is_unchanged()
+    {
+        // Arrange
+        var video = Video(_thisWeek.AddDays(-90));
+        var sut = EpisodeDomainTestServices.CreateMerger();
+
+        // Act
+        var result = sut.MergeEpisodes(_podcast, [video, .. WeeklyHistory()], [Audio(_thisWeek)]);
+
+        // Assert
+        result.MergedEpisodes.Should().ContainSingle().Which.Existing.Id.Should().Be(video.Id);
+    }
+
+    [Fact(DisplayName =
+        "The refusal covers video-only episodes: an episode that already holds audio from another service still " +
+        "receives a later service's audio as before.")]
+    public void episode_with_audio_is_unchanged()
+    {
+        // Arrange
+        var video = Video(_thisWeek.AddDays(-7));
+        EpisodeServicePresence.SetAppleIdentity(video, _fixture.CreateAppleId());
+        var sut = EpisodeDomainTestServices.CreateMerger();
+
+        // Act
+        var result = sut.MergeEpisodes(_podcast, [video, .. WeeklyHistory()], [Audio(_thisWeek)]);
+
+        // Assert
+        result.MergedEpisodes.Should().ContainSingle().Which.Existing.Id.Should().Be(video.Id);
+    }
+
     private Episode Video(DateTime release) =>
         _fixture.CreateStoredEpisode(_podcast, e =>
         {
