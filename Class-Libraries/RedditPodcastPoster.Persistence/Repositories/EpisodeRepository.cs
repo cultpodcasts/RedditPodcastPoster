@@ -10,6 +10,8 @@ using RedditPodcastPoster.Persistence.Abstractions;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Diagnostics;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class EpisodeRepository(
@@ -46,11 +48,12 @@ public class EpisodeRepository(
         try
         {
             EpisodeServicePresence.FillYouTubeIdFromUrl(episode);
-            await container.ReplaceItemAsync(
+            var response = await container.ReplaceItemAsync(
                 episode,
                 episode.Id.ToString(),
                 ToPartitionKey(episode.PodcastId),
                 new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.RecordUncompared(episode.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -265,7 +268,8 @@ public class EpisodeRepository(
         var existingEpisode = await GetEpisode(episode.PodcastId, episode.Id);
         var previousCountedState = existingEpisode is not null && IsCountedForHomepage(existingEpisode);
         var nextCountedState = IsCountedForHomepage(episode);
-        await container.UpsertItemAsync(episode, ToPartitionKey(episode.PodcastId));
+        var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.PodcastId));
+        PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0, existingEpisode, episode);
         await UpdateHomePageActiveEpisodeCount(previousCountedState, nextCountedState);
         await UpdatePodcastLatestReleasedOnSave(episode, existingEpisode);
     }
