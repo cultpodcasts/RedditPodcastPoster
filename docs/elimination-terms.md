@@ -47,6 +47,8 @@ The job marks removed every stored podcast episode, TV episode and news report, 
 
 `admin` for all routes (Jon: admin, not curator). A caller holding only `curate` or `curate:supervised` gets `401`; `admin` is the JWT permission (or a configured `UserRoles` entry), checked through `ClientPrincipal.HasScope`. Pinned by `EliminationTermsControllerAuthTests`.
 
+The news show, film and TV show GETs accept the same two MCP callers beside `curate` (#2142).
+
 **MCP read (cultpodcasts/Api#455).** `GET elimination-terms`, and `GET title-casing-rules/{language}` in the same way, also accept an Api-audience token with `read:mcp` (the M2M client), or a token for the MCP resource (`<auth0__Audience without a trailing slash>/mcp`) carrying both `use:mcp` and `admin`. A `read:mcp` caller reading title-casing rules directly gets the whole document. `api-preview` uses its own MCP audience (`https://api-preview.cultpodcasts.com/mcp`), which is not accepted. POST, PUT and DELETE are unchanged. Pinned by `McpReadRouteRules`.
 
 ## Concurrency
