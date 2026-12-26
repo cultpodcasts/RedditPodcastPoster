@@ -14,8 +14,7 @@ public sealed class AuditActorMiddleware : IFunctionsWorkerMiddleware
             ["Categoriser"] = AuditTaskNames.YouTubeCategoriser,
             ["YouTubeThumbnailRecheck"] = AuditTaskNames.YouTubeThumbnailRecheck,
             ["Tweet"] = AuditTaskNames.SocialPostTweet,
-            ["Bluesky"] = AuditTaskNames.SocialPostBluesky,
-            ["Poster"] = AuditTaskNames.SocialPostReddit
+            ["Bluesky"] = AuditTaskNames.SocialPostBluesky
         };
 
     public async Task Invoke(FunctionContext context, FunctionExecutionDelegate next)

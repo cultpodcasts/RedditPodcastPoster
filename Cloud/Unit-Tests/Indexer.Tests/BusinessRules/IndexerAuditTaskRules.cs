@@ -16,7 +16,7 @@ public class IndexerAuditTaskRules
     private static readonly string[] WriteNoPlayables =
     [
         "D1SearchReconcile", "HalfHourly", "HalfHourlyOrchestration", "Hourly", "HourlyCatchUp", "HourlyOrchestration",
-        "IndexIdProvider", "LoadRecentCandidates", "Publisher", "SearchSuggestionsPublish", "SitemapPublish",
+        "IndexIdProvider", "LoadRecentCandidates", "Poster", "Publisher", "SearchSuggestionsPublish", "SitemapPublish",
         "YouTubeQuotaReport"
     ];
 
@@ -43,6 +43,7 @@ public class IndexerAuditTaskRules
     [Theory(DisplayName = "A function runs under its audit task; one that writes no playables sets none.")]
     [InlineData("Categoriser", AuditTaskNames.YouTubeCategoriser)]
     [InlineData("Publisher", null)]
+    [InlineData("Poster", null)]
     public async Task function_runs_under_its_task(string function, string? task)
     {
         // Arrange

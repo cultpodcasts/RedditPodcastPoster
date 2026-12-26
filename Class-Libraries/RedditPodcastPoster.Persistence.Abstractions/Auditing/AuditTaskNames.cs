@@ -12,7 +12,6 @@ public static class AuditTaskNames
     public const string SocialPostTweet = nameof(SocialPostTweet);
     public const string SocialPostBluesky = nameof(SocialPostBluesky);
     public const string SocialPostCatalogue = nameof(SocialPostCatalogue);
-    public const string SocialPostReddit = nameof(SocialPostReddit);
     public const string DiscoveryFunction = nameof(DiscoveryFunction);
     public const string ApiInternalJob = nameof(ApiInternalJob);
     public const string McpCuratorData = nameof(McpCuratorData);
