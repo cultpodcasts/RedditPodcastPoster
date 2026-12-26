@@ -451,6 +451,11 @@ var discoveryReviewNotifications= {
     discoveryReviewNotifications__OverdueEnabled: 'true'
 }
 
+// Staged submits (#1211 / #1687). Only the Api host reads it (UrlSubmission is registered by Cloud/Api only). Rollback: set 'false' here and provision (not the portal; app-settings.bicep unions over portal edits). Staged items expire by ttl and are unreachable while off. See docs/deployment.md.
+var submitStaging= {
+    submitStaging__Enabled: 'true'
+}
+
 var reddit= {
     reddit__AppId: redditAppId
     reddit__AppSecret: redditAppSecret
@@ -657,6 +662,7 @@ var apiSettings= union(
     entra,
     indexer,
     postingCriteria,
+    submitStaging,
     youtubeChannel
 )
 
