@@ -263,6 +263,7 @@ public class PodcastMergePreviewService(
             ("skipEnrichingFromYouTube", x => x.SkipEnrichingFromYouTube),
             ("spotifyMarket", x => x.SpotifyMarket),
             ("carriesFilms", x => x.CarriesFilms),
+            ("declinedFilmIds", x => Joined(x.DeclinedFilmIds?.Select(id => id.ToString()))),
             ("alwaysPromoteAsHero", x => x.AlwaysPromoteAsHero),
             ("bundles", x => x.Bundles)
         ];

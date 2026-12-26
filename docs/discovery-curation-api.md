@@ -519,11 +519,24 @@ the result's Spotify show, Apple show and YouTube channel, main or additional; a
 the kind suggester treats it like a mapped show (#1873): the strict rule (exact folded title, duration band, year checks; films only,
 no TMDB / TV / news candidates), so the film is offered as `catalogue:film:<filmId>`. It is still only a candidate:
 never pre-selected, the curator selects it with `kindDecisions` / `selectedKindKeys`, and nothing is auto-attached.
-A flagged podcast with no exact-title film offers nothing. Nothing changes for other results: a result held by an
+A flagged podcast with no matching film (exact, or the word match below) offers nothing. Nothing changes for other results: a result held by an
 unflagged podcast (or by removed podcasts only, or by a flagged and an unflagged live podcast together) gets exactly
 the suggestions it got before #1872 (the looser word-bounded film hint, TV, news and TMDB candidates). The #1909
 Spotify/Apple 409 still applies to the select. The flag is a curator action (Real Stories is flagged in the UI after
 deploy, not by a data change).
+
+**A film title inside a longer title, and "Keep as podcast" (#1938).** For the same flagged-podcast results only, a
+film whose title (or alternative title) appears as whole words inside a longer result title is offered too, after any
+exact match and under the same duration and year rules. The title needs at least two words with a letter in them,
+not counting a leading article: a one-word title ("Manic", "Faith", "The Cult") is only ever offered on an exact
+match. An apostrophe or hyphen inside a word keeps it one word, so "Holy Hell's" does not match "Holy Hell". A
+multi-word title that is also the name of a group can still be offered; the curator declines it once.
+
+A `continue` answer on a film offer is stored on each live podcast holding the result (`declinedFilmIds`), once no
+other item holds the submit. Those films are then not offered to that podcast again, on an exact title either;
+attaching by hand stays possible. The podcast read model reports `declinedFilmIds`, and the podcast PATCH replaces
+the list (an empty list clears it, omitted leaves it unchanged). `Podcast` keeps no unknown fields, so **every host
+and tool that saves podcasts must run a build with this field**, or a save drops the list.
 
 **Attaching to an existing film with a different link (#1909).** A kind `select` of `catalogue:film:<filmId>` attaches
 the result's Spotify / Apple link to that film. A film holds one link per service, so when the film already holds a

@@ -125,6 +125,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             BypassShortEpisodeChecking = podcast.BypassShortEpisodeChecking,
             AlwaysPromoteAsHero = podcast.AlwaysPromoteAsHero,
             CarriesFilms = podcast.CarriesFilms,
+            DeclinedFilmIds = podcast.DeclinedFilmIds is null ? null : [.. podcast.DeclinedFilmIds],
             EpisodeIncludeTitleRegex = podcast.EpisodeIncludeTitleRegex,
             EpisodeMatchRegex = podcast.EpisodeMatchRegex,
             TitleRegex = podcast.TitleRegex,
