@@ -48,6 +48,29 @@ public class PodcastChangeApplierCarriesFilmsRules
     }
 
     [Fact(DisplayName =
+        "Podcast PATCH declinedFilmIds replaces the list, an empty list clears it and an omitted field keeps it, so the curator can undo Keep as podcast (#1938).")]
+    public void patch_replaces_clears_and_keeps_declined_films()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        podcast.DeclinedFilmIds = [first, second];
+
+        // Act
+        _applier.Apply(podcast, new PodcastChangeRequest { SearchTerms = "synthetic" });
+        var kept = podcast.DeclinedFilmIds?.ToArray();
+        _applier.Apply(podcast, new PodcastChangeRequest { DeclinedFilmIds = [second] });
+        var replaced = podcast.DeclinedFilmIds?.ToArray();
+        _applier.Apply(podcast, new PodcastChangeRequest { DeclinedFilmIds = [] });
+
+        // Assert
+        kept.Should().Equal(first, second);
+        replaced.Should().Equal(second);
+        podcast.DeclinedFilmIds.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
         "Podcast PATCH without carriesFilms leaves the flag unchanged, because an omitted field is not a change.")]
     public void patch_without_carries_films_keeps_the_flag()
     {

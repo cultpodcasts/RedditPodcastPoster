@@ -49,6 +49,12 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
             podcast.CarriesFilms = podcastChangeRequest.CarriesFilms.Value ? true : null;
         }
 
+        if (podcastChangeRequest.DeclinedFilmIds != null)
+        {
+            var declined = podcastChangeRequest.DeclinedFilmIds.Distinct().ToList();
+            podcast.DeclinedFilmIds = declined.Count == 0 ? null : declined;
+        }
+
         if (podcastChangeRequest.IndexRemoved != null)
         {
             podcast.IndexRemoved = podcastChangeRequest.IndexRemoved.Value ? true : null;
