@@ -274,6 +274,16 @@ public class NewsReportOrganisationMoveService(
         }
     }
 
+    public async Task<(IReadOnlyList<Guid> NotFound, IReadOnlyList<Guid> Conflicts)> CheckAsync(
+        Guid sourceId,
+        Guid targetId,
+        IReadOnlyList<Guid> reportIds,
+        CancellationToken cancellationToken)
+    {
+        var plan = await Plan(sourceId, targetId, reportIds, cancellationToken);
+        return (plan.NotFound, plan.Conflicts);
+    }
+
     private sealed record MovePlan(
         IReadOnlyList<NewsReport> ToMove,
         IReadOnlyList<Guid> AlreadyMoved,

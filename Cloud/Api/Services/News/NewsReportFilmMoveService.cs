@@ -35,7 +35,7 @@ namespace Api.Services.News;
 /// The source news organisation is never changed or deleted, even when it has no reports left; the result names it in
 /// <see cref="EpisodeFilmMoveResult.EmptiedNewsOrganisationId"/> so the curator can retire it.
 /// </summary>
-public class NewsReportFilmMoveService(
+public partial class NewsReportFilmMoveService(
     INewsReportRepository newsReportRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     IFilmRepository filmRepository,

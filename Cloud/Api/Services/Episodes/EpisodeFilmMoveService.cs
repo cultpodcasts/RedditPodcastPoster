@@ -44,7 +44,7 @@ namespace Api.Services.Episodes;
 /// With <c>filmId</c> in the request the episode is merged into that existing film instead (RPP #1522, see
 /// <see cref="MergeIntoFilmAsync"/>).
 /// </summary>
-public class EpisodeFilmMoveService(
+public partial class EpisodeFilmMoveService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     IFilmRepository filmRepository,
