@@ -316,6 +316,8 @@
     <Project Path="Console-Apps/MergeTvShows/MergeTvShows.csproj" />
     <Project Path="Console-Apps/MergeTvShows.Tests/MergeTvShows.Tests.csproj" />
 
+    <Project Path="Console-Apps/TvShowEpisodeLinks/TvShowEpisodeLinks.csproj" />
+    <Project Path="Console-Apps/TvShowEpisodeLinks.Tests/TvShowEpisodeLinks.Tests.csproj" />
     <Project Path="Console-Apps/TvShowEpisodeListDiff/TvShowEpisodeListDiff.csproj" />
 
     <Project Path="Console-Apps/Poster/Poster.csproj" />
