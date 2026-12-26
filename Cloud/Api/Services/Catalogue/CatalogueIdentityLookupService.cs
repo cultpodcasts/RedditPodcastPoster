@@ -1,7 +1,10 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Api.Dtos;
+using Api.Services.Films;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.Catalogue.Authority.Imdb;
 using RedditPodcastPoster.Catalogue.Identity;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Tmdb.Models;
@@ -13,16 +16,31 @@ namespace Api.Services.Catalogue;
 /// Film year from the request is forwarded so a single year match can resolve (same as create-time).
 /// A film match also proposes the TMDB release so the edit form can show it (RPP #1410).
 /// </summary>
-public class CatalogueIdentityLookupService(
+public partial class CatalogueIdentityLookupService(
     ICatalogueIdentityEnricher enricher,
     IIdentityMetadataEnricher identityMetadata,
+    IImdbSuggestionClient imdb,
     ILogger<CatalogueIdentityLookupService> logger) : ICatalogueIdentityLookupService
 {
+    [GeneratedRegex(@"^tt\d+$", RegexOptions.CultureInvariant)]
+    private static partial Regex ImdbIdPattern();
+
     public async Task<CatalogueIdentityLookupServiceResult> LookupAsync(
         CatalogueIdentityLookupRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request is null || string.IsNullOrWhiteSpace(request.Kind) || string.IsNullOrWhiteSpace(request.Title))
+        if (request is null || string.IsNullOrWhiteSpace(request.Kind))
+        {
+            return new(CatalogueIdentityLookupServiceStatus.BadRequest, null);
+        }
+
+        if (request.Kind.Trim().Equals("film", StringComparison.OrdinalIgnoreCase) &&
+            (request.TmdbId is not null || !string.IsNullOrWhiteSpace(request.ImdbId)))
+        {
+            return await LookupFilmByIdAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Title))
         {
             return new(CatalogueIdentityLookupServiceStatus.BadRequest, null);
         }
@@ -107,9 +125,72 @@ public class CatalogueIdentityLookupService(
                 $"No confident {kind} identity match for “{title}”. Fields left unchanged."));
     }
 
+    /// <summary>
+    /// The title of the film an id names: TMDB's, or IMDb's for an IMDb id TMDB does not have (the fallback and
+    /// film-type rule of <c>POST film</c>). Reads only.
+    /// </summary>
+    private async Task<CatalogueIdentityLookupServiceResult> LookupFilmByIdAsync(
+        CatalogueIdentityLookupRequest request,
+        CancellationToken cancellationToken)
+    {
+        var imdbId = string.IsNullOrWhiteSpace(request.ImdbId) ? null : request.ImdbId.Trim().ToLowerInvariant();
+        var tmdbId = request.TmdbId;
+        if (tmdbId is <= 0 || (tmdbId is not null && imdbId is not null) ||
+            (imdbId is not null && !ImdbIdPattern().IsMatch(imdbId)))
+        {
+            return new(CatalogueIdentityLookupServiceStatus.BadRequest, null);
+        }
+
+        TmdbMovieMetadata? metadata;
+        try
+        {
+            metadata = await identityMetadata.ReadFilmAsync(tmdbId, imdbId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                exception,
+                "Catalogue identity lookup: TMDB could not be read. tmdbId={TmdbId} imdbId={ImdbId}",
+                tmdbId,
+                imdbId);
+            return new(CatalogueIdentityLookupServiceStatus.Unavailable, null);
+        }
+
+        var fromImdb = false;
+        if (metadata is null && imdbId is not null)
+        {
+            var match = await ImdbFilmLookup.FindAsync(imdb, imdbId, cancellationToken).ConfigureAwait(false);
+            if (match is not null && !ImdbFilmLookup.IsFilmType(match))
+            {
+                return NoFilm($"That IMDb id is not a film (IMDb type: {match.Type ?? "unknown"}).");
+            }
+
+            metadata = match is null ? null : ImdbFilmLookup.ToMetadata(match);
+            fromImdb = true;
+        }
+
+        var title = metadata?.Title?.Trim();
+        if (metadata is null || string.IsNullOrEmpty(title))
+        {
+            return NoFilm("No film title was found for that id.");
+        }
+
+        var response = CatalogueIdentityLookupResponse.Matched(new CatalogueIdentityIdsBody
+        {
+            ImdbId = imdbId,
+            TmdbId = fromImdb ? null : metadata.Id,
+            Release = FormatRelease(metadata)
+        });
+        response.Title = title;
+        return new(CatalogueIdentityLookupServiceStatus.Ok, response);
+
+        static CatalogueIdentityLookupServiceResult NoFilm(string message) =>
+            new(CatalogueIdentityLookupServiceStatus.Ok, CatalogueIdentityLookupResponse.NoMatch(message));
+    }
+
     private static TvShow BuildShow(CatalogueIdentityLookupRequest request)
     {
-        var name = string.IsNullOrWhiteSpace(request.ShowName) ? request.Title.Trim() : request.ShowName.Trim();
+        var name = string.IsNullOrWhiteSpace(request.ShowName) ? request.Title!.Trim() : request.ShowName.Trim();
         var show = new TvShow(name);
         if (!string.IsNullOrWhiteSpace(request.ShowImdbId))
         {
@@ -169,11 +250,11 @@ public class CatalogueIdentityLookupService(
             return null;
         }
 
-        if (metadata is null)
-        {
-            return null;
-        }
+        return metadata is null ? null : FormatRelease(metadata);
+    }
 
+    private static string? FormatRelease(TmdbMovieMetadata metadata)
+    {
         if (metadata.ReleaseDate is { } date)
         {
             return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
