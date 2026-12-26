@@ -20,6 +20,19 @@ public class ClientPrincipal
     [JsonIgnore]
     public string? Subject => Claims.SingleOrDefault(x => x.Type == ClaimTypes.NameIdentifier)?.Value;
 
+    /// <summary>The application the token was issued to (<c>azp</c>, or <c>client_id</c>), if it says.</summary>
+    [JsonIgnore]
+    public string? ClientId => Claims.FirstOrDefault(x => x.Type is "azp" or "client_id")?.Value;
+
+    /// <summary>
+    /// A machine token (client credentials): no person behind it. A person's token also carries
+    /// <see cref="ClientId"/>, so that alone says nothing.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsMachine =>
+        Claims.Any(x => x.Type == "gty" && x.Value == "client-credentials") ||
+        Subject?.EndsWith("@clients", StringComparison.Ordinal) == true;
+
     public bool HasScope(string scope)
     {
         if (Claims.Any(x => x.Type == "permissions" && x.Value == scope))

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Configuration;
 using RedditPodcastPoster.Configuration.Extensions;
 using RemovedContentReport;
+using RemovedContentReport.Availability;
 
 if (VersionInfo.TryHandleVersionRequest(args))
 {
@@ -39,6 +40,12 @@ return await Parser.Default.ParseArguments<RemovedContentReportRequest>(args)
                 cts.Cancel();
             };
             using var scope = host.Services.CreateScope();
+            if (request.AvailabilityAudit.Any())
+            {
+                return await scope.ServiceProvider.GetRequiredService<AvailabilityAuditProcessor>()
+                    .Run(request, Console.Out, cts.Token);
+            }
+
             return await scope.ServiceProvider.GetRequiredService<RemovedContentReportProcessor>()
                 .Run(request, Console.Out, cts.Token);
         },

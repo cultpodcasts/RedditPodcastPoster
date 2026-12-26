@@ -266,7 +266,7 @@ This POST contract is **breaking** for the live curator UI: the website still bi
 | ------- | ----- |
 | Role gates | `BaseHttpFunction.HandleRequest` — roles passed per action (`curate`, `admin`, `publish`, …) |
 | Public-but-authenticated | `HandlePublicRequest` (e.g. public episode) — principal required, no curate role |
-| Admin queries MCP may read | `HandleMcpReadRequest` (elimination-terms and title-casing GETs, never a command) — `admin` or `read:mcp` on an Api-audience token, `use:mcp` and `admin` on an MCP-resource token |
+| Queries MCP may read | `HandleMcpReadRequest` (elimination-terms and title-casing GETs for `admin`; news show, film and TV show GETs for `curate`; never a command) — the route's role or `read:mcp` on an Api-audience token, `use:mcp` and `admin` on an MCP-resource token |
 | Caller principal | `IClientPrincipalFactory` — Auth0 bearer token. `hosting:UseAppServiceAuthentication` (default off) is only for use with App Service Authentication enabled |
 | Memory probe | `MemoryProbedHttpBaseClass` + `IMemoryProbeOrchestrator` |
 | DI | `Ioc.cs` — domain `Add*` extensions, then `AddApiEpisodes()` / `AddApiPeople()` / … area helpers |

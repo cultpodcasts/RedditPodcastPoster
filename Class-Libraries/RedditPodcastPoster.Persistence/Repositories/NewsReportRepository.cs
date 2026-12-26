@@ -6,6 +6,8 @@ using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Diagnostics;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class NewsReportRepository(
@@ -40,11 +42,12 @@ public class NewsReportRepository(
 
         try
         {
-            await container.ReplaceItemAsync(
+            var response = await container.ReplaceItemAsync(
                 report,
                 report.Id.ToString(),
                 ToPartitionKey(report.NewsOrganisationId),
                 new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.RecordUncompared(report.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -153,7 +156,8 @@ public class NewsReportRepository(
             throw new ArgumentException("NewsReport Id and NewsOrganisationId must be set before save.");
         }
 
-        await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
+        var response = await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
+        PlayableWriteProbe.RecordUncompared(report.Id, response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<NewsReport> reports)

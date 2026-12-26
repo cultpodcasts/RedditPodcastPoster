@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Linq.Expressions;
 using System.Text.Json;
 using Api.Models;
@@ -130,6 +131,24 @@ public class FilmCreateServiceRules
 
     private Task<FilmCreateResult> Create(FilmCreateRequest request) =>
         _mocker.CreateInstance<FilmCreateService>().CreateAsync(new FilmCreateCommand(request), CancellationToken.None);
+
+    [Fact(DisplayName =
+        "A new film is pushed to D1 at once, so it is found after the search engine moves there (#2132).")]
+    public async Task new_film_is_pushed_to_d1()
+    {
+        // Arrange
+        var tmdbId = _fixture.CreateTmdbId();
+        ArrangeIdentity(tmdbId);
+
+        // Act
+        var result = await Create(new FilmCreateRequest { TmdbId = tmdbId });
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == result.FilmId!.Value.ToString() && d.ContentKind == SearchContentKind.Film)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact(DisplayName =
         "Creating a film by TMDB id names it from the identity title, stores the TMDB id, and keeps it empty: no services, trailers or episode, because the film starts with no playable link.")]
