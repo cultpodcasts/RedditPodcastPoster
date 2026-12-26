@@ -5,6 +5,7 @@
     <Project Path="Class-Libraries/RedditPodcastPoster.AI/RedditPodcastPoster.AI.csproj" />
 
     <Project Path="Class-Libraries/RedditPodcastPoster.AbcIview/RedditPodcastPoster.AbcIview.csproj" />
+    <Project Path="Class-Libraries/RedditPodcastPoster.AbcListen/RedditPodcastPoster.AbcListen.csproj" />
 
     <Project Path="Class-Libraries/RedditPodcastPoster.AmazonPrime/RedditPodcastPoster.AmazonPrime.csproj" />
 
@@ -147,6 +148,7 @@
     <Project Path="Class-Libraries/RedditPodcastPoster.Ard.Tests/RedditPodcastPoster.Ard.Tests.csproj" />
     <Project Path="Class-Libraries/RedditPodcastPoster.Arte.Tests/RedditPodcastPoster.Arte.Tests.csproj" />
     <Project Path="Class-Libraries/RedditPodcastPoster.AbcIview.Tests/RedditPodcastPoster.AbcIview.Tests.csproj" />
+    <Project Path="Class-Libraries/RedditPodcastPoster.AbcListen.Tests/RedditPodcastPoster.AbcListen.Tests.csproj" />
     <Project Path="Class-Libraries/RedditPodcastPoster.CanalPlus.Tests/RedditPodcastPoster.CanalPlus.Tests.csproj" />
     <Project Path="Class-Libraries/RedditPodcastPoster.CbcGem.Tests/RedditPodcastPoster.CbcGem.Tests.csproj" />
     <Project Path="Class-Libraries/RedditPodcastPoster.Peacock.Tests/RedditPodcastPoster.Peacock.Tests.csproj" />

@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RedditPodcastPoster.AbcIview\RedditPodcastPoster.AbcIview.csproj" />
+    <ProjectReference Include="..\RedditPodcastPoster.AbcListen\RedditPodcastPoster.AbcListen.csproj" />
     <ProjectReference Include="..\RedditPodcastPoster.AmazonPrime\RedditPodcastPoster.AmazonPrime.csproj" />
     <ProjectReference Include="..\RedditPodcastPoster.AppleTvPlus\RedditPodcastPoster.AppleTvPlus.csproj" />
     <ProjectReference Include="..\RedditPodcastPoster.Ard\RedditPodcastPoster.Ard.csproj" />
