@@ -39,6 +39,15 @@ public static class UsualReleaseInterval
         return gaps[gaps.Count / 2];
     }
 
+    /// <summary>
+    /// The rule: <paramref name="stored"/> is video-only and <paramref name="incoming"/> audio is a later release's.
+    /// False when the show has no usual interval. Used by the merger and by Spotify / Apple enrichment (#2141).
+    /// </summary>
+    public static bool IsLaterReleasesAudio(Podcast podcast, Episode stored, Episode incoming, int? intervalDays) =>
+        intervalDays is { } days &&
+        IsAudioForStoredVideoOnly(stored, incoming) &&
+        IsAtLeastOneIntervalLater(podcast, stored, incoming, days);
+
     /// <summary>True when <paramref name="stored"/> has video and no audio, and <paramref name="incoming"/> is audio only.</summary>
     public static bool IsAudioForStoredVideoOnly(Episode stored, Episode incoming) =>
         stored.HasYouTubeIdentity() && !stored.HasSpotifyIdentity() && !stored.HasAppleIdentity() &&

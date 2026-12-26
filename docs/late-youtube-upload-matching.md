@@ -121,7 +121,13 @@ days (Jon, 26 Dec 2026). The audio is then added as its own episode.
   removed and ignored ones. With fewer than 3 gaps there is no interval and nothing is refused
   (`UsualReleaseInterval`).
 - Only a stored episode with video and no Spotify or Apple audio is covered. Republished audio (#1889) is its own rule
-  and is unchanged. URL submit and the Spotify/Apple enrichers are unchanged.
+  and is unchanged, as is URL submit.
+- Spotify and Apple enrichment apply the same rule to the candidates they are offered (#2141), so the video's own
+  audio can still be chosen over a later release's. The interval comes from the episodes the run holds for the show
+  (its window plus every episode with a Spotify or Apple id). Refusals log `Spotify enrich refused a later release's
+  audio:` or the `Apple` form. Once one service's audio is attached the episode is no longer video-only, so the
+  other service is matched by the release windows as before. The
+  `EnrichExistingEpisodesFromPodcastServices` CLI does not use these enrichers.
 - Accepted risk: a show that posts audio a full interval or more after its video on purpose gets two entries, which can
   be seen and merged. On a daily show, audio dated the day after its video is a full interval.
 
