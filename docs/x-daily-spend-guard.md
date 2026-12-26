@@ -9,6 +9,7 @@ of it. Nothing about Reddit, Bluesky or other posting changes.
 
 - `twitter__DailyBudgetDollars` (default **2.00**, 0 to 20.00) and `twitter__UrlPostCostDollars` (default **0.20**, > 0)
   give the cap: `DailyUrlPostCap = floor(DailyBudgetDollars / UrlPostCostDollars)`; the default is 10 posts per UTC day.
+  **Production sets the budget to 1.00** (`Infrastructure/functions.bicep`), so 5 posts per UTC day.
 - The two together may allow at most **100** URL posts a day. Each range alone would let a mistyped price (0.02 for
   0.20) multiply the posts, each still billed at the real price. Posting hosts check this, with the two ranges, when
   they start (`TwitterOptionsValidator`), so app settings over the limit stop the host from starting.
@@ -36,8 +37,8 @@ the slot counted (over-counts, the safe direction). The day is the UTC date from
 ## Tuning
 
 Set `twitter__DailyBudgetDollars` / `twitter__UrlPostCostDollars` as Function app settings (they bind to the `twitter`
-section like `twitter__MaxPosts`). Nothing is set in `Infrastructure/functions.bicep` by this change, so the default of
-2.00 dollars (10 posts) applies until it is set. Also set the spend cap in the X developer console.
+section like `twitter__MaxPosts`). `Infrastructure/functions.bicep` sets `twitter__DailyBudgetDollars` to `1.00` (5 posts
+at 0.20 dollars) for production, from the next provision run; the code default stays 2.00. Also set the spend cap in the X developer console.
 
 ## Hero reserve (#1993)
 
