@@ -162,6 +162,7 @@ public static class ApiAreaServiceCollectionExtensions
         services.TryAddScoped<IChannelWideYouTubeClaimGuard, ChannelWideYouTubeClaimGuard>();
         services.TryAddScoped<PlayableSearchRename>();
         services.TryAddScoped<CataloguePlayableSearchSync>();
+        services.TryAddScoped<ICatalogueSubmitD1Push, CatalogueSubmitD1Push>();
         services.TryAddScoped<ICatalogueRenameService, CatalogueRenameService>();
         services.TryAddScoped<ICatalogueRenameHandler, CatalogueRenameHandler>();
         services.TryAddScoped<ICatalogueParentIndexService, CatalogueParentIndexService>();

@@ -1,3 +1,5 @@
+using Api.Services.Catalogue;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Api.Models;
@@ -57,6 +59,7 @@ public class NewsReportOrganisationMoveService(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     IParentIndexingLockStore indexingLockStore,
     TimeProvider timeProvider,
@@ -494,6 +497,9 @@ public class NewsReportOrganisationMoveService(
             .ToList();
         var uploaded = documents.Count == 0 || await searchSwap.UploadAsync(documents, cancellationToken);
         var deleted = excluded.Count == 0 || await searchSwap.DeleteAsync(excluded, cancellationToken);
+        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, "SwapSearch",
+            reports.Where(report => !excluded.Contains(report.Id)).Select(D1SearchDocuments.For).ToList());
+        await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, "SwapSearch", excluded);
         return uploaded && deleted;
     }
 
