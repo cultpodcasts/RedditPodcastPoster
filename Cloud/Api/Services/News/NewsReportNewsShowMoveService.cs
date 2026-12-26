@@ -266,20 +266,20 @@ public partial class NewsReportNewsShowMoveService(
         }
     }
 
-    /// <summary>The target show and its organisation, or why they cannot take reports. Reads only.</summary>
-    private async Task<(NewsShow? Show, NewsOrganisation? Organisation, NewsReportNewsShowMoveResult? Refusal)>
+    /// <summary>The target show and its organisation, both set unless there is a refusal. Reads only.</summary>
+    private async Task<(NewsShow Show, NewsOrganisation Organisation, NewsReportNewsShowMoveResult? Refusal)>
         ResolveTarget(Guid showId)
     {
         var show = await newsShowRepository.GetNewsShow(showId);
         if (show is null)
         {
-            return (null, null, new NewsReportNewsShowMoveResult(
+            return (null!, null!, new NewsReportNewsShowMoveResult(
                 NewsReportNewsShowMoveStatus.NotFound, Error: "News show not found"));
         }
 
         if (show.Removed == true)
         {
-            return (show, null, new NewsReportNewsShowMoveResult(
+            return (show, null!, new NewsReportNewsShowMoveResult(
                 NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
                 Error: "A removed news show cannot take reports"));
         }
@@ -287,7 +287,7 @@ public partial class NewsReportNewsShowMoveService(
         var organisation = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
         if (organisation is null)
         {
-            return (show, null, new NewsReportNewsShowMoveResult(
+            return (show, null!, new NewsReportNewsShowMoveResult(
                 NewsReportNewsShowMoveStatus.NotFound, Error: "News show organisation not found"));
         }
 
