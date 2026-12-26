@@ -419,9 +419,13 @@ public class FilmCreateServiceRules
         _mocker.GetMock<IImdbSuggestionClient>().VerifyNoOtherCalls();
     }
 
-    private ImdbSuggestion ArrangeImdbTitle(string imdbId, string? type = ImdbSuggestion.TvMovieType, int? year = null)
+    private ImdbSuggestion ArrangeImdbTitle(
+        string imdbId,
+        string? type = ImdbSuggestion.TvMovieType,
+        int? year = null,
+        Uri? poster = null)
     {
-        var suggestion = new ImdbSuggestion(imdbId, _fixture.CreateTitle(), type, year, null, null);
+        var suggestion = new ImdbSuggestion(imdbId, _fixture.CreateTitle(), type, year, poster, null);
         _mocker.GetMock<IImdbSuggestionClient>()
             .Setup(c => c.SuggestAsync(imdbId, It.IsAny<CancellationToken>()))
             .ReturnsAsync([suggestion]);
@@ -455,6 +459,22 @@ public class FilmCreateServiceRules
         film.Release!.Year.Should().Be(year);
         film.AlternativeTitles.Should().BeNull();
         _uploads.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "A film created from IMDb keeps the poster IMDb gives, so it does not need one added by hand (#2131).")]
+    public async Task imdb_only_film_keeps_the_imdb_poster()
+    {
+        // Arrange
+        var imdbId = _fixture.CreateImdbId();
+        var poster = new Uri($"https://images.example/{_fixture.CreateGuid():N}.jpg");
+        ArrangeImdbTitle(imdbId, poster: poster);
+
+        // Act
+        var result = await Create(new FilmCreateRequest { ImdbId = imdbId });
+
+        // Assert
+        Stored(result.FilmId!.Value)!.Image.Should().Be(poster);
     }
 
     [Fact(DisplayName =

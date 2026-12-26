@@ -163,5 +163,6 @@ public class CataloguePlayableResolver(
             film.IsRemoved(),
             ParentRemoved: false,
             IdentityImage: film.Image,
-            AlternativeTitles: film.AlternativeTitles?.ToArray());
+            AlternativeTitles: film.AlternativeTitles?.ToArray(),
+            ReleaseYearOnly: film.Release?.Precision == CatalogueReleasePrecision.Year);
 }

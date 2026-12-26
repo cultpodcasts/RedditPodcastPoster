@@ -76,6 +76,7 @@ public static class CataloguePlayableSearchDocument
         var record = CatalogueParentKindMapper.ToPostProjection(film)
             .ToEpisodeSearchRecord(includeUnifiedPlayableFields: true);
         record.ContentKind = SearchContentKind.Film;
+        record.ReleaseYearOnly = film.Release?.Precision == CatalogueReleasePrecision.Year ? true : null;
         record.SeriesName = null;
         record.PodcastName = null;
         record.PublisherSearchTerms = string.Empty;
