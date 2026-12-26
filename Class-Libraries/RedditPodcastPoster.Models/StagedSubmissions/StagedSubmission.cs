@@ -161,7 +161,10 @@ public enum StagedSubmissionState
 public enum StagedSubmissionSource
 {
     Website = 0,
-    Discovery
+    Discovery,
+
+    /// <summary>Promoted by a curator from the signed-out D1 submissions queue (#2019).</summary>
+    SignedOutQueue
 }
 
 public enum StagedSubmissionConfidence
@@ -185,6 +188,15 @@ public enum StagedSubmissionParentMode
 /// </summary>
 [JsonConverter(typeof(StagedSubmissionParentKindJsonConverter))]
 public enum StagedSubmissionParentKind
+{
+    Podcast = 0,
+    TvShow,
+    NewsOrganisation,
+    NewsShow
+}
+
+/// <summary>What holds a claimed owner when a staged commit's new parent is refused (#1861): a podcast, or another parent.</summary>
+public enum StagedSubmissionClaimantKind
 {
     Podcast = 0,
     TvShow,

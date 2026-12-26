@@ -17,9 +17,6 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
     // fixed and still named here, or if another list starts to break the same rule.
     // es and fr predate the 10-13 size bound (the ticket sets it for new lists); they work and are not defects.
     private static readonly string[] OversizeLists = ["es", "fr"];
-    // KNOWN defect, see #1815: the da and no lists share ten of eleven words. Exemptions live on LanguageWordListRules.
-    private static readonly string[] FewUniqueWordLists = LanguageWordListRules.KnownFewUniqueWordLists;
-    private static readonly string[] FewDistinctivePairs = LanguageWordListRules.KnownFewDistinctivePairs;
 
     private static IReadOnlyDictionary<string, string[]> Real => LanguageWordListAnalysis.Registry;
 
@@ -62,7 +59,7 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
     }
 
     [Fact(DisplayName =
-        "Every list has at least 2 words that no other list holds, except da and no, because 2 distinct words is the least that can win alone, and the two exceptions are held to their measured state.")]
+        "Every list has at least 2 words that no other list holds, because 2 distinct words is the least that can win alone.")]
     public void every_list_has_words_no_other_list_holds()
     {
         // Arrange
@@ -72,7 +69,7 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
         var violations = LanguageWordListRules.UniqueWordViolations(registry);
 
         // Assert
-        Keys(violations).Should().Equal(FewUniqueWordLists, LanguageWordListRules.Describe(violations));
+        violations.Should().BeEmpty(LanguageWordListRules.Describe(violations));
     }
 
     [Fact(DisplayName =
@@ -90,7 +87,7 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
     }
 
     [Fact(DisplayName =
-        "Every list has at least 2 words that each sibling lacks, except da against no and no against da, because the margin rule needs 2 distinct words and 2 more hits than the sibling; the two exceptions are held to their measured state.")]
+        "Every list has at least 2 words that each sibling lacks, because the margin rule needs 2 distinct words and 2 more hits than the sibling.")]
     public void every_list_has_distinctive_words_against_every_sibling()
     {
         // Arrange
@@ -100,7 +97,7 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
         var violations = LanguageWordListRules.DistinctiveViolations(registry);
 
         // Assert
-        Keys(violations).Should().Equal(FewDistinctivePairs, LanguageWordListRules.Describe(violations));
+        violations.Should().BeEmpty(LanguageWordListRules.Describe(violations));
     }
 
     [Fact(DisplayName =
@@ -137,8 +134,7 @@ public class CatalogueLanguageWordListRegistryRules(ITestOutputHelper output)
 
         var (a, b) = LanguageWordListAnalysis.OrderedPairs()
             .First(pair => string.CompareOrdinal(pair.A, pair.B) < 0
-                           && LanguageWordListAnalysis.Shared(pair.A, pair.B).Length > 0
-                           && !LanguageWordListRules.KnownFewUniqueWordLists.Contains(pair.A));
+                           && LanguageWordListAnalysis.Shared(pair.A, pair.B).Length > 0);
         report.Should().Contain($"{a} {b} {LanguageWordListAnalysis.Shared(a, b).Length}: ");
     }
 

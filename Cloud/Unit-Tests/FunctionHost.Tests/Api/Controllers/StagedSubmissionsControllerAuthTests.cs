@@ -291,6 +291,85 @@ public class StagedSubmissionsControllerAuthTests
             Times.Never);
     }
 
+    [Fact(DisplayName =
+        "A supervise caller (not curate:supervised) reads any subject's staged item, so a supervisor can open an item awaiting review (#1844).")]
+    public async Task supervise_caller_gets_another_subjects_item()
+    {
+        // Arrange
+        var item = StagedFor(OtherSubmitter);
+        SetupGet(item);
+        var sut = Build(enabled: true, scopes: ["supervise"], subject: Curator, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
+
+        // Act
+        var result = await sut.GetById(req.Object, item.Id, req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact(DisplayName =
+        "A supervise caller's list with no filters returns every item, because the supervisor queue is unscoped like the curator queue (#1844).")]
+    public async Task supervise_caller_list_defaults_to_every_item()
+    {
+        // Arrange
+        SetupList();
+        var sut = Build(enabled: true, scopes: ["supervise"], subject: Curator, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
+        req.Setup(r => r.Query).Returns(new NameValueCollection());
+
+        // Act
+        var result = await sut.List(req.Object, req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.List(null, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "With submitStaging off a supervise caller's GET and list still answer 404 and read nothing: only commands ignore the flag (#1844).")]
+    public async Task flag_off_supervise_reads_return_not_found()
+    {
+        // Arrange
+        var sut = Build(enabled: false, scopes: ["supervise"], subject: Curator, principalPresent: true);
+        var (getReq, _) = HttpTestHelpers.CreateRequestResponse("GET");
+        var (listReq, _) = HttpTestHelpers.CreateRequestResponse("GET");
+
+        // Act
+        var get = await sut.GetById(getReq.Object, Guid.NewGuid(), getReq.Object.FunctionContext, CancellationToken.None);
+        var list = await sut.List(listReq.Object, listReq.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        get.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        list.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.Get(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.List(It.IsAny<StagedSubmissionState?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A caller holding none of the read scopes (an unrelated scope only) is refused (401, the codebase answer for a missing scope) on the staged GET and list routes and nothing is read (#1844).")]
+    public async Task caller_without_a_read_scope_is_refused()
+    {
+        // Arrange
+        var sut = Build(enabled: true, scopes: ["unrelated"], subject: Curator, principalPresent: true);
+        var (getReq, _) = HttpTestHelpers.CreateRequestResponse("GET");
+        var (listReq, _) = HttpTestHelpers.CreateRequestResponse("GET");
+
+        // Act
+        var get = await sut.GetById(getReq.Object, Guid.NewGuid(), getReq.Object.FunctionContext, CancellationToken.None);
+        var list = await sut.List(listReq.Object, listReq.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        get.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        list.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.Get(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private StagedSubmissionsController Build(bool enabled, string[] scopes, string? subject, bool principalPresent)
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(

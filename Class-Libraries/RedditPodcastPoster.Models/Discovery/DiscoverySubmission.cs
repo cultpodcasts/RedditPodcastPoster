@@ -63,6 +63,15 @@ public sealed class DiscoverySubmission : CosmosSelector
     [JsonPropertyOrder(100)]
     public DiscoverySubmissionItemComment[]? ItemComments { get; set; }
 
+    /// <summary>
+    /// Advisory subject suggestions from the submitting agent, per result id (#1995). <c>null</c> when none were sent or
+    /// all were removed. Never applied to subjects or the subject matcher.
+    /// </summary>
+    [JsonPropertyName("subjectSuggestions")]
+    [JsonPropertyOrder(105)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DiscoverySubjectSuggestion[]? SubjectSuggestions { get; set; }
+
     [JsonPropertyName("supervisorSubject")]
     [JsonPropertyOrder(110)]
     public string? SupervisorSubject { get; set; }

@@ -58,7 +58,7 @@ Epic PRs (context, not merge requirements for every ticket):
 
 | Concern | Repo |
 |---------|------|
-| Search Worker, D1 schema, admin upsert, service binding, apihost | `cultpodcasts/Api` |
+| Search Worker, D1 schema, admin upsert, service binding, `searchPrimaryEngine` flip | `cultpodcasts/Api` |
 | `/search` proxy error forwarding (`src/search.ts`) | `cultpodcasts/Api` |
 | `SearchIndexerService` dual-write, reconcile timer, retire Azure indexer | `cultpodcasts/RedditPodcastPoster` |
 | legacyName latch / empty-body 400 heuristic | `cultpodcasts/website` |
@@ -89,3 +89,23 @@ See [README.md](./README.md#post-epic-gaps-after-the-8-nov-2026-baseline). In sh
 `alternativeTitles`, identity ids, phrase-first ranking, and guests from day one must be
 in the production engine and sync path — do not treat the November `search-demo` snapshot
 as the complete schema.
+
+## Flip checklist: D1 timeout, retry and Azure fallback (#2000, updated 24 Dec 2026)
+
+Verified in code (Api `docs/search-timeout-retry-fallback.md` and `docs/search-hedged-d1-read.md`, on Api `main`).
+The ordered flip and rollback steps are in the draft SP-4.2 runbook (RPP #1860, not yet approved). Add these to the
+`searchPrimaryEngine` azure -> d1 flip checklist (SP-4.2 / G4):
+
+1. **Azure mode (today):** Azure serves every user. D1 is a shadow sample after the response (`ctx.waitUntil`), 1500 ms
+   first attempt, one retry at 5000 ms on a timeout or transient 503/429. A D1 timeout never reaches a user; it only
+   counts as an `unavailable` soak sample.
+2. **D1-primary mode is on Api `main`** (Api#318, merged 23 Dec), unused while `searchPrimaryEngine` is `azure`: 3000 ms
+   per attempt, 2 attempts (timeout, thrown fetch and 5xx retried; 4xx not), then 504 on timeout or 502. The search
+   Worker also hedges a read still unanswered after 1000 ms (Api#440, merged 23 Dec).
+3. **No Azure fallback, decided** (Jon, 17 Dec, Q-C option 1; [#1863](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1863)):
+   a D1 timeout in D1-primary mode is a user-visible 504 after up to about 6 s.
+4. **Traceability, verified in production:** the search Worker was deployed on 23 Dec 17:04Z (version `e7d19596`). A
+   read-only log check the same day found 56 `search: request arrival` and 56 `search: d1 read` lines since then,
+   request ids matching in samples, no D1 failures (recorded on #2000; not re-run since).
+5. **Soak timeouts (#1863):** 3 of 62,400 samples from 12 to 22 Dec, before that deploy; the stall was outside SQL
+   execution and the root cause is not established.

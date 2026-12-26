@@ -1,3 +1,5 @@
+using RedditPodcastPoster.Models.Services;
+
 namespace Api.Models;
 
 public class TvShowChangeRequest : ServiceIdsChange
@@ -7,6 +9,8 @@ public class TvShowChangeRequest : ServiceIdsChange
     public long? TvdbId { get; set; }
 
     public int? TmdbId { get; set; }
+
+    public Dictionary<string, ServiceLink>? Services { get; set; }
 
     public TvShowTrailerChange[]? Trailers { get; set; }
 

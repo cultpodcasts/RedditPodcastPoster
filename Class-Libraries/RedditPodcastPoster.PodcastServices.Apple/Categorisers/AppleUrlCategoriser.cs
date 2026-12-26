@@ -35,15 +35,27 @@ public class AppleUrlCategoriser(
         var podcast =
             await applePodcastResolver.FindPodcast(findApplePodcastRequest);
 
+        if (podcast == null &&
+            matchingPodcast is {AppleId: null} &&
+            !string.IsNullOrWhiteSpace(criteria.ShowName) &&
+            !string.Equals(findApplePodcastRequest.PodcastName.Trim(), criteria.ShowName.Trim(),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            // #1980: the stored podcast name (often a YouTube channel title) found no Apple show; retry once with
+            // the source show name (Spotify) and the source publisher. The stored AppleId route had its turn first.
+            logger.LogInformation(
+                "Apple show lookup retry: stored podcast name '{StoredName}' found no Apple show, retrying with source show name '{CriteriaShowName}'.",
+                findApplePodcastRequest.PodcastName, criteria.ShowName);
+            podcast = await applePodcastResolver.FindPodcast(new FindApplePodcastRequest(
+                null,
+                criteria.ShowName,
+                criteria.Publisher ?? string.Empty));
+        }
+
         if (podcast == null)
         {
             logger.LogWarning("Could not find podcast with name '{CriteriaShowName}'.", criteria.ShowName);
             return null;
-        }
-
-        if (matchingPodcast is {AppleId: null})
-        {
-            matchingPodcast.AppleId = podcast.Id;
         }
 
         var result = await FindEpisode(matchingPodcast, podcast, criteria, indexingContext);

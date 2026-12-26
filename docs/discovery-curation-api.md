@@ -142,6 +142,20 @@ Future discovery runs drop an episode when the podcast that owns it, or a catalo
 
 ---
 
+### Discovery identity holds (`DiscoveryCuration/holds`)
+
+A video on a YouTube channel shared by several playlist-scoped podcasts, none of whose playlists contain it, no longer fails the item. Save records a **hold** and the item's result message is `IdentityHoldOpen` (stamped `AcceptError` on the processed report, no error text). The curator chooses the podcast. Design, TTL and companions: [discovery-identity-holds.md](discovery-identity-holds.md).
+
+| Route | Permission | Kind | Result |
+|-------|------------|------|--------|
+| `GET DiscoveryCuration/holds` | `curate` | query | `{ "count": 2, "holds": [ DiscoveryIdentityHoldDto ] }`, open holds oldest first. `count` is the Discovery tab badge. |
+| `POST DiscoveryCuration/holds/{holdId}/resolve` body `{ "podcastId": "<guid>" }` | `curate` (403 if the caller also holds `curate:supervised`) | command | **202**, no body. Re-submits the held result with that podcast, then closes the hold. 400 not a candidate, 404 unknown hold, 409 closed the other way / different podcast already chosen / report not processed, 500 ingest failed (hold stays open). Repeating the same choice is 202. |
+| `POST DiscoveryCuration/holds/{holdId}/dismiss` | `curate` | command | **202**, no body. Closes the hold without ingesting; 404 unknown, 409 already resolved. Repeating is 202. |
+
+`holdId` is the discovery result id. `DiscoveryIdentityHoldDto`: `id`, `discoveryResultsDocumentId`, `createdUtc`, `videoId`, `videoUrl`, `title`, `thumbnailUrl`, `channelId`, `channelTitle`, `candidates[] { podcastId, name }`, `preselectedPodcastId` (omitted unless one candidate is obvious). After a 202 the client GETs `holds` again; a resolved hold has left the list. Submit URL still answers the same ambiguity with its 409 candidates.
+
+---
+
 ### POST `DiscoveryCuration/submit-outcome`
 
 **CQRS query** (POST-with-body; no GET). Reads durable per-result stamps after Save so the UI can reconcile a lost HTTP response without re-ingesting. Does **not** change Cosmos state.
@@ -249,7 +263,7 @@ Hidden items can still be accepted: load them with `includeHidden=true`, include
 | Field | Description |
 |-------|-------------|
 | `errorsOccurred` | `true` if any submit threw; those items get `AcceptError` state |
-| `results[].message` | `DiscoverySubmitResultState` name (e.g. `CreatedEpisode`, `EnrichedEpisode`, `EpisodeAlreadyExists`), `Error`, or `Staged` (with `submitStaging` on). With `submitStaging` on, an item whose plan is empty (an enrich, an already-exists) takes the Immediate branch and reports the same `DiscoverySubmitResultState` name (mapped by `ISubmitResultAdaptor`), never a raw `SubmitResultState` name such as `Created` or `Enriched`. A refused or held persisting submit (rejected URL, needs a curator, redirect-source name, service-link conflict hold, removed podcast) is `Error` with the reason in `error`, so the item is `AcceptError`, as in the flag-off ingest (#1821) |
+| `results[].message` | `DiscoverySubmitResultState` name (e.g. `CreatedEpisode`, `EnrichedEpisode`, `EpisodeAlreadyExists`), `Error`, or `Staged` (with `submitStaging` on). With `submitStaging` on, an item whose plan is empty (an enrich, an already-exists) takes the Immediate branch and reports the same `DiscoverySubmitResultState` name (mapped by `ISubmitResultAdaptor`), never a raw `SubmitResultState` name such as `Created` or `Enriched`. A refused or held persisting submit (rejected URL, needs a curator, redirect-source name, service-link conflict hold, removed podcast) is `Error` with the reason in `error`, so the item is `AcceptError`, as in the flag-off ingest (#1821). A result from which nothing could be added (no link; links with different owners) is `Error` with a `Not added: ...` reason, never `NoUrls` / `DifferentPodcasts` (#2126) |
 | `results[].contentKind` | `NewsReport` or `TvShowEpisode` when the result's channel / show belongs to a news organisation / TV show: it was stored under that parent (no podcast is created) and `episodeId` / `podcastId` are the item and the parent. Omitted for podcast episodes. Same field on submission `itemOutcomes[]` |
 | `searchIndexerState` | Azure Search indexing outcome for created/updated podcast episodes (news reports / TV episodes are indexed at submit) |
 
@@ -265,6 +279,8 @@ produces an item, the item fails with an error naming the parent.
 HTTP **500** on catastrophic failure with `{ "message": "Failure" }`.
 
 HTTP **409** `{ "message": "...", "documentIds": [...] }` when any report cannot be claimed (held for supervisor review, already processed, or changed concurrently). Nothing is submitted.
+
+HTTP **409** with the submit outcome (`{ "conflict": "KindTargetConflict", "message", "errorsOccurred": true, "results": [{ "discoveryItemId", "message": "KindTargetConflict", "error": "Film '<name>' already has a different spotify link (<url>). ..." }] }`) when a kind `select` names a film holding a different Spotify / Apple link (#1909). Nothing is claimed or written. Discriminate from the unavailable-reports 409 by `conflict`, which only the outcome 409 carries (#1920); clients should show each `results[].error`.
 
 #### Claim before submit
 
@@ -285,6 +301,28 @@ The same request body is **held, not applied**:
 ```
 
 **Nothing is ingested**: no episode/podcast creation, no search indexing, no result states. Only a supervisor applying the submission moves held reports to `Processed` and ingests.
+
+#### Subject suggestions (advisory, supervised submit only; #1995 / #1984)
+
+A `curate:supervised` submit may also carry `subjectSuggestions`: subjects the agent thinks match a result (for example when the group is named only in the podcast, so the subject matcher found none).
+
+```json
+{ "ids": ["…"], "resultIds": ["…"],
+  "subjectSuggestions": [{ "resultId": "<guid>", "subject": "Flat Earth", "reason": "The show is about it.", "matchedTerms": ["flat earth", "globe"] }] }
+```
+
+One validator (`DiscoverySubjectSuggestionRules`) runs before anything is held; any failure is **400** `{ message }` listing every problem, and nothing is held or saved:
+
+| Rule | Cap |
+|------|-----|
+| `resultId` | must be a result in the submitted reports (accepted or not) |
+| `subject` | required, non-blank, max **200** characters (trimmed) |
+| `reason` | required, non-blank, max **1000** characters (trimmed) |
+| `matchedTerms` | required array (`[]` allowed), max **20** terms, each non-blank and max **200** characters; stored trimmed and de-duplicated (case-insensitive) |
+| count | max **10** per result, max **100** per submission |
+| duplicates | the same subject (case-insensitive) twice for one result is refused |
+
+Stored on the `DiscoverySubmission` as `subjectSuggestions[]` `{ id, resultId, subject, reason, matchedTerms }` (`id` is assigned by the server). Suggestions are **advisory only**: they are never applied to a result's `subjects` / `subjectMatches`, never reach the subject matcher and never change an episode. They are shown on the held submission and a supervisor can remove one (below). Ignored on a non-supervised submit.
 
 ---
 
@@ -381,7 +419,22 @@ Query. Submitter or an allowed supervisor; otherwise 403; unknown id 404.
 }
 ```
 
-History actions: `Submitted`, `ReviewSaved`, `ApplyStarted`, `Applied`, `PartiallyApplied`, `ApplyFailed`, `ApplyConflict`, `RetryStarted`, `ItemsAbandoned`, `ReleaseStarted`, `Released`, `StateChanged` (admin override; also carries `fromStatus`, `toStatus`, `reason`; those fields are `null`/absent on other entries).
+History actions: `Submitted`, `ReviewSaved`, `ApplyStarted`, `Applied`, `PartiallyApplied`, `ApplyFailed`, `ApplyConflict`, `RetryStarted`, `ItemsAbandoned`, `ReleaseStarted`, `Released`, `SubjectSuggestionRemoved`, `StateChanged` (admin override; also carries `fromStatus`, `toStatus`, `reason`; those fields are `null`/absent on other entries).
+
+Each result in `reports[].results[]` carries `subjectSuggestions` `[{ "id", "subject", "reason", "matchedTerms": [] }]` when the submitting agent suggested subjects for it (omitted otherwise). It sits beside, never inside, `subjects` / `subjectMatches`.
+
+### DELETE `DiscoverySubmissions/{submissionId}/subject-suggestions/{suggestionId}`
+
+Command (`supervise`/`admin`, same gate as review/apply; `curate` and `curate:supervised` are 401). Removes one advisory subject suggestion (`id` from the detail GET). Body: none.
+
+| Status | When |
+|--------|------|
+| **202** (empty body) | Removed, or already absent (idempotent). Re-GET the submission to rebind. |
+| 404 | Unknown submission |
+| 403 | Caller may not review this submission (supervisor mapping, own submission) |
+| 409 | Submission is no longer reviewable (applied, applying, released, ...) |
+
+No etag is needed: the removal re-reads and retries on a concurrent write. It changes nothing but `subjectSuggestions` (and appends a `SubjectSuggestionRemoved` history entry).
 
 ### PUT `DiscoverySubmissions/{submissionId}/review`
 
@@ -440,6 +493,58 @@ result id, `selectedKindKeys`, `identityDecisions`, `selectedIdentityKeys`); the
 gets **409**. **400** `InvalidKindDecision` and the report-claim **409** also return the new `etag`. If the restore
 cannot be recorded the response is **500** `ApplyFailed` with the "Outcome could not be recorded" message (#1456).
 
+**Kind suggestions on a mapped show (#1873).** `kindHolds` normally come only from unmapped results. A result whose
+Spotify / Apple / YouTube owner is already mapped to a catalogue parent (news organisation, news show, TV show) keeps
+its routing but still gets an **existing film** candidate (`catalogue:film:<filmId>`, applied through the existing
+kind `select` and `AttachToFilm`) when all of these hold: the folded result title (a trailing `(YYYY)` stripped)
+**equals** the film's name or an alternative title (no word-bounded or fuzzy run, so "Faith" never offers "Fe", #1497);
+the runtime is inside the catalogue duration band when both sides have one; a year written after the title equals the
+film's release year; and the result's release date is not before the film's release year. No TMDB, TV show or news
+report candidates are offered for a mapped result. The candidate carries the film's release year in the existing `year`
+field (no contract change). It is only a candidate: never pre-selected, the default stays the ordinary episode, nothing
+is auto-attached, and the podcast-level flag is the separate #1872 section below. **Scope:** "mapped" means owned by a news organisation, news show or TV show (`ICatalogueParentLookup.FindByOwner`).
+A **podcast-owned** show is not a parent there, so it takes the ordinary unmapped rule (word-bounded title run of at
+least eight characters, plus TV, news and TMDB candidates). So #1873's podcast-owned scenario (Spotify "Our Father,
+The Manic Cult Leader" vs film "Manic") is **not** solved by #1873 (see the next section, #1872). The mapped path reads only the films collection. **False-positive caveat:** a review, commentary
+or reaction episode that shares a film's exact title, has a film-length runtime and writes no year is still offered;
+the curator picks `continue` to decline.
+
+**Podcast-owned shows that carry films (#1872).** #1873 / PR #1907 covered **only** results owned by a news
+organisation, news show or TV show. It did **not** cover a podcast-owned show such as Real Stories, so a film like
+"Manic" still became an ordinary episode. #1872 adds the missing half: the podcast PATCH takes `carriesFilms`
+(`true` sets, `false` clears it back to null/off, omitted leaves it unchanged; default off; the PATCH is
+acknowledged and the client GETs the podcast, whose read model reports `carriesFilms` only while it is true).
+For a discovery result held by live podcast(s) that are **all** flagged `carriesFilms` (holders are the union across
+the result's Spotify show, Apple show and YouTube channel, main or additional; a removed podcast is not an owner),
+the kind suggester treats it like a mapped show (#1873): the strict rule (exact folded title, duration band, year checks; films only,
+no TMDB / TV / news candidates), so the film is offered as `catalogue:film:<filmId>`. It is still only a candidate:
+never pre-selected, the curator selects it with `kindDecisions` / `selectedKindKeys`, and nothing is auto-attached.
+A flagged podcast with no exact-title film offers nothing. Nothing changes for other results: a result held by an
+unflagged podcast (or by removed podcasts only, or by a flagged and an unflagged live podcast together) gets exactly
+the suggestions it got before #1872 (the looser word-bounded film hint, TV, news and TMDB candidates). The #1909
+Spotify/Apple 409 still applies to the select. The flag is a curator action (Real Stories is flagged in the UI after
+deploy, not by a data change).
+
+**Attaching to an existing film with a different link (#1909).** A kind `select` of `catalogue:film:<filmId>` attaches
+the result's Spotify / Apple link to that film. A film holds one link per service, so when the film already holds a
+**different** Spotify or Apple link (same service, another url; the same link, or a service the film lacks, still
+attaches) the select is refused exactly like Move to film (#1522): **409**, nothing claimed, created, removed or
+written, and the item's `error` carries the conflicting link (`Film '<name>' already has a different spotify link
+(<url>). A film holds one link for this service.`). The check runs in the preflight (the language probe), so it covers
+`POST DiscoveryCuration` (409 body is the submit outcome with `results[].error`), supervisor apply and retry
+(`DiscoverySubmissions/{id}/apply|retry`, 409 command body with `outcome`; the submission is restored to its previous
+status, history `KindTargetConflict`, and the response carries the new `etag`). The curator picks another film,
+`continue` (ordinary episode) or `cancel`. A conflict found only at ingest (the film changed after the preflight, or a
+retry) fails that item with the same message and writes nothing. YouTube keeps its own rule (a different upload is an
+alternate). There is no new DTO: the conflicting link travels in the existing `error` string. But `POST DiscoveryCuration` now has
+**two 409 bodies** (see the route's 409 list): `{ message, documentIds }` (reports not claimable) and the submit outcome
+(`results[].error`, from this conflict). The outcome carries `"conflict": "KindTargetConflict"` (#1920; omitted on every
+other outcome, and never present on the reports 409). Apply and retry carry it as `outcome.conflict`. The Worker
+forwards both bodies unchanged and the website shows the item `error` text.
+'Different' compares Spotify by episode id and Apple by its `i=` episode id (so a storefront, title slug, `?si=` or
+`/intl-xx/` spelling never conflicts), falling back to the whole url when an id cannot be read; Move to film shares this
+comparison (`ServiceLinkMerge.SameLink`).
+
 > Note: an ingester result that is not an exception (e.g. `NoUrls`, `DifferentPodcasts`) counts as `Succeeded`
 > with that `message`, matching the existing `Accepted` result state; only exceptions are `Failed`.
 
@@ -490,6 +595,8 @@ plus report and item comments. No notifications are sent; UIs use `pendingCount`
 | **Persistence** | Both fields stored on each `DiscoveryResult` in Cosmos |
 | **Default GET** | Omits `autoHidden: true` rows from `results` |
 | **Curator authority** | Scorer never writes `Accepted`/`Rejected`; only POST does |
+
+Retraining and shipping a new model blob: [discovery-classifier-unpark-runbook.md](discovery-classifier-unpark-runbook.md).
 
 Public **discovery-info** counts (site badge / notification) use **visible** results only (`!autoHidden`).
 
@@ -658,6 +765,7 @@ No score columns → fall back to release-date sort (API still applies nulls-las
 
 - [interim-deployment.md](interim-deployment.md) — local Function deploy fallback when Actions is unavailable
 - [discovery-backfill.md](discovery-backfill.md) — local `Discover.exe` CLI (not this API)
+- [elimination-terms.md](elimination-terms.md) — admin list/add/remove routes for the index-time elimination terms (#1975)
 
 ## Source files (for agents patching the API)
 
@@ -734,7 +842,7 @@ review.`, tag `discovery-review`, link `/discovery-review`.
   Nothing is `required`, so no host fails at startup. The code default stays off, but Bicep
   sets `discoveryReviewNotifications__Enabled: 'true'` (`functions.bicep`), so the push is ON in production from #1783
   once the Actions provision applies it. `Enabled` is read only by the Api host (the new-review push); the overdue sweep in the
-  Discovery host has its own switch and stays OFF until `OverdueEnabled` is set (below). To turn the push off, set the app setting to
+  Discovery host has its own switch, `OverdueEnabled` (below). To turn the push off, set the app setting to
   `false` or remove it via Bicep. Verification is tracked on #1780.
 - The Api host registers `AddPushSubscriptions()` (publisher + options); the VAPID keys are already in `coreSettings`.
 - Follow-up (not in this slice): non-admin supervisor audience (slice 3).
@@ -758,7 +866,7 @@ Unprocessed report is curated).
 - Releasing a held report back to `Unprocessed` (`TryTransitionState` to `Unprocessed`) clears the marker; the write also
   moves `_ts`, so the 10 minutes restart.
 - Silent when `DiscoveryScheduleConfig.enabled=false`.
-- Own switch: `discoveryReviewNotifications:OverdueEnabled` (default `false`, bicep `'false'`). `Enabled` (the new-review
+- Own switch: `discoveryReviewNotifications:OverdueEnabled` (code default `false`; bicep `'true'`, so the sweep is ON in production once provisioned, #1777). `Enabled` (the new-review
   push) never turns the sweep on. Also `OverdueAfter` (default `00:10:00`) and `MaxAge` (default `12:00:00`); nothing is
   required, so no host fails at startup. Azure disable switch: `AzureWebJobs.DiscoveryReviewOverdue.Disabled` (set by
   `disableScheduledFunctions` in `functions.bicep`).

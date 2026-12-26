@@ -26,9 +26,16 @@ public class ContractWireRules
             new[]
             {
                 "AdditionalYouTubeChannelDto",
+                "AddEliminationTermRequest",
                 "ApprovalStatusDto",
                 "ContentKindDto",
                 "EpisodeDto",
+                "EliminationTermMatchesResponse",
+                "EliminationTermsResponse",
+                "DiscoveryIdentityHoldCandidateDto",
+                "DiscoveryIdentityHoldDto",
+                "DiscoveryIdentityHoldResolveRequest",
+                "DiscoveryIdentityHoldsResponse",
                 "EpisodeDtoMatchResult",
                 "EpisodeDtoPersonMatch",
                 "EpisodeIdsDto",
@@ -42,24 +49,66 @@ public class ContractWireRules
                 "EpisodeTvShowTrailerAttachRequest",
                 "EpisodeTvShowTrailerAttachResponse",
                 "EpisodeUpdateResponse",
+                "IndexPodcastBacklogAcceptedResponse",
+                "IndexPodcastBacklogJobStatusResponse",
                 "FilmTrailerChangeRequest",
                 "FilmTrailerDto",
                 "PersonDto",
+                "NewsReportDto",
+                "NewsReportNewsShowMoveRequest",
+                "NewsReportNewsShowMoveResponse",
+                "NewsShowDto",
                 "PodcastChangeRequest",
+                "PodcastMergeActionDto",
+                "PodcastMergeDifferenceDto",
+                "PodcastMergePreviewEpisodeDto",
+                "PodcastMergePreviewResponse",
+                "PodcastMergeReasonDto",
                 "PublicEpisodeDto",
                 "SearchIndexerState",
                 "ServiceDto",
                 "ServiceLinkDto",
                 "ServiceUrlsDto",
+                "StagedSubmissionCommitDraft",
+                "StagedSubmissionCommitEdits",
+                "StagedSubmissionCommitOutcomeDto",
+                "StagedSubmissionCommitParent",
+                "StagedSubmissionCommitRequest",
+                "StagedSubmissionCommitUrlDto",
                 "StagedSubmissionDto",
+                "StagedSubmissionGuessDto",
+                "StagedSubmissionIdentityCandidateDto",
+                "StagedSubmissionIdentityDto",
+                "StagedSubmissionLanguageDto",
+                "StagedSubmissionLanguageHoldDto",
+                "StagedSubmissionLanguageSignalDto",
+                "StagedSubmissionOwnerDto",
+                "StagedSubmissionParentDraftDto",
+                "StagedSubmissionPromoteOutcomeDto",
+                "StagedSubmissionPromoteRequest",
+                "StagedSubmissionProposedParentDto",
                 "StagedSubmissionReturnDto",
+                "StagedSubmissionScrapedDto",
+                "StagedSubmissionSubmittedByDto",
                 "SubjectMatchDto",
                 "SubjectMatchSourceDto",
                 "SubmitUrlResponseIdentityCandidateBody",
                 "SubmitUrlResponseIdentityDecisionBody",
+                "SubmitUrlStagedBody",
+                "SubmitUrlStagedResponse",
+                "TweetDeleteFailure",
+                "XPostOrderItemDto",
+                "XPostOrderItemRequest",
+                "XPostOrderResponse",
+                "XPostOrderUpdateRequest",
+                "XPostQueueItemDto",
+                "XPostQueueReasonDto",
+                "XPostQueueResponse",
                 "TvShowTrailerChangeRequest",
                 "TvShowTrailerDto",
-                "YouTubeAlternateDto"
+                "YouTubeAlternateDto",
+                "YouTubeIndexingHintsDto",
+                "YouTubePlaylistIdHistoryEntryDto"
             };
 
         // Act
@@ -91,6 +140,30 @@ public class ContractWireRules
         json.RootElement.GetProperty("blueskyPostDeleted").GetBoolean().Should().BeTrue();
         AssertNullHandling(json.RootElement, contract, executed);
         AssertPropertyOrder(contract, executed);
+
+        // Arrange (populated: a failed un-tweet names the reason and the live post id)
+        var failed = new EpisodeUpdateResponse
+        {
+            TweetDeleted = false,
+            TweetDeleteFailure = TweetDeleteFailure.TooManyRequests,
+            TweetPostId = "1234567890123456789",
+            BlueskyPostDeleted = null,
+            SearchIndexerState = SearchIndexerState.Executed
+        };
+
+        // Act
+        using var failedJson = JsonDocument.Parse(JsonSerializer.Serialize(failed, _options));
+
+        // Assert
+        failedJson.RootElement.GetProperty("tweetDeleteFailure").GetString().Should().Be(nameof(TweetDeleteFailure.TooManyRequests));
+        failedJson.RootElement.GetProperty("tweetPostId").GetString().Should().Be("1234567890123456789");
+        failedJson.RootElement.GetProperty("tweetDeleted").GetBoolean().Should().BeFalse();
+        AssertNullHandling(failedJson.RootElement, contract, failed);
+        AssertPropertyOrder(contract, failed);
+        using var deletedJson = JsonDocument.Parse(JsonSerializer.Serialize(
+            new EpisodeUpdateResponse { TweetDeleted = true, SearchIndexerState = SearchIndexerState.Executed }, _options));
+        deletedJson.RootElement.TryGetProperty("tweetDeleteFailure", out _).Should().BeFalse("a null reason is omitted");
+        deletedJson.RootElement.TryGetProperty("tweetPostId", out _).Should().BeFalse("a null post id is omitted");
     }
 
     [Fact(DisplayName =

@@ -17,6 +17,21 @@ Every **instant** field on the Azure RPP Functions API and the Cloudflare Worker
 
 A date-only release is **midnight UTC on that calendar date** (`…T00:00:00Z`). It must never shift to the previous or next day via a time-zone conversion (`CatalogueRelease.FromDateTimeUtc` and API `FormatRelease`).
 
+### Year-only releases (news reports and films)
+
+`PATCH newsreport/{id}` accepts `release: "yyyy"` (#2024, Jon, 23 Dec 2026: year-only is for news reports; podcast
+episodes keep a date). TV episodes still need `yyyy-MM-dd`.
+
+- It is stored with year precision, returned as `"yyyy"` by the catalogue API, and **sorts as 1 January** of that year
+  (`releaseSort`).
+- Indexing and resubmits never replace it with an upload time.
+- A year-only news report cannot move to a TV show until it has a full date. It can move to a film.
+- Search documents mark it with `releaseYearOnly: true` (Azure and D1; omitted otherwise, and the news pull query
+  projects true or false so a full date clears it). **Do not date live reports this way yet.** Before a year-only
+  report can be indexed: the Api search Worker must accept the field (D1), and the live index and news data source
+  must be updated with `CreateSearchIndex --update-existing --all-playables --index cultpodcasts --datasource cultpodcasts-ds`
+  (both reject or drop it otherwise). The website display and curator editor are still to come (#2024).
+
 ## Hop map
 
 | Hop | Mechanism | Key paths |

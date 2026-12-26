@@ -46,6 +46,26 @@ public class TwitterOptionsValidatorRules
         result.Succeeded.Should().BeTrue();
     }
 
+    [Theory(DisplayName =
+        "When DailyBudgetDollars is negative or above the limit, or UrlPostCostDollars is not positive, validation fails naming the config key, because a typo must not lift or break the X daily spend guard (#1203).")]
+    [InlineData(-1.0, 0.20)]
+    [InlineData(20.01, 0.20)]
+    [InlineData(2.0, 0.0)]
+    public void daily_budget_out_of_range_fails(double budget, double cost)
+    {
+        // Arrange
+        var options = CreateValidOAuth1Options();
+        options.DailyBudgetDollars = (decimal)budget;
+        options.UrlPostCostDollars = (decimal)cost;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().ContainAny("twitter__DailyBudgetDollars", "twitter__UrlPostCostDollars");
+    }
+
     [Fact(DisplayName =
         "When AuthMode is OAuth2 and OAuth2ClientId, OAuth2ClientSecret, absolute ApiBaseAddress, and positive RequestTimeoutSeconds are set, validation succeeds.")]
     public void oauth2_complete_options_succeed()
@@ -444,5 +464,23 @@ public class TwitterOptionsValidatorRules
         act.Should().Throw<OptionsValidationException>()
             .Which.Failures.Should().Contain(f =>
                 f.Contains($"{TwitterOptions.SectionName}__{nameof(TwitterOptions.ConsumerKey)}"));
+    }
+
+    [Fact(DisplayName =
+        "A budget and price that together allow more than 100 posts a day are refused, because a mistyped price " +
+        "would lift the spend guard while each post is still billed at the real price.")]
+    public void a_mistyped_price_is_refused()
+    {
+        // Arrange
+        var options = CreateValidOAuth2Options();
+        options.DailyBudgetDollars = 2.00m;
+        options.UrlPostCostDollars = 0.0002m;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("URL posts a day");
     }
 }

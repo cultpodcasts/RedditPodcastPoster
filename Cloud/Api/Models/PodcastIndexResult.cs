@@ -25,7 +25,9 @@ public enum PodcastIndexStatus
 /// the confirm expects a live preview hand-off and returns <see cref="PodcastIndexStatus.PreviewExpired"/> rather
 /// than falling back to a slow full catalogue walk (#1656).
 /// </summary>
-public sealed record PodcastBacklogIndexRequest(string PodcastName, bool RequirePreview = false);
+public sealed record PodcastBacklogIndexRequest(
+    string PodcastName,
+    bool RequirePreview = false);
 
 public record PodcastIndexResult(
     PodcastIndexStatus Status,

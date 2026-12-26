@@ -1,5 +1,6 @@
 using Api.Services.YouTube;
 using Api.Models;
+using RedditPodcastPoster.Models.Social;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
@@ -68,6 +69,11 @@ public class TvShowService(
                 return new TvShowUpdateResult(TvShowUpdateStatus.NotFound);
             }
 
+            if (SocialHandle.ValidateHandles(request.Change.TwitterHandle, request.Change.BlueskyHandle) is { } handleError)
+            {
+                return new TvShowUpdateResult(TvShowUpdateStatus.BadRequest, handleError);
+            }
+
             if (!CanonicalIdChangeApplier.TryValidate(
                     request.Change.ImdbId,
                     request.Change.TmdbId,
@@ -89,6 +95,12 @@ public class TvShowService(
                     { Length: > 0 } unexpectedOnRead)
             {
                 return StaleTrailers(show.Id, unexpectedOnRead);
+            }
+
+            if (request.Change.Services is not null &&
+                !PlayableServicesChangeApplier.TryValidate(request.Change.Services, out var servicesError))
+            {
+                return new TvShowUpdateResult(TvShowUpdateStatus.BadRequest, servicesError);
             }
 
             CanonicalIdChangeApplier.Apply(
@@ -260,6 +272,10 @@ public class TvShowService(
             }
 
             show.Trailers = latest.TvShow.Trailers;
+            // Links are applied to the stored map, so one written since the show was read is kept.
+            show.Services = change.Services is null
+                ? latest.TvShow.Services
+                : PlayableServicesChangeApplier.Apply(latest.TvShow.Services, change.Services);
             if (change.Trailers is not null)
             {
                 var unexpected = TvShowTrailerChangeApplier.TrailerIdsTheClientDidNotList(

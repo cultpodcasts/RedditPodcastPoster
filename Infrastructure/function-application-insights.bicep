@@ -7,17 +7,29 @@ param suffix string = uniqueString(resourceGroup().id)
 var logAnalyticsName = 'loganalytics-${suffix}'
 var applicationInsightsName = 'ai-${suffix}'
 
+var logAnalyticsProperties = {
+  sku: {
+    name: 'PerGB2018'
+  }
+  retentionInDays: 30
+  workspaceCapping: {
+    dailyQuotaGb: json('0.2')
+  }
+}
+
 resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: logAnalyticsName
   location: location
-  properties: {
-    sku: {
-      name: 'PerGB2018'
-    }
-    retentionInDays: 30
-    workspaceCapping: {
-      dailyQuotaGb: json('0.2') 
-    }
+  properties: logAnalyticsProperties
+}
+
+// A module, because the transformation rule needs the workspace to exist before the workspace can point at it.
+module logAnalyticsWorkspaceTransforms 'log-analytics-workspace-transforms.bicep' = {
+  name: 'log-analytics-workspace-transforms'
+  params: {
+    location: location
+    workspaceName: logAnalyticsWorkspace.name
+    workspaceProperties: logAnalyticsProperties
   }
 }
 

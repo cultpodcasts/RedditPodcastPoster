@@ -16,7 +16,9 @@ public abstract class PlayableFieldsChangeRequest
     [JsonPropertyName("description")]
     public string? Description { get; set; }
 
-    /// <summary>Calendar date <c>yyyy-MM-dd</c>. Anything else is a 400.</summary>
+    /// <summary>
+    /// Calendar date <c>yyyy-MM-dd</c>; a news report also takes a year <c>yyyy</c> (#2024). Anything else is a 400.
+    /// </summary>
     [JsonPropertyName("release")]
     public string? Release { get; set; }
 
@@ -45,6 +47,14 @@ public abstract class PlayableFieldsChangeRequest
     /// </summary>
     [JsonPropertyName("unBluesky")]
     public bool? UnBluesky { get; set; }
+
+    /// <summary>
+    /// Curator confirms the X post was deleted by hand (after an un-tweet that X quota blocked): clears the tweeted
+    /// state and the stored tweet id without calling X. Idempotent (nothing tweeted: no change). Wins over
+    /// <c>tweeted: false</c> in the same body, so it never triggers a delete.
+    /// </summary>
+    [JsonPropertyName("markUnTweeted")]
+    public bool? MarkUnTweeted { get; set; }
 
     [JsonPropertyName("explicit")]
     public bool? Explicit { get; set; }

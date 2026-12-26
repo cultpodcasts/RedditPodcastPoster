@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="AutoFixture" Version="4.18.1" />
     <PackageReference Include="FluentAssertions" Version="8.11.0" />
     <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
@@ -32,6 +33,9 @@
     <ProjectReference Include="..\D1SearchReconcile\D1SearchReconcile.csproj" />
     <ProjectReference Include="..\Index\Index.csproj" />
     <ProjectReference Include="..\Poster\Poster.csproj" />
+    <ProjectReference Include="..\RemovedContentReport\RemovedContentReport.csproj" />
+    <ProjectReference Include="..\EpisodeLanguageRedetectReport\EpisodeLanguageRedetectReport.csproj" />
+    <ProjectReference Include="..\EpisodeLanguageRedetectApply\EpisodeLanguageRedetectApply.csproj" />
     <ProjectReference Include="..\SubmitUrl\SubmitUrl.csproj" />
     <ProjectReference Include="..\TvShowEpisodeListDiff\TvShowEpisodeListDiff.csproj" />
   </ItemGroup>

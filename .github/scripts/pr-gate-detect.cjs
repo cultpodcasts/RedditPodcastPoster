@@ -3,7 +3,8 @@
 // heavy `build` job (dotnet.yml), and whether a merge-from-main tip that still needs build+test
 // can skip the episode-domain coverage gate (~2 min of a second instrumented test pass).
 //
-// skip_heavy=true only when ALL of these hold:
+// skip_heavy=true when EITHER (#1958) every file in the PR is on the PR-wide non-build allowlist
+// (isPrNonBuildPath; any tip shape; an unreadable list never skips), OR ALL of these hold (#1555):
 //   1. the PR tip is a chain of PURE merge-from-base commits (see merge-only-tip.cjs);
 //   2. the chain sits on top of a first-parent commit whose required check-run `gate` (PR gate
 //      workflow, GitHub Actions app) already concluded `success` (that gate built and tested the
@@ -40,8 +41,10 @@ const { walkMergeOnlyChain } = require('./merge-only-tip.cjs');
 const GATE_CHECK_NAME = 'gate';
 
 // Paths that cannot change what the build, tests, coverage gate or unit-test guardrails see.
-// Deny first: docs/contracts/** is compared against a generated copy by the build.
-const DENY_PATTERNS = [/^docs\/contracts\//];
+// Deny first: docs/contracts/** is compared against a generated copy by the build, and the tests read
+// docs/episode-language.md (CatalogueLanguageWordListReviewRules). Keep this in step with any test that
+// reads a repo file: pr-gate-detect.test.cjs scans the C# sources and fails when one is missed.
+const DENY_PATTERNS = [/^docs\/contracts\//, /^docs\/episode-language\.md$/];
 const NON_BUILD_PATTERNS = [
   /^docs\//,
   /^\.cursor\//,
@@ -49,6 +52,29 @@ const NON_BUILD_PATTERNS = [
   /^\.github\/ISSUE_TEMPLATE\//,
   /\.md$/i,
 ];
+
+// PR-wide skip (#1958): a PR none of whose files can change what restore/build/test/Pester see skips `build`
+// whatever its tip looks like. This is a POSITIVE allowlist (anything unlisted runs the build), wider than
+// NON_BUILD_PATTERNS for exactly two areas that the merge-from-main rule above keeps on the full build:
+//   - Infrastructure/** (bicep is verified by the `bicep` job, which always runs), EXCEPT the bicep files that C#
+//     tests read from disk (QueueTriggerDeclarationRules, ActivityBookingTtlRules): INFRA_READ_BY_TESTS;
+//   - .github/workflows/** (verified by the `actionlint` job, which always runs), EXCEPT dotnet.yml (it IS the
+//     build) and pr-gate.yml (it is the gate).
+// Not allowlisted, so they run the build: any *.cs / *.csproj / *.slnx / *.props / *.targets / global.json /
+// nuget.config / *.json / scripts/** (Pester + guardrail inputs) / contracts/** / plans/** and every unknown path.
+const INFRA_READ_BY_TESTS = [
+  /^Infrastructure\/functions\.bicep$/,
+  /^Infrastructure\/cosmos-db\.bicep$/,
+  /^Infrastructure\/cosmos-db-diagnostics\.bicep$/,
+  /^Infrastructure\/function-application-insights\.bicep$/,
+  /^Infrastructure\/log-analytics-workspace-transforms\.bicep$/,
+];
+const PR_EXTRA_NON_BUILD_PATTERNS = [
+  /^Infrastructure\//,
+  /^\.github\/workflows\/(?!dotnet\.yml$|pr-gate\.yml$)[^/]+\.ya?ml$/,
+];
+// Fails closed at this many files: the pulls files API stops at 3000.
+const MAX_PR_FILES = 3000;
 
 // The coverage gate's own inputs. A merged-in change here is never judged by the prior green gate
 // (which ran the old script/baselines), so the tip must run coverage.
@@ -69,6 +95,31 @@ function isNonBuildPath(path) {
   const p = String(path || '');
   if (!p || DENY_PATTERNS.some((re) => re.test(p))) return false;
   return NON_BUILD_PATTERNS.some((re) => re.test(p));
+}
+
+// True when changing `path` cannot affect the heavy build wherever it appears in a PR (#1958).
+function isPrNonBuildPath(path) {
+  const p = String(path || '');
+  if (!p || DENY_PATTERNS.some((re) => re.test(p)) || INFRA_READ_BY_TESTS.some((re) => re.test(p))) return false;
+  return NON_BUILD_PATTERNS.some((re) => re.test(p)) || PR_EXTRA_NON_BUILD_PATTERNS.some((re) => re.test(p));
+}
+
+// Build-affecting paths across a PR's file list ({ filename, previous_filename? }). A rename counts both
+// ends (moving a .cs file into docs/ still changes the build). An empty or malformed list is unknown (fail closed).
+function prBuildAffectingPaths(files) {
+  if (!Array.isArray(files) || files.length === 0) return ['<unknown paths>'];
+  const out = new Set();
+  for (const f of files) {
+    const names = [f && f.filename, f && f.previous_filename].filter((n) => n !== undefined && n !== null);
+    if (!names.length) out.add('<unknown paths>');
+    for (const n of names) if (!isPrNonBuildPath(n)) out.add(n);
+  }
+  return [...out].sort();
+}
+
+// Every file the PR changes (base...head), paginated.
+async function listPrFiles({ github, owner, repo, number }) {
+  return github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number, per_page: 100 });
 }
 
 // Paths from the walked hops that are NOT on the allowlist. A hop with no `paths` array is
@@ -95,9 +146,25 @@ async function hasGreenGate({ github, owner, repo, sha }) {
 }
 
 // Pure-ish decision; resolves { skip, skipCoverage, reason }.
-async function decide({ github, owner, repo, baseRef, headSha, walk = walkMergeOnlyChain, green = hasGreenGate }) {
+async function decide({ github, owner, repo, baseRef, headSha, number, walk = walkMergeOnlyChain, green = hasGreenGate, files = listPrFiles }) {
   if (!headSha || !baseRef) {
     return { skip: false, skipCoverage: false, reason: 'pull request head or base unknown' };
+  }
+  // #1958: no C#/build-affecting file anywhere in the PR (any tip shape). Any error or doubt falls through
+  // to the merge-from-base logic below, which itself fails closed to the full build.
+  if (number) {
+    try {
+      const list = await files({ github, owner, repo, number });
+      if (Array.isArray(list) && list.length > 0 && list.length < MAX_PR_FILES && prBuildAffectingPaths(list).length === 0) {
+        return {
+          skip: true,
+          skipCoverage: false,
+          reason: `no C#/build-affecting file in the PR (${list.length} file${list.length === 1 ? '' : 's'}, all non-build paths)`,
+        };
+      }
+    } catch {
+      // fall through: an unreadable file list is never a reason to skip
+    }
   }
   let result;
   try {
@@ -147,11 +214,11 @@ async function decide({ github, owner, repo, baseRef, headSha, walk = walkMergeO
   };
 }
 
-async function run({ github, context, core, walk, green }) {
+async function run({ github, context, core, walk, green, files }) {
   const pr = context.payload && context.payload.pull_request;
   const { owner, repo } = context.repo;
   const { skip, skipCoverage, reason } = pr
-    ? await decide({ github, owner, repo, baseRef: pr.base && pr.base.ref, headSha: pr.head && pr.head.sha, walk, green })
+    ? await decide({ github, owner, repo, baseRef: pr.base && pr.base.ref, headSha: pr.head && pr.head.sha, number: pr.number, walk, green, files })
     : { skip: false, skipCoverage: false, reason: 'not a pull_request event' };
   core.setOutput('skip_heavy', skip ? 'true' : 'false');
   core.setOutput('skip_coverage', skipCoverage ? 'true' : 'false');
@@ -168,5 +235,5 @@ async function run({ github, context, core, walk, green }) {
 }
 
 module.exports = {
-  GATE_CHECK_NAME, GATE_APP_SLUG, isNonBuildPath, isCoverageMachineryPath, buildAffectingPaths, hasGreenGate, decide, run,
+  GATE_CHECK_NAME, GATE_APP_SLUG, isNonBuildPath, isPrNonBuildPath, prBuildAffectingPaths, listPrFiles, INFRA_READ_BY_TESTS, isCoverageMachineryPath, buildAffectingPaths, hasGreenGate, decide, run,
 };

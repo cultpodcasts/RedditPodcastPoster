@@ -46,7 +46,6 @@ public class Tweet(
         {
             await tweeter.Tweet(
                 indexerContext is { SkipYouTubeUrlResolving: false, YouTubeError: false },
-                indexerContext is { SkipSpotifyUrlResolving: false, SpotifyError: false },
                 indexerContext.RecentEpisodeCandidates);
             logger.LogInformation("Tweet executed");
         }

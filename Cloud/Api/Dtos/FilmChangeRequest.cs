@@ -122,4 +122,12 @@ public class FilmChangeRequest : PublisherFieldsChangeRequest
     /// </summary>
     [JsonPropertyName("unBluesky")]
     public bool? UnBluesky { get; set; }
+
+    /// <summary>
+    /// Curator confirms the X post was deleted by hand (after an un-tweet that X quota blocked): clears the tweeted
+    /// state and the stored tweet id without calling X. Idempotent (nothing tweeted: no change). Wins over
+    /// <c>tweeted: false</c> in the same body, so it never triggers a delete.
+    /// </summary>
+    [JsonPropertyName("markUnTweeted")]
+    public bool? MarkUnTweeted { get; set; }
 }

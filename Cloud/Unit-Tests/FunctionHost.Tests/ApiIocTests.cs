@@ -16,6 +16,7 @@ using Api.Handlers.Subjects;
 using Api.Handlers.SubmitUrl;
 using Api.Handlers.SupportedLanguages;
 using Api.Handlers.TitleCasingRules;
+using Api.Handlers.XPostOrder;
 using FluentAssertions;
 using Xunit;
 
@@ -26,6 +27,7 @@ public class ApiIocTests
     public static IEnumerable<object[]> EntryPoints =>
     [
         [typeof(IGetPodcastHandler)],
+        [typeof(IGetPodcastMergePreviewHandler)],
         [typeof(IPostPodcastHandler)],
         [typeof(IGetTvShowHandler)],
         [typeof(IPostTvShowHandler)],
@@ -67,6 +69,9 @@ public class ApiIocTests
         [typeof(IPostDiscoveryCurationHandler)],
         [typeof(IGetDiscoveryScheduleHandler)],
         [typeof(IPutDiscoveryScheduleHandler)],
+        [typeof(IGetXPostOrderHandler)],
+        [typeof(IPutXPostOrderHandler)],
+        [typeof(IGetXPostQueueHandler)],
         [typeof(IGetSupportedLanguagesHandler)],
         [typeof(IPostSupportedLanguagesHandler)],
         [typeof(IDeleteSupportedLanguagesHandler)],

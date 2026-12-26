@@ -42,7 +42,8 @@ public class UrlSubmitter(
             // An item moved out of a podcast (to a film, film trailer, TV episode or news report) keeps its
             // YouTube / Spotify / Apple URL there, and its episode row is gone. Re-submitting that URL must not
             // re-create the podcast episode (#1089). Same ownership rule as the indexer and discovery.
-            var catalogueOwner = await catalogueOwnershipGuard.FindOwner(url, CancellationToken.None);
+            var catalogueOwner = await SlowStepTimer.Run(logger, "catalogue-owner-check",
+                () => catalogueOwnershipGuard.FindOwner(url, CancellationToken.None));
             if (catalogueOwner is { AlwaysStopsSubmit: true })
             {
                 // Films and trailers (film or TV show) have no podcast-platform resubmit path, so such an owner always stops here.
@@ -64,10 +65,12 @@ public class UrlSubmitter(
             {
                 if (submitOptions.PodcastId != null)
                 {
-                    podcast = await podcastRepository.GetPodcast(submitOptions.PodcastId.Value);
+                    podcast = await SlowStepTimer.Run(logger, "podcast-lookup",
+                        () => podcastRepository.GetPodcast(submitOptions.PodcastId.Value));
                     if (podcast == null && routesToParents)
                     {
-                        parent = await catalogueParentLookup.FindById(submitOptions.PodcastId.Value);
+                        parent = await SlowStepTimer.Run(logger, "parent-lookup",
+                            () => catalogueParentLookup.FindById(submitOptions.PodcastId.Value));
                     }
 
                     if (podcast == null && parent == null)
@@ -80,9 +83,8 @@ public class UrlSubmitter(
                 }
                 else if (!string.IsNullOrWhiteSpace(submitOptions.PodcastName))
                 {
-                    var matches = await PodcastNameAttachLookup.FindByName(
-                        podcastRepository,
-                        submitOptions.PodcastName);
+                    var matches = await SlowStepTimer.Run(logger, "podcast-lookup",
+                        () => PodcastNameAttachLookup.FindByName(podcastRepository, submitOptions.PodcastName));
                     if (matches.Count > 1)
                     {
                         logger.LogWarning(
@@ -99,7 +101,8 @@ public class UrlSubmitter(
                     if (podcast == null && routesToParents)
                     {
                         // No podcast has the name: target a news organisation or TV show with it.
-                        parent = await catalogueParentLookup.FindByName(submitOptions.PodcastName);
+                        parent = await SlowStepTimer.Run(logger, "parent-lookup",
+                            () => catalogueParentLookup.FindByName(submitOptions.PodcastName));
                     }
                 }
                 else
@@ -111,7 +114,8 @@ public class UrlSubmitter(
                             ? pair
                             : null;
                     var route = precomputed?.OwnerRoute
-                        ?? await episodeUrlRouter.RouteByOwner(url, indexingContext);
+                        ?? await SlowStepTimer.Run(logger, "owner-route",
+                            () => episodeUrlRouter.RouteByOwner(url, indexingContext));
                     owner = route.Owner;
                     podcast = route.Podcast;
                     parent = route.Parent;
@@ -129,7 +133,8 @@ public class UrlSubmitter(
             if (podcast == null && parent == null && routesToParents && !ownerRouted)
             {
                 // Never create a podcast for a channel / show a news organisation or TV show owns.
-                parent = await episodeUrlRouter.FindOwningParent(url, owner, indexingContext);
+                parent = await SlowStepTimer.Run(logger, "parent-lookup",
+                    () => episodeUrlRouter.FindOwningParent(url, owner, indexingContext));
             }
 
             if (catalogueOwner != null && CatalogueOwnershipGuard.Blocks(catalogueOwner, parent))
@@ -154,19 +159,20 @@ public class UrlSubmitter(
                 logger.LogInformation(
                     "Submit of '{Url}' routed to {Kind} '{ParentName}' ({ParentId}).",
                     url, parent.Kind, parent.Parent.Name, parent.Parent.Id);
-                return await catalogueParentSubmitter.Submit(parent, url, indexingContext, submitOptions);
+                return await SlowStepTimer.Run(logger, "parent-submit",
+                    () => catalogueParentSubmitter.Submit(parent, url, indexingContext, submitOptions));
             }
 
             // The owner-routed branch reuses the caller's categorisation when it has one (#1697): the same podcast input.
             var categorisedItem = ownerRouted && precomputedCategorised is not null
                 ? precomputedCategorised
-                : await urlCategoriser.Categorise(
+                : await SlowStepTimer.Run(logger, "categorise", () => urlCategoriser.Categorise(
                     podcast,
                     url,
                     indexingContext,
                     submitOptions.MatchOtherServices,
                     submitOptions.PrefetchedMeta,
-                    forceMetaExtract: submitOptions.RefreshMeta);
+                    forceMetaExtract: submitOptions.RefreshMeta));
 
             if (submitContentTypes?.Value?.Enabled == true && submitOptions.ClassificationSignals is null)
             {
@@ -176,7 +182,8 @@ public class UrlSubmitter(
                 };
             }
 
-            var submitResult = await categorisedItemProcessor.ProcessCategorisedItem(categorisedItem, submitOptions);
+            var submitResult = await SlowStepTimer.Run(logger, "process-categorised-item",
+                () => categorisedItemProcessor.ProcessCategorisedItem(categorisedItem, submitOptions));
 
             if (submitResult.EpisodeResult is SubmitResultState.Created or SubmitResultState.Enriched)
             {
@@ -282,7 +289,8 @@ public class UrlSubmitter(
                 $"Only Spotify, YouTube, Apple Podcasts, or a recognised streaming service URL can be filed as a TvShowEpisode or NewsReport (under {target.Kind}); got '{url}'.");
         }
 
-        var parent = await catalogueParentLookup.FindById(target.Kind, target.Id);
+        var parent = await SlowStepTimer.Run(logger, "parent-lookup",
+            () => catalogueParentLookup.FindById(target.Kind, target.Id));
         if (parent == null)
         {
             logger.LogWarning("Submit of '{Url}' targeted {Kind} '{ParentId}' which does not exist.", url, target.Kind,
@@ -313,6 +321,7 @@ public class UrlSubmitter(
 
         logger.LogInformation("Submit of '{Url}' filed under {Kind} '{ParentName}' ({ParentId}) by the curator.",
             url, parent.Kind, parent.Parent.Name, parent.Parent.Id);
-        return await catalogueParentSubmitter.Submit(parent, url, indexingContext, submitOptions);
+        return await SlowStepTimer.Run(logger, "parent-submit",
+            () => catalogueParentSubmitter.Submit(parent, url, indexingContext, submitOptions));
     }
 }

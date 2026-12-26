@@ -19,7 +19,7 @@ public class D1SearchDocumentRules
     private static readonly HashSet<string> WorkerKeys =
     [
         "id", "contentKind", "title", "seriesName", "newsShowId", "newsShowName", "description", "release", "duration", "spotifyId", "appleId",
-        "podcastAppleId", "youtubeId", "bbc", "internetArchive", "svc", "subjects", "image", "trailers", "youTubeAlternates",
+        "podcastAppleId", "podcastSpotifyId", "podcastYouTubeId", "youtubeId", "bbc", "internetArchive", "svc", "subjects", "image", "trailers", "youTubeAlternates",
         "alternativeTitles", "imdbId", "tmdbId", "tvdbId", "seriesImdbId", "seriesTmdbId", "seriesTvdbId", "lang",
         "guests", "publisherSearchTerms", "episodeSearchTerms", "modifiedAt"
     ];
@@ -217,5 +217,54 @@ public class D1SearchDocumentRules
 
         // Assert
         exclude.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "A D1 podcast-episode document carries the parent podcast's Spotify show id and main YouTube channel id, and " +
+        "sends a blank one as absent, because #1706 lets search return a podcast id for every service.")]
+    public void episode_document_carries_parent_podcast_spotify_and_youtube_channel_ids()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p =>
+        {
+            p.SpotifyId = "4mhwtKjyV3b5JgS2Ck7yqB";
+            p.YouTubeChannelId = "UCabcdefghijklmnopqrstuv";
+        });
+        var episode = _fixture.CreateEpisode();
+        var blankPodcast = _fixture.CreatePodcast(p =>
+        {
+            p.SpotifyId = " ";
+            p.YouTubeChannelId = string.Empty;
+        });
+
+        // Act
+        var document = D1SearchDocuments.For(podcast, episode);
+        var blankDocument = D1SearchDocuments.For(blankPodcast, episode);
+        var json = JsonSerializer.SerializeToElement(document);
+
+        // Assert
+        document.PodcastSpotifyId.Should().Be("4mhwtKjyV3b5JgS2Ck7yqB");
+        document.PodcastYouTubeId.Should().Be("UCabcdefghijklmnopqrstuv");
+        blankDocument.PodcastSpotifyId.Should().BeNull();
+        blankDocument.PodcastYouTubeId.Should().BeNull();
+        json.GetProperty("podcastSpotifyId").GetString().Should().Be("4mhwtKjyV3b5JgS2Ck7yqB");
+        json.GetProperty("podcastYouTubeId").GetString().Should().Be("UCabcdefghijklmnopqrstuv");
+    }
+
+    [Fact(DisplayName =
+        "A D1 film, TV or news document carries no parent podcast Spotify or YouTube id, because only a podcast episode " +
+        "has a parent podcast.")]
+    public void non_podcast_documents_carry_no_podcast_ids()
+    {
+        // Arrange
+        var film = new Film(_fixture.CreateTitle());
+        film.SetRelease(CatalogueRelease.FromDateTimeUtc(DateTime.UtcNow));
+
+        // Act
+        var document = D1SearchDocuments.For(film);
+
+        // Assert
+        document.PodcastSpotifyId.Should().BeNull();
+        document.PodcastYouTubeId.Should().BeNull();
     }
 }

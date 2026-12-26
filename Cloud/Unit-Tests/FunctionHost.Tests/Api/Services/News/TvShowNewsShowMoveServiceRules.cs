@@ -17,6 +17,7 @@ using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Search.Models;
@@ -762,12 +763,13 @@ public class TvShowNewsShowMoveServiceRules
     }
 
     [Theory(DisplayName =
-        "A move that is refused or fails before the TV rows go (unknown TV show, unknown or removed organisation, news show name clash, trailers, search failure) writes no tv redirect.")]
+        "A move that is refused or fails before the TV rows go (unknown TV show, unknown or removed organisation, news show name clash, trailers, watch links, search failure) writes no tv redirect.")]
     [InlineData("unknown-tv-show")]
     [InlineData("unknown-organisation")]
     [InlineData("removed-organisation")]
     [InlineData("name-clash")]
     [InlineData("trailers")]
+    [InlineData("watch-links")]
     [InlineData("search-failure")]
     public async Task refused_move_writes_no_redirect(string scenario)
     {
@@ -778,6 +780,15 @@ public class TvShowNewsShowMoveServiceRules
             if (scenario == "trailers")
             {
                 s.Trailers = [new TvShowTrailer { Id = _fixture.CreateGuid(), Url = new Uri("https://example.test/trailer") }];
+            }
+
+            // A news show cannot hold them, so the move would drop them (RPP #1895).
+            if (scenario == "watch-links")
+            {
+                s.Services = new Dictionary<string, ServiceLink>
+                {
+                    ["netflix"] = new() { Url = new Uri("https://www.netflix.com/title/81000001") }
+                };
             }
         });
         SeedEpisode(show);

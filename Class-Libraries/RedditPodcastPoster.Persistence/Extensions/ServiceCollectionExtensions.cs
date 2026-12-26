@@ -177,6 +177,14 @@ public static class ServiceCollectionExtensions
                     new ParentKindTransferJobStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentKindTransferJobsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentKindTransferJobStore>>()))
+                .AddSingleton<IBacklogConfirmJobStore>(s =>
+                    new BacklogConfirmJobStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateBacklogConfirmJobsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BacklogConfirmJobStore>>()))
+                .AddSingleton<IDiscoveryIdentityHoldStore>(s =>
+                    new DiscoveryIdentityHoldStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateDiscoveryIdentityHoldsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<DiscoveryIdentityHoldStore>>()))
                 .AddSingleton<IFilmSearchPushWatermarkStore>(s =>
                     new FilmSearchPushWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
@@ -193,6 +201,12 @@ public static class ServiceCollectionExtensions
                     new XOAuth2TokenStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<XOAuth2TokenStore>>()))
+                .AddSingleton<IXPostCuratorOrderStore>(s =>
+                    new XPostCuratorOrderStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
+                .AddSingleton<IXDailyPostSpendStore>(s =>
+                    new XDailyPostSpendStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
                 .AddSingleton<IXApiRateLimitStore>(s =>
                     new XApiRateLimitStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
@@ -231,7 +245,9 @@ public static class ServiceCollectionExtensions
             return services
                 .AddSingleton<IEliminationTermsProviderFactory, EliminationTermsProviderFactory>()
                 .AddSingleton<IAsyncInstance<IEliminationTermsProvider>>(s =>
-                    new AsyncInstance<IEliminationTermsProvider>(s.GetRequiredService<IEliminationTermsProviderFactory>()))
+                    new ExpiringEliminationTermsProvider(
+                        s.GetRequiredService<IEliminationTermsProviderFactory>(),
+                        s.GetService<TimeProvider>() ?? TimeProvider.System))
                 .AddStartupWarmer<EliminationTermsStartupWarmer>();
         }
 

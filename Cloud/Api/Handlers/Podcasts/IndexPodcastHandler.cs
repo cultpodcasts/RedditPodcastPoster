@@ -11,23 +11,66 @@ namespace Api.Handlers.Podcasts;
 
 public class IndexPodcastHandler(
     IPodcastIndexService podcastIndexService,
+    IPodcastBacklogConfirmEnqueueService backlogConfirmEnqueueService,
+    IPodcastBacklogConfirmStatusService backlogConfirmStatusService,
     ILogger<IndexPodcastHandler> logger) : IIndexPodcastHandler
 {
     public Task<HttpResponseData> Handle(
         IHandlerContext ctx,
         string podcastName,
         CancellationToken c) =>
-        Respond(ctx, () => podcastIndexService.IndexAsync(podcastName, c), CatalogueIndexRejection.TimedOutMessage, c);
+        Respond(ctx, () => podcastIndexService.IndexAsync(podcastName, c), c);
 
-    public Task<HttpResponseData> HandleBacklog(
+    /// <summary>
+    /// Command (#1668): accepts the backlog confirm and returns 202 with the job id; the work runs in a durable background
+    /// job and the client GETs the status route. Nothing is indexed inside the request (#1858).
+    /// </summary>
+    public async Task<HttpResponseData> HandleBacklog(
         IHandlerContext ctx,
         PodcastBacklogIndexRequest request,
-        CancellationToken c) =>
-        Respond(
-            ctx,
-            () => podcastIndexService.IndexBacklogAsync(request.PodcastName, c, request.RequirePreview),
-            CatalogueIndexRejection.BacklogTimedOutMessage,
-            c);
+        CancellationToken c)
+    {
+        var result = await backlogConfirmEnqueueService.EnqueueAsync(request, c);
+        return result.Status switch
+        {
+            PodcastBacklogConfirmEnqueueStatus.Queued =>
+                await ctx.Accepted(result.ToDto(), c),
+            PodcastBacklogConfirmEnqueueStatus.NotFound =>
+                await ctx.NotFound(new IndexPodcastResponse { IndexStatus = IndexStatus.NotFound }, c),
+            PodcastBacklogConfirmEnqueueStatus.NotPerformed =>
+                await ctx.BadRequest(new IndexPodcastResponse { IndexStatus = IndexStatus.NotPerformed }, c),
+            PodcastBacklogConfirmEnqueueStatus.AlreadyRunning =>
+                await ctx.Conflict(new CatalogueIndexRejection
+                {
+                    Reason = CatalogueIndexRejection.IndexingInProgress,
+                    Message = CatalogueIndexRejection.IndexingInProgressMessage
+                }, c),
+            PodcastBacklogConfirmEnqueueStatus.PreviewExpired =>
+                await ctx.Conflict(new CatalogueIndexRejection
+                {
+                    Reason = CatalogueIndexRejection.PreviewExpired,
+                    Message = CatalogueIndexRejection.PreviewExpiredMessage
+                }, c),
+            _ => await ctx.InternalError(ApiErrorResponse.Failure("Unable to start the backlog index"), c)
+        };
+    }
+
+    /// <summary>Query: the backlog-confirm job of the podcast (#1668). Reads only.</summary>
+    public async Task<HttpResponseData> HandleBacklogStatus(
+        IHandlerContext ctx,
+        string podcastName,
+        CancellationToken c)
+    {
+        var result = await backlogConfirmStatusService.GetAsync(podcastName, c);
+        return result.Status switch
+        {
+            PodcastBacklogConfirmJobQueryStatus.NotFound =>
+                await ctx.NotFound(new IndexPodcastResponse { IndexStatus = IndexStatus.NotFound }, c),
+            PodcastBacklogConfirmJobQueryStatus.NotPerformed =>
+                await ctx.BadRequest(new IndexPodcastResponse { IndexStatus = IndexStatus.NotPerformed }, c),
+            _ => await ctx.Ok(result.ToDto(), c)
+        };
+    }
 
     /// <summary>Query: counts what a backlog Index would add. Saves nothing to the catalogue (keeps a 10-minute preview hand-off in IndexPreviewHandoffs).</summary>
     public async Task<HttpResponseData> HandleBacklogPreview(
@@ -67,7 +110,6 @@ public class IndexPodcastHandler(
     private async Task<HttpResponseData> Respond(
         IHandlerContext ctx,
         Func<Task<PodcastIndexResult>> index,
-        string timedOutMessage,
         CancellationToken c)
     {
         var result = await index();
@@ -96,7 +138,7 @@ public class IndexPodcastHandler(
                 await ctx.Json(HttpStatusCode.GatewayTimeout, new CatalogueIndexRejection
                 {
                     Reason = CatalogueIndexRejection.TimedOut,
-                    Message = timedOutMessage
+                    Message = CatalogueIndexRejection.TimedOutMessage
                 }, c),
             PodcastIndexStatus.Failed =>
                 await ctx.InternalError(ApiErrorResponse.Failure("Unable to index podcast"), c),

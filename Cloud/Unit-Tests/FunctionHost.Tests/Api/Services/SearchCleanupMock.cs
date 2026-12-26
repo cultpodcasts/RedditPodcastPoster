@@ -23,10 +23,14 @@ public sealed class SearchCleanupMock
             .ReturnsAsync(Response.FromValue(
                 SearchModelFactory.IndexDocumentsResult([SearchModelFactory.IndexingResult("id", null, true, 200)]),
                 Mock.Of<Response>()));
-        Cleanup = new EpisodeSearchIndexCleanup(Client.Object, NullLogger<EpisodeSearchIndexCleanup>.Instance);
+        D1 = Mock.Of<RedditPodcastPoster.EntitySearchIndexer.D1Search.ID1SearchSyncClient>();
+        Cleanup = new EpisodeSearchIndexCleanup(Client.Object, D1, NullLogger<EpisodeSearchIndexCleanup>.Instance);
     }
 
     public EpisodeSearchIndexCleanup Cleanup { get; }
+
+    /// <summary>The D1 sync client the cleanup mirrors deletes to (loose mock; read it with <c>Mock.Get</c>).</summary>
+    public RedditPodcastPoster.EntitySearchIndexer.D1Search.ID1SearchSyncClient D1 { get; }
 
     /// <summary>Every delete call's keys, in order.</summary>
     public List<string[]> DeleteBatches { get; } = [];

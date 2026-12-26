@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Models;
 
@@ -48,6 +49,19 @@ public class SubmitUrlRequest
     /// pre-#1416 behaviour (create a new episode) whatever decision the body carries.
     /// </summary>
     public bool CanResolveServiceLinkConflict { get; set; }
+
+    /// <summary>
+    /// Set by <c>SubmitUrlController</c> from the <c>X-Submit-Staging: 1</c> request header; never mapped from the request
+    /// body (#1813). <c>PostSubmitUrlHandler</c> also sets it for every caller without the <c>curate</c> scope while
+    /// <c>submitStaging:Enabled</c> is on (#1864). With the flag on it stages the submit instead of persisting it.
+    /// </summary>
+    public bool StageRequested { get; set; }
+
+    /// <summary>
+    /// Set by <c>PostSubmitUrlHandler</c> from the caller's token (subject and <c>curate</c> or <c>submit</c> scope); never
+    /// mapped from the request body (#1813). Null when the token carries no subject.
+    /// </summary>
+    public StagedSubmissionSubmitter? StagingSubmitter { get; set; }
 
     /// <summary>
     /// Isolated <c>required Uri</c> only means the JSON property was present.

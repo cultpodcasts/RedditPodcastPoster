@@ -16,6 +16,10 @@ public class DiscoverySubmissionReviewService(
     TimeProvider timeProvider,
     ILogger<DiscoverySubmissionReviewService> logger) : IDiscoverySubmissionReviewService
 {
+    /// <summary>#1909: the HTTP 409 message when a kind select names a film that holds a different Spotify / Apple link; the outcome carries the link.</summary>
+    public const string FilmLinkConflictMessage =
+        "A selected film already holds a different link for this item; nothing was attached. See the item errors for the conflicting link.";
+
     public const string ReviewSavedAction = "ReviewSaved";
     public const string ApplyStartedAction = "ApplyStarted";
     public const string AppliedAction = "Applied";
@@ -172,6 +176,50 @@ public class DiscoverySubmissionReviewService(
             Diff: CurrentDiff(submission));
     }
 
+    public const string SubjectSuggestionRemovedAction = "SubjectSuggestionRemoved";
+    private const int MaxRemoveSuggestionAttempts = 3;
+
+    public async Task<DiscoverySubmissionCommandResult> RemoveSubjectSuggestion(Guid submissionId, Guid suggestionId,
+        SupervisionCaller caller, CancellationToken c)
+    {
+        // No etag from the client: removal is idempotent and independent of other edits, so it re-reads on a 412.
+        for (var attempt = 1; attempt <= MaxRemoveSuggestionAttempts; attempt++)
+        {
+            var submission = await discoverySubmissionsRepository.GetById(submissionId, c);
+            if (submission == null)
+            {
+                return new(DiscoverySubmissionCommandStatus.NotFound);
+            }
+
+            if (!DiscoverySubmissionRules.CanReview(caller, submission))
+            {
+                return new(DiscoverySubmissionCommandStatus.Forbidden);
+            }
+
+            if (!DiscoverySubmissionRules.IsReviewable(submission))
+            {
+                return new(DiscoverySubmissionCommandStatus.Conflict, $"Submission is {submission.Status}.");
+            }
+
+            if (submission.SubjectSuggestions?.Any(x => x.Id == suggestionId) != true)
+            {
+                return new(DiscoverySubmissionCommandStatus.Ok, ETag: submission.ETag,
+                    SubmissionStatus: submission.Status);
+            }
+
+            var remaining = submission.SubjectSuggestions.Where(x => x.Id != suggestionId).ToArray();
+            submission.SubjectSuggestions = remaining.Length > 0 ? remaining : null;
+            AppendHistory(submission, caller.Subject, SubjectSuggestionRemovedAction);
+            var etag = await discoverySubmissionsRepository.TryReplace(submission, submission.ETag ?? "", c);
+            if (etag != null)
+            {
+                return new(DiscoverySubmissionCommandStatus.Ok, ETag: etag, SubmissionStatus: submission.Status);
+            }
+        }
+
+        return new(DiscoverySubmissionCommandStatus.Conflict, "Submission changed; retry.");
+    }
+
     public async Task<DiscoverySubmissionCommandResult> Apply(Guid submissionId,
         DiscoverySubmissionApplyRequest request, SupervisionCaller caller, CancellationToken c)
     {
@@ -307,6 +355,17 @@ public class DiscoverySubmissionReviewService(
             return await PersistApplyHold(submission, claimedETag, historyAtClaim,
                 new(DiscoverySubmissionCommandStatus.Invalid,
                     "select requires a recognised selectedKindKeys entry; the item was not created as a podcast.",
+                    Outcome: result.Outcome), terminal);
+        }
+
+        if (result.Status == DiscoveryCurationSubmitStatus.KindTargetConflict)
+        {
+            submission.Status = previousStatus;
+            EndInProgress(submission);
+            AppendHistory(submission, caller.Subject, "KindTargetConflict");
+            return await PersistApplyHold(submission, claimedETag, historyAtClaim,
+                new(DiscoverySubmissionCommandStatus.Conflict,
+                    FilmLinkConflictMessage,
                     Outcome: result.Outcome), terminal);
         }
 
@@ -491,6 +550,18 @@ public class DiscoverySubmissionReviewService(
                     result.Outcome, terminal),
                 DiscoverySubmissionCommandStatus.Invalid,
                 "select requires a recognised selectedKindKeys entry; the item was not created as a podcast.");
+        }
+
+        if (result.Status == DiscoveryCurationSubmitStatus.KindTargetConflict)
+        {
+            submission.Status = submission.StatusBeforeInProgress ?? submission.Status;
+            EndInProgress(submission);
+            AppendHistory(submission, caller.Subject, "KindTargetConflict");
+            return RetryHold(
+                await Finish(submission, claimedETag, historyAtClaim, DiscoverySubmissionOperation.Retry, caller,
+                    result.Outcome, terminal),
+                DiscoverySubmissionCommandStatus.Conflict,
+                FilmLinkConflictMessage);
         }
 
         if (result.Status == DiscoveryCurationSubmitStatus.IdentityDecisionRequired)

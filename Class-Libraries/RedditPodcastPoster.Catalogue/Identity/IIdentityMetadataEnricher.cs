@@ -17,6 +17,14 @@ public interface IIdentityMetadataEnricher
         string? imdbId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// As <see cref="FetchFilmAsync"/>, but null means TMDB answered and has no movie: a failed read throws.
+    /// </summary>
+    Task<TmdbMovieMetadata?> ReadFilmAsync(
+        int? tmdbId,
+        string? imdbId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>The TMDB series for the show's <c>tmdbId</c>, or for its <c>imdbId</c> when it has no TMDB id.</summary>
     Task<TmdbShowMetadata?> FetchTvShowAsync(
         int? tmdbId,

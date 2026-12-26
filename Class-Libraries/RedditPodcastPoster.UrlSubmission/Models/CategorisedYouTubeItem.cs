@@ -17,6 +17,9 @@ public sealed record CategorisedYouTubeItem(
     Uri? Image,
     string? PlaylistId)
 {
+    /// <summary>YouTube's declared audio language (defaultAudioLanguage), a creation-time signal only (#1926).</summary>
+    public string? DefaultAudioLanguage { get; init; }
+
     public ResolvedYouTubeItemInput ToAdapterInput() =>
         new(EpisodeId, EpisodeTitle, EpisodeDescription, Release, Duration, Url, Image);
 }

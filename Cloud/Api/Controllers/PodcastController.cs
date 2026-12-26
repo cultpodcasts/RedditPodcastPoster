@@ -11,6 +11,7 @@ using Api.Handlers.Episodes;
 using Api.Handlers.Podcasts;
 using Api.Middleware;
 using Api.Models;
+using Api.Services.Podcasts;
 using Azure.Diagnostics;
 
 namespace Api.Controllers;
@@ -20,6 +21,7 @@ public class PodcastController(
     IPostPodcastHandler postPodcastHandler,
     IPostPodcastKindTransferHandler postPodcastKindTransferHandler,
     IGetPodcastKindTransferStatusHandler getPodcastKindTransferStatusHandler,
+    IGetPodcastMergePreviewHandler getPodcastMergePreviewHandler,
     IIndexPodcastHandler indexPodcastHandler,
     IRenamePodcastHandler renamePodcastHandler,
     IPostPodcastNewsMoveHandler postPodcastNewsMoveHandler,
@@ -118,6 +120,24 @@ public class PodcastController(
             Unauthorised,
             ct);
 
+    /// <summary>
+    /// Admin-only query (#1668): the status of the podcast's backlog-confirm job (progress, Failed reason). The confirm
+    /// <see cref="IndexBacklog"/> only accepts (202) and runs in the background; the client polls this.
+    /// </summary>
+    [Function("PodcastIndexBacklogStatus")]
+    public Task<HttpResponseData> GetIndexBacklogStatus(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "podcast/index/{podcastName}/backlog/status")]
+        HttpRequestData req,
+        string podcastName,
+        CancellationToken ct
+    ) => HandleRequest(
+            req,
+            [BacklogIndexRole],
+            PodcastRouteNameNormalizer.Normalize(podcastName),
+            indexPodcastHandler.HandleBacklogStatus,
+            Unauthorised,
+            ct);
+
     [Function("PodcastGet")]
     public Task<HttpResponseData> GetByIdentifier(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "podcast/{podcastIdentifier}")]
@@ -172,6 +192,23 @@ public class PodcastController(
         {
             // Typed PodcastIndexBacklogPreview lost to this catch-all (App Insights #1629).
             return PreviewIndexBacklog(req, resolution.HandlerRequest.PodcastName!, ct);
+        }
+
+        if (resolution.ContinuesAs == PodcastGetContinuation.IndexBacklogStatus)
+        {
+            return GetIndexBacklogStatus(req, resolution.HandlerRequest.PodcastName!, ct);
+        }
+
+        if (resolution.ContinuesAs == PodcastGetContinuation.MergePreview)
+        {
+            // Typed PodcastMergePreview sorts after this catch-all (#2067). Same admin gate as that route.
+            return HandleRequest(req, [PodcastMergeController.PreviewRole], resolution.HandlerRequest.PodcastId!.Value,
+                getPodcastMergePreviewHandler.Handle, Unauthorised, ct);
+        }
+
+        if (resolution.ContinuesAs == PodcastGetContinuation.KindTransferStatus)
+        {
+            return GetKindTransferStatus(req, resolution.HandlerRequest.PodcastId!.Value, ct);
         }
 
         if (resolution.ContinuesAs == PodcastGetContinuation.GetWithEpisodeId)

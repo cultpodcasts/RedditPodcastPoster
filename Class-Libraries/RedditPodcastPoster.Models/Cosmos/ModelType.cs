@@ -125,5 +125,17 @@ public enum ModelType
     StagedSubmission = 40,
 
     [JsonPropertyName(nameof(D1SearchPushRetry))]
-    D1SearchPushRetry = 41
+    D1SearchPushRetry = 41,
+
+    [JsonPropertyName(nameof(BacklogConfirmJob))]
+    BacklogConfirmJob = 42,
+
+    [JsonPropertyName(nameof(DiscoveryIdentityHold))]
+    DiscoveryIdentityHold = 43,
+
+    [JsonPropertyName(nameof(XDailyPostSpend))]
+    XDailyPostSpend = 44,
+
+    [JsonPropertyName(nameof(XPostCuratorOrder))]
+    XPostCuratorOrder = 45
 }

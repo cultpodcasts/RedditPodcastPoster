@@ -78,7 +78,7 @@ public class CatalogueFullShowReadBudgetRules
     private static List<Item> Show(int count, int? targetIndex = null) =>
         Enumerable.Range(0, count)
             .Select(i => new Item($"id{i}", i == targetIndex ? Title : $"Unrelated Story {i} About Tidal Clocks",
-                Now.Date.AddDays(-7 * i)))
+                Now.Date.AddHours(-i)))
             .ToList();
 
     private static CatalogueLookup Lookup(EpisodeLookupFlow flow, DateTime released) =>
@@ -139,7 +139,7 @@ public class CatalogueFullShowReadBudgetRules
         var classifier = new PerCandidateCostClassifier(clock, TimeSpan.FromMilliseconds(250));
 
         // Act
-        var result = await Sut(clock, classifier).FindMatch(Lookup(EpisodeLookupFlow.Submit, Now.AddDays(-400)), source);
+        var result = await Sut(clock, classifier).FindMatch(Lookup(EpisodeLookupFlow.Submit, Now.Date.AddHours(-150)), source);
 
         // Assert
         result.Match.Should().BeNull();
@@ -188,7 +188,7 @@ public class CatalogueFullShowReadBudgetRules
         var logger = new RecordingLogger<CatalogueLookupExecutor>();
 
         // Act
-        await Sut(clock, classifier, logger).FindMatch(Lookup(EpisodeLookupFlow.Index, Now.AddDays(-400)), source);
+        await Sut(clock, classifier, logger).FindMatch(Lookup(EpisodeLookupFlow.Index, Now.Date.AddHours(-150)), source);
 
         // Assert
         classifier.Classified.Should().BeGreaterThan(ApplePageSize, "the budget let more than one page be classified");

@@ -6,6 +6,7 @@ using Api.Extensions;
 using Api.Factories;
 using Api.Services;
 using Api.Services.Catalogue;
+using Api.Services.Podcasts;
 using Api.Services.Discovery;
 using Api.Services.SubmitUrl;
 using Azure.Diagnostics;
@@ -56,6 +57,7 @@ public static class Ioc
             .AddAppleServices()
             .AddPodcastServices()
             .AddEdgeApiClient(bypassCertificateValidation: false)
+            .AddApiWorkerManagedIdentity()
             .AddCatalogueServices()
             .AddSocialPostingServices()
             .AddRemoteClient()
@@ -100,7 +102,9 @@ public static class Ioc
             .AddApiSubmitUrl()
             .AddApiDiscovery()
             .AddApiDiscoverySchedule()
+            .AddApiXPostOrder()
             .AddApiSupportedLanguages()
+            .AddApiEliminationTerms()
             .AddApiTitleCasingRules()
             .BindConfiguration<HostingOptions>("hosting")
             .AddApiDiscoveryReviewNotifications()

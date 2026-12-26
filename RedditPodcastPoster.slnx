@@ -280,6 +280,12 @@
     <Project Path="Console-Apps/HydrateEpisodePodcastProjections.Tests/HydrateEpisodePodcastProjections.Tests.csproj" />
     <Project Path="Console-Apps/UnusableFileKeyAudit/UnusableFileKeyAudit.csproj" />
     <Project Path="Console-Apps/UnusableFileKeyAudit.Tests/UnusableFileKeyAudit.Tests.csproj" />
+    <Project Path="Console-Apps/RemovedContentReport/RemovedContentReport.csproj" />
+    <Project Path="Console-Apps/RemovedContentReport.Tests/RemovedContentReport.Tests.csproj" />
+    <Project Path="Console-Apps/EpisodeLanguageRedetectApply/EpisodeLanguageRedetectApply.csproj" />
+    <Project Path="Console-Apps/EpisodeLanguageRedetectApply.Tests/EpisodeLanguageRedetectApply.Tests.csproj" />
+    <Project Path="Console-Apps/EpisodeLanguageRedetectReport/EpisodeLanguageRedetectReport.csproj" />
+    <Project Path="Console-Apps/EpisodeLanguageRedetectReport.Tests/EpisodeLanguageRedetectReport.Tests.csproj" />
     <Project Path="Console-Apps/StoredHashtagAudit/StoredHashtagAudit.csproj" />
     <Project Path="Console-Apps/StoredHashtagAudit.Tests/StoredHashtagAudit.Tests.csproj" />
     <Project Path="Console-Apps/EpisodeServiceBackfill/EpisodeServiceBackfill.csproj" />

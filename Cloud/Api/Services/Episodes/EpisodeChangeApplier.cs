@@ -96,7 +96,13 @@ public class EpisodeChangeApplier(ILogger<EpisodeChangeApplier> logger)
             episode.Removed = episodeChangeRequest.Removed.Value;
         }
 
-        if (episodeChangeRequest.Tweeted != null)
+        if (episodeChangeRequest.MarkUnTweeted == true)
+        {
+            // The curator deleted the X post by hand after X quota blocked the delete (#1924): drop the state (tweet
+            // id and skip reason too) with no call to X. Nothing tweeted is a no-op, so a repeat is harmless.
+            episode.ClearTweetState();
+        }
+        else if (episodeChangeRequest.Tweeted != null)
         {
             if (!episodeChangeRequest.Tweeted.Value && episode.Tweeted)
             {

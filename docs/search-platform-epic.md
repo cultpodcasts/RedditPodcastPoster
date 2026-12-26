@@ -1,7 +1,7 @@
 # Search platform epic — leave Azure AI Search Free tier
 
 **Status:** Prototype + parity complete (2026-11-07/08); switchover ticketed (SP-\* on
-board). Production apihost still Azure. **Decisions 16 November 2026, 10:14 GMT
+board). Production api Worker `searchPrimaryEngine` is still `azure`. **Decisions 16 November 2026, 10:14 GMT
 (Europe/London):** (1) SP-0.3 closed — D1 indexes full descriptions **and guests from
 day one of the soak** (option A, guests pulled forward from G5); (2) unquoted exact
 title / AKA phrase-first ranking is required before cutover (SP-1.8; quoted searches
@@ -273,7 +273,7 @@ The demo Worker (Api `search-demo/`, deployed on D1 `search-demo-db`, WEUR) now 
 today (`search`, `filter`, `facets`, `top`/`skip`/`count`/`orderby`, `queryType: simple`,
 `searchMode: any`), same `api-key` header auth, same response envelope
 (`@odata.count`, `@search.facets`, `value[]` with the production index field names).
-Swapping `env.apihost` on the api Worker at the D1 engine is a config change, not a code change.
+Flipping the production api Worker `searchPrimaryEngine` setting from `azure` to `d1` is a config change, not a code change.
 
 Two translators make that work:
 
@@ -502,7 +502,7 @@ Sessions API the replicas exist but are unused (every query still hits the prima
 | P1 | Schema + bulk loader (Cosmos → D1), FTS5 external-content table + triggers | — | <!-- pragma: allowlist secret -->
 | P2 | ~~Worker query layer~~ **Prototyped 2026-11-07 (§4C)** — Azure-shaped `POST …/docs/search` with simple-syntax + OData-subset translators live in the demo Worker; filter/facet parity measured exact against production Azure; analyzer parity (§4C.1) at 99.99% Azure⊆D1 via porter FTS + en.lucene query mirroring, verified by the committed harness; a week of real production traffic replayed with zero in-corpus misses (§4C.2). Remaining: ranking weights (bm25 per-column), KV-cached facet snapshots if latency wants them, service-binding wiring | Angular runs unchanged against it |
 | P3 | Write path: Worker admin upsert/delete route + retarget `SearchIndexerService`; weekly reconcile timer | Parity harness green | <!-- pragma: allowlist secret -->
-| P4 | Dual-run against Azure Search (shadow queries, diff results); cutover `apihost`-equivalent internal routing; soak | Drift-free soak |
+| P4 | Dual-run against Azure Search (shadow queries, diff results); cutover (flip `searchPrimaryEngine` azure -> d1); soak | Drift-free soak |
 | P5 | Retire Azure Search index + hourly indexer; raise `DescriptionSize`; index guests; remove cap-driven slimming constraints that no longer pay rent | — | <!-- pragma: allowlist secret -->
 
 Open decisions for Phase 0:
@@ -649,7 +649,7 @@ flowchart LR
 | **G1** | Production-ready search Worker | Dedicated D1 (or confirmed `apiDB`); Sessions API reads; service binding from `api`; admin upsert/delete route; secrets parity planned; shape nits fixed; proxy error-forwarding shipped; schema includes full descriptions, guests, `alternativeTitles`, and identity ids |
 | **G2** | Backend drips into D1 | `SearchIndexerService` dual-writes Azure + D1 (full descriptions, guests, `alternativeTitles`, identity ids); weekly reconcile + shadow rebuild path; drift threshold defined; read replication `mode: auto` |
 | **G3** | Prove live equivalence | Shadow traffic (or sampled dual-query) drift-free for agreed soak window; overload/latency SLOs held under real load; soak corpus already has full descriptions and guests (SP-0.3, 16 Nov 2026) |
-| **G4** | Swap `apihost` | Preview cutover → soak → production cutover; rollback = flip `apihost` back; stale-client `podcastName` tolerated; **unquoted exact title/AKA phrase-first ranking in place** (SP-1.8; required) |
+| **G4** | Flip `searchPrimaryEngine` azure -> d1 | Preview cutover → soak → production cutover; rollback per Q-D (#1863): redeploy the previous production `api` version, then merge the revert PR; stale-client `podcastName` tolerated; **unquoted exact title/AKA phrase-first ranking in place** (SP-1.8; required) |
 | **G5** | Decommission + unlock §6A | Azure index + hourly indexer retired; leftover Azure cap-driven slimming dropped (SP-5.2); enhancements backlog unblocked. Guests and full descriptions are already live from G3. |
 
 ### 8.3 Ticket catalogue
@@ -711,8 +711,8 @@ URLs into SP-E, then board-add every URL.
 | ID | Title | Independently workable | Notes |
 |----|-------|------------------------|-------|
 | **SP-G4** | `[search-platform] SP-G4 — GATE 4: Cutover complete` | checklist | |
-| SP-4.1 | `[search-platform] SP-4.1 — Preview apihost flip to D1 engine + soak` | yes | **Repo: api**; no production deploy without explicit ask |
-| SP-4.2 | `[search-platform] SP-4.2 — Production apihost flip + rollback runbook` | yes | **Repo: api**; blocked by SP-4.1 |
+| SP-4.1 | `[search-platform] SP-4.1 — Preview searchPrimaryEngine flip azure -> d1 + soak` | yes | **Repo: api**; no production deploy without explicit ask |
+| SP-4.2 | `[search-platform] SP-4.2 — Production searchPrimaryEngine flip azure -> d1 + rollback runbook` | yes | **Repo: api**; blocked by SP-4.1 |
 | SP-4.3 | `[search-platform] SP-4.3 — Stale-client podcastName alias (or accept D1 field map)` | yes | Prefer engine map; document |
 
 #### Gate 5 — Retire + unlock enhancements

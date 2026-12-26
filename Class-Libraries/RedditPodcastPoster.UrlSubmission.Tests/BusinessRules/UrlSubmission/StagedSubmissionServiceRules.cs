@@ -6,6 +6,7 @@ using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
@@ -250,6 +251,27 @@ public class StagedSubmissionServiceRules
             ThumbnailUrl = candidate.ThumbnailUrl,
             Description = candidate.Description
         });
+    }
+
+    [Theory(DisplayName =
+        "a supervised curator's submit that cannot be staged (it would enrich or already exists, or staging is off) is rejected and writes nothing")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SupervisedSubmitNeverPersists(bool enabled)
+    {
+        // Arrange
+        var sut = Sut(enabled);
+        var submitter = Submitter();
+        submitter.Supervised = true;
+
+        // Act
+        var outcome = await sut.Stage(Url, submitter, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(StagedSubmissionService.SupervisedNotStagedMessage);
+        _submitCalls.Should().OnlyContain(o => o.PlanOnly);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -773,6 +795,31 @@ public class StagedSubmissionServiceRules
             .Verify(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact(DisplayName =
+        "with submitStaging off a pending staged item can still be discarded and records the reason (#1844)")]
+    public async Task FlagOffStillDiscardsAPendingItem()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        var reason = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
+        item.ETag = "\"etag-1\"";
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.TryReplace(item, "\"etag-1\"", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("\"etag-2\"");
+        var sut = Sut(enabled: false);
+
+        // Act
+        var outcome = await sut.Discard(item.Id, reason, new StagedSubmissionActor(subject, false));
+
+        // Assert
+        outcome.Should().Be(DiscardOutcome.Discarded);
+        item.State.Should().Be(StagedSubmissionState.Discarded);
+        item.DiscardReason.Should().Be(reason);
+    }
+
     private StagedSubmissionService Sut(bool enabled = true)
     {
         _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = enabled }));
@@ -1055,6 +1102,142 @@ public class StagedSubmissionServiceRules
         // Assert
         _mocker.GetMock<IStagedSubmissionClaimStore>().VerifyNoOtherCalls();
     }
+
+    [Fact(DisplayName =
+        "A staged outcome carries the stored guess (kind and confidence) so the submit response needs no second read, and an unrecognised Spotify owner is staged as Episode with Medium confidence (Jon's rule, #1813).")]
+    public async Task staged_outcome_carries_the_guess_for_an_unrecognised_platform_owner()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        outcome.Guess.Should().NotBeNull();
+        outcome.Guess!.Kind.Should().Be(ContentKind.Episode);
+        outcome.Guess.Confidence.Should().Be(StagedSubmissionConfidence.Medium);
+    }
+
+    [Fact(DisplayName =
+        "A link with no signals at all is staged as Episode with Low confidence, and the staged outcome says so (Jon's rule, #1813).")]
+    public async Task staged_outcome_carries_episode_low_when_there_are_no_signals()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(
+            new Uri($"https://example.com/{_fixture.Create<Guid>()}"),
+            Submitter(),
+            new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        outcome.Guess!.Kind.Should().Be(ContentKind.Episode);
+        outcome.Guess.Confidence.Should().Be(StagedSubmissionConfidence.Low);
+    }
+
+    [Fact(DisplayName =
+        "A repeat stage by the same submitter returns AlreadyStaged with the same id and the stored guess, and another submitter gets StagedByOther with the same id and guess (#1813).")]
+    public async Task duplicate_outcomes_carry_the_existing_items_guess()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
+        item.Guess = new StagedSubmissionGuess { Kind = ContentKind.NewsReport, Confidence = StagedSubmissionConfidence.High };
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetActiveByNormalisedUrl(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() => AsyncItems(item));
+        var sut = Sut();
+
+        // Act
+        var same = await sut.Stage(Url, new StagedSubmissionSubmitter { Subject = subject, Permission = "submit" },
+            new IndexingContext(), new SubmitOptions(null, true));
+        var other = await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        same.Kind.Should().Be(StageOutcomeKind.AlreadyStaged);
+        same.StagedSubmissionId.Should().Be(item.Id);
+        same.Guess.Should().BeSameAs(item.Guess);
+        other.Kind.Should().Be(StageOutcomeKind.StagedByOther);
+        other.StagedSubmissionId.Should().Be(item.Id);
+        other.Guess.Should().BeSameAs(item.Guess);
+    }
+
+    [Fact(DisplayName =
+        "A BBC News page is rejected on the stage path with kind NewsReport, the same disposition the flag-off submit gives (#1813).")]
+    public async Task bbc_news_rejection_carries_the_news_report_kind()
+    {
+        // Arrange
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Stage(
+            new Uri($"https://www.bbc.co.uk/news/{_fixture.Create<Guid>()}"),
+            Submitter(),
+            new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(BbcNewsSubmitRejection.Message);
+        outcome.RejectionContentKind.Should().Be(SubmitClassification.NewsReport);
+    }
+
+    [Theory(DisplayName =
+        "a supervised curator's submit that would change a stored item is refused even though it has a plan, " +
+        "because staging it would be discarded at approval as already existing (#2022)")]
+    [InlineData(SubmitResultState.Enriched)]
+    [InlineData(SubmitResultState.EpisodeAlreadyExists)]
+    public async Task SupervisedEnrichWithAPlanIsRefused(SubmitResultState state)
+    {
+        // Arrange
+        GivenPlanned(PlannedResult(_fixture.Create<string>()) with { EpisodeResult = state });
+        var sut = Sut();
+        var submitter = Submitter();
+        submitter.Supervised = true;
+
+        // Act
+        var outcome = await sut.Stage(Url, submitter, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(StagedSubmissionService.SupervisedNotStagedMessage);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "a supervised curator is told that a curator must submit a link that needs one, not that it is already in " +
+        "the catalogue (#2022)")]
+    public async Task SupervisedLinkNeedingACuratorSaysSo()
+    {
+        // Arrange
+        GivenPlanned(new SubmitResult(SubmitResultState.None, SubmitResultState.None, RequiresCurator: true));
+        var sut = Sut();
+        var submitter = Submitter();
+        submitter.Supervised = true;
+
+        // Act
+        var outcome = await sut.Stage(Url, submitter, new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Rejected);
+        outcome.RejectionMessage.Should().Be(StagedSubmissionService.SupervisedNeedsCuratorMessage);
+    }
+
+    private void GivenPlanned(SubmitResult result) =>
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(result);
 
     private SubmitResult PlannedResult(string title) => new(
         SubmitResultState.None,

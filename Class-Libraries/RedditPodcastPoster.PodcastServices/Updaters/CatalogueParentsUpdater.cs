@@ -113,7 +113,8 @@ public class CatalogueParentsUpdater(
     IHeroEpisodePromoter heroEpisodePromoter,
     ISpotifyEpisodeEnricher spotifyEpisodeEnricher,
     IAppleEpisodeEnricher appleEpisodeEnricher,
-    ILogger<CatalogueParentsUpdater> logger) : ICatalogueParentsUpdater
+    ILogger<CatalogueParentsUpdater> logger,
+    ILogger<HeroAutoPromote> heroLogger) : ICatalogueParentsUpdater
 {
     /// <summary>Stable log prefix for a parent cut off by its time budget (App Insights keys off it).</summary>
     public const string BudgetExceededMessagePrefix = "IndexerCatalogueParentBudgetExceeded";
@@ -893,7 +894,7 @@ public class CatalogueParentsUpdater(
             return;
         }
 
-        HeroAutoPromoteLogger.LogAttempt(logger, EpisodeCreationSource.Indexer, parent.Id, heroIds);
+        HeroAutoPromoteLogger.LogAttempt(heroLogger, EpisodeCreationSource.Indexer, parent.Id, heroIds);
         cancellationToken.ThrowIfCancellationRequested();
         await heroEpisodePromoter.PromoteAsync(heroIds, cancellationToken);
     }
@@ -916,8 +917,9 @@ public class CatalogueParentsUpdater(
             if (skipReason != HeroAutoPromoteSkipReason.None)
             {
                 HeroAutoPromoteLogger.LogSkipped(
-                    logger,
+                    heroLogger,
                     skipReason,
+                    EpisodeCreationSource.Indexer,
                     added.Id,
                     podcast.Id,
                     podcast.AlwaysPromoteAsHero,
@@ -1744,6 +1746,7 @@ public class CatalogueParentsUpdater(
         var episode = new Episode
         {
             Id = playable.Id,
+            Created = playable.Created,
             PodcastId = podcast.Id,
             PodcastName = podcast.Name,
             Title = playable.Title,
@@ -1802,7 +1805,8 @@ public class CatalogueParentsUpdater(
         target.Description = merged.Description;
         target.Length = merged.Length;
         target.Explicit = merged.Explicit;
-        target.SetRelease(merged.Release);
+        target.SetEnrichedRelease(merged.Release);
+
         target.Services = ServiceLinkMap.CloneWithoutNulls(merged.Services);
         if (target is ICatalogueYouTubeItem catalogueYouTube)
         {

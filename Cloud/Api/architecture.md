@@ -108,7 +108,23 @@ Standing HTTP standard for every client of this API: Azure Functions (`api-infra
 | **Command outcome** | 200 or 202 | What the command did. Not the saved entity as a `*Dto`. |
 | **Query** | `ctx.Ok(entity.ToDto())` | The resource read model. The handler changes nothing. |
 
+Example command outcome: `POST episode/{podcastId}/{episodeId}/undo-attach` (#1876, [docs/episode-attach-restore.md](../../docs/episode-attach-restore.md)) returns 202 with `{ episodeId, targetId, name, failureIndexing, targetReverted, unrevertedTargetLinks, unrevertedTargetSubjects }`, never the restored episode or the target.
+
 A write that returns the resource read model is a CQRS breach. A query that changes state is a CQRS breach. Do not add a resource `*Dto` to a command to save a round trip.
+
+---
+
+## Staged submissions
+
+`StagedSubmissionsController` serves the staged-submit routes (`StagedSubmissions`, `…/{id}`, `…/{id}/commit|discard|approve|return`, `bulk-approve`, `commit-high-confidence`, `promote`). `promote` (#2019) stages one signed-out queue URL: flag before auth, `curate` only, never an immediate submit, and a command outcome `{ outcome, staged?, message? }`. Entry doc: [`docs/staged-submissions.md`](../../docs/staged-submissions.md); decision: [ADR 0007](../../docs/adr/0007-staged-submissions-container-and-lifecycle.md).
+
+- **Flag before auth (reads and supervisor routes only).** GET, list, approve, return, bulk-approve and commit-high-confidence first check `submitStaging:Enabled` and answer 404 when off, before `HandleRequest` runs any scope check, so a caller cannot tell the routes exist. **A full curator's commit and discard do not check the flag** (#1844): a pending item stays committable and discardable with the flag off, and the committer's `Commit` never returns `Disabled`. A supervised curator's Add (`SubmitForSupervisorReview`) is rejected with the flag off (#1849): `Disabled`, mapped to 404 like approve and return, nothing saved. Flag-off commit still needs `If-Match`, whose ETag normally comes from the GET that 404s with the flag off. Only the Api host reads the flag.
+- **Scopes** are passed to `HandleRequest`: read `curate`, `curate:supervised`, `submit`, `supervise` (a `supervise` caller reads any subject's item and the unscoped list, #1844); commit `curate`, `curate:supervised` (only `curate` commits, `curate:supervised` moves the item to `AwaitingSupervisorReview`, only while the flag is on); discard adds `submit`; approve, return and bulk-approve `supervise`, `admin` (and never `curate:supervised`); `commit-high-confidence` `curate` only.
+- **CQRS.** GET and list return `StagedSubmissionDto` (the read model, including `etag`; the single GET also sets the `ETag` header). Commit, approve, return and bulk-approve answer a command outcome (`StagedSubmissionCommitOutcomeDto`, with per-URL `urls`) and never the document; discard answers an empty 202. Writes need `If-Match` (428 without, 412 on a stale ETag).
+- **Submit lookup.** `GET api/SubmitUrl` adds `staged { id, kind }` and `owner { title, ids }` behind the same flag (flag off: unchanged, no new dependency used). `SubmitUrlLookupAnnotator` is a query; `staged` follows the GET staged visibility (own submitter or curator), and an owner-lookup failure omits `owner` rather than failing the lookup. See the entry doc.
+- **Layers.** The controller stays thin: `IStagedSubmissionService` (stage, read, discard), `IStagedSubmissionCommitter` (commit, approve, return) and `IStagedSubmissionBulkCommitter` live in `RedditPodcastPoster.UrlSubmission/Staging`. Discovery curation stages through `DiscoveryCurationSubmitService` when the flag is on.
+- **Submit staging (#1813).** `POST api/SubmitUrl` stages only when `SubmitUrlController` reads `X-Submit-Staging: 1` (set on the domain request as a server-only `StageRequested`, never from the body) (or `PostSubmitUrlHandler` forces it for any caller without the `curate` scope, #1864, and for any caller holding `curate:supervised`, even alongside `curate`, #2021) and the flag is on (with the flag off a supervised curator is refused with 400); it answers a command acknowledgement `{ staged: { id, kind, confidence } }` (200, no resource) and `SubmitUrlService` runs the same post-submit tail for an `Immediate` outcome. See [`docs/staged-submissions.md`](../../docs/staged-submissions.md#submit-with-staging-post-apisubmiturl-1813).
+- **Rollout (#1687, flip #1954).** Staging is off until `submitStaging__Enabled` is set (not in `functions.bicep` yet). Each route is a query or a command and nothing else: GET and list (queries) return `StagedSubmissionDto`; commit, approve, return and bulk-approve (commands) return a command outcome; discard answers an empty 202 and `commit-high-confidence` one outcome per item, never the documents. Scopes: read `curate`, `curate:supervised`, `submit`, `supervise`; commit `curate`, `curate:supervised` (a `curate:supervised` caller, with or without `curate`, never commits: the item goes to supervisor review); discard adds `submit`; approve, return and bulk-approve `supervise` or `admin`; `commit-high-confidence` `curate` only. The Worker proxies every route except `bulk-approve`. Smoke checklist: epic #1211.
 
 ---
 
@@ -165,7 +181,7 @@ Cloud/Api/
 | Error envelope | `Api.Dtos` | `ApiErrorResponse` | No | Yes on failure paths |
 | Submit-url success shape | `Api.Dtos` | `SubmitUrlResponse` | No | Yes — **only** submit-url flow (do not reuse as generic error) |
 
-**Episode GET by id resolves every kind.** `GET episode/{id}` (and the podcast-scoped GETs) and `GET public/episode/{id}` look up a podcast episode first, then a news report, TV episode or film with that id (`ICataloguePlayableResolver` three-container fan-out; the catalogue migration keeps ids). `EpisodeDto` / `PublicEpisodeDto` carry the additive `IPlayableKindDto` fields from `Api.Models.PlayableKind`: `contentKind` (`Episode` | `NewsReport` | `TvShowEpisode` | `Film`), `parentId`, `parentName`, `slug` and `path` (`CatalogueShortId.PlayablePath`; a news report under a news show is nested under its outlet, `/news/{outlet}/{show}/{shortId}` via `CatalogueShortId.NewsShowReportPath`, #1652). They are omitted when null, so other episode responses keep their shape. A film has no parent fields. The public GET is 404 for a removed item or parent. News, TV and film PATCHes re-index and, on removal, delete the search document and short link through `CataloguePlayableSearchSync`.
+**Episode GET by id resolves every kind.** `GET episode/{id}` (and the podcast-scoped GETs) and `GET public/episode/{id}` look up a podcast episode first, then a news report, TV episode or film with that id (`ICataloguePlayableResolver` three-container fan-out; the catalogue migration keeps ids). `EpisodeDto` / `PublicEpisodeDto` carry the additive `IPlayableKindDto` fields from `Api.Models.PlayableKind`: `contentKind` (`Episode` | `NewsReport` | `TvShowEpisode` | `Film`), `parentId`, `parentName`, `slug` and `path` (`CatalogueShortId.PlayablePath`; a news report under a news show is nested under its outlet, `/news/{outlet}/{show}/{shortId}` via `CatalogueShortId.NewsShowReportPath`, #1652). They are omitted when null, so other episode responses keep their shape. A news report whose release is only a year also carries `releaseYearOnly: true` (#2024; `release` is then 1 January of that year). A film has no parent fields. The public GET is 404 for a removed item or parent. News, TV and film PATCHes re-index and, on removal, delete the search document and short link through `CataloguePlayableSearchSync`.
 
 **Episode publish resolve by route.** Guid-only `POST episode/publish/{id}` keeps podcast-then-catalogue: `PodcastEpisodeResolver` first, then `ICataloguePlayableResolver.Resolve(id)` (three-container) when no podcast episode exists. Kind routes `POST film|newsreport|tvshowepisode/{id}/publish` set `EpisodePublishRequestWrapper.ExpectedKind`, **skip** `IPodcastEpisodeResolver`, and call `ICataloguePlayableResolver.Resolve(id, expectedKind)` (single container). A missing row, kind mismatch, or parent-removed catalogue playable returns `EpisodePublishStatus.NotFound` → HTTP 404 (not `Failed`/500).
 
@@ -250,7 +266,8 @@ This POST contract is **breaking** for the live curator UI: the website still bi
 | ------- | ----- |
 | Role gates | `BaseHttpFunction.HandleRequest` — roles passed per action (`curate`, `admin`, `publish`, …) |
 | Public-but-authenticated | `HandlePublicRequest` (e.g. public episode) — principal required, no curate role |
-| Easy Auth / Auth0 principal | `IClientPrincipalFactory` |
+| Admin queries MCP may read | `HandleMcpReadRequest` (elimination-terms and title-casing GETs, never a command) — `admin` or `read:mcp` on an Api-audience token, `use:mcp` and `admin` on an MCP-resource token |
+| Caller principal | `IClientPrincipalFactory` — Auth0 bearer token. `hosting:UseAppServiceAuthentication` (default off) is only for use with App Service Authentication enabled |
 | Memory probe | `MemoryProbedHttpBaseClass` + `IMemoryProbeOrchestrator` |
 | DI | `Ioc.cs` — domain `Add*` extensions, then `AddApiEpisodes()` / `AddApiPeople()` / … area helpers |
 
@@ -315,4 +332,11 @@ Prefer mocking `IMemoryProbeOrchestrator.Start` → `IMemoryProbeScope` when exe
 | Episode mutate | `Models/EpisodeChangeRequest.cs`, `Services/Episodes/EpisodeChangeApplier.cs` |
 | Response mapping | `Dtos/Extensions/PersonExtension.cs`, `Dtos/Mapping/EpisodeDtoMapper.cs` |
 | Errors | `Dtos/ApiErrorResponse.cs` |
+| Staged submissions | `Controllers/StagedSubmissionsController.cs`, `Dtos/StagedSubmissionDto.cs`, `Dtos/StagedSubmissionCommands.cs` |
 | HTTP JSON helper | `Extensions/ResponseExtensions.cs` |
+
+---
+
+## Podcast backlog confirm (background job, #1668)
+
+`POST podcast/index/{name}/backlog` **accepts** (HTTP 202, `IndexPodcastBacklogAcceptedResponse` with `jobId` and `statusPath`) and a queue-triggered function (`podcast-backlog-confirm`) works through the preview's episodes in batches, persisting progress to the `BacklogConfirmJobs` container (per-item 7-day `ttl`). `GET podcast/index/{name}/backlog/status` is the query (`IndexPodcastBacklogJobStatusResponse`). The 409 `previewExpired` / `indexingInProgress`, 404 and 400 answers are kept at accept time. It always answers 202 whatever the size of the backlog; a `Prefer` header is ignored. This is a breaking POST contract: see [docs/backlog-confirm-job.md](../../docs/backlog-confirm-job.md) for the design, convergence rules and deploy order (RPP -> Api -> website).

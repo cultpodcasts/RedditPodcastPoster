@@ -10,7 +10,13 @@ const SHA = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 const REVIEW_TEXT = 'Reviewed the diff and the touched files: the decision logic is pure and covered by tests, '
   + 'the workflow still runs from the default branch, and the docs match the behaviour. No must-fix items remain; the two nits are ticketed and the inline threads are resolved.';
-const visible = (sha = SHA) => `${REVIEW_TEXT}\n\n**Acceptable to merge on head ${sha}**`;
+const visible = (sha = SHA) => `${REVIEW_TEXT}\n\nNo findings on head ${sha}\n\n**Acceptable to merge on head ${sha}**`;
+// A verdict that does not say there were no findings, for the thread rules.
+const verdictOnly = (sha = SHA) => `${REVIEW_TEXT}\n\n**Acceptable to merge on head ${sha}**`;
+const NO_THREADS = { total: 0, unanswered: 0, unresolved: 0 };
+// The verdict rules are tested with one answered, resolved thread; the thread rules say otherwise.
+const ONE_THREAD = { total: 1, unanswered: 0, unresolved: 0 };
+const evaluate = (args) => g.evaluate({ threads: ONE_THREAD, ...args });
 const ok = (sha = SHA) => `${visible(sha)}\n<!-- review-gate: acceptable sha=${sha} -->`;
 const hidden = (sha = SHA) => `<!-- review-gate: acceptable sha=${sha} -->`;
 const no = (sha = SHA) => `<!-- review-gate: changes-requested sha=${sha} -->`;
@@ -26,52 +32,52 @@ test('parseMarkers: finds verdict and full sha, ignores short sha and junk', () 
 });
 
 test('passes with label + acceptable marker for head sha', () => {
-  const r = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok())] });
+  const r = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok())] });
   assert.equal(r.state, 'success');
 });
 
 test('fails without label even when marker is present', () => {
-  const r = g.evaluate({ labels: [], headSha: SHA, entries: [e(ok())] });
+  const r = evaluate({ labels: [], headSha: SHA, entries: [e(ok())] });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /label/);
 });
 
 test('fails with label but no marker', () => {
-  const r = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [] });
+  const r = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [] });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /Awaiting/);
 });
 
 test('marker for an older commit does not pass', () => {
-  const r = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok(OLD))] });
+  const r = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok(OLD))] });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /older commit/);
 });
 
 test('untrusted author markers are ignored', () => {
   for (const association of ['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', null]) {
-    const r = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok(), undefined, association)] });
+    const r = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok(), undefined, association)] });
     assert.equal(r.state, 'failure', String(association));
   }
-  const member = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok(), undefined, 'COLLABORATOR')] });
+  const member = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok(), undefined, 'COLLABORATOR')] });
   assert.equal(member.state, 'success');
 });
 
 test('latest marker for the head sha wins', () => {
-  const later = g.evaluate({ labels: ['review-acceptable'], headSha: SHA,
+  const later = evaluate({ labels: ['review-acceptable'], headSha: SHA,
     entries: [e(no(), '2026-11-21T19:00:00Z'), e(ok(), '2026-11-21T18:00:00Z')] });
   assert.equal(later.state, 'failure');
   assert.match(later.description, /requested changes/);
-  const reAccepted = g.evaluate({ labels: ['review-acceptable'], headSha: SHA,
+  const reAccepted = evaluate({ labels: ['review-acceptable'], headSha: SHA,
     entries: [e(no(), '2026-11-21T18:00:00Z'), e(ok(), '2026-11-21T19:00:00Z')] });
   assert.equal(reAccepted.state, 'success');
 });
 
 test('a new push fails, even with label and marker, unless a merge-from-base carry is proven', () => {
-  const r = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok())], pushed: true });
+  const r = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok())], pushed: true });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /New commits/);
-  const carried = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [], pushed: true,
+  const carried = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [e(ok(OLD))], pushed: true,
     carry: { ok: true, anchor: OLD, hops: [{ sha: SHA }] } });
   assert.equal(carried.state, 'success');
 });
@@ -86,42 +92,42 @@ test('descriptions fit the 140 char status limit', () => {
     { labels: ['review-acceptable'], headSha: SHA, entries: [], carry: { ok: true, anchor: OLD, hops: new Array(10).fill({}) } },
     { labels: [], headSha: SHA, entries: [], carry: { ok: true, anchor: OLD, hops: [{}] } },
     { labels: [], headSha: SHA, entries: [], carry: { ok: false, apiError: true, reason: longReason, hops: [] } },
-  ]) assert.ok(g.evaluate(args).description.length <= 140);
+  ]) assert.ok(evaluate(args).description.length <= 140);
 });
 
 const LABELLED = ['review-acceptable'];
 const carryOk = (hops = 1) => ({ ok: true, anchor: OLD, hops: new Array(hops).fill({ sha: SHA }) });
 
 test('carry: acceptable carried across merge-from-base commits passes with the label', () => {
-  const one = g.evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))], carry: carryOk(1) });
+  const one = evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))], carry: carryOk(1) });
   assert.equal(one.state, 'success');
   assert.match(one.description, /Carried acceptable from bbbbbbb across 1 merge-from-base commit$/);
-  const three = g.evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))], carry: carryOk(3) });
+  const three = evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))], carry: carryOk(3) });
   assert.match(three.description, /across 3 merge-from-base commits$/);
 });
 
 test('carry: a carried acceptance still needs the review-acceptable label', () => {
-  const r = g.evaluate({ labels: [], headSha: SHA, entries: [e(ok(OLD))], carry: carryOk() });
+  const r = evaluate({ labels: [], headSha: SHA, entries: [e(ok(OLD))], carry: carryOk() });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /label/);
 });
 
 test('carry: an unverifiable carry (API error) fails the status', () => {
-  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))], pushed: true,
+  const r = evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))], pushed: true,
     carry: { ok: false, apiError: true, reason: 'boom', hops: [] } });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /API error/);
 });
 
 test('carry: a failed carry on a push reports why, and never passes', () => {
-  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))], pushed: true,
+  const r = evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))], pushed: true,
     carry: { ok: false, reason: 'not a two-parent merge commit', hops: [] } });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /not carried: not a two-parent merge commit/);
 });
 
 test('carry: a failed carry on a non-push run keeps the older-commit failure', () => {
-  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))],
+  const r = evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok(OLD))],
     carry: { ok: false, reason: 'tip diverged from base on a main-touched file', hops: [] } });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /older commit/);
@@ -187,7 +193,8 @@ test('prNumberFromContext: PR events, reviews, and PR comments only', () => {
   assert.equal(g.prNumberFromContext({ eventName: 'issue_comment', payload: { issue: { number: 8 } } }), null);
 });
 
-function fakeGithub({ labels = [], comments = [], reviews = [], state = 'open', removeStatus, addLabelStatus, headSha = SHA, graph } = {}) {
+function fakeGithub({ labels = [], comments = [], reviews = [], state = 'open', removeStatus, addLabelStatus, headSha = SHA, graph,
+  threads = [], threadPages, graphqlError, listError, existingStatuses = [] } = {}) {
   const calls = { statuses: [], removed: [], added: [] };
   const github = {
     rest: {
@@ -208,9 +215,22 @@ function fakeGithub({ labels = [], comments = [], reviews = [], state = 'open', 
           calls.added.push(...(a.labels || []));
         },
       },
-      repos: { createCommitStatus: async (a) => { calls.statuses.push(a); } },
+      repos: {
+        createCommitStatus: async (a) => { calls.statuses.push(a); },
+        listCommitStatusesForRef: async () => ({ data: existingStatuses }),
+      },
+    },
+    graphql: async (query, variables) => {
+      if (graphqlError) throw new Error('graphql');
+      const page = variables.cursor ? Number(variables.cursor) : 0;
+      const pages = threadPages || [threads];
+      const nodes = pages[Math.min(page, pages.length - 1)].map((x) => ({ isResolved: x.resolved, comments: { totalCount: x.comments,
+        nodes: Array.from({ length: Math.min(x.comments, 100) }, (_, i) => ({ authorAssociation: i === 0 ? 'OWNER' : x.replyBy || 'OWNER' })) } }));
+      const hasNextPage = page + 1 < pages.length;
+      return { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage, endCursor: String(page + 1) } } } } };
     },
     paginate: async (fn) => {
+      if (listError) throw new Error('list');
       if (fn === 'listComments') return comments;
       if (fn === 'listReviews') return reviews;
       assert.fail(`unexpected paginate target: ${fn}`);
@@ -249,21 +269,21 @@ test('reviewEntries: dismissed and pending reviews are dropped', () => {
 
 test('evaluate: an Approve review with no visible review text does not pass', () => {
   const entries = g.reviewEntries([rev('APPROVED')]);
-  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries });
+  const r = evaluate({ labels: LABELLED, headSha: SHA, entries });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /Approve on .* no visible/);
 });
 
 test('evaluate: an Approve review whose body says Acceptable to merge on head, with review text, passes', () => {
   const entries = g.reviewEntries([rev('APPROVED', SHA, undefined, 'OWNER', visible())]);
-  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries });
+  const r = evaluate({ labels: LABELLED, headSha: SHA, entries });
   assert.equal(r.state, 'success');
   assert.match(r.description, /approved/);
 });
 
 test('evaluate: Changes Requested for head fails even with a visible acceptable comment', () => {
   const entries = [e(ok(), '2026-11-21T18:00:00Z'), ...g.reviewEntries([rev('CHANGES_REQUESTED', SHA, '2026-11-21T19:00:00Z')])];
-  const r = g.evaluate({ labels: LABELLED, headSha: SHA, entries });
+  const r = evaluate({ labels: LABELLED, headSha: SHA, entries });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /requested changes/);
 });
@@ -273,12 +293,12 @@ test('evaluate: a later visible acceptable review clears an earlier Changes Requ
     rev('CHANGES_REQUESTED', SHA, '2026-11-21T18:00:00Z'),
     rev('APPROVED', SHA, '2026-11-21T19:00:00Z', 'OWNER', visible()),
   ]);
-  assert.equal(g.evaluate({ labels: LABELLED, headSha: SHA, entries }).state, 'success');
+  assert.equal(evaluate({ labels: LABELLED, headSha: SHA, entries }).state, 'success');
 });
 
 test('evaluate: untrusted reviewers never pass the gate', () => {
   const entries = g.reviewEntries([rev('APPROVED', SHA, undefined, 'NONE', visible())]);
-  assert.equal(g.evaluate({ labels: LABELLED, headSha: SHA, entries }).state, 'failure');
+  assert.equal(evaluate({ labels: LABELLED, headSha: SHA, entries }).state, 'failure');
 });
 
 test('shouldRemoveLabel: a visible acceptable review keeps the label; Changes Requested removes it', () => {
@@ -445,7 +465,7 @@ test('quoted and fenced markers are ignored', () => {
   assert.deepEqual(g.parseMarkers('~~~md\n' + ok() + '\n~~~'), []);
   assert.deepEqual(g.parseMarkers('```\nx\n```\n' + ok()), [{ verdict: 'acceptable', sha: SHA }]);
   // quoting an old acceptable after changes-requested must not flip the gate back
-  const r = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [
+  const r = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [
     e(ok(), '2026-11-21T18:00:00Z'), e(no(), '2026-11-21T19:00:00Z'), e(quote(ok()), '2026-11-21T20:00:00Z'),
   ] });
   assert.equal(r.state, 'failure');
@@ -463,12 +483,12 @@ test('inline code and indented code-block markers are ignored', () => {
   // mid-paragraph indent (no blank line) is not a code block, so it still counts
   assert.deepEqual(g.parseMarkers(`note:\n    ${marker}`), [{ verdict: 'acceptable', sha: SHA }]);
   // talking about a marker in backticks after changes-requested must not flip the gate
-  const r = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [
+  const r = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [
     e(ok(), '2026-11-21T18:00:00Z'), e(no(), '2026-11-21T19:00:00Z'),
     e(`the reviewer should post \`${marker}\``, '2026-11-21T20:00:00Z'),
   ] });
   assert.equal(r.state, 'failure');
-  const indented = g.evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [
+  const indented = evaluate({ labels: ['review-acceptable'], headSha: SHA, entries: [
     e(ok(), '2026-11-21T18:00:00Z'), e(no(), '2026-11-21T19:00:00Z'),
     e(`example:\n\n    ${marker}`, '2026-11-21T20:00:00Z'),
   ] });
@@ -616,7 +636,7 @@ test('run (real walker): a changes-requested marker on the anchor blocks the car
 });
 
 // ---- Visible verdict rule (PR #1746: green on a hidden marker with no review text) ----
-const gate = (entries, extra = {}) => g.evaluate({ labels: LABELLED, headSha: SHA, entries, ...extra });
+const gate = (entries, extra = {}) => evaluate({ labels: LABELLED, headSha: SHA, entries, ...extra });
 
 test('visible rule: the hidden marker alone keeps the status red and says what is missing', () => {
   const r = gate([e(hidden())]);
@@ -766,7 +786,7 @@ test('visible rule: only trusted accounts count', () => {
 });
 
 test('visible rule: the label is still required', () => {
-  const r = g.evaluate({ labels: [], headSha: SHA, entries: [e(visible())] });
+  const r = evaluate({ labels: [], headSha: SHA, entries: [e(visible())] });
   assert.equal(r.state, 'failure');
   assert.match(r.description, /label/);
 });
@@ -833,13 +853,17 @@ test('visible rule (run): the carry rule is unchanged for a visible anchor', asy
 const workflow = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'review-gate.yml'), 'utf8');
 const code = workflow.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 
-test('workflow: pull_request_target + issue_comment + pull_request_review; no plain pull_request', () => {
+test('workflow: only triggers that run the default branch copy of the gate', () => {
   const on = code.slice(code.indexOf('\non:'), code.indexOf('\npermissions:'));
-  assert.match(on, /^  pull_request_target:/m);
-  assert.match(on, /^  issue_comment:/m);
-  assert.match(on, /^  pull_request_review:/m);
-  assert.match(on, /pull_request_review:\s*\n\s+types:\s*\[submitted, edited, dismissed\]/);
-  assert.doesNotMatch(on, /^  pull_request:/m);
+  const triggers = [...on.matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]);
+  // pull_request_review(_comment) would run the pull request's own copy of this workflow.
+  assert.deepEqual(triggers, ['pull_request_target', 'issue_comment', 'schedule']);
+  assert.match(on, /- cron: '\*\/15 \* \* \* \*'/);
+});
+
+test('workflow: a scheduled run sweeps every open PR, any other event evaluates its own', () => {
+  assert.match(code, /const \{ run, sweep \} = require\(/);
+  assert.match(code, /await \(context\.eventName === 'schedule' \? sweep : run\)\(\{ github, context, core \}\);/);
 });
 
 test('workflow: job id and name differ from the review-gate status context', () => {
@@ -860,4 +884,188 @@ test('workflow: least privilege and SHA-pinned actions', () => {
 
 test('workflow: push runs have their own concurrency group', () => {
   assert.match(code, /group:.*github\.event\.action == 'synchronize' && 'push' \|\| 'eval'/);
+});
+
+// #2004: main and the PR both edited docs/x.md; the PR's own diff is unchanged by the merge.
+function overlapCarryGraph({ resolved }) {
+  const graph = createRepo();
+  const doc = (edits) => ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'].map((l, i) => edits[i + 1] || l).join('\n');
+  const root = graph.root({ 'docs/x.md': doc({}) });
+  const anchor = graph.commit(root, { 'docs/x.md': doc({ 2: 'l2-pr' }) });
+  const main1 = graph.commit(root, { 'docs/x.md': doc({ 7: 'l7-main' }) });
+  graph.branches.main = main1;
+  const head = graph.merge(anchor, main1, { 'docs/x.md': doc(resolved) });
+  return { graph, anchor, head };
+}
+
+test('run (real walker, #2004): main and the PR both edited a path, PR own diff unchanged => carries, label kept', async () => {
+  const scenario = overlapCarryGraph({ resolved: { 2: 'l2-pr', 7: 'l7-main' } });
+  const { github, calls } = realCarry(scenario);
+  const r = await g.run({ github, core, context: pushCtx() });
+  assert.equal(r.state, 'success');
+  assert.deepEqual(calls.removed, []);
+  assert.match(calls.statuses[0].description, /Carried acceptable from/);
+});
+
+test('run (real walker, #2004): a conflict resolution that alters the PR own line removes the label and fails', async () => {
+  const scenario = overlapCarryGraph({ resolved: { 2: 'l2-resolved', 7: 'l7-main' } });
+  const { github, calls } = realCarry(scenario);
+  const r = await g.run({ github, core, context: pushCtx() });
+  assert.equal(r.state, 'failure');
+  assert.deepEqual(calls.removed, ['review-acceptable']);
+  assert.match(calls.statuses[0].description, /not carried/);
+});
+
+// --- review threads (cultpodcasts/RedditPodcastPoster#2091) ---
+
+const answered = { resolved: true, comments: 2 };
+const commentEvent = () => ctx('issue_comment', 'created', { issue: { number: 1, pull_request: {} } });
+const runWith = async (options, extra = {}) => {
+  const fake = fakeGithub({ labels: ['review-acceptable'], comments: [c(ok())], ...options });
+  const result = await g.run({ github: fake.github, core, context: commentEvent(), ...extra });
+  return { result, calls: fake.calls };
+};
+
+test('threads: every thread answered and resolved passes, with or without the no-findings line', async () => {
+  const { result } = await runWith({ comments: [c(verdictOnly())], threads: [answered, answered] });
+  assert.equal(result.state, 'success');
+});
+
+test('threads: a thread with no reply fails, even when resolved', async () => {
+  const { result } = await runWith({ threads: [answered, { resolved: true, comments: 1 }] });
+  assert.equal(result.state, 'failure');
+  assert.match(result.description, /1 review thread has no reply/);
+});
+
+test('threads: only a reply from a trusted account counts', async () => {
+  for (const replyBy of ['NONE', 'CONTRIBUTOR']) {
+    const { result } = await runWith({ threads: [{ resolved: true, comments: 2, replyBy }] });
+    assert.match(result.description, /1 review thread has no reply/, replyBy);
+  }
+  const member = await runWith({ threads: [{ resolved: true, comments: 2, replyBy: 'MEMBER' }] });
+  assert.equal(member.result.state, 'success');
+});
+
+test('threads: an unresolved thread fails, even when answered', async () => {
+  const { result } = await runWith({ threads: [{ resolved: false, comments: 3 }, { resolved: false, comments: 2 }] });
+  assert.equal(result.state, 'failure');
+  assert.match(result.description, /2 review threads are not resolved/);
+});
+
+test('threads: with no threads the verdict must say No findings on head, on its own line', async () => {
+  for (const body of [
+    verdictOnly(),
+    `${verdictOnly()}\nThere are No findings on head ${SHA} today.`,
+    `${verdictOnly()}\n\n> No findings on head ${SHA}`,
+    `${verdictOnly()}\n\n<!-- No findings on head ${SHA} -->`,
+    `${verdictOnly()}\n\nNo findings on head ${OLD}`,
+  ]) {
+    const { result } = await runWith({ comments: [c(body)] });
+    assert.equal(result.state, 'failure', body);
+    assert.match(result.description, /No findings on head/);
+  }
+});
+
+test('threads: the no-findings line must be in the verdict that counts, and does not count as review text', () => {
+  const separate = evaluate({ labels: LABELLED, headSha: SHA, threads: NO_THREADS,
+    entries: [e(`No findings on head ${SHA}`, '2026-11-21T17:00:00Z'), e(verdictOnly())] });
+  assert.equal(separate.state, 'failure');
+  const stamp = evaluate({ labels: LABELLED, headSha: SHA, threads: NO_THREADS,
+    entries: [e(`No findings on head ${SHA}\n\nAcceptable to merge on head ${SHA}`)] });
+  assert.match(stamp.description, /no review text/);
+});
+
+test('threads: fail closed when they cannot be read or there are too many to check', async () => {
+  const unread = await runWith({ graphqlError: true });
+  assert.equal(unread.result.state, 'failure');
+  assert.match(unread.result.description, /Could not read review threads/);
+  const many = await runWith({ threadPages: Array.from({ length: g.MAX_THREAD_PAGES + 1 }, () => [answered]) });
+  assert.equal(many.result.state, 'failure');
+  assert.match(many.result.description, /Too many review threads/);
+  assert.equal(evaluate({ labels: LABELLED, headSha: SHA, entries: [e(ok())], threads: undefined }).state, 'failure');
+});
+
+test('threads: every page is read', async () => {
+  const { result } = await runWith({ threadPages: [[answered], [{ resolved: false, comments: 2 }]] });
+  assert.match(result.description, /1 review thread is not resolved/);
+});
+
+test('run: fail closed when comments or reviews cannot be read, keeping the label', async () => {
+  const { result, calls } = await runWith({ listError: true });
+  assert.equal(result.state, 'failure');
+  assert.match(result.description, /API error/);
+  assert.equal(calls.statuses[0].state, 'failure');
+  assert.deepEqual(calls.removed, []);
+});
+
+test('threads: a failing thread keeps the label, which belongs to the verdict', async () => {
+  const { calls } = await runWith({ threads: [{ resolved: false, comments: 2 }] });
+  assert.deepEqual(calls.removed, []);
+});
+
+test('threads: a carried acceptance still needs answered, resolved threads or the no-findings line at its anchor', () => {
+  const args = { labels: LABELLED, headSha: SHA, carry: carryOk(), threads: NO_THREADS };
+  assert.equal(evaluate({ ...args, entries: [e(ok(OLD))] }).state, 'success');
+  assert.equal(evaluate({ ...args, entries: [e(verdictOnly(OLD))] }).state, 'failure');
+  assert.equal(evaluate({ ...args, entries: [e(verdictOnly(OLD))], threads: { total: 1, unanswered: 0, unresolved: 0 } }).state, 'success');
+  assert.equal(evaluate({ ...args, entries: [e(ok(OLD))], threads: { total: 1, unanswered: 0, unresolved: 1 } }).state, 'failure');
+});
+
+test('threads: descriptions fit the 140 char status limit', () => {
+  for (const threads of [undefined, { error: true }, { truncated: true }, NO_THREADS,
+    { total: 9999, unanswered: 9999, unresolved: 0 }, { total: 9999, unanswered: 0, unresolved: 9999 }]) {
+    assert.ok(g.evaluate({ labels: LABELLED, headSha: SHA, entries: [e(verdictOnly())], threads }).description.length <= 140);
+  }
+});
+
+test('run: onlyIfChanged posts nothing when the status already says the same', async () => {
+  const first = await runWith({});
+  const posted = { context: 'review-gate', state: first.result.state, description: first.result.description };
+  const same = await runWith({ existingStatuses: [{ context: 'other', state: 'failure' }, posted] }, { onlyIfChanged: true });
+  assert.deepEqual(same.calls.statuses, []);
+  const changed = await runWith({ existingStatuses: [posted], threads: [{ resolved: false, comments: 2 }] }, { onlyIfChanged: true });
+  assert.equal(changed.calls.statuses[0].state, 'failure');
+});
+
+test('sweep: re-evaluates every open PR and does not fail the job for a red one', async () => {
+  const fake = fakeGithub({ labels: ['review-acceptable'], comments: [c(ok())], threads: [{ resolved: false, comments: 2 }] });
+  fake.github.rest.pulls.list = 'listPulls';
+  const paginate = fake.github.paginate;
+  fake.github.paginate = async (fn, args) => (fn === 'listPulls' ? [{ number: 4 }, { number: 5 }] : paginate(fn, args));
+  const failures = [];
+  await g.sweep({ github: fake.github, core: { info() {}, setFailed: (m) => failures.push(m) },
+    context: { eventName: 'schedule', payload: {}, repo: { owner: 'o', repo: 'r' }, runId: 1 } });
+  assert.equal(fake.calls.statuses.length, 2);
+  assert.deepEqual(failures, []);
+});
+
+test('sweep: a PR that cannot be evaluated fails the job after the others are done', async () => {
+  const fake = fakeGithub({ labels: ['review-acceptable'], comments: [c(ok())] });
+  fake.github.rest.pulls.list = 'listPulls';
+  const get = fake.github.rest.pulls.get;
+  fake.github.rest.pulls.get = async (a) => { if (a.pull_number === 4) throw new Error('boom'); return get(a); };
+  const paginate = fake.github.paginate;
+  fake.github.paginate = async (fn, args) => (fn === 'listPulls' ? [{ number: 4 }, { number: 5 }] : paginate(fn, args));
+  const failures = [];
+  await g.sweep({ github: fake.github, core: { info() {}, setFailed: (m) => failures.push(m) },
+    context: { eventName: 'schedule', payload: {}, repo: { owner: 'o', repo: 'r' }, runId: 1 } });
+  assert.equal(fake.calls.statuses.length, 1);
+  assert.match(failures[0], /#4/);
+});
+
+test('sweep: a PR that cannot be evaluated gets a failure status over an earlier green one', async () => {
+  const fake = fakeGithub({ labels: ['review-acceptable'], comments: [c(ok())] });
+  fake.github.rest.pulls.list = 'listPulls';
+  fake.github.graphql = undefined;
+  fake.github.rest.issues.removeLabel = async () => {};
+  const paginate = fake.github.paginate;
+  fake.github.paginate = async (fn, args) => (fn === 'listPulls' ? [{ number: 4, head: { sha: SHA } }] : paginate(fn, args));
+  fake.github.rest.pulls.get = async () => { throw new Error('boom'); };
+  const failures = [];
+  await g.sweep({ github: fake.github, core: { info() {}, setFailed: (m) => failures.push(m) },
+    context: { eventName: 'schedule', payload: {}, repo: { owner: 'o', repo: 'r' }, runId: 1 } });
+  assert.equal(fake.calls.statuses[0].state, 'failure');
+  assert.equal(fake.calls.statuses[0].sha, SHA);
+  assert.ok(fake.calls.statuses[0].description.length <= 140);
+  assert.equal(failures.length, 1);
 });

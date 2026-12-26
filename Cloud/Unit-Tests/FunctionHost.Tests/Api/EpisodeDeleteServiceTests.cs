@@ -27,6 +27,7 @@ public class EpisodeDeleteServiceTests
     {
         _mocker.Use(new EpisodeSearchIndexCleanup(
             CreateUninitializedSearchClient(),
+            _mocker.GetMock<RedditPodcastPoster.EntitySearchIndexer.D1Search.ID1SearchSyncClient>().Object,
             NullLogger<EpisodeSearchIndexCleanup>.Instance));
         _mocker.Use(NullLogger<EpisodeDeleteService>.Instance);
         _mocker.GetMock<IPodcastEpisodeResolver>()

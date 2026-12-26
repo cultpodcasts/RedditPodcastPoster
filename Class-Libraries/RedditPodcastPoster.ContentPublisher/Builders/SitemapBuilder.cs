@@ -1,6 +1,5 @@
 using System.Text;
 using System.Xml;
-using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Serialization;
 using RedditPodcastPoster.UrlShortening.Extensions;
@@ -14,12 +13,11 @@ public sealed record SitemapFile(string FileName, string Xml);
 public sealed record SitemapFiles(SitemapFile Index, IReadOnlyList<SitemapFile> Chunks, int HubCount);
 
 /// <summary>
-/// Builds the hubs-only sitemap (#1771): the site's organisation (<c>/news/{org}</c>), news show
-/// (<c>/news/{org}/{show}</c>) and podcast (<c>/podcast/{name}</c>) hub pages, nothing else (no item pages, no TV, film or
-/// subject hubs). A parent is listed only when it is not removed and has a <c>latestReleased</c> (an empty hub is not
-/// worth a crawl); a show is also dropped when its organisation is removed or missing. Output is deterministic: URLs are
-/// ordered ordinally by <c>loc</c>, <c>lastmod</c> is the parent's latest release as a UTC date (never the generation time),
-/// so an unchanged catalogue gives byte-identical files.
+/// Builds the hubs-only sitemap (#1771): the site's podcast (<c>/podcast/{name}</c>) hub pages, nothing else (no item
+/// pages, and no TV, film, news or subject hubs: the sitemap carries no metadata of those types ahead of D1 search,
+/// #2013). A podcast is listed only when it is not removed and has a <c>latestReleased</c> (an empty hub is not worth a
+/// crawl). Output is deterministic: URLs are ordered ordinally by <c>loc</c>, <c>lastmod</c> is the podcast's latest
+/// release as a UTC date (never the generation time), so an unchanged catalogue gives byte-identical files.
 /// </summary>
 public static class SitemapBuilder
 {
@@ -35,8 +33,6 @@ public static class SitemapBuilder
 
     public static SitemapFiles Build(
         IEnumerable<Podcast> podcasts,
-        IEnumerable<NewsOrganisation> newsOrganisations,
-        IEnumerable<NewsShow> newsShows,
         string siteOrigin,
         int maxUrlsPerFile = DefaultMaxUrlsPerFile)
     {
@@ -63,30 +59,6 @@ public static class SitemapBuilder
             if (IsListable(podcast.Removed, podcast.Name, podcast.LatestReleased))
             {
                 Add(CatalogueShortId.PodcastHubPath(podcast.Name.Trim()), podcast.LatestReleased);
-            }
-        }
-
-        var liveOrganisations = new Dictionary<Guid, NewsOrganisation>();
-        foreach (var organisation in newsOrganisations)
-        {
-            if (organisation.Removed == true || string.IsNullOrWhiteSpace(organisation.Name))
-            {
-                continue;
-            }
-
-            liveOrganisations[organisation.Id] = organisation;
-            if (organisation.LatestReleased.HasValue)
-            {
-                Add(CatalogueShortId.NewsOrganisationHubPath(organisation.Name.Trim()), organisation.LatestReleased);
-            }
-        }
-
-        foreach (var show in newsShows)
-        {
-            if (IsListable(show.Removed, show.Name, show.LatestReleased) &&
-                liveOrganisations.TryGetValue(show.NewsOrganisationId, out var owner))
-            {
-                Add(CatalogueShortId.NewsShowHubPath(owner.Name.Trim(), show.Name.Trim()), show.LatestReleased);
             }
         }
 

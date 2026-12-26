@@ -17,6 +17,12 @@ public enum DiscoveryCurationSubmitStatus
     /// <summary>A select arrived with a missing or unrecognised kind key; nothing was claimed or created.</summary>
     InvalidKindDecision,
 
+    /// <summary>
+    /// A select named an existing film that already holds a different Spotify / Apple link than the item's (#1909, as
+    /// Move to film #1522). HTTP 409; nothing was claimed or written. The outcome's item errors carry the conflicting link.
+    /// </summary>
+    KindTargetConflict,
+
     /// <summary>At least one item's authority search is ambiguous; nothing was claimed or created.</summary>
     IdentityDecisionRequired
 }

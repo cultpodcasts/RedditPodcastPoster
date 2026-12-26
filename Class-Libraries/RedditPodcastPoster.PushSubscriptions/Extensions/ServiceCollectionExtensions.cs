@@ -9,6 +9,7 @@ using RedditPodcastPoster.PushSubscriptions.Extensions;
 using RedditPodcastPoster.PushSubscriptions.Models;
 using RedditPodcastPoster.PushSubscriptions.Publishers;
 using RedditPodcastPoster.PushSubscriptions.Repositories;
+using WebPush;
 
 namespace RedditPodcastPoster.PushSubscriptions.Extensions;
 
@@ -35,6 +36,8 @@ public static class ServiceCollectionExtensions
         {
             return services
                 .AddPushSubscriptionsRepository()
+                // One for the host: a send that outlives its caller's wait is not cut off when the scope is disposed.
+                .AddSingleton<IWebPushClient>(_ => new WebPushClient())
                 .AddScoped<INotificationPublisher, NotificationPublisher>()
                 .BindConfiguration<PushSubscriptionsOptions>("pushSubscriptions");
         }

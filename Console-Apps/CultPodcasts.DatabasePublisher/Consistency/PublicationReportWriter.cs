@@ -49,6 +49,11 @@ public static class PublicationReportWriter
                 "[red]Check each file above. To accept one, run again with --accept-removal <file key or id>.[/]");
         }
 
+        if (report.Applied)
+        {
+            WriteVanishedChildren(report);
+        }
+
         if (report.MigrationsFile is not null)
         {
             AnsiConsole.MarkupLineInterpolated($"Migration manifest written to {report.MigrationsFile}");
@@ -57,6 +62,33 @@ public static class PublicationReportWriter
         AnsiConsole.MarkupLine(report.Applied
             ? "[green]Finished publishing public database.[/]"
             : "[red]Nothing was written, moved or deleted.[/]");
+    }
+
+    /// <summary>
+    /// Children that left a still-published file are removed or deleted in Cosmos (the source of truth) and never
+    /// block the run; their ids and the per-file counts are printed so that a bulk loss is visible.
+    /// </summary>
+    private static void WriteVanishedChildren(PublicationReport report)
+    {
+        if (report.VanishedChildren.Count == 0 && report.ChildCounts.Count == 0)
+        {
+            return;
+        }
+
+        AnsiConsole.MarkupLine(
+            $"[yellow]{report.VanishedChildren.Select(v => v.ChildId).Distinct().Count()} episode(s) or report(s) are " +
+            "no longer published (removed or deleted in Cosmos) and were dropped from files that are still published " +
+            "(information only, nothing was blocked).[/]");
+        WriteList(
+            "Child count per file that changed (before -> after)",
+            report.ChildCounts.Select(c => $"'{c.FileKey}.json': {c.Before} -> {c.After}"),
+            "yellow",
+            limit: int.MaxValue);
+        WriteList(
+            "Vanished children",
+            report.VanishedChildren.Select(v => $"'{v.FileKey}.json': {v.ChildId}"),
+            "yellow",
+            limit: int.MaxValue);
     }
 
     private static string MoveLine(FileRemoval removal) =>

@@ -92,7 +92,10 @@ public sealed class StagedSubmissionCommitWriter(
 
         if (!created.Succeeded)
         {
-            return StagedCommitWriteResult.Rejected($"The new {parentKind} could not be created: {created.Outcome}.");
+            var message = $"The new {parentKind} could not be created: {created.Outcome}.";
+            return ClaimantOf(created) is { } claimant
+                ? StagedCommitWriteResult.RejectedClaimedOwner(message, claimant.Id, claimant.Kind)
+                : StagedCommitWriteResult.Rejected(message);
         }
 
         // The parent exists now (created, or an earlier attempt under the same id), so the child files under it.
@@ -344,6 +347,25 @@ public sealed class StagedSubmissionCommitWriter(
         newsReports: newsReports,
         fileKeyAllocator: fileKeyAllocator,
         identityEnricher: identityEnricher);
+
+    /// <summary>The single podcast or parent holding a claimed owner (#1861); none when it is ambiguous or not a claim.</summary>
+    private static (Guid Id, StagedSubmissionClaimantKind Kind)? ClaimantOf(CreateParentFromOwnerResult created) =>
+        created.Outcome switch
+        {
+            CreateParentFromOwnerOutcome.PodcastOwnsOwner when created.ConflictPodcastIds is { Count: 1 } ids
+                => (ids[0], StagedSubmissionClaimantKind.Podcast),
+            CreateParentFromOwnerOutcome.PodcastOwnsOwner when created.ConflictPodcastId is { } id
+                => (id, StagedSubmissionClaimantKind.Podcast),
+            CreateParentFromOwnerOutcome.ParentOwnsOwner when created.ConflictParentIds is { Count: 1 } ids
+                && created.ConflictParentKind is { } kind
+                => (ids[0], kind switch
+                {
+                    CatalogueParentKind.TvShow => StagedSubmissionClaimantKind.TvShow,
+                    CatalogueParentKind.NewsOrganisation => StagedSubmissionClaimantKind.NewsOrganisation,
+                    _ => StagedSubmissionClaimantKind.NewsShow
+                }),
+            _ => null
+        };
 
     private static CatalogueParentKind ToCatalogueKind(StagedSubmissionParentKind kind) => kind switch
     {

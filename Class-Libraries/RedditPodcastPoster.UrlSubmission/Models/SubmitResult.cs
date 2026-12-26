@@ -35,7 +35,10 @@ public record SubmitResult(
     // #1792: nothing was written because the name of the organisation, TV show or film this submit would create is a
     // live redirect source (Blocked), or the redirect store could not be read (Unavailable, retryable). Always set
     // together with Rejected, so a path that only knows Rejected still refuses and writes nothing.
-    CatalogueNameRedirectRefusal? NameRedirectRefusal = null
+    CatalogueNameRedirectRefusal? NameRedirectRefusal = null,
+    // #1909: nothing was written because the film the curator chose already holds a different Spotify / Apple link than
+    // the submitted one. Always set together with Rejected (and RejectionMessage), like NameRedirectRefusal.
+    FilmServiceLinkConflict? FilmServiceLinkConflict = null
 )
 {
     public override string ToString()
@@ -79,6 +82,12 @@ public record SubmitResult(
         if (NameRedirectRefusal != null)
         {
             results.Add($"name-redirect-refusal: '{NameRedirectRefusal.Outcome}'");
+        }
+
+        if (FilmServiceLinkConflict != null)
+        {
+            results.Add(
+                $"film-service-link-conflict: film-id '{FilmServiceLinkConflict.FilmId}', service '{FilmServiceLinkConflict.Service}'");
         }
 
         if (RequiresCurator)

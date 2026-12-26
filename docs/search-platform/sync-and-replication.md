@@ -59,6 +59,67 @@ flowchart LR
 - With the switch off (the default), the settings are present but nothing is sent; Azure indexing is
   unaffected either way.
 
+### Managed identity instead of Auth0 (#1918)
+
+When `entra:Scope` starts with `api://`, the api and indexer Functions send a Microsoft Entra token from their
+user-assigned managed identity (`ManagedIdentityCredential`) instead of an Auth0 token: this writer
+(`/search/admin/docs`, inventory, rebuild; app role `SearchIndex.Write`) and hero curation
+(`POST` and `GET hero-curation/episodes`; app role `HeroCuration.Write`). Those are all the api Worker
+calls the Functions make with a machine token. The Worker half is Api#441
+(`docs/entra-machine-writers.md` there). Any other value (`off`, empty, absent) means Auth0, exactly as described
+above. Azure.Identity caches the token in memory; no token is persisted.
+
+| App setting (`api`, `indexer`) | Source |
+|------------------------------|--------|
+| `entra__Scope` | Key Vault secret `Entra-ApiScope` through `functions.bicepparam` (`api://{appId}/.default`, or `off`) |
+| `entra__ManagedIdentityClientId` | `functions.bicep`, from the existing user-assigned identity |
+
+- **No fallback:** with an `api://` scope, a token failure is logged at Warning (`Api Worker token: the managed
+  identity could not get an Entra token`) and the call fails as an Auth0 failure would. A 401 is not retried.
+- **Consoles** (`D1SearchReconcile`, `Index`, `SubmitUrl`, ...) never use managed identity. Their search writes stay on Auth0.
+  `Index` and `SubmitUrl` send hero curation with the developer's Azure CLI Entra token (#2023;
+  [Console-Apps/README.md](../../Console-Apps/README.md#hero-promotion-sign-in-index-submiturl)).
+- The Auth0 settings and Key Vault secrets stay for the off switch and the consoles' search writes.
+
+#### Key Vault secret
+
+It must exist **before** this change is merged: the merge runs provision, a missing secret fails it, and a failed
+provision sets `PROVISION_LATCH`, which blocks later package-only deploys
+([deployment.md](../deployment.md) § Provision latch). Key Vault cannot hold a blank value.
+
+```powershell
+# Switched on
+az keyvault secret set --vault-name cultpodcasts-deployment --name Entra-ApiScope --value 'api://<appId>/.default'
+# Switched off (merge or roll back without Entra)
+az keyvault secret set --vault-name cultpodcasts-deployment --name Entra-ApiScope --value off
+```
+
+App settings only change when provision runs, so after changing the secret run *Provision and Deploy* with
+`run_provision`.
+
+#### Switch on, in order
+
+1. Register the api Worker's Entra app with app roles `SearchIndex.Write` and `HeroCuration.Write`, and assign
+   both to the identity `user-assigned-identity-data-owner`. Do this before the Functions first ask for a token: a
+   managed identity token is cached for up to 24 hours with the roles it was issued with.
+2. Set the Worker secrets `entraTenantId`, `entraAudience` and `entraWriterClientId`, and deploy Api#441.
+3. Set `Entra-ApiScope`, then merge (first time) or run *Provision and Deploy* with `run_provision`.
+4. Verify: the api Worker's logs show `entra.accepted` with the role and route after the next search push and the
+   next hero promotion. The Functions' Warning `Api Worker token source ...` should name managed identity, but it
+   does not prove the Worker accepted a token, and nor does a successful write (Auth0 callers log the same).
+
+#### What a bad window costs, and rollback
+
+If the scope is on while the Worker, secrets or role assignments are not ready, the calls get 401 or 403 (or no
+token):
+
+- search pushes are queued and retried, and abandoned after 10 sends (at least 22 h 35 min), leaving the weekly
+  reconcile to repair D1;
+- hero promotions made during it are **not queued and are lost**;
+- X posting ranks without the hero list.
+
+Roll back by setting `Entra-ApiScope` to `off` and running *Provision and Deploy* with `run_provision`.
+
 ### As built (SP-2.1, #1321)
 
 Code: `Class-Libraries/RedditPodcastPoster.EntitySearchIndexer/D1Search/`. Azure is untouched; D1 is written
@@ -73,7 +134,7 @@ flowchart LR
   P -->|"_ts ≥ now − 3 h, 4 containers"| CF[D1SearchChangeFeed]
   E -->|"same episodes it pushes to Azure"| W
   CF --> W["D1SearchIndexWriter<br/>≤100 upserts / ≤1000 deletes per request<br/>1 retry on 429/5xx/network<br/>no retry on a Cloudflare challenge"]
-  W -->|"M2M token (prod tenant)"| PA["api__Endpoint → POST /search/admin/docs → cultpodcasts-search"]
+  W -->|"Entra (entra:Scope) or Auth0 M2M token"| PA["api__Endpoint → POST /search/admin/docs → cultpodcasts-search"]
 ```
 
 | Path | What | Why |
@@ -81,7 +142,8 @@ flowchart LR
 | **Drip** (`D1SearchChangeFeed`, Publisher) | Every episode, TV episode, news report and film whose Cosmos `_ts` is in the last `d1Search:DripLookbackMinutes` (180): eligible → upsert, excluded → delete | The Azure **pull** indexers (and the FilmSearchPusher) are how most documents reach Azure; the Indexer function's new episodes never pass a push site. Stateless (no watermark); the overlap is a free retry thanks to `modifiedAt`. Its writes go through the sync client, so a failed one is queued (see the failed-push retry row). |
 | **Push mirror** (`EpisodeSearchIndexerService`) | The same episodes the Api/console push sends to Azure, upsert or delete, whatever Azure answered | Curator edits and removals show up in D1 at once, as in Azure. |
 | **Failed-push retry** (`D1SearchPushRetryService`, Publisher, hourly after the drip) | Every D1 push the writer does not confirm (drip, push mirror, Api kind transfer and episode reparent) is queued as a `LookUps` item (`D1SearchPushRetry`, one per operation and document). Each hour the due items (up to 500) are re-sent, each decided from current Cosmos state: eligible → upsert, excluded or gone → delete. A confirmed send clears the item. | A failed write is no longer left out of search until the next drip. Backoff: each wait is a minimum of 5 min, doubling, capped at 6 h, and is applied at the next hourly run (retries run only in the hourly Publisher, so each wait rounds up to that run); abandoned after 10 sends (a minimum window of 22 h 35 min), logged once at Error, never retried. An abandoned item is cleared seven days after its last failure (the one that abandoned it), one bounded page of up to 500 per hourly run (#1711). The hourly log carries the pending, abandoned and stale counts; a Warning is logged only for stale pending pushes (first failure older than the window). Reconcile and rebuild are not queued: they have their own repair. |
-| **Not covered** | Cosmos **hard deletes** (no `_ts` left) | SP-2.2 reconcile (#1322) removes orphans. |
+| **Delete mirror** (`CatalogueD1Mirror.DeleteRemovedAsync`, Api, #1894) | Every Api route that removes documents from Azure search: `EpisodeSearchIndexCleanup.DeleteSearchEntry` / `DeleteSearchEntries` (episode hard `DELETE`, episode edit `removed=true` or reject, catalogue item exclusion and hard delete, news-organisation / news-show / TV-show removal cascade) and the podcast `removed=true` episode delete in `PodcastUpdateService`. The same ids are deleted from D1 whatever the Azure outcome | A hard delete leaves no `_ts` for the drip. Best-effort and idempotent: it never fails the request, a failure is logged at Warning with the stable prefix `D1 search sync failed deleting` and queued for retry by the sync client (#1709), and nothing is sent when the `d1Search` flags leave the writer inactive. Merge and move routes keep their own mirror (#1875, #1884, #1886). **Restore:** clearing a podcast's `removed` re-indexes its episodes at once (`IndexEpisodes`, batches of 100, which upserts the eligible ones to Azure and D1; best-effort). Restoring a news organisation, news show or TV show saves its children with `parentRemoved` cleared, which bumps `_ts`, so the Azure pull indexer and the hourly D1 drip re-add them within about an hour (not mirrored immediately). |
+| **Not covered** | Cosmos **hard deletes** made outside the Api (data operations such as #1409 S1, direct Cosmos edits; no `_ts` left) | SP-2.2 reconcile (#1322) removes orphans. |
 
 - **Same corpus as Azure:** documents come from the Azure push builders (`ToEpisodeSearchRecord`,
   `CataloguePlayableSearchDocument.For`), so image/service/identity rules are shared. Only the full
@@ -91,14 +153,24 @@ flowchart LR
   status and the Worker's message, and returns it. The Publisher guards the drip again. Azure results are
   returned unchanged.
 - **One index:** the Functions write the **production** D1 index only (there are no preview Functions; Jon,
-  17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`.
+  17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`. With an `api://` `entra:Scope` (#1918) only `d1Search:Enabled` and `api:Endpoint` are needed.
+- **Podcast ids (#1706):** episode documents carry the parent podcast's `podcastSpotifyId` and `podcastYouTubeId`.
+  `d1Search:SendPodcastIds` gates the two keys in the one writer that serialises every request (drip, reconcile, push
+  mirror, episode move, rebuild load). It is **on**: production sets `param d1SearchSendPodcastIds = true` in
+  `Infrastructure/functions.bicepparam`, and the code default is true, so a console needs no setting. It needs Api
+  migration `0007_podcast_ids.sql` and the Worker from Api PR #384 (a Worker without them answers 400).
+  - **The keys must not be left out:** the Worker's upsert writes every column, so a writer without them writes NULL
+    over stored ids. Do not run a D1 writer built from a checkout older than #1706, and do not set the flag to false.
+  - **Backfill:** run `HydrateEpisodePodcastProjections` (dry run, then `--apply`), then `D1SearchReconcile` (dry run,
+    then `--write`; expect drift above the threshold, so it needs `--allow-drift`). Both before the search engine flip.
 - **Switch:** `d1Search:Enabled` (bicep `d1SearchProductionEnabled`, **false** until Jon's OK). Enabled without
   endpoint or credentials is skipped with one warning. Other console apps have no D1 writer settings, so they never
   write D1. The one exception is `D1SearchReconcile` (SP-2.2): it reuses `api:Endpoint` and `auth0client:Domain` /
   `Audience`, reads `d1Search:ClientId` and `d1Search:ClientSecret` from local user secrets, and keeps non-secret
   defaults (the drift threshold) in its `appsettings.json`. It never reads Key Vault (only the Functions do, through
   bicep). It does not require `d1Search:Enabled` and stays dry unless `--write`.
-- **Tokens:** one Auth0 client_credentials token, cached until five minutes before expiry (Auth0
+- **Tokens:** with an `api://` `entra:Scope`, the managed-identity token cached by Azure.Identity (above).
+  Otherwise one Auth0 client_credentials token, cached until five minutes before expiry (Auth0
   meters M2M tokens); a 401 drops it.
 
 ### Weekly reconcile

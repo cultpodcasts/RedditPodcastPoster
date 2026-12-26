@@ -23,6 +23,7 @@ public static class RequestModelExtensions
         Tweeted = request.Tweeted,
         BlueskyPosted = request.BlueskyPosted,
         UnBluesky = request.UnBluesky,
+        MarkUnTweeted = request.MarkUnTweeted,
         Ignored = request.Ignored,
         Removed = request.Removed,
         ApprovalDecision = request.ApprovalDecision,
@@ -59,6 +60,7 @@ public static class RequestModelExtensions
         IndexAllEpisodes = request.IndexAllEpisodes,
         BypassShortEpisodeChecking = request.BypassShortEpisodeChecking,
         AlwaysPromoteAsHero = request.AlwaysPromoteAsHero,
+        CarriesFilms = request.CarriesFilms,
         IndexRemoved = request.IndexRemoved,
         ReleaseAuthority = request.ReleaseAuthority.ToDomain(),
         UnsetReleaseAuthority = request.UnsetReleaseAuthority,
@@ -131,6 +133,7 @@ public static class RequestModelExtensions
             Tweeted = request.Tweeted,
             BlueskyPosted = request.BlueskyPosted,
             UnBluesky = request.UnBluesky,
+            MarkUnTweeted = request.MarkUnTweeted,
             Subjects = request.Subjects,
             Guests = request.Guests,
             AlternativeTitles = request.AlternativeTitles,
@@ -143,6 +146,7 @@ public static class RequestModelExtensions
             ImdbId = request.ImdbId,
             TvdbId = request.TvdbId,
             TmdbId = request.TmdbId,
+            Services = request.Services,
             Trailers = request.Trailers?
                 .Select(trailer => new Models.TvShowTrailerChange(trailer.Id, trailer.Title))
                 .ToArray(),
@@ -244,6 +248,7 @@ public static class RequestModelExtensions
         model.Tweeted = request.Tweeted;
         model.BlueskyPosted = request.BlueskyPosted;
         model.UnBluesky = request.UnBluesky;
+        model.MarkUnTweeted = request.MarkUnTweeted;
         model.Explicit = request.Explicit;
         model.Ignored = request.Ignored;
         model.Removed = request.Removed;
@@ -272,7 +277,13 @@ public static class RequestModelExtensions
         IdentityDecisions = request.IdentityDecisions,
         SelectedIdentityKeys = request.SelectedIdentityKeys,
         KindDecisions = request.KindDecisions,
-        SelectedKindKeys = request.SelectedKindKeys
+        SelectedKindKeys = request.SelectedKindKeys,
+        SubjectSuggestions = request.SubjectSuggestions?
+            // A null entry stays null, so validation reports it instead of this mapping throwing.
+            .Select(s => s is null
+                ? null!
+                : new Models.DiscoverySubjectSuggestionInput(s.ResultId, s.Subject, s.Reason, s.MatchedTerms))
+            .ToArray()
     };
 
     public static Models.DiscoverySubmitOutcomeRequest ToModel(this DiscoverySubmitOutcomeRequest request) => new()

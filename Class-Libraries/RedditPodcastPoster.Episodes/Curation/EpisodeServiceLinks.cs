@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 
@@ -110,6 +111,7 @@ public static class EpisodeServiceLinks
             ApprovalStatus = ApprovalStatus.AwaitingApproval
         };
         split.ReleaseUtc = source.ReleaseUtc;
+        CatalogueCreated.Stamp(split);
 
         var move = Move(source, split, serviceKeys);
         if (move.Moved.Count == 0)

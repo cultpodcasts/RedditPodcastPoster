@@ -127,6 +127,33 @@ public class UrlMembershipLookup(
         return QueryCatalogueOwner(CanonicalStoredUrl(url), serviceKey, cancellationToken);
     }
 
+    public async Task<bool> IsStored(Uri url, CancellationToken cancellationToken)
+    {
+        var key = StreamingServiceCatalog.TryResolveKey(url);
+        if (key is null)
+        {
+            return false;
+        }
+
+        var canonical = CanonicalStoredUrl(url);
+        if (await QueryCatalogueOwner(canonical, key, cancellationToken) != null)
+        {
+            return true;
+        }
+
+        // Primary podcast-episode links: by platform id or the service's own stored form, then by the plain link.
+        cancellationToken.ThrowIfCancellationRequested();
+        Classify(url, out var storedUrlEquals, out _);
+        if (storedUrlEquals != null && await episodeRepository.GetBy(storedUrlEquals) != null)
+        {
+            return true;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return await episodeRepository.GetBy(PlayableServiceUrlFilters.HoldsServiceUrl<Episode>(
+            key, canonical, PodcastServiceUrlNormaliser.Stored(canonical, key))) != null;
+    }
+
     private async Task<UrlMembershipLookupResult?> FindOtherPlayable(
         Uri url,
         string kind,

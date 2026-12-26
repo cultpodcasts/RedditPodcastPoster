@@ -11,26 +11,14 @@ namespace RedditPodcastPoster.SocialPosting.Episodes;
 
 public class PodcastEpisodeFilter(
     IOptions<DelayedYouTubePublication> delayedYouTubePublicationSettings,
-    ILogger<PodcastEpisodeFilter> logger)
+    ILogger<PodcastEpisodeFilter> logger,
+    TimeProvider? timeProvider = null)
     : IPodcastEpisodeFilter
 {
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+
     private readonly DelayedYouTubePublication _delayedYouTubePublicationSettings =
         delayedYouTubePublicationSettings.Value;
-
-    public Task<IEnumerable<PodcastEpisode>> GetNewEpisodesReleasedSince(
-        IEnumerable<PodcastEpisode> podcastEpisodes,
-        DateTime since,
-        bool youTubeRefreshed,
-        bool spotifyRefreshed)
-    {
-        var resolvedPodcastEpisodeSince = podcastEpisodes
-            .Where(x => IsReadyToPost(x.Podcast, x.Episode, since))
-            .Where(x => !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
-            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed, spotifyRefreshed))
-            .ToArray();
-
-        return Task.FromResult<IEnumerable<PodcastEpisode>>(resolvedPodcastEpisodeSince);
-    }
 
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedEpisodes(
         Podcast podcast,
@@ -103,7 +91,6 @@ public class PodcastEpisodeFilter(
         Podcast podcast,
         IEnumerable<Episode> episodes,
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         int numberOfDays)
     {
         if (podcast.Removed == true)
@@ -123,7 +110,7 @@ public class PodcastEpisodeFilter(
                 !x.Episode.IsHeldForApproval() &&
                 HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable: false) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
-            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed, spotifyRefreshed))
+            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
             .ToArray();
         if (!podcastEpisodes.Any())
@@ -140,7 +127,6 @@ public class PodcastEpisodeFilter(
         Podcast podcast,
         IEnumerable<Episode> episodes,
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         int numberOfDays)
     {
         if (podcast.Removed == true)
@@ -162,14 +148,14 @@ public class PodcastEpisodeFilter(
                 !x.Episode.IsHeldForApproval() &&
                 HasSocialPostableUrl(x.Podcast, x.Episode, cataloguePlayable: false) &&
                 !x.Podcast.IsDelayedYouTubePublishing(x.Episode))
-            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed, spotifyRefreshed))
+            .Where(x => EliminateItemsDueToIndexingErrors(x, youTubeRefreshed))
             .OrderByDescending(x => x.Episode.ReleaseUtc)
             .ToArray();
         if (!podcastEpisodes.Any())
         {
             logger.LogInformation(
-                "No Podcast-Episode found ready to Bluesky for podcast '{PodcastName}' with podcast-id '{PodcastId}'. Candidate-episodes: {candidateCount}, released-since: '{releasedSince:u}', youTubeRefreshed: {youTubeRefreshed}, spotifyRefreshed: {spotifyRefreshed}.",
-                podcast.Name, podcast.Id, episodeArray.Length, since, youTubeRefreshed, spotifyRefreshed);
+                "No Podcast-Episode found ready to Bluesky for podcast '{PodcastName}' with podcast-id '{PodcastId}'. Candidate-episodes: {candidateCount}, released-since: '{releasedSince:u}', youTubeRefreshed: {youTubeRefreshed}.",
+                podcast.Name, podcast.Id, episodeArray.Length, since, youTubeRefreshed);
         }
 
         return Task.FromResult<IEnumerable<PodcastEpisode>>(podcastEpisodes);
@@ -244,59 +230,48 @@ public class PodcastEpisodeFilter(
     /// YouTube URL, so it never posts before its YouTube upload exists. Any other parent posts with any
     /// watch/listen URL (YouTube, Spotify, Apple, Netflix, HBO Max, Discovery+, iPlayer and so on). The CultPodcasts
     /// page link is always added to a catalogue post but is not a watch/listen URL, so an item with none stays unposted.
+    /// #1929 narrows the Apple case: a post that would use an Apple URL needs <c>Created</c> and may be held 6 hours
+    /// from it (see <see cref="CatalogueSpotifyGrace"/>).
     /// </summary>
-    private static bool HasCataloguePostableUrl(Podcast podcast, Episode episode)
+    private bool HasCataloguePostableUrl(Podcast podcast, Episode episode)
     {
         if (podcast.ReleaseAuthority == Service.YouTube)
         {
             return EpisodeServicePresence.HasUrl(episode, ServiceKeys.YouTube);
         }
 
-        return EpisodeServicePresence.TryGetPreferredSocialPostUrl(episode, out _, out _);
-    }
-
-    private static bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable) =>
-        cataloguePlayable
-            ? HasCataloguePostableUrl(podcast, episode)
-            : HasPodcastPostableUrl(podcast, episode);
-    private bool IsReadyToPost(Podcast podcast, Episode episode, DateTime since)
-    {
-        // #1484: an episode held for curator approval is never posted, whatever its other flags say.
-        if (episode.Posted || episode.Ignored || episode.IsRemoved() || episode.IsHeldForApproval())
+        if (!EpisodeServicePresence.TryGetPreferredSocialPostUrl(episode, out _, out _))
         {
             return false;
         }
 
-        var youTubePublishingDelay = podcast.YouTubePublishingDelay();
-        if (podcast.ReleaseAuthority == Service.YouTube)
+        // #1929: an Apple-URL post needs Created, and waits (bounded) for Spotify when the parent has a Spotify show.
+        switch (CatalogueSpotifyGrace.Evaluate(podcast, episode, _timeProvider.GetUtcNow().UtcDateTime))
         {
-            since += youTubePublishingDelay;
+            case CatalogueSpotifyGrace.AppleUrlDecision.NoCreated:
+                logger.LogInformation(
+                    "{NoCreatedPrefix} Not posting catalogue item with episode-id '{EpisodeId}' and episode-title '{EpisodeTitle}' of parent '{PodcastName}' (parent-id '{PodcastId}'): its post would use an Apple URL and the item has no Created stamp.",
+                    CatalogueSpotifyGrace.NoCreatedLogPrefix, episode.Id, episode.Title, podcast.Name, podcast.Id);
+                return false;
+            case CatalogueSpotifyGrace.AppleUrlDecision.HeldForSpotify:
+                logger.LogInformation(
+                    "{HeldPrefix} Holding catalogue item with episode-id '{EpisodeId}' and episode-title '{EpisodeTitle}' of parent '{PodcastName}' (parent-id '{PodcastId}'): its post would use an Apple URL, the parent has a Spotify show and the item has no Spotify URL. Created '{CreatedUtc:u}', grace window '{Window}'.",
+                    CatalogueSpotifyGrace.HeldLogPrefix, episode.Id, episode.Title, podcast.Name, podcast.Id,
+                    episode.Created, CatalogueSpotifyGrace.Window);
+                return false;
         }
 
-        if (episode.ReleaseUtc >= since)
-        {
-            if ((!string.IsNullOrWhiteSpace(podcast.SpotifyId) &&
-                 EpisodeServicePresence.HasUrl(episode, ServiceKeys.Spotify)) ||
-                (string.IsNullOrWhiteSpace(podcast.SpotifyId) &&
-                 podcast.AppleId != null && EpisodeServicePresence.HasUrl(episode, ServiceKeys.Apple)) ||
-                (podcast.AppleId == null &&
-                 podcast.HasYouTubeSource() &&
-                 EpisodeServicePresence.HasUrl(episode, ServiceKeys.YouTube)) ||
-                !podcast.HasYouTubeSource())
-            {
-                return true;
-            }
-        }
-
-        var releasedSince = episode.ReleaseUtc >= since && episode.ReleaseUtc - DateTime.UtcNow < youTubePublishingDelay;
-
-        return releasedSince || IsRecentlyExpiredDelayedPublishing(podcast, episode);
+        return true;
     }
+
+    private bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable) =>
+        cataloguePlayable
+            ? HasCataloguePostableUrl(podcast, episode)
+            : HasPodcastPostableUrl(podcast, episode);
 
     private bool EliminateItemsDueToIndexingErrors(
         PodcastEpisode podcastEpisode,
-        bool youTubeRefreshed,
-        bool _)
+        bool youTubeRefreshed)
     {
         if (!youTubeRefreshed &&
             podcastEpisode.Podcast.HasYouTubeSource() &&

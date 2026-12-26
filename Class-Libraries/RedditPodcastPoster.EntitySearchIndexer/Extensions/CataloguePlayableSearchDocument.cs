@@ -62,6 +62,7 @@ public static class CataloguePlayableSearchDocument
         // from before the report left it is cleared by the pull indexer (explicit null in PlayableSearchSources).
         record.NewsShowId = report.NewsShowId is { } showId ? showId.ToString() : null;
         record.NewsShowName = report.NewsShowName?.Trim();
+        record.ReleaseYearOnly = report.Release?.Precision == CatalogueReleasePrecision.Year ? true : null;
         record.PublisherSearchTerms = report.PublisherSearchTerms ?? string.Empty;
         PreferCatalogueYouTubeId(record, report.YouTubeId);
         record.YouTubeAlternates = YouTubeAlternateSearchToken.For(report);

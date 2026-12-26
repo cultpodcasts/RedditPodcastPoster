@@ -55,7 +55,7 @@ public enum StagedCommitOutcomeKind
     /// <summary>A return needs a non-blank reason.</summary>
     ReasonRequired,
 
-    /// <summary>submitStaging is off, so the commit path does nothing.</summary>
+    /// <summary>submitStaging is off, so a supervised Add (#1849) and a supervisor approve or return do nothing (a full curator's commit and discard ignore the flag, #1844).</summary>
     Disabled,
 
     /// <summary>A bulk approve spent its time budget before reaching this item. Nothing was done to it: resend the same ETag.</summary>
@@ -71,6 +71,11 @@ public enum StagedCommitOutcomeKind
 /// One outcome per stored URL other than the submitted one (#1686): attached, conflict, not matched or failed. A URL that
 /// is not attached never undoes the commit. <c>null</c> when the item had no other URL.
 /// </param>
+/// <param name="ClaimantId">
+/// On a claimed-owner refusal (#1861): the id of the one podcast or parent that already holds the owner. <c>null</c>
+/// otherwise, and when several hold it.
+/// </param>
+/// <param name="ClaimantKind">What <paramref name="ClaimantId"/> is. <c>null</c> when there is no claimant id.</param>
 public sealed record StagedCommitOutcome(
     StagedCommitOutcomeKind Outcome,
     ContentKind? Kind = null,
@@ -78,7 +83,9 @@ public sealed record StagedCommitOutcome(
     Guid? ChildId = null,
     bool ParentCreated = false,
     string? Message = null,
-    IReadOnlyList<StagedSubmissionCommitUrl>? Urls = null)
+    IReadOnlyList<StagedSubmissionCommitUrl>? Urls = null,
+    Guid? ClaimantId = null,
+    StagedSubmissionClaimantKind? ClaimantKind = null)
 {
     public static StagedCommitOutcome Of(StagedCommitOutcomeKind outcome, string? message = null) =>
         new(outcome, Message: message);

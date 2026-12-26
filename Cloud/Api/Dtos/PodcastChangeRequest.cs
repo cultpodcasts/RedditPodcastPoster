@@ -46,6 +46,11 @@ public class PodcastChangeRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? AlwaysPromoteAsHero { get; set; }
 
+    /// <summary>Podcast carries films (#1872): true sets, false clears. Omit to leave unchanged.</summary>
+    [JsonPropertyName("carriesFilms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CarriesFilms { get; set; }
+
     /// <summary>
     /// When true with <c>removed</c>, hourly Index still includes this podcast (#1606). False clears to null.
     /// </summary>

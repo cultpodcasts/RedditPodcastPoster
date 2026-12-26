@@ -1,3 +1,4 @@
+using Azure.Storage.Queues;
 using RedditPodcastPoster.PushSubscriptions.Extensions;
 using Api.Configuration;
 using Api.Services.YouTube;
@@ -23,7 +24,10 @@ using Api.Handlers.SearchIndex;
 using Api.Handlers.Subjects;
 using Api.Handlers.SubmitUrl;
 using Api.Handlers.SupportedLanguages;
+using Api.Handlers.EliminationTerms;
+using Api.Services.EliminationTerms;
 using Api.Handlers.TitleCasingRules;
+using Api.Handlers.XPostOrder;
 using Api.Handlers.News;
 using Api.Handlers.TvShows;
 using Api.Resolvers;
@@ -41,6 +45,7 @@ using Api.Services.Subjects;
 using Api.Services.SubmitUrl;
 using Api.Services.SupportedLanguages;
 using Api.Services.TitleCasingRules;
+using Api.Services.XPostOrder;
 using Api.Services.News;
 using Api.Services.TvShows;
 
@@ -85,6 +90,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostEpisodeTvShowTrailerAttachHandler, PostEpisodeTvShowTrailerAttachHandler>()
             .AddScoped<IYouTubeAlternateAttachService, YouTubeAlternateAttachService>()
             .AddScoped<IPostEpisodeYouTubeAlternateAttachHandler, PostEpisodeYouTubeAlternateAttachHandler>()
+            .AddScoped<IEpisodeAttachRestoreService, EpisodeAttachRestoreService>()
+            .AddScoped<IPostEpisodeAttachRestoreHandler, PostEpisodeAttachRestoreHandler>()
             .AddScoped<IEpisodeTvShowMoveService, EpisodeTvShowMoveService>()
             .AddScoped<IPostEpisodeTvShowMoveHandler, PostEpisodeTvShowMoveHandler>()
             .AddScoped<IEpisodeNewsMoveService, EpisodeNewsMoveService>()
@@ -105,6 +112,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IYouTubePlaylistGuard, YouTubePlaylistGuard>()
             .AddScoped<IChannelWideYouTubeClaimGuard, ChannelWideYouTubeClaimGuard>()
             .AddScoped<IPodcastGetService, PodcastGetService>()
+            .AddScoped<IPodcastMergePreviewService, PodcastMergePreviewService>()
+            .AddScoped<IGetPodcastMergePreviewHandler, GetPodcastMergePreviewHandler>()
             .AddScoped<IPodcastUpdateService, PodcastUpdateService>()
             .AddScoped<IPodcastKindTransferService, PodcastKindTransferService>()
             .AddScoped<IPodcastKindTransferEnqueueService, PodcastKindTransferEnqueueService>()
@@ -114,6 +123,13 @@ public static class ApiAreaServiceCollectionExtensions
             .AddSingleton(_ => PodcastKindTransferQueueClientFactory.Create())
             .AddSingleton<IPodcastKindTransferQueue, PodcastKindTransferQueue>()
             .AddScoped<IPodcastIndexService, PodcastIndexService>()
+            .AddScoped<IPodcastBacklogConfirmEnqueueService, PodcastBacklogConfirmEnqueueService>()
+            .AddScoped<IPodcastBacklogConfirmStatusService, PodcastBacklogConfirmStatusService>()
+            .AddScoped<IPodcastBacklogConfirmProcessor, PodcastBacklogConfirmProcessor>()
+            .AddSingleton<IPodcastBacklogConfirmQueue>(sp => new PodcastBacklogConfirmQueue(
+                new Lazy<QueueClient>(() =>
+                    PodcastKindTransferQueueClientFactory.Create(PodcastBacklogConfirmQueueMessage.QueueName)),
+                sp.GetRequiredService<ILogger<PodcastBacklogConfirmQueue>>()))
             .AddScoped<IPodcastRenameService, PodcastRenameService>()
             .AddScoped<IGetPodcastHandler, GetPodcastHandler>()
             .AddScoped<IPostPodcastHandler, PostPodcastHandler>()
@@ -246,6 +262,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostSubmitUrlExtractHandler, PostSubmitUrlExtractHandler>()
             .AddScoped<ISubmitUrlService, SubmitUrlService>()
             .AddScoped<ISubmitUrlLookupService, SubmitUrlLookupService>()
+            .AddScoped<ISubmitUrlLookupAnnotator, SubmitUrlLookupAnnotator>()
             .AddScoped<ISubmitUrlPrepareService, SubmitUrlPrepareService>();
 
     public static IServiceCollection AddApiDiscovery(this IServiceCollection services) =>
@@ -259,6 +276,11 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostDiscoverySubmitOutcomeHandler, PostDiscoverySubmitOutcomeHandler>()
             .AddScoped<IDiscoveryChannelBanService, DiscoveryChannelBanService>()
             .AddScoped<IPostDiscoveryChannelBanHandler, PostDiscoveryChannelBanHandler>()
+            .AddScoped<IDiscoveryIdentityHoldRecorder, DiscoveryIdentityHoldRecorder>()
+            .AddScoped<IDiscoveryIdentityHoldService, DiscoveryIdentityHoldService>()
+            .AddScoped<IGetDiscoveryIdentityHoldsHandler, GetDiscoveryIdentityHoldsHandler>()
+            .AddScoped<IPostDiscoveryIdentityHoldResolveHandler, PostDiscoveryIdentityHoldResolveHandler>()
+            .AddScoped<IPostDiscoveryIdentityHoldDismissHandler, PostDiscoveryIdentityHoldDismissHandler>()
             .AddScoped<IDiscoverySubmissionReviewService, DiscoverySubmissionReviewService>()
             // Own QueueClients: the container's QueueClient singleton is the kind-transfer queue (#1415).
             // The poison client is this singleton, not a new credential on every enqueue.
@@ -270,11 +292,23 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IGetDiscoverySubmissionsHandler, GetDiscoverySubmissionsHandler>()
             .AddScoped<IGetDiscoverySubmissionHandler, GetDiscoverySubmissionHandler>()
             .AddScoped<IPutDiscoverySubmissionReviewHandler, PutDiscoverySubmissionReviewHandler>()
+            .AddScoped<IDeleteDiscoverySubjectSuggestionHandler, DeleteDiscoverySubjectSuggestionHandler>()
             .AddScoped<IPostDiscoverySubmissionApplyHandler, PostDiscoverySubmissionApplyHandler>()
             .AddScoped<IPostDiscoverySubmissionRetryHandler, PostDiscoverySubmissionRetryHandler>()
             .AddScoped<IPostDiscoverySubmissionReleaseHandler, PostDiscoverySubmissionReleaseHandler>()
             .AddScoped<IPostDiscoveryReportReleaseHandler, PostDiscoveryReportReleaseHandler>()
-            .AddScoped<IPostDiscoverySubmissionStateHandler, PostDiscoverySubmissionStateHandler>();
+            .AddScoped<IPostDiscoverySubmissionStateHandler, PostDiscoverySubmissionStateHandler>()
+            .AddTimeProviderIfMissing();
+
+    public static IServiceCollection AddApiXPostOrder(this IServiceCollection services) =>
+        services
+            .AddScoped<IXPostOrderGetService, XPostOrderGetService>()
+            .AddScoped<IXPostOrderUpdateService, XPostOrderUpdateService>()
+            .AddScoped<IGetXPostOrderHandler, GetXPostOrderHandler>()
+            .AddScoped<IXPostQueueGetService, XPostQueueGetService>()
+            .AddScoped<IGetXPostQueueHandler, GetXPostQueueHandler>()
+            .AddScoped<IPutXPostOrderHandler, PutXPostOrderHandler>()
+            .AddTimeProviderIfMissing();
 
     public static IServiceCollection AddApiDiscoverySchedule(this IServiceCollection services) =>
         services
@@ -293,6 +327,17 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IDeleteSupportedLanguagesHandler, DeleteSupportedLanguagesHandler>()
             .AddScoped<IGetNeutralCulturesHandler, GetNeutralCulturesHandler>()
             .AddScoped<RedditPodcastPoster.UrlSubmission.Languages.ISupportedLanguageRegistrar, SupportedLanguageRegistrar>();
+
+    public static IServiceCollection AddApiEliminationTerms(this IServiceCollection services) =>
+        services
+            .AddScoped<IGetEliminationTermsHandler, GetEliminationTermsHandler>()
+            .AddScoped<IPostEliminationTermHandler, PostEliminationTermHandler>()
+            .AddScoped<IDeleteEliminationTermHandler, DeleteEliminationTermHandler>()
+            .AddScoped<IGetEliminationTermMatchesHandler, GetEliminationTermMatchesHandler>()
+            .AddScoped<IEliminationTermSweep, EliminationTermSweep>()
+            .AddSingleton<IEliminationTermSweepQueue>(_ => new EliminationTermSweepQueue(
+                new Lazy<QueueClient>(() =>
+                    PodcastKindTransferQueueClientFactory.Create(EliminationTermSweepQueueMessage.QueueName))));
 
     public static IServiceCollection AddApiTitleCasingRules(this IServiceCollection services) =>
         services

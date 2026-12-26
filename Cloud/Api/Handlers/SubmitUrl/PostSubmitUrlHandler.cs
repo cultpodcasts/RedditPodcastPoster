@@ -1,27 +1,71 @@
 using System.Net;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Api.Dtos;
 using Api.Models;
 using Api.Services.Discovery;
 using Api.Services.SubmitUrl;
+using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api.Handlers.SubmitUrl;
 
 public class PostSubmitUrlHandler(
     ISubmitUrlService submitUrlService,
+    IOptions<SubmitStagingOptions> submitStaging,
     ILogger<PostSubmitUrlHandler> logger) : IPostSubmitUrlHandler
 {
+    /// <summary>The Auth0 permission of a caller who may submit but not curate (the website Submitter).</summary>
+    private const string SubmitPermission = "submit";
+
+    /// <summary>The refusal of a supervised curator's submit while submitStaging is off (#2021).</summary>
+    public const string SupervisedStagingOffMessage =
+        "Supervised submissions are unavailable: staging is off, so nothing can be held for supervisor review.";
+
     public async Task<HttpResponseData> Handle(
         IHandlerContext ctx,
         Api.Models.SubmitUrlRequest submitUrlModel,
         CancellationToken c)
     {
+        // #2021: a supervised curator also holds curate, so curate:supervised decides. They never write to the catalogue
+        // here: their submit is staged, and with staging off there is nowhere to hold it, so it is refused.
+        var supervised = ctx.HasScope(DiscoveryPermissions.CurateSupervised);
+        var curator = ctx.HasScope(DiscoveryPermissions.Curate) && !supervised;
+        if (supervised && submitStaging.Value is not { Enabled: true })
+        {
+            return await ctx.BadRequest(
+                new SubmitDispositionResponse(null, rejected: true, message: SupervisedStagingOffMessage), c);
+        }
+
         // #1416: only a curator resolves a service-link conflict; the flag never comes from the body.
-        submitUrlModel.CanResolveServiceLinkConflict = ctx.HasScope(DiscoveryPermissions.Curate);
+        submitUrlModel.CanResolveServiceLinkConflict = curator;
+        // #1864: with staging on, only a curator may skip it. Anyone else is staged whatever the X-Submit-Staging header
+        // says (absent, 0 or 1); a curator keeps the header opt-in. With the flag off nothing changes for them.
+        if (submitStaging.Value is { Enabled: true } && !curator)
+        {
+            submitUrlModel.StageRequested = true;
+        }
+
+        // #1813: a header-on submit is staged under the caller's own subject, with the permission the token grants. No
+        // subject means no attribution, which the service refuses rather than submitting immediately.
+        submitUrlModel.StagingSubmitter = submitUrlModel.StageRequested && !string.IsNullOrWhiteSpace(ctx.Subject)
+            ? new StagedSubmissionSubmitter
+            {
+                Subject = ctx.Subject,
+                Permission = supervised
+                    ? DiscoveryPermissions.CurateSupervised
+                    : curator ? DiscoveryPermissions.Curate : SubmitPermission,
+                Supervised = supervised
+            }
+            : null;
         var result = await submitUrlService.SubmitAsync(submitUrlModel, c);
         return result.Status switch
         {
+            SubmitUrlStatus.Staged =>
+                await ctx.Ok(SubmitUrlStagedResponse.From(result.Staged!), c),
+            SubmitUrlStatus.AlreadyAwaitingReview =>
+                await ctx.Conflict(new { message = result.Message }, c),
             SubmitUrlStatus.Ok =>
                 await ctx.Ok(SubmitUrlResponse.Successful(result.Result!), c),
             SubmitUrlStatus.LanguageDecisionRequired =>

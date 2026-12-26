@@ -32,20 +32,81 @@ public class StagedSubmissionsCommandAuthTests
     private readonly AutoMocker _mocker = new();
 
     [Fact(DisplayName =
-        "When submitStaging is off, commit answers 404 to every caller and commits nothing, so the new route is invisible.")]
-    public async Task flag_off_commit_returns_not_found_without_committing()
+        "With submitStaging off a curator can still commit a pending staged item: the route answers 202 and the committer runs, so staged documents are never stranded by the flag (#1844).")]
+    public async Task flag_off_commit_still_commits_a_pending_item()
     {
         // Arrange
-        var sut = Build(enabled: false, scopes: [], subject: null, principalPresent: false);
+        var id = Guid.NewGuid();
+        _mocker.GetMock<IStagedSubmissionCommitter>()
+            .Setup(c => c.Commit(id, ETag, It.IsAny<StagedSubmissionDecision?>(), Curator,
+                It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StagedCommitOutcome(StagedCommitOutcomeKind.Committed, ContentKind.Episode));
+        var sut = Build(enabled: false, scopes: ["curate"], subject: Curator, principalPresent: true);
         var (req, _) = RequestWithIfMatch();
 
         // Act
-        var result = await sut.Commit(req.Object, Guid.NewGuid(), ValidBody(), req.Object.FunctionContext,
+        var result = await sut.Commit(req.Object, id, ValidBody(), req.Object.FunctionContext,
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(
+            c => c.Commit(id, ETag, It.IsAny<StagedSubmissionDecision?>(), Curator,
+                It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "With submitStaging off a supervised curator's commit is rejected with 404 and the Disabled outcome and a message, the same status as flag-off approve and return, so no unreachable review item is created (#1849).")]
+    public async Task flag_off_supervised_commit_is_rejected_as_disabled()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        _mocker.GetMock<IStagedSubmissionCommitter>()
+            .Setup(c => c.SubmitForSupervisorReview(id, ETag, Curator, It.IsAny<StagedSubmissionDecision>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(StagedCommitOutcome.Of(StagedCommitOutcomeKind.Disabled, "Supervised submissions are unavailable."));
+        var sut = Build(enabled: false, scopes: ["curate:supervised"], subject: Curator, principalPresent: true);
+        var (req, _) = RequestWithIfMatch();
+
+        // Act
+        var result = await sut.Commit(req.Object, id, ValidBody(), req.Object.FunctionContext,
             CancellationToken.None);
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(
+            c => c.SubmitForSupervisorReview(id, ETag, Curator, It.IsAny<StagedSubmissionDecision>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(
+            c => c.Commit(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<StagedSubmissionDecision?>(),
+                It.IsAny<string>(), It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "The commit and discard routes keep their scopes whatever the flag: a supervise-only caller can neither commit nor discard (#1844).")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task commit_and_discard_scopes_are_unchanged_by_the_flag(bool enabled)
+    {
+        // Arrange
+        var sut = Build(enabled: enabled, scopes: ["supervise"], subject: Curator, principalPresent: true);
+        var (commitReq, _) = RequestWithIfMatch();
+        var (discardReq, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var commit = await sut.Commit(commitReq.Object, Guid.NewGuid(), ValidBody(),
+            commitReq.Object.FunctionContext, CancellationToken.None);
+        var discard = await sut.Discard(discardReq.Object, Guid.NewGuid(), Reason("not allowed"),
+            discardReq.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        commit.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        discard.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         VerifyNoCommit();
+        VerifyNoDiscard();
     }
 
     [Fact(DisplayName =
@@ -206,6 +267,46 @@ public class StagedSubmissionsCommandAuthTests
             Times.Never);
     }
 
+    [Fact(DisplayName =
+        "A supervised curator's Add never commits, even though they also hold curate: the item goes to supervisor review (#2021).")]
+    public async Task supervised_curator_with_curate_never_commits()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        _mocker.GetMock<IStagedSubmissionCommitter>()
+            .Setup(c => c.SubmitForSupervisorReview(id, ETag, Curator, It.IsAny<StagedSubmissionDecision>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(StagedCommitOutcome.Of(StagedCommitOutcomeKind.AwaitingSupervisorReview));
+        var sut = Build(enabled: true, scopes: ["curate", "curate:supervised"], subject: Curator, principalPresent: true);
+        var (req, _) = RequestWithIfMatch();
+
+        // Act
+        var result = await sut.Commit(req.Object, id, ValidBody(), req.Object.FunctionContext,
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(
+            c => c.Commit(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<StagedSubmissionDecision?>(),
+                It.IsAny<string>(), It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName = "A supervised curator cannot use Add all high-confidence: 403 and nothing is committed (#2021).")]
+    public async Task supervised_curator_cannot_commit_high_confidence()
+    {
+        // Arrange
+        var sut = Build(enabled: true, scopes: ["curate", "curate:supervised"], subject: Curator, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var result = await sut.CommitHighConfidence(req.Object, req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        _mocker.GetMock<IStagedSubmissionBulkCommitter>().VerifyNoOtherCalls();
+    }
+
     [Theory(DisplayName =
         "A commit outcome maps to its HTTP status: not found 404, stale ETag 412, lease held 409, not permitted 403.")]
     [InlineData(StagedCommitOutcomeKind.NotFound, HttpStatusCode.NotFound)]
@@ -231,20 +332,23 @@ public class StagedSubmissionsCommandAuthTests
     }
 
     [Fact(DisplayName =
-        "When submitStaging is off, discard answers 404 to every caller and discards nothing.")]
-    public async Task flag_off_discard_returns_not_found_without_discarding()
+        "With submitStaging off a curator can still discard a pending staged item: the route answers an empty 202 and the service discards it (#1844).")]
+    public async Task flag_off_discard_still_discards_a_pending_item()
     {
         // Arrange
-        var sut = Build(enabled: false, scopes: [], subject: null, principalPresent: false);
+        var id = Guid.NewGuid();
+        SetupDiscard(DiscardOutcome.Discarded);
+        var sut = Build(enabled: false, scopes: ["curate"], subject: Curator, principalPresent: true);
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, Guid.NewGuid(), Reason("no longer relevant"),
+        var result = await sut.Discard(req.Object, id, Reason("no longer relevant"),
             req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
-        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        VerifyNoDiscard();
+        result.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.Discard(id, "no longer relevant", new StagedSubmissionActor(Curator, true), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =

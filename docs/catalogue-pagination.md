@@ -250,8 +250,9 @@ document separately from the podcast save (prune out-of-scope, cap 50; delete wh
 
 **Logging.** One line per lookup: `Catalogue episode lookup: platform=… flow=… plan=… stage=… show-episodes=… pages-read=… candidates=… classified=… classify-ms=…`.
 The last three fields (#1557 step 1) measure classification: `candidates` handed to `ICatalogueSubjectClassifier` (sum over
-steps, including budgeted full-read pages), `classified` (those handed to subject/guest classification: all of them when
-enriching a YouTube-discovered episode, none otherwise; some may be served from the classifier's per-scope memo) and
+steps, including budgeted full-read pages), `classified` (those handed to subject/guest classification: when
+enriching a YouTube-discovered episode, only the candidates inside the submit match band of the lookup's release, all of
+them when undated; none otherwise; some may be served from the classifier's per-scope memo) and
 `classify-ms` (time inside `ClassifyAsync`, measured with the injected `TimeProvider`; for `classified=0` lookups it is
 only the ignore-list lookup). If the classifier throws, no lookup line is logged. Existing fields keep their order; new
 fields are only ever appended.
@@ -330,9 +331,11 @@ unchanged (even hours → passes 1–2, odd → 3–4).
 **Expensive Spotify (2b):** hours `0/6/12/18` (lower pair) and `3/9/15/21` (upper pair); within the
 pair, `(hour / 6) % 2` picks which pass gets the turn — each batch twice a day.
 
-**Expensive YouTube (2c):** still once a day (same quota as before), rotating by `DayOfYear % 4`:
-pass 1 at hour 0, pass 2 at hour 0, pass 3 at hour 3, pass 4 at hour 3. Each batch gets a turn every
-4 days, always on a YouTube-resolving hour.
+**Expensive YouTube (2c):** still once a day (same quota as before), rotating by
+`(whole days since 31 Dec 2025) % 4` (`ExpensiveYouTubeRotationOriginUtc`): pass 1 at hour 0, pass 2
+at hour 0, pass 3 at hour 3, pass 4 at hour 3. Each batch gets a turn every 4 days, always on a
+YouTube-resolving hour. The count is continuous across year ends; the former day-of-year count
+restarted at 1 each January and repeated or skipped a batch (#2011).
 
 **Uploads-head still covers skip-expensive hours.** Batches that are not on today's expensive-YouTube
 turn keep `SkipExpensiveYouTubeQueries` set. The hourly indexer still sets `UseYouTubeIndexingHints`
@@ -803,3 +806,7 @@ Before changing pagination, order probes, flags, or `PlaylistOrder`:
 - [ ] Do not treat equal Apple release timestamps as “not newest-first”
 - [ ] If changing hourly gates, update `HourlyIndexingSchedule` / `HourlyIndexingScheduleRules` / cost-analysis notes
 - [ ] Run `dotnet test` on affected `*Tests` projects + `pwsh ./scripts/assert-unit-test-guardrails.ps1 -GitChanged`
+
+## Backlog confirm is a durable job (#1668)
+
+`POST podcast/index/{name}/backlog` no longer runs the confirm inside the request: it returns 202 and a queue worker imports the preview's episodes in batches (each batch is one on-demand `Indexer.Index` with `PreviewedEpisodes`, enrichment scoped to the batch's added and merged episodes), persisting its offset to `BacklogConfirmJobs`. The preview hand-off, its 10-minute life, `409 previewExpired` and the `IndexerPreviewHandoff*` log prefixes are unchanged. See [backlog-confirm-job.md](backlog-confirm-job.md).

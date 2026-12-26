@@ -68,6 +68,7 @@ public class DiscoverySubmissionReviewServiceTests
                 _ingest(r) is { Status: DiscoveryCurationSubmitStatus.LanguageDecisionRequired
                     or DiscoveryCurationSubmitStatus.KindDecisionRequired
                     or DiscoveryCurationSubmitStatus.InvalidKindDecision
+                    or DiscoveryCurationSubmitStatus.KindTargetConflict
                     or DiscoveryCurationSubmitStatus.IdentityDecisionRequired } hold
                     ? hold
                     : null);
@@ -952,6 +953,7 @@ public class DiscoverySubmissionReviewServiceTests
     [InlineData(DiscoveryCurationSubmitStatus.LanguageDecisionRequired, DiscoverySubmissionCommandStatus.LanguageDecisionRequired)]
     [InlineData(DiscoveryCurationSubmitStatus.KindDecisionRequired, DiscoverySubmissionCommandStatus.KindDecisionRequired)]
     [InlineData(DiscoveryCurationSubmitStatus.InvalidKindDecision, DiscoverySubmissionCommandStatus.Invalid)]
+    [InlineData(DiscoveryCurationSubmitStatus.KindTargetConflict, DiscoverySubmissionCommandStatus.Conflict)]
     [InlineData(DiscoveryCurationSubmitStatus.IdentityDecisionRequired, DiscoverySubmissionCommandStatus.IdentityDecisionRequired)]
     [InlineData(DiscoveryCurationSubmitStatus.Conflict, DiscoverySubmissionCommandStatus.Conflict)]
     public async Task apply_preflight_returns_final_etag(DiscoveryCurationSubmitStatus preflight,
@@ -1009,6 +1011,7 @@ public class DiscoverySubmissionReviewServiceTests
     [InlineData(DiscoveryCurationSubmitStatus.LanguageDecisionRequired, DiscoverySubmissionCommandStatus.LanguageDecisionRequired)]
     [InlineData(DiscoveryCurationSubmitStatus.KindDecisionRequired, DiscoverySubmissionCommandStatus.KindDecisionRequired)]
     [InlineData(DiscoveryCurationSubmitStatus.InvalidKindDecision, DiscoverySubmissionCommandStatus.Invalid)]
+    [InlineData(DiscoveryCurationSubmitStatus.KindTargetConflict, DiscoverySubmissionCommandStatus.Conflict)]
     [InlineData(DiscoveryCurationSubmitStatus.IdentityDecisionRequired, DiscoverySubmissionCommandStatus.IdentityDecisionRequired)]
     public async Task retry_hold_returns_persisted_etag(DiscoveryCurationSubmitStatus preflight,
         DiscoverySubmissionCommandStatus expected)
@@ -1127,6 +1130,58 @@ public class DiscoverySubmissionReviewServiceTests
         final.Status.Should().Be(previous);
         final.History.Select(h => h.Action).Should().EndWith(
             [DiscoverySubmissionReviewService.ApplyStartedAction, "InvalidKindDecision"]);
+    }
+
+    [Fact(DisplayName =
+        "When apply is refused because a selected film holds a different link, the submission is restored to its previous status, KindTargetConflict is appended to history, and the command returns Conflict with the outcome carrying the conflicting link (#1909).")]
+    public async Task apply_film_link_conflict_restores_status_and_returns_conflict_with_the_link()
+    {
+        // Arrange
+        ArrangeHeldSubmission();
+        var previous = _submission!.Status;
+        var conflictMessage = _fixture.Create<string>();
+        _ingest = _ => new DiscoveryCurationSubmitResult(
+            DiscoveryCurationSubmitStatus.KindTargetConflict,
+            new DiscoverySubmitOutcome(
+                "KindTargetConflict", true,
+                [new DiscoverySubmitItemOutcome(_fixture.Create<Guid>(), null, null, "KindTargetConflict", conflictMessage)],
+                new EntitySearchIndexerResponse()));
+        var sut = _mocker.CreateInstance<DiscoverySubmissionReviewService>();
+
+        // Act
+        var result = await ApplyAndRun(sut, _submission!.Id, ApplyRequest(null), Supervisor(), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(DiscoverySubmissionCommandStatus.Conflict);
+        result.Message.Should().Be(DiscoverySubmissionReviewService.FilmLinkConflictMessage);
+        result.Outcome!.Results.Should().ContainSingle().Which.Error.Should().Be(conflictMessage);
+        var final = _replaced.Last();
+        final.Status.Should().Be(previous);
+        final.History.Select(h => h.Action).Should().EndWith(
+            [DiscoverySubmissionReviewService.ApplyStartedAction, "KindTargetConflict"]);
+    }
+
+    [Fact(DisplayName =
+        "When retry is refused because a selected film holds a different link, the submission is restored to its previous status, KindTargetConflict is appended to history, and the command returns Conflict (#1909).")]
+    public async Task retry_film_link_conflict_restores_status_and_returns_conflict()
+    {
+        // Arrange
+        ArrangePartiallyApplied();
+        var previous = _submission!.Status;
+        _ingest = _ => new DiscoveryCurationSubmitResult(
+            DiscoveryCurationSubmitStatus.KindTargetConflict,
+            new DiscoverySubmitOutcome("KindTargetConflict", true, [], new EntitySearchIndexerResponse()));
+        var sut = _mocker.CreateInstance<DiscoverySubmissionReviewService>();
+
+        // Act
+        var result = await RetryAndRun(sut, _submission!.Id, RetryRequest(), Supervisor(), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(DiscoverySubmissionCommandStatus.Conflict);
+        result.Message.Should().Be(DiscoverySubmissionReviewService.FilmLinkConflictMessage);
+        var final = _replaced.Last();
+        final.Status.Should().Be(previous);
+        final.History.Select(h => h.Action).Should().Contain("KindTargetConflict");
     }
 
     [Fact(DisplayName =

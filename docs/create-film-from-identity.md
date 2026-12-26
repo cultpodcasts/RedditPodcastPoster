@@ -23,11 +23,21 @@ Body (all optional, but give ids or a title):
 ## Behaviour
 
 - **With ids:** a film that already has the TMDB or IMDb id is a **409** carrying that film's `filmId`, before any
-  TMDB call. Otherwise the TMDB movie is read (`IIdentityMetadataEnricher.FetchFilmAsync`; none is **404**). An IMDb-only
+  TMDB call. Otherwise the TMDB movie is read (`IIdentityMetadataEnricher.FetchFilmAsync`; none is **404**, except for
+  an IMDb id sent alone, below). An IMDb-only
   request learns its TMDB id from that read and is checked against it too.
 - **With both ids:** the read uses the TMDB id, so the IMDb id is looked up as well and must resolve to the same TMDB
   movie. A different movie is a **400** (`tmdbId and imdbId identify different films`) and nothing is written. An IMDb
   id TMDB does not know is a **404**, because the pair cannot be verified.
+- **IMDb id alone that TMDB does not have:** the id is looked up in IMDb's suggestion feed
+  (`IImdbSuggestionClient`), so a film only IMDb lists can still be created. The film takes IMDb's title (or the request
+  title) and year, stores the IMDb id and no TMDB id, and has no description, runtime or image until they are filled;
+  alternative titles stay never-set so a later TMDB id can fill them. The feed must return that exact id, else **404**
+  (also when the feed fails). Types `movie`, `tvMovie`, `tvSpecial`, `short` and `video` are films; anything else is a
+  **400**.
+- **IMDb id alone while TMDB cannot be read** (error status, timeout, network fault, missing key): **503**
+  `{ error, retryable: true }`, IMDb is not asked and nothing is written. Only TMDB answering with no movie reaches the
+  fallback above (`IIdentityMetadataEnricher.ReadFilmAsync`, #2118).
 - **With a title and no ids:** the same identity gate as Move to film (`FilmMoveTarget.PrepareNewFilm`). A confident
   match supplies the ids. An ambiguous match is a **200** with `identityDecision` and nothing is written. Re-POST with
   `select` / `continue` / `cancel`.
@@ -66,10 +76,19 @@ A command returns an acknowledgement, not the film: **202** `{ filmId, name }`. 
 | Status | Body |
 | --- | --- |
 | 200 | `identityDecision` candidates, or `cancelled: true`. Nothing written |
-| 400 | `error` (no ids or title, bad id, ids for different films, name with `/`) |
-| 404 | `error` (no TMDB movie for the id, or no identity found for a title without `continue`) |
+| 400 | `error` (no ids or title, bad id, ids for different films, name with `/`, an IMDb-only id that is not a film) |
+| 404 | `error` (no TMDB movie for the id and, for an IMDb id alone, no IMDb title either; or no identity found for a title without `continue`) |
 | 409 | `filmId`, `name`, `error` of the existing film (no `filmId` when the winner was deleted: send again); or, for a name that is a live `film/{name}` redirect, `error` + `redirectKey` + `redirectTarget` (no `filmId`), or `error` + `retryable: true` when the redirect store could not be read (#1791) |
+| 503 | `error`, `retryable: true`: TMDB could not be read for an IMDb id sent alone. Nothing written |
 | 500 | `failureIndexing`, `filmId`, `name` when the search push failed |
+
+## Title lookup from an id (#2121)
+
+`POST catalogue/identity/lookup` (`curate`, writes nothing) takes `{ "kind": "Film", "imdbId" }` or
+`{ "kind": "Film", "tmdbId" }` with no `title`, for the New film dialog. It answers `Matched` with `title` and `ids`
+(`imdbId`, `tmdbId`, `release`), or `NoMatch` with a `message`. An IMDb id TMDB does not have takes its title from
+IMDb under the same film-type rule as creating a film. A failed TMDB read is **503** `retryable: true`, never
+`NoMatch`. Both ids, or a malformed id, are **400**.
 
 ## Companions (not in this PR)
 

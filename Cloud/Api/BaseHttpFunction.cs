@@ -17,6 +17,12 @@ public abstract class BaseHttpFunction(
 {
     private readonly HostingOptions _hostingOptions = hostingOptions.Value;
 
+    /// <summary>
+    /// The level of the line naming a request's url and method. A controller whose routes are polled lowers it,
+    /// because logs are not sampled and count against the workspace's daily cap (#2115).
+    /// </summary>
+    protected virtual LogLevel RequestLineLevel => LogLevel.Information;
+
     protected virtual async Task<HttpResponseData> HandleRequest(
         HttpRequestData req,
         string[] roles,
@@ -24,7 +30,7 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandleRequest), req.Url, req.Method);
         var isAuthorised = false;
         var roleCtr = 0;
@@ -45,9 +51,9 @@ public abstract class BaseHttpFunction(
 
         if (isAuthorised || roles.Contains("*"))
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandleRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandleRequest));
             var response = await authorised(ctx, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandleRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandleRequest));
             return response;
         }
 
@@ -63,7 +69,7 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandleRequest), req.Url, req.Method);
         var isAuthorised = false;
         var roleCtr = 0;
@@ -81,9 +87,9 @@ public abstract class BaseHttpFunction(
 
         if (isAuthorised)
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandleRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandleRequest));
             var response = await authorised(ctx, model, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandleRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandleRequest));
             return response;
         }
 
@@ -98,7 +104,7 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandlePublicRequest), req.Url, req.Method);
         var clientPrincipal = await clientPrincipalFactory.CreateAsync(req);
         var ctx = new HandlerContext(req, clientPrincipal);
@@ -106,14 +112,64 @@ public abstract class BaseHttpFunction(
 
         if (isAuthorised)
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandlePublicRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandlePublicRequest));
             var response = await authorised(ctx, model, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandlePublicRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandlePublicRequest));
             return response;
         }
 
         logger.LogWarning("{method} Unauthorised.", nameof(HandlePublicRequest));
         return await unauthorised(ctx, model, ct);
+    }
+
+    protected Task<HttpResponseData> HandleMcpReadRequest(
+        HttpRequestData req,
+        Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct) =>
+        HandleMcpReadRequest(
+            req,
+            0,
+            (ctx, _, token) => authorised(ctx, token),
+            (ctx, _, token) => unauthorised(ctx, token),
+            ct);
+
+    /// <summary>
+    /// An admin-only query that MCP may also read (cultpodcasts/Api#455). An Api-audience caller needs <c>admin</c> or
+    /// <c>read:mcp</c>; an MCP-resource token needs <c>use:mcp</c> and <c>admin</c>. As <c>HandleRequest</c>, no
+    /// caller is authorised in <c>TestMode</c>. Never use it for a command.
+    /// </summary>
+    protected virtual async Task<HttpResponseData> HandleMcpReadRequest<T>(
+        HttpRequestData req,
+        T model,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct)
+    {
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
+            nameof(HandleMcpReadRequest), req.Url, req.Method);
+        var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
+        var ctx = new HandlerContext(req, caller?.Principal);
+
+        if (!_hostingOptions.TestMode && caller != null && MayRead(caller))
+        {
+            return await authorised(ctx, model, ct);
+        }
+
+        logger.LogWarning("{method} Unauthorised.", nameof(HandleMcpReadRequest));
+        return await unauthorised(ctx, model, ct);
+    }
+
+    private bool MayRead(McpReadPrincipal caller)
+    {
+        var principal = caller.Principal;
+        if (caller.IsMcpResource)
+        {
+            return principal.HasScope("use:mcp") && principal.HasScope("admin");
+        }
+
+        return principal.HasScope("admin") || _hostingOptions.UserRoles.Contains("admin") ||
+               principal.HasScope("read:mcp");
     }
 
     protected static Task<HttpResponseData> Unauthorised(IHandlerContext ctx, CancellationToken ct)

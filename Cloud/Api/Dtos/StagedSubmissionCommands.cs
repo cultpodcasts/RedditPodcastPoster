@@ -1,29 +1,36 @@
 using System.Text.Json.Serialization;
+using Api.Contracts;
 
 namespace Api.Dtos;
 
 /// <summary>
 /// Body of POST StagedSubmissions/{id}/commit (#1685 / S8, proposal §4.2). Sent with <c>If-Match</c> set to the
-/// item's ETag. Not an <c>[ExportContract]</c> type yet: the TypeScript and OpenAPI shapes are a follow-up.
+/// item's ETag. Every property is optional on the wire (#1861): a Film sends only <c>kind</c>.
 /// </summary>
+[ExportContract]
 public sealed class StagedSubmissionCommitRequest
 {
-    /// <summary>The content kind the curator chose, by name (for example <c>PodcastEpisode</c>).</summary>
+    /// <summary>The content kind the curator chose, by name (<c>Episode</c>, <c>TvShowEpisode</c>, <c>Film</c> or <c>NewsReport</c>).</summary>
     [JsonPropertyName("kind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Kind { get; set; }
 
     [JsonPropertyName("parent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionCommitParent? Parent { get; set; }
 
     [JsonPropertyName("edits")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionCommitEdits? Edits { get; set; }
 
     /// <summary>The language gate answer: <c>add</c>, <c>continue</c> or <c>cancel</c>.</summary>
     [JsonPropertyName("languageDecision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LanguageDecision { get; set; }
 
     /// <summary>The identity gate answer: <c>select</c>, <c>continue</c> or <c>cancel</c>.</summary>
     [JsonPropertyName("identityDecision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? IdentityDecision { get; set; }
 }
 
@@ -31,28 +38,62 @@ public sealed class StagedSubmissionCommitRequest
 public sealed class StagedSubmissionCommitParent
 {
     [JsonPropertyName("mode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Mode { get; set; }
 
     [JsonPropertyName("id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? Id { get; set; }
 
     [JsonPropertyName("draft")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionCommitDraft? Draft { get; set; }
 }
 
 public sealed class StagedSubmissionCommitDraft
 {
     [JsonPropertyName("name")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Name { get; set; }
 }
 
 public sealed class StagedSubmissionCommitEdits
 {
     [JsonPropertyName("title")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; set; }
 
     [JsonPropertyName("description")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Description { get; set; }
+}
+
+/// <summary>Body of POST StagedSubmissions/promote (#2019): the signed-out queue URL, and nothing else from the row.</summary>
+[ExportContract]
+public sealed class StagedSubmissionPromoteRequest
+{
+    [JsonPropertyName("url")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Url { get; set; }
+}
+
+/// <summary>
+/// The command outcome of a promote (#2019): <c>Staged</c>, <c>AlreadyStaged</c>, <c>AlreadyInCatalogue</c>,
+/// <c>Rejected</c> or <c>InProgress</c>. <c>staged</c> is sent for the first two only. Never the document.
+/// </summary>
+[ExportContract]
+public sealed class StagedSubmissionPromoteOutcomeDto
+{
+    [JsonPropertyName("outcome")]
+    public required string Outcome { get; init; }
+
+    [JsonPropertyName("staged")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SubmitUrlStagedBody? Staged { get; init; }
+
+    [JsonPropertyName("message")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Message { get; init; }
 }
 
 /// <summary>Body of POST StagedSubmissions/{id}/discard (proposal §4.2). The reason is required.</summary>
@@ -63,6 +104,7 @@ public sealed class StagedSubmissionDiscardRequest
 }
 
 /// <summary>The command outcome of a commit: the outcome, the ids written, and a refusal message. Never the document.</summary>
+[ExportContract]
 public sealed class StagedSubmissionCommitOutcomeDto
 {
     [JsonPropertyName("outcome")]
@@ -79,6 +121,19 @@ public sealed class StagedSubmissionCommitOutcomeDto
     [JsonPropertyName("childId")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ChildId { get; init; }
+
+    /// <summary>
+    /// On a claimed-owner refusal (the new parent's owner already belongs to a podcast or another parent): the id of the one
+    /// claimant (#1861), so the client can link to it. Absent otherwise, and when several hold the owner.
+    /// </summary>
+    [JsonPropertyName("claimantId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ClaimantId { get; init; }
+
+    /// <summary>What <c>claimantId</c> is: <c>Podcast</c>, <c>TvShow</c>, <c>NewsOrganisation</c> or <c>NewsShow</c>. Absent with no claimant id.</summary>
+    [JsonPropertyName("claimantKind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ClaimantKind { get; init; }
 
     [JsonPropertyName("parentCreated")]
     public bool ParentCreated { get; init; }

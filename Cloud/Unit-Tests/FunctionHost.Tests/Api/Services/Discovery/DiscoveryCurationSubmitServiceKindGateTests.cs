@@ -261,6 +261,40 @@ public class DiscoveryCurationSubmitServiceKindGateTests
             Times.Once);
     }
 
+    [Fact(DisplayName =
+        "A select that attaches to an existing film holding a different Spotify link returns KindTargetConflict carrying the conflicting link in the item error, nothing is claimed or persisted, because a film holds one link per service and the curator decides (#1909, as Move to film #1522).")]
+    public async Task select_film_with_a_differing_link_is_a_conflict_and_ingests_nothing()
+    {
+        // Arrange
+        var result = Result();
+        ArrangeResults(result);
+        var conflict = new FilmServiceLinkConflict(
+            _fixture.Create<Guid>(), _fixture.Create<string>(), "spotify",
+            new Uri($"https://open.spotify.com/episode/{_fixture.Create<Guid>():N}"),
+            new Uri($"https://open.spotify.com/episode/{_fixture.Create<Guid>():N}"));
+        _mocker.GetMock<IDiscoveryUrlSubmitter>()
+            .Setup(s => s.Submit(It.IsAny<DiscoveryResult>(), It.IsAny<IndexingContext>(),
+                It.Is<SubmitOptions>(o => o.LanguageProbe)))
+            .ReturnsAsync(new DiscoverySubmitResult(
+                DiscoverySubmitResultState.LanguageProbeClear, FilmServiceLinkConflict: conflict));
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
+
+        // Act
+        var submitted = await sut.SubmitAsync(
+            Request(result, "select", DiscoveryKindKeys.Film(conflict.FilmId)), CancellationToken.None);
+
+        // Assert
+        submitted.Status.Should().Be(DiscoveryCurationSubmitStatus.KindTargetConflict);
+        submitted.Outcome!.ErrorsOccurred.Should().BeTrue();
+        submitted.Outcome.Conflict.Should().Be("KindTargetConflict");
+        var item = submitted.Outcome.Results.Should().ContainSingle().Subject;
+        item.DiscoveryItemId.Should().Be(result.Id);
+        item.Error.Should().Contain(conflict.FilmUrl.ToString()).And.Contain(conflict.Service);
+        _persisted.Should().BeEmpty();
+        _mocker.GetMock<IDiscoveryResultsService>().Verify(s => s.TryClaimForProcessing(
+            It.IsAny<Guid[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private void AssertInvalidKindDecision(DiscoveryCurationSubmitResult submitted, Guid resultId)
     {
         submitted.Status.Should().Be(DiscoveryCurationSubmitStatus.InvalidKindDecision);

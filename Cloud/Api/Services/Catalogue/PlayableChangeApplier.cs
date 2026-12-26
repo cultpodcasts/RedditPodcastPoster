@@ -4,6 +4,7 @@ using Api.Services;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Text.HashTags;
 
@@ -17,7 +18,7 @@ public static class PlayableChangeApplier
 {
     public static bool TryValidate(Playable playable, PlayableFieldsChange change, out string? error)
     {
-        if (!TryParseRelease(change.Release, allowYear: false, out _, out error) ||
+        if (!TryParseRelease(change.Release, AllowsYearOnly(playable), out _, out error) ||
             !TryParseDuration(change.Duration, out _, out error) ||
             (change.Services is not null && !PlayableServicesChangeApplier.TryValidate(change.Services, out error)) ||
             !YouTubeAlternateChangeApplier.TryValidate(
@@ -43,14 +44,14 @@ public static class PlayableChangeApplier
     {
         postStatus = PostStatusChange.None;
         if (!TryValidate(playable, change, out error) ||
-            !TryParseRelease(change.Release, allowYear: false, out var release, out error) ||
+            !TryParseRelease(change.Release, AllowsYearOnly(playable), out var release, out error) ||
             !TryParseDuration(change.Duration, out var length, out error))
         {
             return false;
         }
 
         postStatus = PostStatusApplier.Apply(
-            playable, change.Posted, change.Tweeted, change.BlueskyPosted, change.UnBluesky);
+            playable, change.Posted, change.Tweeted, change.BlueskyPosted, change.UnBluesky, change.MarkUnTweeted);
 
         if (!string.IsNullOrWhiteSpace(change.Title))
         {
@@ -126,11 +127,17 @@ public static class PlayableChangeApplier
         return true;
     }
 
+    /// <summary>
+    /// Only a news report may be dated by its year alone (#2024): old broadcasts often have no known day. TV episodes
+    /// keep a full date; films have their own route.
+    /// </summary>
+    private static bool AllowsYearOnly(Playable playable) => playable is NewsReport;
+
     private static string YouTubeItemLabel(Playable playable) =>
         playable is TvShowEpisode ? "TV episode" : "news report";
 
     /// <summary>
-    /// <c>yyyy-MM-dd</c> → a date release. With <paramref name="allowYear"/> (films), <c>yyyy</c> → a year release.
+    /// <c>yyyy-MM-dd</c> → a date release. With <paramref name="allowYear"/> (films and news reports), <c>yyyy</c> → a year release.
     /// Null → no change.
     /// </summary>
     public static bool TryParseRelease(string? value, bool allowYear, out CatalogueRelease? release, out string? error)

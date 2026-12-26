@@ -69,3 +69,19 @@ The Api (`POST podcast`) validates a submitted `descriptionRegex` after expandin
 so a pattern containing tokens is accepted when the rest of it is a valid regex. An invalid pattern is rejected
 with `400 Bad Request` and the body `{"error":"Invalid description-regex: <parser message>"}`
 (`ApiErrorResponse`); the podcast is not saved. A blank value clears the regex.
+
+## Discovery (#1831)
+
+A podcast's `DescriptionRegex` is also applied on discovery, using the same `DescriptionRegexTokens.Create`
+(tokens expanded per result, 2s timeout):
+
+- **Display.** The discovery curation and submission responses (`GET Discovery`, `GET DiscoverySubmissions/{id}`)
+  return `episodeDescription` trimmed to the regex's `body` group when a matched podcast has a `DescriptionRegex`
+  (the first matched podcast, in the result's `MatchingPodcastIds` order, whose regex matches). With no regex, no
+  match, an invalid pattern or a timeout the full stored description is returned. This is a query: the stored
+  `DiscoveryResult.Description` is never changed (`DiscoveryDescriptionRegex`).
+- **Subject matching.** When a discovery result is built (`EnrichedEpisodeResultAdapter`), the first matched podcast
+  with a `DescriptionRegex` supplies it (and its name) as `SubjectEnrichmentOptions`, so subjects are matched
+  against the trimmed description rather than promo boilerplate, with the same fallback to the full description.
+
+Catalogue parents (news organisations, TV shows) are not covered.

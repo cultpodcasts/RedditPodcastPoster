@@ -12,6 +12,7 @@ using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.UrlSubmission.Staging;
@@ -85,20 +86,63 @@ public class StagedSubmissionCommitterRules
             });
     }
 
-    [Fact(DisplayName = "submitStaging off makes every commit action a no-op: nothing is read or written")]
-    public async Task FlagOffCommitsNothing()
+    [Fact(DisplayName =
+        "with submitStaging off a pending staged item is still committed and attaches every stored URL, with the same per-URL outcomes as with the flag on (#1844)")]
+    public async Task FlagOffStillCommitsAndAttachesEveryStoredUrl()
     {
         // Arrange
         _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = false }));
-        _document = Staged();
+        _document = Staged(storedUrls: [SpotifyUrl, AppleUrl, YouTubeUrl]);
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+        var outcome = await sut.Commit(_document.Id, _etag, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+        _attachedUrls.Should().Equal(new Uri(AppleUrl), new Uri(YouTubeUrl));
+        outcome.Urls.Should().HaveCount(2).And.OnlyContain(u => u.Outcome == StagedSubmissionUrlOutcome.Attached);
+        _document.State.Should().Be(StagedSubmissionState.Committed);
+        _document.Commit!.Urls.Should().BeEquivalentTo(outcome.Urls);
+    }
+
+    [Fact(DisplayName =
+        "with submitStaging off a supervised curator's Add is rejected as Disabled and nothing is saved or changed, so no AwaitingSupervisorReview item that nobody can read, approve or return is created (#1849)")]
+    public async Task FlagOffRejectsSupervisedAdd()
+    {
+        // Arrange
+        _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = false }));
+        _document = Staged(supervised: true);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.SubmitForSupervisorReview(_document.Id, _etag, _subject, PodcastEpisode(), null);
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Disabled);
-        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.GetById(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        outcome.Message.Should().NotBeNullOrWhiteSpace();
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+        _document.Decision.Should().BeNull();
+        _writes.Should().BeEmpty();
+        _writeCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName =
+        "with submitStaging off the supervisor approve and return stay behind the flag: they are not part of the #1844 commit/discard change")]
+    public async Task FlagOffKeepsSupervisorApproveAndReturnDisabled()
+    {
+        // Arrange
+        _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = false }));
+        _document = Staged(supervised: true);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var approve = await sut.ApproveSupervisorReview(_document.Id, _etag, _subject, new IndexingContext());
+        var returned = await sut.ReturnSupervisorReview(_document.Id, _etag, _subject, "reason");
+
+        // Assert
+        approve.Outcome.Should().Be(StagedCommitOutcomeKind.Disabled);
+        returned.Outcome.Should().Be(StagedCommitOutcomeKind.Disabled);
         _writeCalls.Should().Be(0);
     }
 
@@ -352,6 +396,51 @@ public class StagedSubmissionCommitterRules
         _document.Commit.Should().BeNull();
     }
 
+    [Fact(DisplayName =
+        "a staged commit refused for a 📱 mobile-version title (#1892) is Rejected with the refusal message, returns the item to Staged with its ids and decision cleared, and writes nothing else; the API answers a Rejected outcome 422")]
+    public async Task MobileVersionRefusalReturnsToStaged()
+    {
+        // Arrange
+        _document = Staged();
+        var refusal = MobileVersionSubmitRefusal.Refuse(new CategorisedItem(
+            null, [], null, null, null,
+            new CategorisedYouTubeItem("c", "F9BDbjGjY9o", "Show", "d", "p", "Episode \U0001F4F1", "d",
+                DateTime.UtcNow.AddDays(-1), TimeSpan.FromMinutes(5), null, false, null, null),
+            null, Service.YouTube));
+        _writeResult = StagedCommitWriteResult.Rejected(refusal.RejectionMessage);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);
+        outcome.Message.Should().Be(refusal.RejectionMessage).And.Contain("\U0001F4F1");
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+        _document.Commit.Should().BeNull();
+        _document.Decision.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "a claimed-owner refusal passes the claimant id and kind through the committer's Rejected outcome (#1861)")]
+    public async Task ClaimedOwnerRefusalCarriesTheClaimant()
+    {
+        // Arrange
+        var claimant = Guid.NewGuid();
+        _document = Staged();
+        _writeResult = StagedCommitWriteResult.RejectedClaimedOwner(
+            "The new TvShow could not be created: PodcastOwnsOwner.", claimant, StagedSubmissionClaimantKind.Podcast);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, null, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);
+        outcome.ClaimantId.Should().Be(claimant);
+        outcome.ClaimantKind.Should().Be(StagedSubmissionClaimantKind.Podcast);
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+    }
+
     [Fact(DisplayName = "a refusal after a new parent was written keeps the Committing lease so a retry resumes under the same parent id, and the outcome reports that parent id as created")]
     public async Task RefusalAfterParentWriteKeepsLease()
     {
@@ -579,8 +668,25 @@ public class StagedSubmissionCommitterRules
         _writeCalls.Should().Be(0);
     }
 
-    [Fact(DisplayName = "only the supervised curator who staged the item may send it for review")]
-    public async Task OnlyTheSupervisedSubmitterMayAdd()
+    [Fact(DisplayName = "a supervised curator may not send someone else's staged item to review, and nothing changes")]
+    public async Task OnlyTheSubmitterMayAdd()
+    {
+        // Arrange
+        _document = Staged(supervised: true);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.SubmitForSupervisorReview(_document.Id, null, _fixture.Create<string>(), PodcastEpisode(), null);
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotPermitted);
+        _document.State.Should().Be(StagedSubmissionState.Staged);
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "a supervised curator's own staged item goes to review even if it was not recorded as supervised, and is recorded so")]
+    public async Task OwnUnflaggedItemGoesToReview()
     {
         // Arrange
         _document = Staged(supervised: false);
@@ -590,8 +696,10 @@ public class StagedSubmissionCommitterRules
         var outcome = await sut.SubmitForSupervisorReview(_document.Id, null, _document.Submitter.Subject, PodcastEpisode(), null);
 
         // Assert
-        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotPermitted);
-        _document.State.Should().Be(StagedSubmissionState.Staged);
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.AwaitingSupervisorReview);
+        _document.Submitter.Supervised.Should().BeTrue();
+        _document.Submitter.Permission.Should().Be("curate:supervised");
+        _writeCalls.Should().Be(0);
     }
 
     [Fact(DisplayName = "a supervisor outside the captured supervisor list may not approve, and nothing is committed")]

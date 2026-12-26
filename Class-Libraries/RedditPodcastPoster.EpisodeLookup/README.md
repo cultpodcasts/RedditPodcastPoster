@@ -21,6 +21,23 @@ Platform adapters stay thin: `SpotifyEpisodeResolver` and `AppleEpisodeResolver`
 `ICatalogueCandidateSource<T>` (fetch a newest-first page, search by title, probe the show size, map to `Episode`).
 They contain no strategy logic.
 
+## Does a known id still exist (#1935)
+
+`ICatalogueExistenceCheck` (`Existence/`) asks one platform whether it still has an episode id. It is a separate use
+case from the lookups above and shares none of their strategy: **one guarded fetch, no show walk, no title search, no
+classification, no write**, so it can never answer with a different episode. It has no `EpisodeLookupFlow` and no chain.
+
+| Answer | Meaning |
+|---|---|
+| `Found` | The catalogue returned the episode (Spotify: whether or not it is playable) |
+| `NotFound` | Spotify: 404 / non-existing id in the app's market. Apple: 404 from amp-api in the US storefront |
+| `Error` | Timeout, exception, other status, empty or unreadable answer. Never evidence of removal |
+| `RateLimited` | Refused for rate; the caller stops asking |
+
+Sources: `SpotifyEpisodeExistenceSource`, `AppleEpisodeExistenceSource`. Register with `AddCatalogueExistenceCheck()`
+plus `AddSpotifyEpisodeExistence()` / `AddAppleEpisodeExistence()`. Caller today: the RemovedContentReport console.
+Tests: `CatalogueExistenceCheckRules` and a source rules class in each platform's test project.
+
 ## How a lookup runs
 
 1. Known episode id → fetched directly by the resolver (a stale id falls through).
@@ -34,8 +51,7 @@ They contain no strategy logic.
    and logs one line per lookup:
    `Catalogue episode lookup: platform=… flow=… plan=… stage=… show-episodes=… pages-read=… candidates=… classified=… classify-ms=…`
    (`stage` is the strategy that found the episode, `miss`, `skipped-no-show`, or `skipped-unchanged`; `candidates` is what the executor handed
-   the subject classifier, summed over steps; `classified` is how many were handed to subject/guest classification — all of
-   them when enriching a YouTube-discovered episode, none otherwise; the classifier may serve some from its per-scope memo;
+   the subject classifier, summed over steps; `classified` is how many were handed to subject/guest classification — when enriching a YouTube-discovered episode, only candidates inside the submit match band of the lookup's release (`EpisodeReleaseTolerance.GetSubmitMatchBand`; every candidate when the lookup is undated; #1865: classification is ~400 ms each), none otherwise; the classifier may serve some from its per-scope memo;
    `classify-ms` is the time spent inside `ClassifyAsync`, measured with the injected `TimeProvider`, and includes the
    ignore-list lookup for `classified=0` lookups; the line is not logged if the classifier throws).
    The three trailing fields are the measure for #1557: they show how much of a slow `enrich` is classification.
@@ -43,7 +59,12 @@ They contain no strategy logic.
    via scoped `ICatalogueLookupMisses` (fingerprint = newest page-0 id + show total; retry window
    `missMemory.missRetryAfter`, default 24 h). `PodcastUpdater` upserts or deletes that document separately from
    the podcast save.
-5. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
+5. **Submit step timing (#1865).** `SlowStepTimer` (`PodcastServices.Abstractions`) wraps each awaited submit step
+   (`catalogue-owner-check`, `podcast-lookup`, `owner-route`, `parent-lookup`, `parent-submit`, `categorise`, `episodes-load`, `youtube-resolve-url`, `youtube-video-details`,
+   `youtube-channel`, `youtube-load-match-candidates`, `youtube-find-matching-video`, `spotify-match-other-service`,
+   `apple-match-other-service`, `process-categorised-item`, …) and logs a Warning only when a step takes at least 2 s:
+   `Submit step slow: step='…' elapsed-ms=… threshold-ms=…`. Fast steps log nothing.
+6. Every HTTP call is wrapped by `CatalogueRequestGuard` (`RequestTimeout`, default 10 s); when it fires it logs
    `Catalogue request timeout guard fired:` and the lookup moves on (clean miss, never an exception).
 
 ## Spotify non-playable (free-episode) filtering (#1795)
@@ -63,6 +84,16 @@ genuinely unavailable in the configured market is now also accepted. Apple and Y
 The Indexer path admits them too: `EpisodeProvider` -> `SpotifyEpisodeRetrievalHandler` -> `SpotifyEpisodeProvider` (which re-filters with
 `SpotifyNonPlayableSkipLogger.IsKeptDespiteMarket`, no second log) -> `SpotifyPodcastEpisodesProvider`. Submit/enrich/resolver use the resolver
 and enrichers above. `SpotifySearcher` (title/discovery search) still drops every non-playable episode, by design unchanged.
+
+## Apple show resolution on submit (#1980)
+
+Before an Apple episode lookup, `AppleUrlCategoriser.Resolve` finds the Apple **show**: the stored `AppleId` first, else a
+name search by the stored podcast name (a YouTube-first podcast's name is often the channel title). When that finds no show
+and the source show name (for a Spotify submit, the Spotify show name) differs from the stored name, it retries once by the
+source show name and publisher, logged at Information with the prefix `Apple show lookup retry:`. A show found this way
+gives `podcast.AppleId` only once one of its episodes matches: `EpisodeEnricher` sets the id and marks the podcast
+enriched, so it is saved. Title and release gates apply unchanged. A podcast with a stored `AppleId` is never retried. The Warning `Could not find podcast with name`
+fires only if the retry also finds nothing.
 
 ## Late YouTube upload of a numbered audio episode (#1806)
 

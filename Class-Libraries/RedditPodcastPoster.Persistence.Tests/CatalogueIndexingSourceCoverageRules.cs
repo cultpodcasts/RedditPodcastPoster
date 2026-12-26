@@ -24,7 +24,10 @@ public class CatalogueIndexingSourceCoverageRules
         "youTubeNotificationSubscriptionLeaseExpiry",
         "bbcSoundsBrandPid",
         // Lives on Podcast / NewsOrganisation, not CatalogueIndexingSource (#1370 / #1615).
-        "additionalYouTubeChannels"
+        "additionalYouTubeChannels",
+        // Podcast-only curator flag (#1872): a podcast that becomes a TV show or news organisation is a catalogue
+        // parent, which already gets the exact-title film offer (#1873), so the flag is not carried on indexing.
+        "carriesFilms"
     ];
 
     private readonly DomainTestFixture _fixture = new();

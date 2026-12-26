@@ -23,6 +23,16 @@ public class DiscoverySubmitRequest
     public Dictionary<Guid, string>? SelectedKindKeys { get; set; }
 
     /// <summary>
+    /// Discovery result id to the podcast the curator chose for it after a discovery identity hold (#1703): the answer to
+    /// an ambiguous shared-channel video. Set by the host when it resolves a hold, never read from the client's save
+    /// body. It only settles an ambiguity between the named candidates.
+    /// </summary>
+    public Dictionary<Guid, Guid>? SelectedPodcastIds { get; set; }
+
+    /// <summary>Advisory subject suggestions from a supervised submit (#1995). Validated and stored on the held submission.</summary>
+    public IReadOnlyList<DiscoverySubjectSuggestionInput>? SubjectSuggestions { get; set; }
+
+    /// <summary>
     /// Who the staged documents are attributed to when <c>submitStaging</c> is on (S9, #1686): the curating caller, or
     /// for a supervisor apply the supervised curator who submitted. Set by the host, never by the client. Null:
     /// nothing can be staged for this request.

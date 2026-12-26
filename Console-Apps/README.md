@@ -28,6 +28,15 @@ For `--help` on CommandLineParser apps, pass `-- --help` after `dotnet run` (or 
 
 ## Core pipeline
 
+### Hero promotion sign-in (Index, SubmitUrl)
+
+`Index` and `SubmitUrl` promote hero episodes through the api Worker with **your own** Entra token from the Azure CLI ([#2023](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2023)). No secret is stored, and they do not use Auth0 for this.
+
+1. `az login --tenant <tenant id>`
+2. In the shared user secrets: `entra:Scope` (`api://<appId>/.default`, the api Worker's app registration) and `entra:TenantId`. Remove `auth0client:ClientId` and `auth0client:ClientSecret`; keep `auth0client:Domain` and `auth0client:Audience`, which the search writer still uses.
+
+The api Worker accepts your token on `POST /hero-curation/episodes` once the one-off set-up is done: the Worker secret `entraConsoleClientId`, and in Entra the delegated scope `access_as_user` and the `HeroCuration.Write` app role on your account ([steps](https://github.com/cultpodcasts/Api/blob/main/docs/entra-machine-writers.md#console-sign-in-index-submiturl)). Without it, or without `az login`, the run still processes its episodes, logs `Hero auto-promote: failed posting` and does not promote them. A failed sign-in is not retried in the same run. Search writes keep their own Auth0 client (`d1Search:ClientId` / `ClientSecret`).
+
 ### Index
 
 **Purpose:** Index episodes for one or more podcasts (local equivalent of indexer work).
@@ -340,6 +349,52 @@ dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --podcast-
 dotnet run --project Console-Apps/HydrateEpisodePodcastProjections -- --apply
 ```
 
+### RemovedContentReport
+
+**Purpose:** Read-only report of items a publisher has removed from one series, a podcast, TV show, news organisation or news show (`--type`, `--name` or `--id`) (#1935): batched YouTube `videos.list` availability (50 ids a call, quota units counted and capped), a weak stored-thumbnail signal, per-episode verdict, confidence and evidence, and a series-level publisher-purge pattern. Never writes Cosmos, search, D1, short links or posts. Held Spotify and Apple episodes are asked after only with `--check-spotify` / `--check-apple` (capped, #2042). `--spot-check` instead samples recent and older items across series (#2040). See [docs/removed-content-detection.md](../docs/removed-content-detection.md).
+
+**Run:** `dotnet run --project Console-Apps/RemovedContentReport --` · PATH: `RemovedContentReport`
+
+| Option | Description |
+|--------|-------------|
+| `-p, --podcast` | Exact podcast name or file key (must match exactly one) |
+| `-i, --podcast-id` | Podcast GUID (alternative to `--podcast`) |
+| `--max-quota-units` | YouTube quota budget (default `50`; one `videos.list` call of up to 50 ids is one unit) |
+| `--max-thumbnail-probes` | Most stored thumbnails to probe, newest first, 4 at a time (default `200`) |
+| `--skip-thumbnails` | Do not probe the stored YouTube thumbnails |
+| `--include-all` | Also list Available and Unknown episodes |
+
+### EpisodeLanguageRedetectReport
+
+**Purpose:** Read-only report (#1957 slice A) of each not-removed episode's stored `Language` beside what `CatalogueLanguageDetector` detects from its title and description. Per podcast and per language counts, stored-to-detected pair counts with sample rows, per-episode disagreement lines with the matched-word evidence. Stored null is English (never the podcast default); a null detection is "undetected", never a mismatch; a detection of a language whose word list has no native review (default `nr st tn ts ve nso ss da no`) is labelled unreviewed. YouTube's declared language is not used. No podcast-level recommendation. Never writes anything (a reviewed apply is slice B). Reads: one projected single-partition episode query per podcast, capped by `--max-episodes-per-podcast`.
+
+**Run:** `dotnet run --project Console-Apps/EpisodeLanguageRedetectReport --` · PATH: `EpisodeLanguageRedetectReport`
+
+| Option | Description |
+|--------|-------------|
+| `-p, --podcast` | Podcast name or file key; repeatable. Default: every podcast |
+| `--unreviewed-language` | ISO code with an unreviewed word list; repeatable. Replaces the default set |
+| `--max-episodes-per-podcast` | Most episodes read per podcast (default `5000`) |
+| `--sample-rows` | Sample rows per language pair (default `5`) |
+| `--include-all` | List every episode, not only disagreements |
+
+### EpisodeLanguageRedetectApply
+
+**Purpose:** Slice B of #1957 (#1966): sets `Episode.Language` on reviewed episodes only, through the curator `PATCH episode/{podcastId}/{episodeId}` route with only `lang`. Dry-run by default. Changes no podcast, no show default and no other field. Jon runs it; agents never run it against production. Steps and safeguards: [episode-language-redetect-apply.md](../docs/episode-language-redetect-apply.md).
+
+**Run:** `dotnet run --project Console-Apps/EpisodeLanguageRedetectApply --`
+
+| Option | Description |
+|--------|-------------|
+| `--plan` | Required. Plan file: written when `--podcast` and `--language` are given, otherwise read |
+| `-p, --podcast` | Podcast name or file key; repeatable. No "all podcasts" |
+| `-l, --language` | Target language code; repeatable. Unreviewed lists are refused |
+| `--apply` | Write. Without it nothing is written to the catalogue |
+| `--approval` | The phrase the dry run printed for this exact plan |
+| `--backup-dir` | CosmosDbDownloader folder: under 12 hours old to apply; the apply's own dump to revert |
+| `--max-per-podcast` | Cap per podcast (default `25`) |
+| `--api` | Curator API (default `https://api.cultpodcasts.com`) |
+
 ### UnusableFileKeyAudit
 
 **Purpose:** Read-only count of podcast / TV show / news organisation / film rows whose `fileKey` fails `FileKeyFactory.IsUsableFileKey` (empty, placeholder slug, wrong prefix). Use the totals to decide whether a consent-gated `RepairIfUnusable` backfill is needed (#1167). Never writes Cosmos.
@@ -619,6 +674,8 @@ Container names: `podcasts`, `episodes`, `lookups`, `titlecasing`, `subjects`, `
 | `Activity` | Run bookings with a 2 day (initiate) or 7 day (complete) ttl; an operational run log |
 | `EpisodeLookupMisses` | Index-miss cache (#1558), rebuilt by indexing |
 | `ParentKindTransferJobs` | Curator job status with a 7 day ttl (#1665) |
+| `BacklogConfirmJobs` | Backlog-confirm job status with a 7 day ttl (#1668) |
+| `DiscoveryIdentityHolds` | Discovery identity holds with a 30 day (open) / 7 day (finished) ttl (#1703) |
 | `IndexPreviewHandoffs` | Ephemeral preview hand-off with a 10 minute ttl (#1656) |
 | `StagedSubmissionClaims` | 120 second per-URL claim leases (#1698), excluded by design |
 
@@ -699,7 +756,7 @@ Git only sees the final tree and pairs an old and a new file by content similari
 
 Exit codes: `0` published; `1` the data cannot be published consistently (a file-key or id problem, or unexplained removals, in which case nothing was changed); `2` the arguments or the output folder are unusable (a missing folder, one wrongly empty or populated, a `--migrations-out` path inside it), or staged files from an interrupted run are present (nothing was changed); `3` an unexpected failure (for example Cosmos or the disk): the folder is unchanged unless the message says it may be partly updated, in which case run `git status` and then `--discard-staging`.
 
-The check works on whole files by key and id (and on episode ids to recognise a podcast that became a film). It does not compare file contents, so an episode that disappears from inside a file that is still published is not detected. Two live films with the same title would share `film-{slug}.json`; the run fails naming both films, and one must be given a different stored `fileKey` in Cosmos (the policy for choosing one is tracked in cultpodcasts/RedditPodcastPoster#1041).
+The check works on whole files by key and id (and on episode ids to recognise a podcast that became a film). It does not compare file contents and never blocks on a child: an episode, TV show episode or news report that disappears from inside a file that is still published is treated as **deleted in Cosmos** (the source of truth; hard deletes such as removing a duplicate batch are deliberate), and the file is simply published without it ([#1044](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1044), Jon, 20 Dec 2026). The baseline reads the ids of every `episodes` and `reports` entry in every file, and after staging the summary prints, for a published run, the number of vanished children, each file whose child count changed (`before -> after`) and every vanished child id with its file. A child that is published in any other file (an episode that became a film keeps its id) has moved and is not listed. Two live films with the same title would share `film-{slug}.json`; the run fails naming both films, and one must be given a different stored `fileKey` in Cosmos (the policy for choosing one is tracked in cultpodcasts/RedditPodcastPoster#1041).
 
 **Run:** `dotnet run --project Console-Apps/CultPodcasts.DatabasePublisher` · PATH: `CultPodcasts.DatabasePublisher`
 

@@ -163,6 +163,12 @@ public class Indexer(
         }
     }
 
+    public async Task<IndexTargetResolution> ResolveTarget(string podcastName)
+    {
+        var (failure, podcastId) = await ResolvePodcastToIndex(podcastName);
+        return new IndexTargetResolution(failure, podcastId);
+    }
+
     /// <summary>Resolves the single podcast an on-demand index of this name acts on, or why it cannot.</summary>
     private async Task<(IndexStatus? Failure, Guid? PodcastId)> ResolvePodcastToIndex(string podcastName)
     {

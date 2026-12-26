@@ -8,6 +8,9 @@ using D1SearchReconcile;
 using TvShowEpisodeListDiff;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using EnrichExistingEpisodesFromPodcastServices;
+using EpisodeLanguageRedetectApply;
+using EpisodeLanguageRedetectReport;
+using RemovedContentReport;
 using SubmitUrl;
 using Xunit;
 
@@ -105,6 +108,60 @@ public class ConsoleAppCompositionTests
 
         // Act
         var act = async () => await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(ID1SearchReconciler));
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "EpisodeLanguageRedetectReport console app: its service registration resolves the processor and the detector " +
+        "behind it, because a missing registration would crash the read-only report at startup.")]
+    public async Task episode_language_redetect_report_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(
+            s => s.AddEpisodeLanguageRedetectReportConsoleServices());
+
+        // Act
+        var act = async () =>
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(LanguageRedetectReportProcessor));
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "EpisodeLanguageRedetectApply console app: its service registration resolves the processor and the curator " +
+        "client behind it, because a missing registration would crash the apply at startup.")]
+    public async Task episode_language_redetect_apply_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(
+            s => s.AddEpisodeLanguageRedetectApplyConsoleServices());
+
+        // Act
+        var act = async () =>
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(LanguageApplyProcessor));
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "RemovedContentReport console app: its service registration resolves the processor and the YouTube reader " +
+        "behind it, because a missing registration would crash the read-only report at startup.")]
+    public async Task removed_content_report_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(
+            s => s.AddRemovedContentReportConsoleServices());
+
+        // Act
+        var act = async () =>
+        {
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(RemovedContentReportProcessor));
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(IYouTubeVideoStatusReader));
+        };
 
         // Assert
         await act.Should().NotThrowAsync();

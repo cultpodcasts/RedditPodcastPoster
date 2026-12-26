@@ -263,7 +263,7 @@ test('workflow: dotnet.yml skips the coverage gate step only when skip_coverage 
 });
 
 test('workflow: gate waits for detect and accepts a skipped build only when skip_heavy=true', () => {
-  assert.match(code, /needs: \[ detect, build, actionlint, bicep \]/);
+  assert.match(code, /needs: \[ detect, build, actionlint, bicep, scripts \]/);
   assert.match(code, /SKIP_HEAVY: \$\{\{ needs\.detect\.outputs\.skip_heavy \}\}/);
   assert.match(code, /DETECT_RESULT: \$\{\{ needs\.detect\.result \}\}/);
   // The verdict logic is unit tested in pr-gate-verdict.test.cjs; the workflow must call it, not re-implement it.
@@ -281,4 +281,157 @@ test('workflow: detect has read-only checks permission and SHA-pinned actions', 
   const uses = [...code.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)].map((m) => m[1]).filter((u) => !u.startsWith('./'));
   assert.ok(uses.length >= 3);
   for (const u of uses) assert.match(u, /@[0-9a-f]{40}$/, u);
+});
+
+// ---- PR-wide skip (#1958): no C#/build-affecting file anywhere in the PR ----
+
+const prFiles = (...names) => names.map((filename) => (typeof filename === 'string' ? { filename } : filename));
+const neverWalk = async () => { throw new Error('walk must not be needed'); };
+
+test('isPrNonBuildPath: docs, markdown, bicep (except test-read), other workflows and workflow scripts are non-build', () => {
+  for (const p of ['docs/a.md', 'docs/adr/0001.txt', 'README.md', '.cursor/rules/x.mdc', '.github/scripts/pr-gate-detect.cjs',
+    'Infrastructure/function-storage.bicep', 'Infrastructure/functions.bicepparam', 'Infrastructure/functions-budget-subscription.bicep',
+    '.github/workflows/deploy.yml', '.github/workflows/review-gate.yml', '.github/workflows/new-thing.yaml']) {
+    assert.equal(d.isPrNonBuildPath(p), true, p);
+  }
+});
+
+test('isPrNonBuildPath: C#, projects, props, scripts, contracts, the build and gate workflows, test-read files and unknown paths run the build', () => {
+  for (const p of ['Cloud/Api/Program.cs', 'X/X.csproj', 'RedditPodcastPoster.slnx', 'Directory.Build.props', 'Directory.Build.targets',
+    'Directory.Packages.props', 'global.json', 'nuget.config', 'NuGet.Config', '.editorconfig', 'scripts/assert-slnf.ps1', 'scripts/tests/x.Tests.ps1',
+    'contracts/package.json', 'plans/episode-domain-refactor/coverage-baseline.json', 'docs/contracts/streaming-submit-contract.json',
+    'docs/episode-language.md', 'Infrastructure/functions.bicep', 'Infrastructure/cosmos-db.bicep',
+    '.github/workflows/dotnet.yml', '.github/workflows/pr-gate.yml', '.github/workflows/sub/x.yml', 'Console-Apps/X/appsettings.json',
+    'Cloud/Api/host.json', 'unknown.bin', '', undefined, null]) {
+    assert.equal(d.isPrNonBuildPath(p), false, String(p));
+  }
+});
+
+test('prBuildAffectingPaths: a rename counts both ends; an empty or malformed list is unknown (fail closed)', () => {
+  assert.deepEqual(d.prBuildAffectingPaths(prFiles('docs/a.md', 'Infrastructure/x.bicep')), []);
+  assert.deepEqual(d.prBuildAffectingPaths(prFiles({ filename: 'docs/Foo.md', previous_filename: 'Cloud/Foo.cs' })), ['Cloud/Foo.cs']);
+  for (const bad of [[], null, undefined, 'x', [{}], [null]]) {
+    assert.deepEqual(d.prBuildAffectingPaths(bad), ['<unknown paths>'], JSON.stringify(bad));
+  }
+});
+
+test('decide: a docs-only, bicep-only or workflow-only PR skips the heavy build whatever its tip looks like', async () => {
+  for (const names of [['docs/a.md'], ['Infrastructure/function-storage.bicep', 'docs/post-migration/cost-analysis.md'],
+    ['.github/workflows/review-gate.yml', '.github/scripts/review-gate.cjs']]) {
+    const r = await d.decide({ ...base, number: 7, github: {}, walk: neverWalk, files: async () => prFiles(...names) });
+    assert.equal(r.skip, true, names.join());
+    assert.equal(r.skipCoverage, false);
+    assert.match(r.reason, /no C#\/build-affecting file in the PR/);
+  }
+});
+
+test('decide: a PR touching C#, a project, a test-read bicep, dotnet.yml or pr-gate.yml does not take the PR-wide skip', async () => {
+  for (const names of [['docs/a.md', 'Cloud/Api/Program.cs'], ['X/X.csproj'], ['Infrastructure/cosmos-db.bicep'], ['Infrastructure/functions.bicep', 'docs/a.md'],
+    ['.github/workflows/dotnet.yml'], ['.github/workflows/pr-gate.yml'], ['scripts/x.ps1'], ['global.json']]) {
+    const walk = async () => ({ ok: false, reason: 'not a two-parent merge commit', hops: [] });
+    const r = await d.decide({ ...base, number: 7, github: githubWith({}), walk, files: async () => prFiles(...names) });
+    assert.equal(r.skip, false, names.join());
+    assert.equal(r.reason, 'not a two-parent merge commit');
+  }
+});
+
+test('decide: an unreadable, empty or capped file list never skips (falls back to the merge-from-base logic)', async () => {
+  const walk = async () => ({ ok: false, reason: 'fallback', hops: [] });
+  const capped = Array.from({ length: 3000 }, (_, i) => ({ filename: `docs/${i}.md` }));
+  for (const files of [async () => { throw new Error('403'); }, async () => [], async () => null, async () => capped]) {
+    const r = await d.decide({ ...base, number: 7, github: githubWith({}), walk, files });
+    assert.equal(r.skip, false);
+    assert.equal(r.reason, 'fallback');
+  }
+});
+
+test('decide: without a PR number the PR-wide check is not attempted', async () => {
+  const walk = async () => ({ ok: false, reason: 'fallback', hops: [] });
+  const r = await d.decide({ ...base, github: githubWith({}), walk, files: async () => { throw new Error('must not be called'); } });
+  assert.equal(r.skip, false);
+});
+
+test('decide: a PR-wide non-build PR skips even when it is also a merge-only chain above a red gate', async () => {
+  const walk = async () => ({ ok: false, reason: 'no anchor', hops: [] });
+  const r = await d.decide({ ...base, number: 7, github: githubWith({}), walk, files: async () => prFiles('docs/a.md') });
+  assert.equal(r.skip, true);
+});
+
+test('listPrFiles: pages through the pulls files API for the PR number', async () => {
+  const calls = [];
+  const github = { rest: { pulls: { listFiles: 'LF' } }, paginate: async (fn, args) => { calls.push([fn, args]); return [{ filename: 'a' }]; } };
+  assert.deepEqual(await d.listPrFiles({ github, owner: 'o', repo: 'r', number: 9 }), [{ filename: 'a' }]);
+  assert.deepEqual(calls, [['LF', { owner: 'o', repo: 'r', pull_number: 9, per_page: 100 }]]);
+});
+
+test('run: publishes skip_heavy=true for a PR with no build-affecting file', async () => {
+  const out = {};
+  const core = { setOutput: (k, v) => { out[k] = v; }, info() {} };
+  const context = { repo: { owner: 'o', repo: 'r' }, payload: { pull_request: { number: 5, base: { ref: 'main' }, head: { sha: HEAD } } } };
+  await d.run({ github: {}, context, core, walk: neverWalk, files: async () => prFiles('docs/a.md') });
+  assert.equal(out.skip_heavy, 'true');
+  assert.equal(out.skip_coverage, 'false');
+  assert.match(out.reason, /no C#\/build-affecting file/);
+});
+
+test('workflow: detect may read pull requests (file list) and nothing else is added', () => {
+  assert.match(code, /^  detect:[\s\S]*?permissions:\s*\n      contents: read\s*\n      checks: read\s*\n      pull-requests: read\s*\n/m);
+});
+
+// Drift guard: any C# test that reads a repo file from disk must be on the deny side, or a PR that
+// only edits that file would skip the build that checks it.
+// Repo-relative paths a C# source names, in either form: "docs", "x.md" or "docs/x.md", for every
+// root that holds skippable files, plus root markdown files.
+const ROOTS = '(?:Infrastructure|docs|\\.cursor|\\.github)';
+function pathsReadByCSharp(text) {
+  const found = new Set();
+  for (const m of text.matchAll(new RegExp(`"(${ROOTS})"((?:\\s*,\\s*"[^"\\\\]+")+)`, 'g'))) {
+    found.add([m[1], ...[...m[2].matchAll(/"([^"]+)"/g)].map((p) => p[1])].join('/'));
+  }
+  for (const m of text.matchAll(new RegExp(`"(${ROOTS}/[^"\\s*]+\\.[A-Za-z0-9]+)"`, 'g'))) found.add(m[1]);
+  // A root markdown file: the only segment after a root variable, or a bare File.Read* argument.
+  for (const m of text.matchAll(/(?:Path\.(?:Combine|Join)\(\s*[A-Za-z_]\w*\s*,\s*|File\.ReadAll\w+\(\s*)"([A-Za-z0-9_-]+\.md)"/g)) found.add(m[1]);
+  return [...found];
+}
+
+test('drift: the scan sees pair, multi-segment, slash-joined and root markdown reads', () => {
+  const source = [
+    'Path.Combine(root, "docs", "a.md")',
+    'Path.Combine(root, ".cursor", "rules", "b.mdc")',
+    'File.ReadAllText("docs/c/d.md")',
+    'File.ReadAllText(".github/workflows/e.yml")',
+    'Path.Combine(root, "AGENTS.md")',
+    'var url = "https://example.test/docs/page.html"; var note = "see docs/f.md for detail";',
+  ].join(';\n');
+  assert.deepEqual(pathsReadByCSharp(source).sort(),
+    ['.cursor/rules/b.mdc', '.github/workflows/e.yml', 'AGENTS.md', 'docs/a.md', 'docs/c/d.md']);
+});
+
+// Drift guard: any C# test that reads a repo file from disk must be on the deny side, or a PR that
+// only edits that file would skip the build that checks it.
+test('drift: every allow-listed file a C# test source reads from disk is not skippable', () => {
+  const root = path.join(__dirname, '..', '..');
+  const found = new Set();
+  const walkDir = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (['obj', 'bin', 'node_modules', '.git'].includes(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walkDir(full);
+      else if (e.name.endsWith('.cs') && /Tests/.test(path.relative(root, full))) {
+        // Only paths that exist: test data also names made-up files.
+        for (const p of pathsReadByCSharp(fs.readFileSync(full, 'utf8'))) if (fs.existsSync(path.join(root, p))) found.add(p);
+      }
+    }
+  };
+  walkDir(root);
+  for (const p of found) assert.equal(d.isPrNonBuildPath(p), false, `${p} is read by C# but is skippable`);
+  assert.ok(found.has('Infrastructure/functions.bicep') && found.has('Infrastructure/cosmos-db.bicep'), 'scan found the known readers');
+});
+
+const prGateVerdict = require('./pr-gate-verdict.cjs');
+
+test('workflow: the script tests run in the required gate, on every PR', () => {
+  assert.match(code, /^  scripts:\s*\n    runs-on:[\s\S]*?run: node --test '\.github\/scripts\/\*\.test\.cjs'/m);
+  assert.match(code, /^  gate:\s*\n    if: always\(\)\s*\n    needs: \[ detect, build, actionlint, bicep, scripts \]/m);
+  assert.ok(prGateVerdict.REQUIRED_JOBS.includes('scripts'));
 });

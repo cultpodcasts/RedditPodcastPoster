@@ -3,6 +3,7 @@ using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Cosmos;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -138,6 +139,30 @@ public class MergeTvShowsTrailerRules
         _mocker.GetMock<ITvShowRepository>()
             .Verify(r => r.Update(It.IsAny<Guid>(), It.IsAny<Func<TvShow, bool>>()), Times.Never);
     }
+
+    [Fact(DisplayName =
+        "Applying a merge moves a source show's watch links onto the target under keys it lacks, keeping the target's own link, because deleting the source would lose them (RPP #1895).")]
+    public async Task apply_moves_source_watch_links_onto_the_target()
+    {
+        // Arrange
+        var target = AddShow();
+        var source = AddShow();
+        target.Services = new Dictionary<string, ServiceLink> { ["netflix"] = WatchLink() };
+        var targetNetflix = target.Services["netflix"].Url;
+        source.Services = new Dictionary<string, ServiceLink> { ["netflix"] = WatchLink(), ["hboMax"] = WatchLink() };
+        var sut = _mocker.CreateInstance<Processor>();
+
+        // Act
+        var exitCode = await sut.Process(Request(target, source, apply: true), CancellationToken.None);
+
+        // Assert
+        exitCode.Should().Be(0);
+        target.Services!.Keys.Should().BeEquivalentTo("netflix", "hboMax");
+        target.Services["netflix"].Url.Should().Be(targetNetflix);
+        target.Services["hboMax"].Url.Should().Be(source.Services["hboMax"].Url);
+    }
+
+    private ServiceLink WatchLink() => new() { Url = new Uri($"https://example.test/{_fixture.CreateGuid()}") };
 
     private MergeTvShowsRequest Request(TvShow target, TvShow source, bool apply) => new()
     {

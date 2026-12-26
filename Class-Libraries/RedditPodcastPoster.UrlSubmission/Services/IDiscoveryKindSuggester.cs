@@ -10,7 +10,7 @@ public interface IDiscoveryKindSuggester
 {
     /// <summary>
     /// Returns a prompt when the item looks like a TMDB film (title and runtime) or matches an existing
-    /// film, TV show or news report. Null when the channel is already mapped, or nothing worth offering.
+    /// film, TV show or news report. For a channel already mapped to a parent, only an existing film with an exact title (#1873). Null when nothing is worth offering.
     /// </summary>
     Task<DiscoveryKindHold?> SuggestAsync(DiscoveryResult discoveryResult, CancellationToken cancellationToken = default);
 }

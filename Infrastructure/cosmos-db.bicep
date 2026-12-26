@@ -40,6 +40,14 @@ resource cosmosDbAccount 'Microsoft.DocumentDB/databaseAccounts@2025-05-01-previ
     diagnosticLogSettings: {
       enableFullTextQuery: 'None'
     }
+    // #1952: Continuous 7-day (no backup-storage charge). Periodic -> Continuous is one-way.
+    // Continuous30Days is billed and is the default if tier is omitted, so the tier stays explicit.
+    backupPolicy: {
+      type: 'Continuous'
+      continuousModeProperties: {
+        tier: 'Continuous7Days'
+      }
+    }
     consistencyPolicy: {
       defaultConsistencyLevel: 'Session'
       maxIntervalInSeconds: 5
@@ -282,6 +290,47 @@ resource parentKindTransferJobsContainer 'Microsoft.DocumentDB/databaseAccounts/
   properties: {
     resource: {
       id: 'ParentKindTransferJobs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
+// Durable backlog-confirm job status (#1668): one doc per podcast (id = BacklogConfirmJob.IdFor, which is also the
+// jobId the API returns). Opt-in TTL (defaultTtl -1): every job document carries its own 7-day `ttl` (604800 s),
+// refreshed on each progress write. Dedicated container (not LookUps) so short-lived resumable operational state stays
+// out of lookups, backups, DatabasePublisher and search. Serverless account: no standing RU cost.
+resource backlogConfirmJobsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'BacklogConfirmJobs'
+  properties: {
+    resource: {
+      id: 'BacklogConfirmJobs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
+// Discovery identity holds (#1703): one doc per held discovery result (id = the discovery result id), an ambiguous
+// shared-channel YouTube video waiting for a curator to choose a podcast. Opt-in TTL (defaultTtl -1): each hold
+// carries its own `ttl` (Open 30 days, Resolved/Dismissed 7 days), set by the store on every write. Dedicated
+// container (not LookUps) so operational curator state stays out of lookups, backups, DatabasePublisher, PublishR2
+// and search. Serverless account: no standing RU cost.
+resource discoveryIdentityHoldsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'DiscoveryIdentityHolds'
+  properties: {
+    resource: {
+      id: 'DiscoveryIdentityHolds'
       partitionKey: {
         paths: ['/id']
         kind: 'Hash'

@@ -112,6 +112,12 @@ Move to TV show's `createShow` works:
 Old trailer short links keep working: the Shortner KV record for the episode key now holds the film path. After a
 film rename the record still holds the old name in the path; the short id still resolves to the film.
 
+### Social-post state (#1898)
+
+The trailer stores the attached episode's `posted` / `tweeted` / `tweetPost` / `tweetSkipReason` / `bluesky` / `blueskyPost` as `postState` (omitted when none), written in the same save as the trailer (existing film and `createFilm`). The film itself is not flagged and the posters never read a trailer. A TV show trailer has the same field. See the carry rule in [youtube-alternates.md](youtube-alternates.md#social-post-state-goes-with-the-item-1898).
+
+**Resume backfills the trailer's post state (#1905).** A trailer saved by code from before #1898 has no `postState`. When a re-send finds the film already holds the trailer and the episode row still exists, and that trailer has no `postState` while the episode is posted, tweeted or Bluesky-posted, the state is written onto the existing trailer in an ETag-guarded save (re-read on a conflict, up to three attempts; a save that keeps losing keeps the episode row so a re-send can finish) before the episode row is deleted. A trailer that already has a `postState` is never overwritten, and an unposted episode writes nothing (no extra save).
+
 ## Film edit (PATCH film/{id})
 
 | Field | Rule |
@@ -121,8 +127,14 @@ film rename the record still holds the old name in the path; the short id still 
 | `services` | per key, as the episode edit: blank `url` and `image` removes the key; otherwise the key comes from the URL; URLs must be absolute http(s) |
 | `trailers` | `[{ id, title? }]`: the trailers to keep, in order, with optional rename; omitted ones are removed; an unknown or repeated id is a 400 |
 
-`GET film/{id}` returns `trailers` (`id`, `title`, `url`, `image`, `release`, `duration`).
+`GET film/{id}` returns `trailers` (`id`, `title`, `url`, `image`, `release`, `duration`, `tweeted`, `blueskyPosted`). The
+last two come from the trailer's `postState`, so a curator can see the video was posted (#1903); a skip reason or the
+Reddit flag does not set them. `GET tvshow/{id}` does the same. They are not in the public database or search.
 
 ## Public database
 
 `PublicFilm.trailers`: `[{ title, url, release (yyyy-MM-dd), duration }]`, omitted when empty.
+
+## Undo
+
+A trailer attach can be undone per episode with `POST episode/{podcastId}/{episodeId}/undo-attach` (admin; #1876). See [episode-attach-restore.md](episode-attach-restore.md).

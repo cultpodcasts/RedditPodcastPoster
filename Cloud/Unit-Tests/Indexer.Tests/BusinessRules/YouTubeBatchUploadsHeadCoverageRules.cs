@@ -21,16 +21,8 @@ public class YouTubeBatchUploadsHeadCoverageRules
     private readonly DateTime _now = DomainTestFixture.UtcAtTime(0, TimeSpan.FromHours(12));
     private readonly Podcast _podcast;
 
-    /// <summary>Midnight on a DayOfYear % 4 == 0 day so only pass 1 gets expensive YouTube (at hour 0).</summary>
-    private static DateTime DayMod0
-    {
-        get
-        {
-            var today = DomainTestFixture.UtcToday;
-            var daysToAdd = (4 - (today.DayOfYear % 4)) % 4;
-            return today.AddDays(daysToAdd);
-        }
-    }
+    /// <summary>Midnight on rotation day 0, so only pass 1 gets expensive YouTube (at hour 0).</summary>
+    private static DateTime RotationDayZero => HourlyIndexingSchedule.ExpensiveYouTubeRotationOriginUtc;
 
     public YouTubeBatchUploadsHeadCoverageRules()
     {
@@ -92,7 +84,7 @@ public class YouTubeBatchUploadsHeadCoverageRules
         return Enumerable.Range(0, 24)
             .Where(hour =>
             {
-                var utc = DayMod0.AddHours(hour);
+                var utc = RotationDayZero.AddHours(hour);
                 var plan = HourlyIndexingSchedule.ForPass(utc, pass);
                 return plan is { ResolveYouTube: true };
             })
@@ -105,7 +97,7 @@ public class YouTubeBatchUploadsHeadCoverageRules
     /// </summary>
     private static bool SkipExpensiveYouTube(int pass, int hour)
     {
-        var utc = DayMod0.AddHours(hour);
+        var utc = RotationDayZero.AddHours(hour);
         var plan = HourlyIndexingSchedule.ForPass(utc, pass);
         return plan is null || !plan.ExpensiveYouTube;
     }

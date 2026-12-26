@@ -1,4 +1,5 @@
 using System.Text;
+using RedditPodcastPoster.Models.Social;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Bluesky.Client;
@@ -87,17 +88,26 @@ public class BlueskyEmbedCardPostFactory(
 
         var postBuilder = new StringBuilder();
         var (_, blueskyHandles) = await personGuestHandleResolver.Resolve(podcastEpisode.Episode);
+        // Stored handles are posted as saved (#1897): the poster never normalises or guesses. A handle that is not a
+        // dotted Bluesky domain (a legacy bare name) cannot resolve to an account, so it is not tagged.
+        var parentBlueskyHandle = podcastEpisode.Podcast.BlueskyHandle;
+        if (SocialHandle.Validate(parentBlueskyHandle, SocialNetwork.Bluesky) is { } invalidHandle)
+        {
+            logger.LogWarning("{method}: not tagging invalid parent Bluesky handle for '{podcastName}': {error}",
+                nameof(Create), podcastEpisode.Podcast.Name, invalidHandle);
+            parentBlueskyHandle = null;
+        }
         var guestHandlesToAppend = SocialHandleDeduplicator.Deduplicate(
             blueskyHandles,
-            alreadyTagged: [podcastEpisode.Podcast.BlueskyHandle]);
+            alreadyTagged: [parentBlueskyHandle]);
         var guestHandles = guestHandlesToAppend.Length > 0
             ? " " + string.Join(" ", guestHandlesToAppend)
             : string.Empty;
         if (SocialPostKindTemplate.HasParentLine(podcastEpisode))
         {
-            if (!string.IsNullOrWhiteSpace(podcastEpisode.Podcast.BlueskyHandle))
+            if (!string.IsNullOrWhiteSpace(parentBlueskyHandle))
             {
-                postBuilder.AppendLine($"{podcastName} {podcastEpisode.Podcast.BlueskyHandle}{guestHandles}");
+                postBuilder.AppendLine($"{podcastName} {parentBlueskyHandle}{guestHandles}");
             }
             else
             {
@@ -108,7 +118,7 @@ public class BlueskyEmbedCardPostFactory(
         {
             // Film: no parent name; the film's own handle and guests still get tagged.
             var filmHandles = string.Join(" ",
-                new[] { podcastEpisode.Podcast.BlueskyHandle }.Where(x => !string.IsNullOrWhiteSpace(x))
+                new[] { parentBlueskyHandle }.Where(x => !string.IsNullOrWhiteSpace(x))
                     .Concat(guestHandlesToAppend));
             if (!string.IsNullOrWhiteSpace(filmHandles))
             {

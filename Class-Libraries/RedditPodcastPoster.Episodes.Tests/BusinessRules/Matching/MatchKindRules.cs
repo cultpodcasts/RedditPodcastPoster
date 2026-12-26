@@ -131,7 +131,8 @@ public class MatchKindRules
 
     [Fact(DisplayName =
         "A near-exact or case-variant title with matching duration but without release alignment " +
-        "must not Heuristic-merge on YouTube↔audio, because recycled titles are not the same episode.")]
+        "must not Heuristic-merge on YouTube↔audio when the audio is older than the video or within 30 days of it, " +
+        "because recycled titles are not the same episode. Later audio is covered by RepublishedAudioIndexerRules (#1889).")]
     public void Near_exact_title_matching_duration_misaligned_release_is_none()
     {
         // Arrange — case variant skips byte-exact Certain and would otherwise Fuzzy+duration Heuristic-merge.
@@ -160,6 +161,49 @@ public class MatchKindRules
         var kind = Classify(existing, incoming, regex);
 
         // Assert
+        kind.Should().Be(EpisodeMatchKind.Certain);
+    }
+
+    [Theory(DisplayName =
+        "An EpisodeMatchRegex number that is equal is not Certain when the titles carry conflicting parts " +
+        "(Part 1 / Part 2, Pt. 1 / Pt. 2, trailing (1) / (2)): the classification follows EpisodeNumbers.Compare " +
+        "(Different), so it is None, exactly as for differing numbers, and never falls back to a heuristic (#1837).")]
+    [InlineData("Episode 6 Part 1", "Episode 6 Part 2")]
+    [InlineData("Episode 6 - topic Pt. 1", "Episode 6 - topic Pt. 2")]
+    [InlineData("Episode 6 - topic (1)", "Episode 6 - topic (2)")]
+    public void Equal_episode_number_with_conflicting_parts_is_not_certain(string existingTitle, string incomingTitle)
+    {
+        // Arrange
+        var existing = YouTube(_youTubeId, existingTitle, TimeSpan.FromHours(1));
+        var incoming = Spotify(incomingTitle, TimeSpan.FromHours(1), _alignedRelease);
+        var regex = new Regex(@"Episode (?'episodematch'\d+)", Podcast.EpisodeMatchFlags);
+
+        // Act
+        var kind = Classify(existing, incoming, regex);
+
+        // Assert
+        EpisodeNumbers.Compare(existingTitle, incomingTitle, regex).Should().Be(EpisodeNumberVerdict.Different);
+        kind.Should().Be(EpisodeMatchKind.None);
+    }
+
+    [Theory(DisplayName =
+        "An EpisodeMatchRegex number that is equal stays Certain when neither title has a part marker or both " +
+        "carry the same part, and when the numbers differ only by leading zeros (#1837 does not narrow these).")]
+    [InlineData("Episode 6 - old", "Episode 6 - new")]
+    [InlineData("Episode 6 Part 2", "Episode 6 Part 2")]
+    [InlineData("Episode 06 - old", "Episode 6 - new")]
+    public void Equal_episode_number_without_part_conflict_stays_certain(string existingTitle, string incomingTitle)
+    {
+        // Arrange
+        var existing = YouTube(_youTubeId, existingTitle, TimeSpan.FromHours(1));
+        var incoming = Spotify(incomingTitle, TimeSpan.FromHours(3), _alignedRelease.AddYears(-2));
+        var regex = new Regex(@"Episode (?'episodematch'\d+)", Podcast.EpisodeMatchFlags);
+
+        // Act
+        var kind = Classify(existing, incoming, regex);
+
+        // Assert
+        EpisodeNumbers.Compare(existingTitle, incomingTitle, regex).Should().Be(EpisodeNumberVerdict.Same);
         kind.Should().Be(EpisodeMatchKind.Certain);
     }
 

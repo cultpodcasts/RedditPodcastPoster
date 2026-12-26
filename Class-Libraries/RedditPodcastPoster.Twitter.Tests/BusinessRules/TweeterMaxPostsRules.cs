@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -24,8 +25,17 @@ public class TweeterMaxPostsRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
 
+    private int _releaseOffset;
+
+    /// <summary>Each episode created is older than the one before, so recency ranking keeps creation order (#1989).</summary>
+    private DateTime NextRelease() => DomainTestFixture.UtcToday.AddHours(-1 - _releaseOffset++);
+
     public TweeterMaxPostsRules()
     {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _mocker.GetMock<IShortnerService>()
             .Setup(x => x.Write(It.IsAny<PodcastEpisode>(), It.IsAny<bool>()))
             .ReturnsAsync(() => new WriteResult(true, _fixture.Create<Uri>()));
@@ -33,7 +43,7 @@ public class TweeterMaxPostsRules
             .Setup(x => x.GetUntweeted())
             .ReturnsAsync(Array.Empty<PodcastEpisode>());
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync(Array.Empty<PodcastEpisode>());
     }
@@ -48,13 +58,13 @@ public class TweeterMaxPostsRules
     private PodcastEpisode CreatePodcastEpisode()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
     }
 
     private PodcastEpisode CreateCatalogueEpisode()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast))
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()))
         {
             ContentKind = nameof(ContentKind.Film)
         };
@@ -63,7 +73,7 @@ public class TweeterMaxPostsRules
     private void SetupPodcasts(params PodcastEpisode[] items)
     {
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync(items);
     }
@@ -110,7 +120,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyWarningContaining("Tweet posting skipped podcast episodes because no candidates were returned");
@@ -129,7 +139,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyWarningContaining("Tweet posting run started with");
@@ -153,17 +163,17 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Never());
         VerifyPosted(catalogueItem, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
-        "When MaxPosts is N and more than N podcast episodes are waiting, then only N tweets are sent and catalogue items are not looked up, because podcast episodes use the whole budget first.")]
+        "When MaxPosts is N and more than N podcast episodes are waiting, then only N tweets are sent and no catalogue item is tried, because with no hero or curator input the newest items rank first and the budget is spent on them.")]
     public async Task max_posts_caps_the_run_at_n()
     {
         // Arrange
@@ -181,14 +191,14 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Once());
         VerifyPosted(third, Times.Once());
         VerifyPosted(fourth, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -207,13 +217,13 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Once());
         VerifyPosted(third, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -230,7 +240,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
@@ -257,12 +267,12 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -282,7 +292,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(podcastItem, Times.Once());
@@ -307,12 +317,12 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());
         VerifyPosted(second, Times.Never());
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Theory(DisplayName =
@@ -333,7 +343,7 @@ public class TweeterMaxPostsRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         VerifyPosted(first, Times.Once());

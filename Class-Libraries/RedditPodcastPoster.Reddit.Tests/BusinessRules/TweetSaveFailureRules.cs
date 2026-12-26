@@ -26,11 +26,20 @@ public class TweetSaveFailureRules
 {
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
+
+    private int _releaseOffset;
+
+    /// <summary>Each episode created is older than the one before, so recency ranking keeps creation order (#1989).</summary>
+    private DateTime NextRelease() => DomainTestFixture.UtcToday.AddHours(-1 - _releaseOffset++);
     private readonly string _tweet;
     private readonly string _tweetId;
 
     public TweetSaveFailureRules()
     {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _tweet = _fixture.Create<string>();
         _tweetId = _fixture.Create<long>().ToString();
         _mocker.Use(Options.Create(new TwitterOptions {MaxPosts = 5, MaxFailures = 5}));
@@ -45,13 +54,13 @@ public class TweetSaveFailureRules
     private PodcastEpisode CreateCandidate()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
     }
 
     private PodcastEpisode CreateCatalogueCandidate()
     {
         var podcast = _fixture.CreatePodcast();
-        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast))
+        return new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()))
         {
             ContentKind = nameof(ContentKind.Film)
         };
@@ -157,7 +166,7 @@ public class TweetSaveFailureRules
         var first = CreateCandidate();
         var second = CreateCandidate();
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([first, second]);
         _mocker.GetMock<IShortnerService>()
@@ -172,11 +181,11 @@ public class TweetSaveFailureRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(first, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(second, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Never);
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 }
