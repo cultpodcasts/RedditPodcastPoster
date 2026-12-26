@@ -31,6 +31,7 @@ public class DiscoveryCurationSubmitService(
     IDiscoveryUrlSubmitter discoveryUrlSubmitter,
     IEpisodeSearchIndexerService searchIndexerService,
     IPlayableSearchDocumentSwap playableSearch,
+    ICatalogueSubmitD1Push d1Push,
     IPodcastRepository podcastRepository,
     IPodcastService podcastService,
     ILookupRepository lookupRepository,
@@ -367,12 +368,14 @@ public class DiscoveryCurationSubmitService(
         {
             await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, searchSource, logger,
                 CancellationToken.None);
+            await d1Push.PlayableAsync(searchSource);
         }
 
         if (film != null)
         {
             await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger,
                 CancellationToken.None);
+            await d1Push.FilmAsync(film);
         }
     }
 
