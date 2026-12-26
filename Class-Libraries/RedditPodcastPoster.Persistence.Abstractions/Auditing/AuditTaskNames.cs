@@ -55,6 +55,7 @@ public static class AuditTaskNames
     public const string StoredHashtagAudit = nameof(StoredHashtagAudit);
     public const string SubmitUrl = nameof(SubmitUrl);
     public const string ThrowawayConsole = nameof(ThrowawayConsole);
+    public const string TvShowEpisodeLinks = nameof(TvShowEpisodeLinks);
     public const string TvShowEpisodeListDiff = nameof(TvShowEpisodeListDiff);
     public const string UnusableFileKeyAudit = nameof(UnusableFileKeyAudit);
     public const string XOAuth2Authorize = nameof(XOAuth2Authorize);
@@ -107,6 +108,7 @@ public static class AuditTaskNames
         ["StoredHashtagAudit"] = StoredHashtagAudit,
         ["SubmitUrl"] = SubmitUrl,
         ["ThrowawayConsole"] = ThrowawayConsole,
+        ["TvShowEpisodeLinks"] = TvShowEpisodeLinks,
         ["TvShowEpisodeListDiff"] = TvShowEpisodeListDiff,
         ["UnusableFileKeyAudit"] = UnusableFileKeyAudit,
         ["XOAuth2Authorize"] = XOAuth2Authorize,
