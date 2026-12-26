@@ -37,7 +37,8 @@ system was queried for this update.
 
 The reconcile reported an incremental scan from 23 Nov 2026 and listed no orphan ids, so whether the
 known stub `b8d5f452-3c79-4a7c-ad34-eb365b7b9a7f` is among the 26 is not confirmed. **The drift gate before the flip
-(P7: at most 0.5% and no orphans) is not met today.** The hydrate apply writes about 93,000 Cosmos items; the reconcile write
+(P7: at most 0.5% and no orphans) is not met today.** This was an incremental scan; only a `--full`
+run counts for the gate (step 5). The hydrate apply writes about 93,000 Cosmos items; the reconcile write
 also removes the orphan rows from D1. Each apply needs Jon; run the reconcile dry run again after them.
 
 ## 2. How the flip reaches production
@@ -62,7 +63,7 @@ also removes the orphan rows from D1. Each apply needs Jon; run the reconcile dr
 | P4 | Re-soak: 3 consecutive green days | **Running**; earliest 27 Dec 00:00Z |
 | P5 | Typed-search evidence | **Unmet.** Text was 9 samples on 24 Dec and 121 over 18-24 Dec. The replay (step 4) is the mitigation |
 | P6 | Phrase-first ranking proven in production data ([#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) / Api#225) | **Unmet.** Not run |
-| P7 | **Drift gate** (separate from the soak): podcast ids filled and D1 reconciled (#2018), then a reconcile dry run with at most 0.5% drift and no orphans | **Unmet.** Applies not approved |
+| P7 | **Drift gate** (separate from the soak): podcast ids filled and D1 reconciled (#2018), then a **`--full`** reconcile dry run with at most 0.5% drift and no orphans | **Unmet.** Applies not approved |
 | P8 | SP-4.1 ([Api#318](https://github.com/cultpodcasts/Api/pull/318)) and SP-4.3 | Met |
 | P9 | This runbook approved | **Unmet** (draft) |
 | P10 | Jon's approval of the flip merge | **Unmet** (by design) |
@@ -80,10 +81,15 @@ Every "agent" step is read-only or a pull request that is not merged.
 2. **Jon (or an agent on a typed go):** daily soak read (section 5) until three consecutive green days.
 3. **Jon:** run the phrase-first proof (section 6); post the result on #1317 and Api#225.
 4. **Jon, or an agent on a typed go naming the run:** typed replay (section 6).
-5. **Jon:** #2018 applies (hydrate, then `D1SearchReconcile --write --allow-drift`), then a reconcile
-   dry run. This is the drift gate (P7): at most 0.5% drift and no orphans. Exact commands are on the
-   ticket. Do not run
-   them inside the flip window. Whether this may run during the soak is open (section 12).
+5. **Jon:** #2018 applies (hydrate, then `D1SearchReconcile --write --allow-drift --full`), then a
+   **`--full`** reconcile dry run. This is the drift gate (P7): at most 0.5% drift and no orphans. The
+   commands on the ticket need `--full` added. Without it, the run after a successful write only checks
+   for stale rows changed since that write, so it can pass while older rows are still wrong.
+   Do not run these inside the flip window. Whether they may run during the soak is open (section 12).
+   **Side effects of the hydrate apply** (from the code, not tried): about 93,000 episodes get a new
+   change time. The hourly Publisher looks back 180 minutes, so about three runs would each try to push
+   them all to D1, and Azure's indexer is expected to re-read them, while Azure is still the fallback.
+   Whether either finishes in its time limit is UNVERIFIED. Watch both before going on.
 6. **Jon:** create the alert's Cloudflare monitor and check the test email arrives (P11). The code is
    merged (Api#505); follow "Outage alert" in Api
    [`docs/search-post-flip-monitoring.md`](https://github.com/cultpodcasts/Api/blob/main/docs/search-post-flip-monitoring.md).
@@ -91,24 +97,31 @@ Every "agent" step is read-only or a pull request that is not merged.
 8. **Jon:** pick the window (avoid the Sunday 07:37Z sitemap publisher), name a rollback owner, type
    **GO** naming the window; announce on [#1312](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1312)
    and Api#231.
-9. **Jon:** freeze Api merges from the GO until the window is closed (the +24 h check is green, or the
+9. **Jon:** freeze Api merges (nothing enforces this; tell every agent and session) from the GO until the window is closed (the +24 h check is green, or the
    rollback and revert PR are done). Docs-only PRs included.
-10. **Agent:** record the live `api` version (the rollback target) immediately before the flip; write
+10. **Jon:** check the rollback can run: Wrangler is signed in with Workers edit rights on the
+    machine to be used (`npx wrangler whoami`), or the dashboard is signed in.
+    **Agent:** record the live `api` version (the rollback target) immediately before the flip; write
    it on Api#231 and #1317. Read it again if anything merges.
    ```
    cf workers deployments list --worker api --per-page 3     # first item = live
    cf workers versions list --worker api --per-page 5
    ```
-11. **Agent:** open the flip PR (production `searchPrimaryEngine: d1`, `searchD1Index: production`).
-    **Jon merges it.**
+11. **Agent:** open the flip PR (top-level `vars` in `wrangler.jsonc`: `searchPrimaryEngine: d1`,
+    `searchD1Index: production`). The same PR must change `tests/search-primary.spec.ts`
+    ("leaves production on Azure / production index"), which requires production to be `azure`; without
+    that the required `test` check fails. The revert restores both. **Jon merges it.**
 12. **Agent:** straight after that merge (never before: Api squash-merges, so an earlier revert branch
-    is empty), open the revert PR (section 8) and get its `review-gate` green. Leave it unmerged.
+    is empty), open the revert PR (section 8) and get `test` and `review-gate` green. Leave it unmerged.
+    Do not go past the +15 min check until both are green.
 13. **Agent reads, Jon judges:** verify (section 7) at **+15 min, +1 h, +24 h, then daily for 7
     days**. Each checkpoint and any rollback gets a comment on #1312 and #1863; the Orchestrator
     session (not other agents) sends Jon a notification. No public notice unless Jon asks.
 14. **Jon:** record results on #1317 and Api#231 and close SP-4.x. Azure stays on until SP-G5.
-15. **Jon:** once the first day's check (+24 h) has passed, approve the newer search-stack run, which
-    applies `0008_release_year_only`. Year-only news reports and films can be dated from then.
+15. **Jon:** once the first day's check (+24 h) has passed, **first reject or cancel the older queued
+    run** (51606462443, `2cacb25`, which is the one waiting for approval), then approve the newer one
+    (51805734069, `ef59061`), which applies `0008_release_year_only`. Check that no later
+    `workers/search` run has replaced it. Year-only news reports and films can be dated from then.
 
 ## 5. Re-soak
 
@@ -228,7 +241,7 @@ still applies after the flip.
 - [`sp-4-2-replay-smoke-input.jsonl`](./sp-4-2-replay-smoke-input.jsonl): 70 catalogue queries with
   no Azure ids. Its verdict is `INCONCLUSIVE` and is **never a pass**; it only shows the token and
   harness work.
-- The real input is not prepared. In Workers Observability, Worker `api`, filter
+- The real input is not prepared. **Export now:** how long the logs are kept has not been checked. In Workers Observability, Worker `api`, filter
   `message = "search shadow"` and `queryKind = "text"` from 24 Dec, export as `export.json` into the
   private notes folder and convert there (tried on made-up events only). **Shadow lines stop at the
   flip and logs expire, so export before it.** Input and report hold real typed text: never git or
@@ -267,11 +280,17 @@ The soak dashboard goes blind once D1 is primary; use Api
 | V2 | `@search.engine` | `d1` |
 | V3 | Exact title, exact AKA, quoted phrase | Exact title/AKA first; phrases still phrases |
 | V4 | 502/504 `UpstreamSearchError` | At most 0.1% over a rolling 7 days |
-| V5 | D1 p95 | At most the recorded pre-flip Azure p95 |
+| V5 | D1 p95 | At most the recorded pre-flip Azure p95 (not like for like, see below) |
 | V6 | `D1SearchReconcile --full` dry run | Drift at most 0.5% |
 | V7 | Browse compared with Azure by hand at +1 h | No systematic mismatch |
 | V8 | Typed replay (run before the flip) | `no divergence` |
 | V9 | A curator edit | Visible in D1 after one hourly Publisher run |
+
+**V5 and the soak are not like for like.** The Azure path caches answers at the edge for 10 minutes;
+the D1 path has no cache in the `api` Worker. After the flip D1 takes every search, none from that
+cache, not the 30% shadow sample, so the soak has not tested that load.
+The monitoring doc also still calls the D1-primary path unmerged; it merged on 23 Dec
+([Api#318](https://github.com/cultpodcasts/Api/pull/318)).
 
 ## 8. Rollback (nothing here has been run)
 
@@ -377,6 +396,8 @@ PR; rollback; closing Api#231 and SP-4.x.
 - Whether a preview D1 soak is still wanted (Api#230 closed without one).
 - Api#369 HCP token rotation.
 - Alert delivery: which address, and whether email is enough overnight.
+- Whether to load-test D1 at full search volume before the flip (see section 7;
+  Api `docs/search-d1-load-test.md`).
 
 ## 13. UNVERIFIED
 
@@ -385,6 +406,8 @@ PR; rollback; closing Api#231 and SP-4.x.
 - The version rollback: command, speed, restored vars, and that the next merge overwrites it.
 - That RPP#2134 is deployed.
 - That Cloudflare Monitors (beta) is on the plan and accepts the alert's query and email destination.
+- That D1 copes with all search traffic with no cache in front of it.
+- That the hourly Publisher and Azure's indexer cope with the hydrate apply.
 - The proof and replay blocks at `34801c0`, and the replay conversion against a real log export.
 - That no Api merge other than an `api` path deploys production (dashboard build-watch settings).
 
