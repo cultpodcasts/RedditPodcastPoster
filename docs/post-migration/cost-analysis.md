@@ -30,6 +30,10 @@ The account `cultpodcasts-db` (RG `automateddata`, UK South, serverless) was on 
 - Continuous backups stay in the account's own region (locally redundant; zone redundant where zones are enabled) and this cannot be changed. The account has one region, so losing the region loses these backups too, where the old Periodic policy was geo-redundant. Jon accepted this (24 Dec 2026).
 - CosmosDbDownloader dumps stay the real backup and are the only copy outside the region, so take them regularly.
 
+## No-op write skip (#1937, #2165)
+
+Playable and parent saves that change nothing are no longer written. The saving is **not yet measured**: after a deploy, the `PlayableWriteProbe` Warning line gives skipped saves (`noop`) and the RU of writes per Indexer activity. Against it, TV episode, news report, film and parent saves now pay a point read.
+
 ## Next step
 
 After the migration completes, run a restore drill into a throwaway account (Jon's call; a restore costs a little) and record the result on #1948. Then the parallel-pass soak below. Restored containers keep their TTL settings and can expire items: restore with `--disable-ttl True`.

@@ -12,6 +12,8 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 using RedditPodcastPoster.Persistence.Diagnostics;
 
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class EpisodeRepository(
@@ -48,12 +50,20 @@ public class EpisodeRepository(
         try
         {
             EpisodeServicePresence.FillYouTubeIdFromUrl(episode);
+            var stored = await StoredDocument.Read(
+                container, episode.Id.ToString(), ToPartitionKey(episode.PodcastId));
+            if (StoredDocument.Matches(stored, episode, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(episode.Id);
+                return true;
+            }
+
             var response = await container.ReplaceItemAsync(
                 episode,
                 episode.Id.ToString(),
                 ToPartitionKey(episode.PodcastId),
                 new ItemRequestOptions { IfMatchEtag = etag });
-            PlayableWriteProbe.RecordUncompared(episode.Id, response?.RequestCharge ?? 0);
+            PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -265,11 +275,18 @@ public class EpisodeRepository(
 
         // Save gate: any path that left services.youtube.url without ids.youtube (search reads the id only).
         EpisodeServicePresence.FillYouTubeIdFromUrl(episode);
-        var existingEpisode = await GetEpisode(episode.PodcastId, episode.Id);
+        var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.PodcastId));
+        if (StoredDocument.Matches(stored, episode))
+        {
+            PlayableWriteProbe.RecordSkipped(episode.Id);
+            return;
+        }
+
+        var existingEpisode = StoredDocument.As<Episode>(stored);
         var previousCountedState = existingEpisode is not null && IsCountedForHomepage(existingEpisode);
         var nextCountedState = IsCountedForHomepage(episode);
         var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.PodcastId));
-        PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0, existingEpisode, episode);
+        PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
         await UpdateHomePageActiveEpisodeCount(previousCountedState, nextCountedState);
         await UpdatePodcastLatestReleasedOnSave(episode, existingEpisode);
     }
