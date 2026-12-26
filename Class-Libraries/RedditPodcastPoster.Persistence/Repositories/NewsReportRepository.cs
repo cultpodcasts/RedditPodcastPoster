@@ -47,7 +47,7 @@ public class NewsReportRepository(
                 report.Id.ToString(),
                 ToPartitionKey(report.NewsOrganisationId),
                 new ItemRequestOptions { IfMatchEtag = etag });
-            PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
+            PlayableWriteProbe.RecordUncompared(report.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -157,7 +157,7 @@ public class NewsReportRepository(
         }
 
         var response = await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
-        PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
+        PlayableWriteProbe.RecordUncompared(report.Id, response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<NewsReport> reports)

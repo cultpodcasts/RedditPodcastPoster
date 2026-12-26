@@ -36,7 +36,7 @@ public class FilmRepository(
         // Create, or a full document that was not read-modify-written here. An existing film a caller has read
         // and changed goes through Update, so this upsert cannot drop a trailer attached since that read.
         var response = await filmsContainer.UpsertItemAsync(film, new PartitionKey(film.Id.ToString()));
-        PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
+        PlayableWriteProbe.RecordUncompared(film.Id, response?.RequestCharge ?? 0);
         await fileKeyClaims.Acknowledge(film.FileKey);
     }
 
@@ -68,7 +68,7 @@ public class FilmRepository(
                 film.Id.ToString(),
                 new PartitionKey(film.Id.ToString()),
                 new ItemRequestOptions { IfMatchEtag = etag });
-            PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
+            PlayableWriteProbe.RecordUncompared(film.Id, response?.RequestCharge ?? 0);
             await fileKeyClaims.Acknowledge(film.FileKey);
             return true;
         }

@@ -48,7 +48,7 @@ public class TvShowEpisodeRepository(
                 episode.Id.ToString(),
                 ToPartitionKey(episode.TvShowId),
                 new ItemRequestOptions { IfMatchEtag = etag });
-            PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
+            PlayableWriteProbe.RecordUncompared(episode.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -136,7 +136,7 @@ public class TvShowEpisodeRepository(
         }
 
         var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.TvShowId));
-        PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
+        PlayableWriteProbe.RecordUncompared(episode.Id, response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<TvShowEpisode> episodes)

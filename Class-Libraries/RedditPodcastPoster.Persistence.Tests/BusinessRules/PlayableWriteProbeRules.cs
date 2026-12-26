@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
@@ -8,6 +8,7 @@ using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Persistence.Diagnostics;
+using RedditPodcastPoster.Persistence.Providers;
 using RedditPodcastPoster.Persistence.Repositories;
 
 namespace RedditPodcastPoster.Persistence.Tests.BusinessRules;
@@ -42,8 +43,11 @@ public class PlayableWriteProbeRules
     private static ItemResponse<T> Response<T>(T resource, double charge) where T : class =>
         Mock.Of<ItemResponse<T>>(x => x.Resource == resource && x.RequestCharge == charge);
 
+    private static readonly JsonSerializerOptions Written = new JsonSerializerOptionsProvider().GetJsonSerializerOptions();
+
+    /// <summary>The episode as it would be read back from the database.</summary>
     private static Episode Copy(Episode episode) =>
-        System.Text.Json.JsonSerializer.Deserialize<Episode>(System.Text.Json.JsonSerializer.Serialize(episode))!;
+        JsonSerializer.Deserialize<Episode>(JsonSerializer.Serialize(episode, Written), Written)!;
 
     private ILogger Logger()
     {
@@ -78,7 +82,7 @@ public class PlayableWriteProbeRules
         // Assert
         _writes.Should().Be(1);
         _log.Should().ContainSingle().Which.Should().Be((LogLevel.Warning,
-            "PlayableWriteProbe task='Indexer' saves='1' noop='1' uncompared='0' ru='10.5'."));
+            $"PlayableWriteProbe task='Indexer' saves='1' noop='1' uncompared='0' ru='10.5' most-written='{_episode.Id}x1'."));
     }
 
     [Fact(DisplayName = "A save that changes a field is not counted as a no-op; saves and RU are summed per pass.")]
@@ -94,6 +98,47 @@ public class PlayableWriteProbeRules
 
         // Assert
         _log.Should().ContainSingle().Which.Message.Should().Contain("saves='2' noop='1' uncompared='0' ru='21'");
+    }
+
+    [Fact(DisplayName =
+        "A date-time of unspecified kind equal to the stored UTC one is the same written value, so the save is a no-op.")]
+    public async Task unspecified_kind_date_time_is_a_noop()
+    {
+        // Arrange
+        _episode.Created = DateTime.SpecifyKind(DomainTestFixture.UtcAtTime(-2, _fixture.CreateNonMidnightTimeOfDay()),
+            DateTimeKind.Unspecified);
+        _stored = Copy(_episode);
+
+        // Act
+        await SaveInPass(_episode);
+
+        // Assert
+        _log.Should().ContainSingle().Which.Message.Should().Contain("noop='1'");
+    }
+
+    [Fact(DisplayName =
+        "The line names the items written most often in the pass, most first, five at the most.")]
+    public async Task most_written_ids_are_named()
+    {
+        // Arrange
+        var films = Enumerable.Range(0, 7)
+            .Select(_ => new Film { Id = Guid.NewGuid(), Name = _fixture.CreateTitle(3) })
+            .ToArray();
+        var repository = _mocker.CreateInstance<FilmRepository>();
+
+        // Act
+        using (PlayableWriteProbe.Begin("Indexer", Logger()))
+        {
+            foreach (var film in films.Append(films[3]).Append(films[3]).Append(films[5]))
+            {
+                await repository.Save(film);
+            }
+        }
+
+        // Assert
+        var message = _log.Should().ContainSingle().Which.Message;
+        message.Should().Contain($"most-written='{films[3].Id}x3,{films[5].Id}x2,");
+        message.Split("most-written='")[1].Split(',').Should().HaveCount(5);
     }
 
     [Fact(DisplayName =

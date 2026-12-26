@@ -53,7 +53,7 @@ public class EpisodeRepository(
                 episode.Id.ToString(),
                 ToPartitionKey(episode.PodcastId),
                 new ItemRequestOptions { IfMatchEtag = etag });
-            PlayableWriteProbe.RecordUncompared(response?.RequestCharge ?? 0);
+            PlayableWriteProbe.RecordUncompared(episode.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -269,7 +269,7 @@ public class EpisodeRepository(
         var previousCountedState = existingEpisode is not null && IsCountedForHomepage(existingEpisode);
         var nextCountedState = IsCountedForHomepage(episode);
         var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.PodcastId));
-        PlayableWriteProbe.Record(response?.RequestCharge ?? 0, existingEpisode, episode);
+        PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0, existingEpisode, episode);
         await UpdateHomePageActiveEpisodeCount(previousCountedState, nextCountedState);
         await UpdatePodcastLatestReleasedOnSave(episode, existingEpisode);
     }
