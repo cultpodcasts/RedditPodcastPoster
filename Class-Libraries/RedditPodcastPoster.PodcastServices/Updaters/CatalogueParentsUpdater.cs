@@ -29,6 +29,7 @@ using RedditPodcastPoster.PodcastServices.Spotify.Enrichers;
 using RedditPodcastPoster.PodcastServices.Spotify.Resolvers;
 using RedditPodcastPoster.PodcastServices.YouTube.Resolvers;
 using RedditPodcastPoster.Text.EliminationTerms;
+using RedditPodcastPoster.Persistence.Abstractions.Auditing;
 
 namespace RedditPodcastPoster.PodcastServices.Updaters;
 
@@ -206,6 +207,8 @@ public class CatalogueParentsUpdater(
         // A pass that allows expensive queries (00 UTC primary pass) gets the scaled budget, as for podcasts.
         var expensivePass = !indexingContext.SkipExpensiveYouTubeQueries || !indexingContext.SkipExpensiveSpotifyQueries;
         var success = true;
+        using var actor = AuditActorAccessor.Refine(
+            AuditTaskNames.IndexerParentIndexing, AuditTaskNames.IndexerEnrichment);
         foreach (var parentId in parentIds)
         {
             try
