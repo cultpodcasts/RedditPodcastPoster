@@ -206,6 +206,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddCatalogueEditing()
             .AddScoped<IFilmService, FilmService>()
             .AddScoped<IGetFilmHandler, GetFilmHandler>()
+            .AddScoped<IGetFilmCandidatesHandler, GetFilmCandidatesHandler>()
             .AddScoped<IPostFilmHandler, PostFilmHandler>()
             .AddScoped<IFilmCreateService, FilmCreateService>()
             .AddScoped<IPostFilmCreateHandler, PostFilmCreateHandler>()
