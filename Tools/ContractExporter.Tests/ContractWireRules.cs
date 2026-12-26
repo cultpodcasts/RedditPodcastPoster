@@ -406,6 +406,7 @@ public class ContractWireRules
 
         // Assert
         contract.Properties.Single(property => property.JsonName == "bbcSoundsBrandPid").Optional.Should().BeTrue();
+        contract.Properties.Single(property => property.JsonName == "declinedFilmIds").Optional.Should().BeTrue();
         contract.Properties.Single(property => property.JsonName == "additionalYouTubeChannels").Optional.Should()
             .BeTrue();
         contract.Properties.Single(property => property.JsonName == "additionalYouTubeChannelIds").Optional.Should()
