@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using Api.Models;
 using Api.Services.Catalogue;
 using Api.Services.YouTube;
@@ -59,6 +60,7 @@ public class TvShowNewsShowMoveService(
     IServiceIdsUniqueness serviceIdsUniqueness,
     IChannelWideYouTubeClaimGuard channelWideYouTubeClaimGuard,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     IParentIndexingLockStore indexingLockStore,
     IRedirectService redirectService,
@@ -398,6 +400,9 @@ public class TvShowNewsShowMoveService(
                 .ToList();
             var uploaded = documents.Count == 0 || await searchSwap.UploadAsync(documents, cancellationToken);
             var deleted = excludedIds.Count == 0 || await searchSwap.DeleteAsync(excludedIds, cancellationToken);
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, "SwapSearch",
+                reports.Where(report => !excludedIds.Contains(report.Id)).Select(D1SearchDocuments.For).ToList());
+            await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, "SwapSearch", excludedIds);
             if (!uploaded || !deleted)
             {
                 logger.LogError(

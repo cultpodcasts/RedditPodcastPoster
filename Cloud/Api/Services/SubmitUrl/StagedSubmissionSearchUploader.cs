@@ -15,6 +15,7 @@ namespace Api.Services.SubmitUrl;
 /// </summary>
 public sealed class StagedSubmissionSearchUploader(
     IPlayableSearchDocumentSwap playableSearch,
+    ICatalogueSubmitD1Push d1Push,
     IEpisodeSearchIndexerService episodeSearchIndexer,
     ILogger<StagedSubmissionSearchUploader> logger) : IStagedSubmissionSearchUploader
 {
@@ -42,9 +43,17 @@ public sealed class StagedSubmissionSearchUploader(
         return false;
     }
 
-    public Task<bool> UploadEpisodeAsync(CatalogueSearchSource source, CancellationToken cancellationToken = default) =>
-        CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, source, logger, cancellationToken);
+    public async Task<bool> UploadEpisodeAsync(CatalogueSearchSource source, CancellationToken cancellationToken = default)
+    {
+        var uploaded = await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, source, logger, cancellationToken);
+        await d1Push.PlayableAsync(source);
+        return uploaded;
+    }
 
-    public Task<bool> UploadFilmAsync(Film film, CancellationToken cancellationToken = default) =>
-        CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger, cancellationToken);
+    public async Task<bool> UploadFilmAsync(Film film, CancellationToken cancellationToken = default)
+    {
+        var uploaded = await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger, cancellationToken);
+        await d1Push.FilmAsync(film);
+        return uploaded;
+    }
 }
