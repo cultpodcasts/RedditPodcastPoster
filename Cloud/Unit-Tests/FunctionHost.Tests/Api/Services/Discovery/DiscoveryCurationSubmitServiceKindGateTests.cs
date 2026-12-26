@@ -119,6 +119,56 @@ public class DiscoveryCurationSubmitServiceKindGateTests
     }
 
     [Fact(DisplayName =
+        "A continue decision is remembered as Keep as podcast once the submit goes ahead, and failing to remember it does not fail the submit (#1938).")]
+    public async Task continue_is_remembered_and_a_failure_does_not_block()
+    {
+        // Arrange
+        var result = Result();
+        ArrangeResults(result);
+        var suggester = _mocker.GetMock<IDiscoveryKindSuggester>();
+        suggester.Setup(s => s.RememberKeptAsPodcastAsync(It.IsAny<DiscoveryResult>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException(_fixture.Create<string>()));
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
+
+        // Act
+        var submitted = await sut.SubmitAsync(Request(result, "continue"), CancellationToken.None);
+
+        // Assert
+        submitted.Status.Should().Be(DiscoveryCurationSubmitStatus.Ok);
+        _persisted.Should().ContainSingle();
+        suggester.Verify(
+            s => s.RememberKeptAsPodcastAsync(
+                It.Is<DiscoveryResult>(r => r.Id == result.Id), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A continue decision is not remembered while another item still holds the submit for a kind decision, because nothing was submitted (#1938).")]
+    public async Task continue_is_not_remembered_while_the_submit_is_held()
+    {
+        // Arrange
+        var kept = Result();
+        var held = Result();
+        _suggestion = new DiscoveryKindHold(
+            "film", held.EpisodeName!, [Candidate(DiscoveryKindKeys.Film(_fixture.Create<Guid>()))]);
+        _mocker.GetMock<IDiscoveryResultsService>()
+            .Setup(s => s.GetDiscoveryResult(It.IsAny<DiscoverySubmitRequest>()))
+            .ReturnsAsync([kept, held]);
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
+        var request = Request(kept, "continue");
+        request.ResultIds = [kept.Id, held.Id];
+
+        // Act
+        var submitted = await sut.SubmitAsync(request, CancellationToken.None);
+
+        // Assert
+        submitted.Status.Should().Be(DiscoveryCurationSubmitStatus.KindDecisionRequired);
+        _mocker.GetMock<IDiscoveryKindSuggester>().Verify(
+            s => s.RememberKeptAsPodcastAsync(It.IsAny<DiscoveryResult>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
         "A cancel decision drops the item: the submit succeeds with empty results and nothing is probed, suggested or persisted.")]
     public async Task cancel_drops_the_item()
     {
