@@ -137,8 +137,10 @@ public class NewsReportNewsShowMoveService(
                     Error: "A removed news organisation cannot take reports");
             }
 
-            var reports = await FindReports(requestedIds, cancellationToken);
-            var others = await FindOtherPlayables(requestedIds, cancellationToken);
+            var reports = await NewsReportShowClearChecks.FindReports(
+                requestedIds, newsReportRepository, cancellationToken);
+            var others = await NewsReportShowClearChecks.FindOtherPlayables(
+                requestedIds, tvShowEpisodeRepository, filmRepository, cancellationToken);
 
             var (notFound, conflicts, alreadyMoved, sameOrg, crossOrg) =
                 Classify(requestedIds, reports, others, show);
@@ -312,35 +314,11 @@ public class NewsReportNewsShowMoveService(
         IReadOnlyList<Guid> requestedIds,
         CancellationToken cancellationToken)
     {
-        var reports = await FindReports(requestedIds, cancellationToken);
-        var others = await FindOtherPlayables(requestedIds, cancellationToken);
+        var classification = await NewsReportShowClearChecks.Classify(
+            requestedIds, newsReportRepository, tvShowEpisodeRepository, filmRepository, cancellationToken);
+        var (toClear, alreadyMoved, notFound, conflicts) = classification;
 
-        var notFound = new List<Guid>();
-        var conflicts = new List<Guid>();
-        var toClear = new List<NewsReport>();
-        var alreadyMoved = new List<Guid>();
-        foreach (var id in requestedIds)
-        {
-            var copies = reports.GetValueOrDefault(id) ?? [];
-            if (others.Contains(id) || copies.Count > 1)
-            {
-                conflicts.Add(id);
-            }
-            else if (copies.Count == 0)
-            {
-                notFound.Add(id);
-            }
-            else if (copies[0].NewsShowId is null)
-            {
-                alreadyMoved.Add(id);
-            }
-            else
-            {
-                toClear.Add(copies[0]);
-            }
-        }
-
-        if (notFound.Count > 0 || conflicts.Count > 0)
+        if (classification.Refused)
         {
             return new NewsReportNewsShowMoveResult(
                 notFound.Count > 0
@@ -349,9 +327,7 @@ public class NewsReportNewsShowMoveService(
                 AlreadyMovedReportIds: alreadyMoved,
                 NotFoundReportIds: notFound,
                 ConflictReportIds: conflicts,
-                Error: notFound.Count > 0
-                    ? "Some report ids are not news reports. Nothing was moved"
-                    : "Some report ids are a TV episode or a film. Nothing was moved");
+                Error: classification.Refusal);
         }
 
         if (toClear.Count == 0)
@@ -437,19 +413,14 @@ public class NewsReportNewsShowMoveService(
                 NewsReportNewsShowMoveStatus.Accepted, MovedReportIds: [], AlreadyMovedReportIds: alreadyMoved);
         }
 
-        var orgsById = new Dictionary<Guid, NewsOrganisation>();
-        foreach (var orgId in liveToClear.Select(report => report.NewsOrganisationId).Distinct())
+        var (orgsById, missingOrganisation) =
+            await NewsReportShowClearChecks.FindOrganisations(liveToClear, newsOrganisationRepository);
+        if (missingOrganisation is { } missingId)
         {
-            var org = await newsOrganisationRepository.GetNewsOrganisation(orgId);
-            if (org is null)
-            {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.NotFound,
-                    AlreadyMovedReportIds: alreadyMoved,
-                    Error: $"News organisation '{orgId}' not found. Nothing was moved");
-            }
-
-            orgsById[orgId] = org;
+            return new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.NotFound,
+                AlreadyMovedReportIds: alreadyMoved,
+                Error: NewsReportShowClearChecks.MissingOrganisation(missingId));
         }
 
         var syncNeeded = new List<NewsReport>();
@@ -641,51 +612,6 @@ public class NewsReportNewsShowMoveService(
         return uploaded && deleted;
     }
 
-    private async Task<Dictionary<Guid, List<NewsReport>>> FindReports(
-        IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
-    {
-        var found = new Dictionary<Guid, List<NewsReport>>();
-        foreach (var chunk in ids.Chunk(LookupChunkSize))
-        {
-            var chunkIds = chunk.ToList();
-            await foreach (var report in newsReportRepository.GetAllBy(
-                               item => chunkIds.Contains(item.Id)).WithCancellation(cancellationToken))
-            {
-                if (!found.TryGetValue(report.Id, out var copies))
-                {
-                    found[report.Id] = copies = [];
-                }
-
-                copies.Add(report);
-            }
-        }
-
-        return found;
-    }
-
-    private async Task<HashSet<Guid>> FindOtherPlayables(
-        IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
-    {
-        var others = new HashSet<Guid>();
-        foreach (var chunk in ids.Chunk(LookupChunkSize))
-        {
-            var chunkIds = chunk.ToList();
-            await foreach (var tvEpisode in tvShowEpisodeRepository.GetAllBy(
-                               item => chunkIds.Contains(item.Id)).WithCancellation(cancellationToken))
-            {
-                others.Add(tvEpisode.Id);
-            }
-
-            await foreach (var film in filmRepository.GetAllBy(
-                               item => chunkIds.Contains(item.Id)).WithCancellation(cancellationToken))
-            {
-                others.Add(film.Id);
-            }
-        }
-
-        return others;
-    }
-
     private Task<ParentIndexingLease?> TryLease(Guid parentId) =>
         ParentIndexingLease.TryStart(
             indexingLockStore,
@@ -732,7 +658,7 @@ public class NewsReportNewsShowMoveService(
         }
     }
 
-    private static NewsReportNewsShowMoveResult? Validate(NewsReportNewsShowMoveCommand command)
+    internal static NewsReportNewsShowMoveResult? Validate(NewsReportNewsShowMoveCommand command)
     {
         if (command.ReportIds is null || command.ReportIds.Count == 0)
         {

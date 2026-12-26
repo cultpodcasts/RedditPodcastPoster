@@ -194,6 +194,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostNewsReportOrganisationMoveHandler, PostNewsReportOrganisationMoveHandler>()
             .AddScoped<INewsReportNewsShowMoveService, NewsReportNewsShowMoveService>()
             .AddScoped<IPostNewsReportNewsShowMoveHandler, PostNewsReportNewsShowMoveHandler>()
+            .AddScoped<INewsReportShowClearPreviewService, NewsReportShowClearPreviewService>()
+            .AddScoped<IPostNewsReportShowClearPreviewHandler, PostNewsReportShowClearPreviewHandler>()
             .AddScoped<ITvShowNewsShowMoveService, TvShowNewsShowMoveService>()
             .AddScoped<IPostTvShowNewsShowMoveHandler, PostTvShowNewsShowMoveHandler>()
             .AddScoped<INewsOrganisationDeleteService, NewsOrganisationDeleteService>()
