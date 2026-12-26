@@ -222,11 +222,14 @@ still applies after the flip.
   private notes folder and convert there (tried on made-up events only). **Shadow lines stop at the
   flip and logs expire, so export before it.** Input and report hold real typed text: never git or
   GitHub; post only counts and the verdict.
+- **Sorted and later-page searches are left out** (`orderby` set, or `skip` above 0). The replay sends only
+  `search`, `filter` and `top`, so it always gets relevance-ordered page 1, and Azure's ids for another list
+  would show as a false divergence.
 
 ```powershell
 Get-Content export.json -Raw | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object {
   $e = $_.source ?? $_
-  if ($e.message -eq 'search shadow' -and $e.queryKind -eq 'text' -and $e.azure.status -eq 200 -and -not $e.azure.error) {
+  if ($e.message -eq 'search shadow' -and $e.queryKind -eq 'text' -and $e.azure.status -eq 200 -and -not $e.azure.error -and -not $e.orderby -and -not $e.skip) {
     $o = [ordered]@{ query = $e.queryText }
     if ($e.filter) { $o.filter = $e.filter }
     $o.expectedTopIds = @($e.azure.topIds | Where-Object { $_ })
