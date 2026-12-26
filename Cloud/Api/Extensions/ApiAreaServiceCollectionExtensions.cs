@@ -342,6 +342,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostEliminationTermHandler, PostEliminationTermHandler>()
             .AddScoped<IDeleteEliminationTermHandler, DeleteEliminationTermHandler>()
             .AddScoped<IGetEliminationTermMatchesHandler, GetEliminationTermMatchesHandler>()
+            .AddScoped<IPostEliminationTermPreviewHandler, PostEliminationTermPreviewHandler>()
+            .AddScoped<IPostEliminationTermDeletePreviewHandler, PostEliminationTermDeletePreviewHandler>()
             .AddScoped<IEliminationTermSweep, EliminationTermSweep>()
             .AddSingleton<IEliminationTermSweepQueue>(_ => new EliminationTermSweepQueue(
                 new Lazy<QueueClient>(() =>
@@ -356,6 +358,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IDeleteTitleCasingRulesLowerCaseTermHandler, DeleteTitleCasingRulesLowerCaseTermHandler>()
             .AddScoped<IPostTitleCasingRulesKnownTermHandler, PostTitleCasingRulesKnownTermHandler>()
             .AddScoped<IDeleteTitleCasingRulesKnownTermHandler, DeleteTitleCasingRulesKnownTermHandler>()
+            .AddScoped<IPostKnownTermPreviewHandler, PostKnownTermPreviewHandler>()
+            .AddScoped<IPostKnownTermDeletePreviewHandler, PostKnownTermDeletePreviewHandler>()
             .AddScoped<IPostTitleCasingRulesIgnoredSubjectHandler, PostTitleCasingRulesIgnoredSubjectHandler>()
             .AddScoped<IDeleteTitleCasingRulesIgnoredSubjectHandler, DeleteTitleCasingRulesIgnoredSubjectHandler>();
 

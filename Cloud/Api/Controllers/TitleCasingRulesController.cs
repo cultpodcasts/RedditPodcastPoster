@@ -18,6 +18,8 @@ public class TitleCasingRulesController(
     IDeleteTitleCasingRulesLowerCaseTermHandler deleteTitleCasingRulesLowerCaseTermHandler,
     IPostTitleCasingRulesKnownTermHandler postTitleCasingRulesKnownTermHandler,
     IDeleteTitleCasingRulesKnownTermHandler deleteTitleCasingRulesKnownTermHandler,
+    IPostKnownTermPreviewHandler postKnownTermPreviewHandler,
+    IPostKnownTermDeletePreviewHandler postKnownTermDeletePreviewHandler,
     IPostTitleCasingRulesIgnoredSubjectHandler postTitleCasingRulesIgnoredSubjectHandler,
     IDeleteTitleCasingRulesIgnoredSubjectHandler deleteTitleCasingRulesIgnoredSubjectHandler,
     IClientPrincipalFactory clientPrincipalFactory,
@@ -117,6 +119,48 @@ public class TitleCasingRulesController(
             ["admin"],
             new TitleCasingRulesLanguageKnownTermDelete(language, literal),
             deleteTitleCasingRulesKnownTermHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>Query: what the PUT above would do (#2167).</summary>
+    [Function("TitleCasingRulesPreviewPutKnownTerm")]
+    public Task<HttpResponseData> PreviewPutKnownTerm(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = KnownTermRoute + "/preview")]
+        HttpRequestData req,
+        string language,
+        string literal,
+        FunctionContext _,
+        [FromBody] Dtos.KnownTermUpsertBody body,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["admin", "read:mcp"],
+            new TitleCasingRulesLanguageKnownTermAdd(
+                language,
+                new KnownTermUpdate
+                {
+                    Literal = literal,
+                    Pattern = body.Pattern,
+                    Options = body.Options
+                }),
+            postKnownTermPreviewHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>Query: what the DELETE above would do (#2167).</summary>
+    [Function("TitleCasingRulesPreviewDeleteKnownTerm")]
+    public Task<HttpResponseData> PreviewDeleteKnownTerm(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = KnownTermRoute + "/delete-preview")]
+        HttpRequestData req,
+        string language,
+        string literal,
+        FunctionContext _,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["admin", "read:mcp"],
+            new TitleCasingRulesLanguageKnownTermDelete(language, literal),
+            postKnownTermDeletePreviewHandler.Handle,
             Unauthorised,
             ct);
 
