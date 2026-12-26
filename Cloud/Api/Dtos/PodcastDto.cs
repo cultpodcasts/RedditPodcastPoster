@@ -39,6 +39,10 @@ public class PodcastDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CarriesFilms { get; set; }
 
+    [JsonPropertyName("declinedFilmIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid[]? DeclinedFilmIds { get; set; }
+
     /// <summary>
     /// When true with <c>removed</c>, hourly Index still includes this podcast (#1606).
     /// Omitted when null/false; GET may echo true.
