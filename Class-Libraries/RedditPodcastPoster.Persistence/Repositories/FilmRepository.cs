@@ -7,6 +7,8 @@ using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Diagnostics;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class FilmRepository(
@@ -33,7 +35,8 @@ public class FilmRepository(
     {
         // Create, or a full document that was not read-modify-written here. An existing film a caller has read
         // and changed goes through Update, so this upsert cannot drop a trailer attached since that read.
-        await filmsContainer.UpsertItemAsync(film, new PartitionKey(film.Id.ToString()));
+        var response = await filmsContainer.UpsertItemAsync(film, new PartitionKey(film.Id.ToString()));
+        PlayableWriteProbe.RecordUncompared(film.Id, response?.RequestCharge ?? 0);
         await fileKeyClaims.Acknowledge(film.FileKey);
     }
 
@@ -60,11 +63,12 @@ public class FilmRepository(
         ArgumentException.ThrowIfNullOrWhiteSpace(etag);
         try
         {
-            await filmsContainer.ReplaceItemAsync(
+            var response = await filmsContainer.ReplaceItemAsync(
                 film,
                 film.Id.ToString(),
                 new PartitionKey(film.Id.ToString()),
                 new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.RecordUncompared(film.Id, response?.RequestCharge ?? 0);
             await fileKeyClaims.Acknowledge(film.FileKey);
             return true;
         }
