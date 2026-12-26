@@ -294,13 +294,14 @@ public class TvShowNewsShowMoveServiceRules
             CancellationToken.None);
 
     [Fact(DisplayName =
-        "Reports made by moving a TV show under a news organisation are pushed to D1 at once (#2132).")]
+        "Reports made by moving a TV show under a news organisation are pushed to D1 at once, with a modifiedAt no older than the TV episode each replaces, so the Worker does not drop them as stale (#2132).")]
     public async Task move_pushes_reports_to_d1()
     {
         // Arrange
         var show = SeedShow();
         var organisation = CreateOrganisation();
-        var episode = SeedEpisode(show);
+        var sourceTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var episode = SeedEpisode(show, e => e.Timestamp = sourceTimestamp);
 
         // Act
         await Move(show.Id, organisation.Id);
@@ -308,7 +309,8 @@ public class TvShowNewsShowMoveServiceRules
         // Assert
         _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
             It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
-                d.Id == episode.Id.ToString() && d.ContentKind == SearchContentKind.NewsReport)),
+                d.Id == episode.Id.ToString() && d.ContentKind == SearchContentKind.NewsReport &&
+                d.ModifiedAt >= sourceTimestamp * 1000)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 

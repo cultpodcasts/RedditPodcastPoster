@@ -166,11 +166,12 @@ public class NewsReportFilmMoveServiceRules
             CancellationToken.None);
 
     [Fact(DisplayName =
-        "A film made from a news report is pushed to D1 at once (#2132).")]
+        "A film made from a news report is pushed to D1 at once, with a modifiedAt no older than the report it replaces, so the Worker does not drop it as stale (#2132).")]
     public async Task move_pushes_film_to_d1()
     {
         // Arrange
-        var report = SeedReport();
+        var sourceTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var report = SeedReport(configure: r => r.Timestamp = sourceTimestamp);
 
         // Act
         await Move(report.Id);
@@ -178,7 +179,8 @@ public class NewsReportFilmMoveServiceRules
         // Assert
         _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
             It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
-                d.Id == report.Id.ToString() && d.ContentKind == SearchContentKind.Film)),
+                d.Id == report.Id.ToString() && d.ContentKind == SearchContentKind.Film &&
+                d.ModifiedAt >= sourceTimestamp * 1000)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
