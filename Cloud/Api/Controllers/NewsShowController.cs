@@ -46,7 +46,7 @@ public class NewsShowController(
         HttpRequestData req,
         string newsShowIdentifier,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], newsShowIdentifier, getNewsShowHandler.Handle, Unauthorised, ct);
+        HandleMcpReadRequest(req, "curate", newsShowIdentifier, getNewsShowHandler.Handle, Unauthorised, ct);
 
     // Rare fallback: App Service decodes %2F to '/' (Azure/azure-functions-host#9290; same as NewsOrganisationGetSlash).
     [Function("NewsShowGetSlash")]
