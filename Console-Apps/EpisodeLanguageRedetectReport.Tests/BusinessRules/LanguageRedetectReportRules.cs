@@ -45,6 +45,9 @@ public class LanguageRedetectReportRules
     // Synthetic Swahili function words, so real evidence scoring (#1972) sees strong evidence for a mocked "sw" detection.
     private const string StrongSwahili = "kwa katika hiyo yake lakini hii";
 
+    // Setswana list words, for the same reason for a mocked "tn" detection (#1797).
+    private const string StrongSetswana = "jwa jaaka kgotsa gagwe morago gonne";
+
     private static EpisodeLanguageRow Row(string? language, string description = StrongSwahili) =>
         new() { Id = Guid.NewGuid(), Title = "Title " + Guid.NewGuid(), Description = description, Language = language };
 
@@ -141,7 +144,7 @@ public class LanguageRedetectReportRules
     public async Task unreviewed_set_is_parameterised()
     {
         // Arrange
-        GivenEpisodes(Row(null));
+        GivenEpisodes(Row(null, StrongSetswana));
         GivenDetection("tn");
 
         // Act
