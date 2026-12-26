@@ -388,6 +388,7 @@ PR; rollback; closing Api#231 and SP-4.x.
 | 26 Dec, drift | "Separate flip gate": drift does not stop a soak day being green; it is its own check before the flip |
 | 26 Dec, search deploys | "After the switch": flip the soaked Worker; apply the newer version once the first day's check has passed |
 | 26 Dec, alert | "Build the alert first": Api#503 is a flip precondition; Jon still decides any rollback |
+| 26 Dec, alert delivery | "Email is enough" (Api#503): an email alert is enough for a search outage, overnight included |
 
 ## 12. Open decisions (Jon)
 
@@ -395,7 +396,7 @@ PR; rollback; closing Api#231 and SP-4.x.
   most D1 rows).
 - Whether a preview D1 soak is still wanted (Api#230 closed without one).
 - Api#369 HCP token rotation.
-- Alert delivery: which address, and whether email is enough overnight.
+- Alert delivery: which address.
 - Whether to load-test D1 at full search volume before the flip (see section 7;
   Api `docs/search-d1-load-test.md`).
 
