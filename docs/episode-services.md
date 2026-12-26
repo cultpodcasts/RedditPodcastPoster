@@ -64,6 +64,8 @@ Raw leftover JSON is still read by:
 
 BBC Sounds and BBC iPlayer are **distinct keys**.
 
+`abcListen` (ABC listen, #2159) is an episode page, `abc.net.au/listen/programs/{show}/{slug}/{id}`. The host is shared with the rest of the ABC, so the key is resolved from the path, and there is no compact payload (search carries the full link). Links stored before the key existed may sit under the unknown-host slug `abcnetau`; they are not renamed, because that slug also holds other abc.net.au pages.
+
 ## Search index (`svc`)
 
 Spotify / YouTube / Apple remain id fields (`spotifyId`, `youtubeId`, `appleId` + `podcastAppleId`). Other services in the ordered catalog are a retrievable string `svc`:

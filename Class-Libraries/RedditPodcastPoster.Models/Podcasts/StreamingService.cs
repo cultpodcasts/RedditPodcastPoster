@@ -124,5 +124,9 @@ public enum StreamingService
 
     [JsonPropertyName("cbcGem")]
     [StreamingServiceInfo("CBC Gem", "cbc-gem", true, "gem.cbc.ca")]
-    CbcGem
+    CbcGem,
+
+    [JsonPropertyName("abcListen")]
+    [StreamingServiceInfo("ABC listen", "abc-listen", true, "abc.net.au")]
+    AbcListen
 }

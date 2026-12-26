@@ -1,4 +1,5 @@
 using RedditPodcastPoster.AbcIview;
+using RedditPodcastPoster.AbcListen;
 using RedditPodcastPoster.AmazonPrime;
 using RedditPodcastPoster.AppleTvPlus;
 using RedditPodcastPoster.Ard;
@@ -65,7 +66,8 @@ public static class KnownStreamingServices
         ArdStreamingService.Registration,
         CanalPlusStreamingService.Registration,
         AbcIviewStreamingService.Registration,
-        CbcGemStreamingService.Registration
+        CbcGemStreamingService.Registration,
+        AbcListenStreamingService.Registration
     ];
 
     public static readonly string[] ImageCoalesceStreamingKeys = StreamingServiceWire.ImageCoalesceKeys;
