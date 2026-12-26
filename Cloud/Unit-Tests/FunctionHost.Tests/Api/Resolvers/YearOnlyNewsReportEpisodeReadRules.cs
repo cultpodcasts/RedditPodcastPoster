@@ -9,6 +9,7 @@ using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using Xunit;
@@ -50,6 +51,27 @@ public class YearOnlyNewsReportEpisodeReadRules
     {
         // Arrange
         var kind = await KindOfReport(CatalogueRelease.FromYear(1979), underShow);
+
+        // Act
+        var curator = JsonSerializer.Serialize(new EpisodeDto().WithKind(kind));
+        var publicBody = JsonSerializer.Serialize(new PublicEpisodeDto().WithKind(kind));
+
+        // Assert
+        curator.Should().Contain("\"releaseYearOnly\":true");
+        publicBody.Should().Contain("\"releaseYearOnly\":true");
+    }
+
+    [Fact(DisplayName =
+        "An episode GET of a film dated only by year carries releaseYearOnly true in both bodies, so a client shows " +
+        "the year and not 1 January (#2131).")]
+    public async Task year_only_film_is_marked()
+    {
+        // Arrange
+        var film = new Film(_fixture.CreateTitle()) { Release = CatalogueRelease.FromYear(1979) };
+        _mocker.GetMock<IFilmRepository>().Setup(r => r.GetFilm(film.Id)).ReturnsAsync(film);
+        var resolution = await _mocker.CreateInstance<CataloguePlayableResolver>()
+            .Resolve(film.Id, CancellationToken.None);
+        var kind = PlayableKind.For(resolution!);
 
         // Act
         var curator = JsonSerializer.Serialize(new EpisodeDto().WithKind(kind));
