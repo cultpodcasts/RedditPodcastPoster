@@ -23,6 +23,7 @@ public class AvailabilityAuditProcessor(
         Available,
         Dead,
         NeedsALook,
+        Other,
         NotChecked
     }
 
@@ -63,7 +64,7 @@ public class AvailabilityAuditProcessor(
             resultsStore.Load(request.Results), StringComparer.Ordinal);
         var pause = TimeSpan.FromMilliseconds(Math.Max(request.DelayMilliseconds, MinimumDelayMilliseconds));
         var calls = 0;
-        var failures = 0;
+        var others = new Dictionary<string, string>(StringComparer.Ordinal);
         int? stoppedBy = null;
 
         foreach (var videoId in videoIds.Where(x => !results.ContainsKey(x)))
@@ -95,7 +96,7 @@ public class AvailabilityAuditProcessor(
             };
             if (outcome is null)
             {
-                failures++;
+                others[videoId] = status?.ToString() ?? "no answer";
                 continue;
             }
 
@@ -104,7 +105,10 @@ public class AvailabilityAuditProcessor(
         }
 
         var second = await SecondCheck(videoIds, results, request, cancellationToken);
-        var verdicts = videoIds.ToDictionary(x => x, x => Judge(x, results, second.ByVideoId), StringComparer.Ordinal);
+        var verdicts = videoIds.ToDictionary(
+            x => x,
+            x => others.ContainsKey(x) ? Verdict.Other : Judge(x, results, second.ByVideoId),
+            StringComparer.Ordinal);
 
         await output.WriteLineAsync("# YouTube availability (read-only)");
         await output.WriteLineAsync();
@@ -112,22 +116,29 @@ public class AvailabilityAuditProcessor(
             $"Items {items.Count}; distinct videos {videoIds.Length}; answered {videoIds.Count(results.ContainsKey)}; " +
             $"not checked {videoIds.Count(x => verdicts[x] == Verdict.NotChecked)}.");
         await output.WriteLineAsync(
-            $"This run: oEmbed calls {calls}; unanswered {failures}; videos.list units {second.QuotaUnits}; " +
+            $"This run: oEmbed calls {calls}; videos.list units {second.QuotaUnits}; " +
             $"seconds {(int)clock.Elapsed.TotalSeconds}.");
+        if (others.Count > 0)
+        {
+            var counted = others.Values.GroupBy(x => x).Select(x => $"{x.Key} x{x.Count()}");
+            await output.WriteLineAsync($"Other answers: {string.Join(", ", counted)}.");
+        }
+
         if (stoppedBy is { } code)
         {
             await output.WriteLineAsync($"Stopped early: YouTube answered {code}. Run again later to resume.");
         }
 
         await output.WriteLineAsync();
-        await output.WriteLineAsync("| Kind | Items | Primary available | Primary dead | Needs a look | Not checked |");
-        await output.WriteLineAsync("|---|---|---|---|---|---|");
+        await output.WriteLineAsync(
+            "| Kind | Items | Primary available | Primary dead | Needs a look | Other | Not checked |");
+        await output.WriteLineAsync("|---|---|---|---|---|---|---|");
         foreach (var kind in ordered.GroupBy(x => x.Kind))
         {
             int Count(Verdict verdict) => kind.Count(x => verdicts[x.PrimaryYouTubeId] == verdict);
             await output.WriteLineAsync(
                 $"| {kind.Key} | {kind.Count()} | {Count(Verdict.Available)} | {Count(Verdict.Dead)} | " +
-                $"{Count(Verdict.NeedsALook)} | {Count(Verdict.NotChecked)} |");
+                $"{Count(Verdict.NeedsALook)} | {Count(Verdict.Other)} | {Count(Verdict.NotChecked)} |");
         }
 
         await output.WriteLineAsync();
@@ -141,20 +152,57 @@ public class AvailabilityAuditProcessor(
                 continue;
             }
 
-            var alternate = item.AlternateYouTubeIds.FirstOrDefault(x => verdicts[x] == Verdict.Available);
-            var next = verdict == Verdict.NeedsALook
-                ? "look before doing anything"
-                : alternate is null
-                    ? "curator: replace or remove"
-                    : "curator: promote the live alternate";
+            var (alternate, next) = Alternate(item, verdicts);
+            if (verdict != Verdict.Dead)
+            {
+                next = verdict == Verdict.NeedsALook ? "look before doing anything" : "run again";
+            }
+
             await output.WriteLineAsync(
                 $"| {item.Kind} | {item.Id} | {Cell(item.Title)} | {item.PrimaryYouTubeId} | " +
-                $"{(verdict == Verdict.Dead ? "dead" : "needs a look")} | {alternate ?? "none seen"} | " +
-                $"{item.Release} | {next} |");
+                $"{Name(verdict)} | {alternate} | {item.Release} | {next} |");
         }
 
         return stoppedBy is null ? ExitOk : ExitStoppedByYouTube;
     }
+
+    /// <summary>
+    /// What the item's alternates allow to be done about a dead primary. Removal is only advised when every one of
+    /// them is dead (or there are none): an alternate not known to be dead may still play.
+    /// </summary>
+    private static (string Alternate, string Next) Alternate(
+        CatalogueVideoItem item,
+        IReadOnlyDictionary<string, Verdict> verdicts)
+    {
+        var live = item.AlternateYouTubeIds.FirstOrDefault(x => verdicts[x] == Verdict.Available);
+        if (live is not null)
+        {
+            return (live, "curator: promote the live alternate");
+        }
+
+        var open = item.AlternateYouTubeIds
+            .Where(x => verdicts[x] != Verdict.Dead)
+            .OrderBy(x => verdicts[x])
+            .FirstOrDefault();
+        if (open is null)
+        {
+            return ("none", "curator: replace or remove");
+        }
+
+        return ($"{Name(verdicts[open])}: {open}",
+            verdicts[open] == Verdict.NeedsALook
+                ? "check the alternate first"
+                : "check the alternate first (run again)");
+    }
+
+    private static string Name(Verdict verdict) => verdict switch
+    {
+        Verdict.Dead => "dead",
+        Verdict.NeedsALook => "needs a look",
+        Verdict.NotChecked => "unchecked",
+        Verdict.Other => "other",
+        _ => "available"
+    };
 
     private async Task<YouTubeStatusReadResult> SecondCheck(
         IReadOnlyList<string> videoIds,

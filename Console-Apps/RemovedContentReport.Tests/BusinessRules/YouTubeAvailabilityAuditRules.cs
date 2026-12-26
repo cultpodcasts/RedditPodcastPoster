@@ -121,6 +121,48 @@ public class YouTubeAvailabilityAuditRules
         RowFor(item).Should().Contain(alternate).And.Contain("promote the live alternate");
     }
 
+    [Theory(DisplayName =
+        "A dead primary is only told to be replaced or removed when every alternate is dead; an alternate that was " +
+        "not checked, was refused or gave another answer is to be checked first.")]
+    [InlineData(404, 100, "curator: replace or remove", "| none |")]
+    [InlineData(403, 100, "check the alternate first", "needs a look: ")]
+    [InlineData(400, 100, "check the alternate first", "other: ")]
+    [InlineData(200, 1, "check the alternate first (run again)", "unchecked: ")]
+    public async Task removal_waits_for_every_alternate(int alternateStatus, int maxChecks, string next, string state)
+    {
+        // Arrange
+        var alternate = _fixture.CreateYouTubeId();
+        var item = Item("Film", alternate);
+        Answers(item.PrimaryYouTubeId, 404);
+        Answers(alternate, alternateStatus);
+
+        // Act
+        await Run(new RemovedContentReportRequest { MaxChecks = maxChecks }, item);
+
+        // Assert
+        RowFor(item).Should().Contain(next).And.Contain(state);
+    }
+
+    [Theory(DisplayName =
+        "A primary that gives any other answer, or none, is listed as other with the answer counted, never as dead, " +
+        "and is asked again later.")]
+    [InlineData(400, "400 x1")]
+    [InlineData(null, "no answer x1")]
+    public async Task other_answers_are_listed(int? status, string counted)
+    {
+        // Arrange
+        var item = Item();
+        Answers(item.PrimaryYouTubeId, status);
+
+        // Act
+        await Run(new RemovedContentReportRequest(), item);
+
+        // Assert
+        RowFor(item).Should().Contain("| other |").And.NotContain("dead");
+        _output.ToString().Should().Contain($"Other answers: {counted}.").And.Contain("| Film | 1 | 0 | 0 | 0 | 1 | 0 |");
+        _store.Answers.Should().BeEmpty();
+    }
+
     [Fact(DisplayName =
         "Each distinct video is asked about once, at least 1.2 seconds apart, however small a delay is asked for.")]
     public async Task one_call_per_video_and_paced()
@@ -189,23 +231,6 @@ public class YouTubeAvailabilityAuditRules
         // Assert
         _store.Answers.Keys.Should().Equal(film.PrimaryYouTubeId);
         _output.ToString().Should().Contain("not checked 1.");
-    }
-
-    [Theory(DisplayName = "An unanswered or unexpected reply says nothing about the video and is asked again later.")]
-    [InlineData(null)]
-    [InlineData(400)]
-    public async Task unanswered_is_not_kept(int? status)
-    {
-        // Arrange
-        var item = Item();
-        Answers(item.PrimaryYouTubeId, status);
-
-        // Act
-        await Run(new RemovedContentReportRequest(), item);
-
-        // Assert
-        _store.Answers.Should().BeEmpty();
-        RowFor(item).Should().BeEmpty();
     }
 
     [Theory(DisplayName =

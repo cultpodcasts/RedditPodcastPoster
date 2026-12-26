@@ -100,6 +100,8 @@ dotnet run --project Console-Apps/RemovedContentReport -- --availability-audit f
 - 200 is available, 404 is dead, 401 or 403 is **needs a look**: a video that only cannot be shown on other sites is
   not dead. `--second-check` asks `videos.list` about those only; a video returned as public or unlisted is available,
   one not returned, private, deleted or rejected is dead. It needs the CLI YouTube key.
+- Any other status, or no answer, is **other**: listed and counted, not kept in the answers file.
+- A dead primary is only marked `replace or remove` when every alternate is dead; otherwise check the alternate first.
 - A 429 or 5xx stops the run (exit 3). Run it again with the same `--results` file to resume. An answer in that file is
   not asked for again, so delete the file to check afresh.
 - Items already marked removed are not in the search catalogue, so this does not find ones made public again (#1887).
