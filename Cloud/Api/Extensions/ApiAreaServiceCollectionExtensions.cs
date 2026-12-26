@@ -25,6 +25,7 @@ using Api.Handlers.Subjects;
 using Api.Handlers.SubmitUrl;
 using Api.Handlers.SupportedLanguages;
 using Api.Handlers.EliminationTerms;
+using Api.Services.EliminationTerms;
 using Api.Handlers.TitleCasingRules;
 using Api.Handlers.XPostOrder;
 using Api.Handlers.News;
@@ -331,7 +332,12 @@ public static class ApiAreaServiceCollectionExtensions
         services
             .AddScoped<IGetEliminationTermsHandler, GetEliminationTermsHandler>()
             .AddScoped<IPostEliminationTermHandler, PostEliminationTermHandler>()
-            .AddScoped<IDeleteEliminationTermHandler, DeleteEliminationTermHandler>();
+            .AddScoped<IDeleteEliminationTermHandler, DeleteEliminationTermHandler>()
+            .AddScoped<IGetEliminationTermMatchesHandler, GetEliminationTermMatchesHandler>()
+            .AddScoped<IEliminationTermSweep, EliminationTermSweep>()
+            .AddSingleton<IEliminationTermSweepQueue>(_ => new EliminationTermSweepQueue(
+                new Lazy<QueueClient>(() =>
+                    PodcastKindTransferQueueClientFactory.Create(EliminationTermSweepQueueMessage.QueueName))));
 
     public static IServiceCollection AddApiTitleCasingRules(this IServiceCollection services) =>
         services

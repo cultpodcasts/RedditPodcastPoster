@@ -1,6 +1,9 @@
+using System.Net;
 using Api.Dtos;
+using Api.Models;
 using Api.Services.EliminationTerms;
 using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Handlers.EliminationTerms;
@@ -34,8 +37,38 @@ public class GetEliminationTermsHandler(
     }
 }
 
+/// <summary>Query: what a retroactive add of the term would remove (#2120), changes nothing.</summary>
+public interface IGetEliminationTermMatchesHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, string term, CancellationToken c);
+}
+
+public class GetEliminationTermMatchesHandler(IEliminationTermSweep sweep) : IGetEliminationTermMatchesHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, string term, CancellationToken c)
+    {
+        var invalid = EliminationTermsRules.ValidateForAdd(term);
+        if (invalid is not null)
+        {
+            return await ctx.BadRequest(ApiErrorResponse.Failure(invalid), c);
+        }
+
+        var normalised = EliminationTermsRules.Normalise(term);
+        var counts = await sweep.Count(normalised, c);
+        return await ctx.Ok(new EliminationTermMatchesResponse
+        {
+            Term = normalised,
+            Episodes = counts.Episodes,
+            TvShowEpisodes = counts.TvShowEpisodes,
+            NewsReports = counts.NewsReports
+        }, c);
+    }
+}
+
 public class PostEliminationTermHandler(
-    IEliminationTermsRepository repository) : IPostEliminationTermHandler
+    IEliminationTermsRepository repository,
+    IEliminationTermSweepQueue sweepQueue,
+    ILogger<PostEliminationTermHandler> logger) : IPostEliminationTermHandler
 {
     public async Task<HttpResponseData> Handle(IHandlerContext ctx, AddEliminationTermRequest body, CancellationToken c)
     {
@@ -47,6 +80,24 @@ public class PostEliminationTermHandler(
 
         var term = EliminationTermsRules.Normalise(body.Term);
         var result = await repository.Change(stored => EliminationTermsRules.Add(stored, term), c);
+        if (body.ApplyRetroactively == true &&
+            result.Status is EliminationTermsChangeStatus.Committed or EliminationTermsChangeStatus.Unchanged)
+        {
+            try
+            {
+                await sweepQueue.EnqueueAsync(new EliminationTermSweepQueueMessage { Term = term }, c);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Elimination term '{eliminationTerm}' saved but its sweep was not queued.", term);
+                return await ctx.Json(
+                    HttpStatusCode.ServiceUnavailable,
+                    ApiErrorResponse.Failure(
+                        "The term was saved, but applying it to stored episodes could not be started; send it again."),
+                    c);
+            }
+        }
+
         return await ToResponse(ctx, result, c);
     }
 

@@ -44,7 +44,16 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
         ["sw"] = ["na", "ya", "wa", "kwa", "ni", "katika", "au", "hii", "hiyo", "yake", "lakini"],
         // siSwati: only words Zulu, Xhosa, Southern Ndebele and Sesotho do not share (ngoba, noma, kanye,
         // njengoba and lapho are shared and left out). Needs review by a siSwati reader (#1796).
-        ["ss"] = ["futsi", "kutsi", "kodvwa", "kantsi", "bantfu", "bantfwana", "sikhatsi", "ngenca", "tinsuku", "tintfo", "lokutsite", "kwetfu"]
+        ["ss"] = ["futsi", "kutsi", "kodvwa", "kantsi", "bantfu", "bantfwana", "sikhatsi", "ngenca", "tinsuku", "tintfo", "lokutsite", "kwetfu"],
+        // nr, st, tn, ts, ve, nso (#1797): AGENT-DERIVED from word counts of each language's Wikipedia
+        // (CC BY-SA 4.0), not reviewed by a native speaker. Only words the neighbouring languages' texts hardly use,
+        // so common shared particles (le, ya, ka, go) are left out and much text stays undetected.
+        ["nr"] = ["begodu", "bonyana", "nanyana", "nofana", "ngombana", "kodwana", "lokha", "bese", "ngemva", "khulu", "sele"],
+        ["st"] = ["ho", "ea", "oa", "hore", "hae", "kapa", "eo", "bakeng", "ileng", "haholo", "empa", "hape"],
+        ["tn"] = ["jwa", "fa", "jaaka", "kgotsa", "nna", "yone", "fela", "gagwe", "morago", "gonne"],
+        ["ts"] = ["leswi", "leyi", "naswona", "leswaku", "kumbe", "loko", "lowu", "leti", "leri", "lexi", "swinene", "eka"],
+        ["ve"] = ["vha", "kha", "uri", "zwa", "zwi", "hu", "musi", "zwo", "khou", "nahone", "zwine", "fhedzi"],
+        ["nso"] = ["tša", "tše", "bja", "gomme", "goba", "bjalo", "yeo", "tšeo", "bjo", "kudu", "ge"]
     };
 
     private static readonly string[] ScriptOrder =

@@ -10,13 +10,14 @@ using Microsoft.Extensions.Options;
 namespace Api.Controllers;
 
 /// <summary>
-/// Admin-managed elimination terms (#1975): list (query), add and remove (commands, empty 202). Docs:
-/// docs/elimination-terms.md. All routes need <c>admin</c>; the GET also takes the MCP read callers.
+/// Admin-managed elimination terms (#1975): list and match count (queries), add and remove (commands, empty 202). Docs:
+/// docs/elimination-terms.md. All routes need <c>admin</c>; the list GET also takes the MCP read callers.
 /// </summary>
 public class EliminationTermsController(
     IGetEliminationTermsHandler getHandler,
     IPostEliminationTermHandler postHandler,
     IDeleteEliminationTermHandler deleteHandler,
+    IGetEliminationTermMatchesHandler matchesHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<EliminationTermsController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -33,6 +34,16 @@ public class EliminationTermsController(
         FunctionContext _,
         CancellationToken ct) =>
         HandleMcpReadRequest(req, getHandler.Handle, Unauthorised, ct);
+
+    /// <summary>Admin only: it reads every stored item, so it is not open to the MCP read callers.</summary>
+    [Function("EliminationTermMatchesGet")]
+    public Task<HttpResponseData> GetMatches(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = ItemRoute + "/matches")]
+        HttpRequestData req,
+        string term,
+        FunctionContext _,
+        CancellationToken ct) =>
+        HandleRequest(req, ["admin"], term, matchesHandler.Handle, Unauthorised, ct);
 
     [Function("EliminationTermsPost")]
     public Task<HttpResponseData> Post(

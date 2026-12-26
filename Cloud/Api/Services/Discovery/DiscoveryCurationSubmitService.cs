@@ -288,6 +288,15 @@ public class DiscoveryCurationSubmitService(
                     continue;
                 }
 
+                if (NothingAdded(result.State) is { } notAdded)
+                {
+                    // Reported as an error so no page or submission record shows the result as created (#2126).
+                    erroredResults.Add(discoveryResult.Id);
+                    submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                        DiscoverySubmitItemOutcomeMessages.Error, notAdded));
+                    continue;
+                }
+
                 submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id,
                     result.Episode?.Id ?? result.PlayableId,
                     result.Episode?.PodcastId ?? result.ParentId,
@@ -314,6 +323,15 @@ public class DiscoveryCurationSubmitService(
 
         return erroredResults.ToArray();
     }
+
+    private static string? NothingAdded(DiscoverySubmitResultState state) => state switch
+    {
+        DiscoverySubmitResultState.NoUrls =>
+            "Not added: the result has no Spotify, Apple or YouTube link.",
+        DiscoverySubmitResultState.DifferentPodcasts =>
+            "Not added: the result's links belong to different podcasts, news organisations or TV shows.",
+        _ => null
+    };
 
     /// <summary>
     /// Records the identity hold for an ambiguous result. If the hold cannot be recorded (for example the container is
