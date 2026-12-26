@@ -157,6 +157,30 @@ public class LogAnalyticsVolumeRules
             x == "source" || Regex.IsMatch(x, "^where [A-Za-z]+ (!startswith|!=) \"[A-Za-z.]+\"$"));
     }
 
+    [Theory(DisplayName =
+        "When the workspace reaches its daily cap and stops collecting, the alerts action group is emailed once: " +
+        "the rule reads the workspace's over-quota record, does not repeat for six hours, and sends no " +
+        "\"resolved\" message, because logging has not resumed (#2125).")]
+    [InlineData("= if (enableAlerts) {")]
+    [InlineData("query: '_LogOperation | where Category =~ \"Ingestion\" | where Detail contains \"OverQuota\"'")]
+    [InlineData("logAnalyticsWorkspace.id")]
+    [InlineData("monitoringActionGroup.id")]
+    [InlineData("evaluationFrequency: 'PT15M'")]
+    [InlineData("windowSize: 'PT1H'")]
+    [InlineData("autoMitigate: false")]
+    [InlineData("muteActionsDuration: 'PT6H'")]
+    public void reaching_the_daily_cap_emails_the_alerts_group(string expected)
+    {
+        // Arrange
+        var bicep = ReadRepoFile("Infrastructure", "functions.bicep").ReplaceLineEndings("\n");
+
+        // Act
+        var rule = Regex.Match(bicep, @"resource dailyCapReachedAlert [\s\S]*?\n\}\n").Value;
+
+        // Assert
+        rule.Should().Contain(expected);
+    }
+
     private static List<(LogLevel Level, string Message)> Capture(Mock<ILogger> logger)
     {
         var lines = new List<(LogLevel Level, string Message)>();
