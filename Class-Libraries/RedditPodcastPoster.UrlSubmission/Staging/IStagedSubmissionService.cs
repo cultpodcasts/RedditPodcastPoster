@@ -45,6 +45,17 @@ public interface IStagedSubmissionService
         SubmitOptions submitOptions,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// What <see cref="StagePromoted"/> would do with this URL, and what the link is (#2172). The same checks, plan-only:
+    /// it writes nothing. A link whose details cannot be read says so; it never throws for one.
+    /// </summary>
+    Task<PromotePreview> PreviewPromoted(
+        Uri url,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default);
+
     Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default);
 
     /// <param name="state">When set, only items in this state.</param>
