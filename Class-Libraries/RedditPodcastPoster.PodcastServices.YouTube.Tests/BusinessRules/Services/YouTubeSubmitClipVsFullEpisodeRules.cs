@@ -94,8 +94,16 @@ public class YouTubeSubmitClipVsFullEpisodeRules
         var guestName = _fixture.CreateTitle(2);
         var audioTitle = guestName;
         var clipTitle = $"How {guestName} {_fixture.CreateTitle(4)} | {_fixture.CreateTitle(2)}";
-        var fullTitle = _fixture.CreateTitleNotContainedIn($"{audioTitle} {clipTitle}");
-        FuzzyMatcher.Score(audioTitle, clipTitle).Should().BeGreaterThan(
+        // Titles come from a small word list, so a draw can share the guest's words and tie the clip (#2153):
+        // draw again until the full title scores lower, which is the case under test.
+        var clipScore = FuzzyMatcher.Score(audioTitle, clipTitle);
+        string fullTitle;
+        do
+        {
+            fullTitle = _fixture.CreateTitleNotContainedIn($"{audioTitle} {clipTitle}");
+        } while (FuzzyMatcher.Score(audioTitle, fullTitle) >= clipScore);
+
+        clipScore.Should().BeGreaterThan(
             FuzzyMatcher.Score(audioTitle, fullTitle),
             because: "the bug requires the clip title to outscore the full episode on fuzzy alone");
 
