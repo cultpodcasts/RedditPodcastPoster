@@ -42,6 +42,7 @@ public class TitleCasingRulesController(
         CancellationToken ct) =>
         HandleMcpReadRequest(
             req,
+            "admin",
             language,
             getTitleCasingRulesByLanguageHandler.Handle,
             Unauthorised,
