@@ -1069,3 +1069,59 @@ test('sweep: a PR that cannot be evaluated gets a failure status over an earlier
   assert.ok(fake.calls.statuses[0].description.length <= 140);
   assert.equal(failures.length, 1);
 });
+
+// Claude reviews (#2158)
+const STARTED = (sha = SHA) => `Claude review started on head ${sha}`;
+const COMPLETE = (sha = SHA) => `Claude review complete on head ${sha}`;
+const at = (minute, body, association) => e(body, `2026-11-21T18:${String(minute).padStart(2, '0')}:00Z`, association);
+const claudeRun = (entries, extra = {}) => evaluate({ labels: ['review-acceptable'], headSha: SHA, entries, ...extra });
+
+test('claude: a start with no completion holds an already accepted head', () => {
+  const r = claudeRun([at(1, ok()), at(2, STARTED())]);
+  assert.equal(r.state, 'failure');
+  assert.match(r.description, /in progress/);
+});
+
+test('claude: a start on an older head still holds the PR', () => {
+  assert.match(claudeRun([at(1, STARTED(OLD)), at(2, ok())]).description, /in progress/);
+});
+
+test('claude: a verdict older than the completion does not pass', () => {
+  const r = claudeRun([at(1, STARTED()), at(2, ok()), at(3, COMPLETE())]);
+  assert.equal(r.state, 'failure');
+  assert.match(r.description, /predates/);
+});
+
+test('claude: a verdict after the completion passes, as does one in the same body', () => {
+  assert.equal(claudeRun([at(1, STARTED()), at(2, COMPLETE()), at(3, ok())]).state, 'success');
+  assert.equal(claudeRun([at(1, STARTED()), at(2, `${COMPLETE()}\n\n${ok()}`)]).state, 'success');
+});
+
+test('claude: a second start reopens the hold', () => {
+  const r = claudeRun([at(1, STARTED()), at(2, COMPLETE()), at(3, ok()), at(4, STARTED())]);
+  assert.match(r.description, /in progress/);
+});
+
+test('claude: untrusted, quoted, code and mid-sentence lines do not count', () => {
+  for (const body of [quote(STARTED()), '`' + STARTED() + '`', `Post "${STARTED()}" first`, `<!-- ${STARTED()} -->`]) {
+    assert.equal(claudeRun([at(1, ok()), at(2, body)]).state, 'success', body);
+  }
+  assert.equal(claudeRun([at(1, ok()), at(2, STARTED(), 'NONE')]).state, 'success');
+});
+
+test('claude: unrenderable HTML can start a hold but cannot complete one', () => {
+  const wrap = (s) => `<div hidden>x</div>\n${s}`;
+  assert.match(claudeRun([at(1, ok()), at(2, wrap(STARTED()))]).description, /in progress/);
+  assert.match(claudeRun([at(1, ok()), at(2, STARTED()), at(3, wrap(COMPLETE()))]).description, /in progress/);
+});
+
+test('claude: a carried acceptance older than the completion does not pass', () => {
+  const r = claudeRun([at(1, ok(OLD)), at(2, STARTED()), at(3, COMPLETE())], { carry: carryOk() });
+  assert.match(r.description, /predates/);
+});
+
+test('claude: descriptions fit the 140 char status limit', () => {
+  for (const entries of [[at(1, ok()), at(2, STARTED())], [at(1, ok()), at(2, COMPLETE())]]) {
+    assert.ok(claudeRun(entries).description.length <= 140);
+  }
+});
