@@ -1,3 +1,4 @@
+using System.Net;
 using Api.Dtos;
 using Api.Models;
 using Api.Services.Catalogue;
@@ -23,6 +24,9 @@ public class CatalogueIdentityLookupHandler(
                 await ctx.Ok(result.Response, c),
             CatalogueIdentityLookupServiceStatus.BadRequest =>
                 ctx.BadRequest(),
+            CatalogueIdentityLookupServiceStatus.Unavailable =>
+                await ctx.Json(HttpStatusCode.ServiceUnavailable,
+                    new { message = "TMDB could not be read: send the request again shortly", retryable = true }, c),
             _ => await LogAndFail(ctx, c)
         };
     }

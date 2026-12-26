@@ -12,7 +12,10 @@ public interface ICatalogueIdentityLookupService
 public enum CatalogueIdentityLookupServiceStatus
 {
     Ok,
-    BadRequest
+    BadRequest,
+
+    /// <summary>TMDB could not be read on a lookup by id: retryable, and not a "no match".</summary>
+    Unavailable
 }
 
 public sealed record CatalogueIdentityLookupServiceResult(
