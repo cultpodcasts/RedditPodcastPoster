@@ -165,6 +165,17 @@ Mechanism per repository:
 - ETag-guarded: compare against the document read for the ETag; on a no-op skip return success to system callers (a curator edit returns the D10 outcome). A 412 on a real write is unchanged.
 - `ParentMetadataVersion` is a real stored field, so it takes part in the comparison. A child is rewritten when the parent's `_ts` moved since the child last recorded it; if the parent write is itself skipped as a no-op, the parent's `_ts` does not move and the child is left alone.
 
+### Built in slice 1 (#2165)
+
+- `Save` and `TryReplace` on the four playable repositories, and `Save` (and the TV show `TryReplace`) on the four parent repositories, read the stored document and do not write when it already says the same. `Persistence/Writes/StoredDocument` holds the rule.
+- The comparison is between the **stored JSON** and the serialised item, not the model read back from it, so a document that still carries a retired or legacy-named member is rewritten as before.
+- A guarded replace skips only while the stored `_etag` still matches; a stale one is sent and refused as before.
+- A skipped episode save also skips the homepage count and podcast latest-release updates.
+- Cost: a point read on every TV episode, news report, film and parent save, and on every guarded replace. The episode save already read.
+- Not covered: patch operations (`PatchGuests`, the TV / news field patches, the parent indexer patches).
+- `PlayableWriteProbe` now counts skipped saves as `noop`; `ru` and `most-written` cover writes only, and `uncompared` is gone.
+- There is no setting to turn it off; a rollback is a revert.
+
 ### Trace of which paths can save an unchanged playable
 
 Statically traced (file:line above). Measured volume and RU are not available without production reads, which this slice does not do (no production queries without Jon's typed approval). The measurement plan is a build-slice-0 probe: at the persistence layer count, per caller task, `saves`, `noopCandidates`, `requestCharge` summed, logged once per pass as a Warning `PlayableWriteProbe task='...' saves='N' noop='M' ru='R'` (read-only; cost-probe conventions).
@@ -249,7 +260,7 @@ How they meet:
 Deploy order across repos: **RPP, then Api, then website**. Each slice reaches Ready For Review alone.
 
 0. **RPP: probe (read-only, built in #2147):** `PlayableWriteProbe` at the persistence layer: saves, no-op candidates and RU per task, Warning-level, stable prefix. No behaviour change. It also reports the most-written ids per task (see the 2 MB limit): the line names the five items written most in that pass, so the figure across passes is summed from the lines. Depends on nothing.
-1. **RPP: no-op skip (D9):** the shared compare-and-skip in the four repositories (and the parent writes that cascade through `ParentMetadataVersion`), with business-rules tests ("a save that changes nothing does not write and does not move _ts"). Depends on slice 0 for the measured fraction (not for the code). Re-check the risk list including a grep of refresh-by-resave callers.
+1. **RPP: no-op skip (D9), built in #2165** (see "Built in slice 1" below): the shared compare-and-skip in the four repositories (and the parent writes that cascade through `ParentMetadataVersion`), with business-rules tests ("a save that changes nothing does not write and does not move _ts"). Depends on slice 0 for the measured fraction (not for the code). Re-check the risk list including a grep of refresh-by-resave callers.
 1a. **RPP, then Api, then website: "nothing changed" outcome (D10)** for curator edits, plus the website audit of forms that send whole records. Depends on slice 1.
 2. **RPP: actor plumbing (built):** `IAuditActorAccessor`, the task-name constants, every host sets its actor, a test that every host registers one. Add a `ClientPrincipal` accessor for the M2M `azp` / `client_id` claim (only `Subject` and `HasScope` exist today) with a real-shaped M2M token test. Depends on nothing; can run beside slice 1. `ParentMetadataRefresh` and `McpCuratorData` are defined but **set nowhere yet**: parent-metadata writes carry the running task or person, and no agent write path sets the second.
 3. **RPP: exclusion guards first:** the publication-exclusion tests and the `AuditLog` mapper/DTO guards, written against a model that already has the member (property added, never written). Lands **before** any writer so no release can publish a record. Depends on slice 2 only for the type name; add the empty member here.

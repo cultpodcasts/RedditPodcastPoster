@@ -9,6 +9,8 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 using RedditPodcastPoster.Persistence.Diagnostics;
 
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class FilmRepository(
@@ -35,8 +37,17 @@ public class FilmRepository(
     {
         // Create, or a full document that was not read-modify-written here. An existing film a caller has read
         // and changed goes through Update, so this upsert cannot drop a trailer attached since that read.
-        var response = await filmsContainer.UpsertItemAsync(film, new PartitionKey(film.Id.ToString()));
-        PlayableWriteProbe.RecordUncompared(film.Id, response?.RequestCharge ?? 0);
+        var partitionKey = new PartitionKey(film.Id.ToString());
+        if (StoredDocument.Matches(await StoredDocument.Read(filmsContainer, film.Id.ToString(), partitionKey), film))
+        {
+            PlayableWriteProbe.RecordSkipped(film.Id);
+        }
+        else
+        {
+            var response = await filmsContainer.UpsertItemAsync(film, partitionKey);
+            PlayableWriteProbe.Record(film.Id, response?.RequestCharge ?? 0);
+        }
+
         await fileKeyClaims.Acknowledge(film.FileKey);
     }
 
@@ -63,12 +74,21 @@ public class FilmRepository(
         ArgumentException.ThrowIfNullOrWhiteSpace(etag);
         try
         {
+            var stored = await StoredDocument.Read(
+                filmsContainer, film.Id.ToString(), new PartitionKey(film.Id.ToString()));
+            if (StoredDocument.Matches(stored, film, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(film.Id);
+                await fileKeyClaims.Acknowledge(film.FileKey);
+                return true;
+            }
+
             var response = await filmsContainer.ReplaceItemAsync(
                 film,
                 film.Id.ToString(),
                 new PartitionKey(film.Id.ToString()),
                 new ItemRequestOptions { IfMatchEtag = etag });
-            PlayableWriteProbe.RecordUncompared(film.Id, response?.RequestCharge ?? 0);
+            PlayableWriteProbe.Record(film.Id, response?.RequestCharge ?? 0);
             await fileKeyClaims.Acknowledge(film.FileKey);
             return true;
         }

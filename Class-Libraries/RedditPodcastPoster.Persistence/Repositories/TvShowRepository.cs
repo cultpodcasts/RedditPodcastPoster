@@ -6,6 +6,8 @@ using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class TvShowRepository(
@@ -32,7 +34,13 @@ public class TvShowRepository(
     {
         // Create, or a full document that was not read-modify-written here. An existing show a caller has read
         // and changed goes through Update, so this upsert cannot drop a trailer attached since that read.
-        await tvShowsContainer.UpsertItemAsync(tvShow, new PartitionKey(tvShow.Id.ToString()));
+        var partitionKey = new PartitionKey(tvShow.Id.ToString());
+        var stored = await StoredDocument.Read(tvShowsContainer, tvShow.Id.ToString(), partitionKey);
+        if (!StoredDocument.Matches(stored, tvShow))
+        {
+            await tvShowsContainer.UpsertItemAsync(tvShow, partitionKey);
+        }
+
         await fileKeyClaims.Acknowledge(tvShow.FileKey);
     }
 
@@ -94,6 +102,14 @@ public class TvShowRepository(
         ArgumentException.ThrowIfNullOrWhiteSpace(etag);
         try
         {
+            var stored = await StoredDocument.Read(
+                tvShowsContainer, tvShow.Id.ToString(), new PartitionKey(tvShow.Id.ToString()));
+            if (StoredDocument.Matches(stored, tvShow, etag))
+            {
+                await fileKeyClaims.Acknowledge(tvShow.FileKey);
+                return true;
+            }
+
             await tvShowsContainer.ReplaceItemAsync(
                 tvShow,
                 tvShow.Id.ToString(),

@@ -8,6 +8,8 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 using RedditPodcastPoster.Persistence.Diagnostics;
 
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class TvShowEpisodeRepository(
@@ -43,12 +45,19 @@ public class TvShowEpisodeRepository(
 
         try
         {
+            var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.TvShowId));
+            if (StoredDocument.Matches(stored, episode, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(episode.Id);
+                return true;
+            }
+
             var response = await container.ReplaceItemAsync(
                 episode,
                 episode.Id.ToString(),
                 ToPartitionKey(episode.TvShowId),
                 new ItemRequestOptions { IfMatchEtag = etag });
-            PlayableWriteProbe.RecordUncompared(episode.Id, response?.RequestCharge ?? 0);
+            PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -135,8 +144,15 @@ public class TvShowEpisodeRepository(
             throw new ArgumentException("TvShowEpisode Id and TvShowId must be set before save.");
         }
 
+        var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.TvShowId));
+        if (StoredDocument.Matches(stored, episode))
+        {
+            PlayableWriteProbe.RecordSkipped(episode.Id);
+            return;
+        }
+
         var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.TvShowId));
-        PlayableWriteProbe.RecordUncompared(episode.Id, response?.RequestCharge ?? 0);
+        PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<TvShowEpisode> episodes)
