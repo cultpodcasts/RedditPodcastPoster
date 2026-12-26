@@ -7,7 +7,7 @@ using RedditPodcastPoster.Models.Podcasts;
 namespace RedditPodcastPoster.Episodes.Tests.BusinessRules.Matching;
 
 /// <summary>
-/// #2107: a weekly show with a recurring title, last week's row holds only the video, and this week's video is
+/// #2107 (Jon, 26 Dec 2026): a weekly show with a recurring title, last week's row holds only the video, and this week's video is
 /// missing. This week's audio must be its own episode.
 /// </summary>
 public class MissingVideoWeekRules
@@ -36,27 +36,93 @@ public class MissingVideoWeekRules
     {
         // Arrange
         _podcast.ReleaseAuthority = authority;
-        var lastWeek = _fixture.CreateStoredEpisode(_podcast, e =>
-        {
-            e.Title = _title;
-            e.Length = _length;
-            e.ReleaseUtc = _thisWeek.AddDays(-7);
-            EpisodeServicePresence.SetYouTubeIdentity(e, _fixture.CreateYouTubeId());
-        });
-        var audio = _fixture.CreateStoredEpisode(_podcast, e =>
-        {
-            e.Title = _title;
-            e.Length = _length;
-            e.ReleaseUtc = _thisWeek;
-            EpisodeServicePresence.SetSpotifyIdentity(e, _fixture.CreateSpotifyId());
-        });
+        var lastWeek = Video(_thisWeek.AddDays(-7));
+        var audio = Audio(_thisWeek);
         var sut = EpisodeDomainTestServices.CreateMerger();
 
         // Act
-        var result = sut.MergeEpisodes(_podcast, [lastWeek], [audio]);
+        var result = sut.MergeEpisodes(_podcast, [lastWeek, .. WeeklyHistory()], [audio]);
 
         // Assert
         result.MergedEpisodes.Should().BeEmpty();
         result.AddedEpisodes.Should().ContainSingle();
     }
+
+    [Theory(DisplayName =
+        "Audio released less than the show's usual release interval after a video-only episode still attaches to it.")]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void audio_within_the_usual_interval_attaches(int daysAfterVideo)
+    {
+        // Arrange
+        var video = Video(_thisWeek.AddDays(-daysAfterVideo));
+        var sut = EpisodeDomainTestServices.CreateMerger();
+
+        // Act
+        var result = sut.MergeEpisodes(_podcast, [video, .. WeeklyHistory()], [Audio(_thisWeek)]);
+
+        // Assert
+        result.MergedEpisodes.Should().ContainSingle().Which.Existing.Id.Should().Be(video.Id);
+        result.AddedEpisodes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A show with too few stored releases has no usual release interval, so audio still attaches as before.")]
+    public void unknown_interval_refuses_nothing()
+    {
+        // Arrange
+        var video = Video(_thisWeek.AddDays(-7));
+        var sut = EpisodeDomainTestServices.CreateMerger();
+
+        // Act
+        var result = sut.MergeEpisodes(_podcast, [video, .. WeeklyHistory().Take(1)], [Audio(_thisWeek)]);
+
+        // Assert
+        result.MergedEpisodes.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "The gap is counted from when the video's audio was expected, so a show whose audio is set to follow its " +
+        "video by a week still attaches that audio.")]
+    public void configured_publishing_offset_is_allowed_for()
+    {
+        // Arrange
+        _podcast.ReleaseAuthority = Service.YouTube;
+        _podcast.YouTubePublicationOffset = TimeSpan.FromDays(-7).Ticks;
+        var video = Video(_thisWeek.AddDays(-7));
+        var sut = EpisodeDomainTestServices.CreateMerger();
+
+        // Act
+        var result = sut.MergeEpisodes(_podcast, [video, .. WeeklyHistory()], [Audio(_thisWeek)]);
+
+        // Assert
+        result.MergedEpisodes.Should().ContainSingle().Which.Existing.Id.Should().Be(video.Id);
+    }
+
+    private Episode Video(DateTime release) =>
+        _fixture.CreateStoredEpisode(_podcast, e =>
+        {
+            e.Title = _title;
+            e.Length = _length;
+            e.ReleaseUtc = release;
+            EpisodeServicePresence.SetYouTubeIdentity(e, _fixture.CreateYouTubeId());
+        });
+
+    private Episode Audio(DateTime release) =>
+        _fixture.CreateStoredEpisode(_podcast, e =>
+        {
+            e.Title = _title;
+            e.Length = _length;
+            e.ReleaseUtc = release;
+            EpisodeServicePresence.SetSpotifyIdentity(e, _fixture.CreateSpotifyId());
+        });
+
+    /// <summary>Earlier weeks, each already holding both its video and its audio.</summary>
+    private List<Episode> WeeklyHistory() =>
+        Enumerable.Range(2, 4).Select(week =>
+        {
+            var episode = Video(_thisWeek.AddDays(-7 * week));
+            EpisodeServicePresence.SetSpotifyIdentity(episode, _fixture.CreateSpotifyId());
+            return episode;
+        }).ToList();
 }

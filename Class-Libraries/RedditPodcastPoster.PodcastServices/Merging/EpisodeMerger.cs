@@ -18,6 +18,8 @@ namespace RedditPodcastPoster.PodcastServices.Merging;
 /// otherwise the incoming episode is recorded as failed. A single certain match (platform id, exact title,
 /// EpisodeMatchRegex) is never scored; a single heuristic match is scored and, below the minimum, treated as no match.
 /// A republished-audio match (#1889) counts only when no stored episode matches by another rule.
+/// Audio a usual release interval or more after a video-only episode is not that episode (#2107,
+/// <see cref="UsualReleaseInterval"/>).
 /// </summary>
 public class EpisodeMerger(
     IEpisodePlatformMatcher platformMatcher,
@@ -38,11 +40,13 @@ public class EpisodeMerger(
         var failedEpisodes = new List<IEnumerable<Episode>>();
         var failedMerges = new List<FailedEpisodeMerge>();
         var episodesToSave = new List<Episode>();
+        // Taken before anything is added, so this batch does not change what counts as usual.
+        var usualIntervalDays = UsualReleaseInterval.Days(existingList);
 
         foreach (var episodeToMerge in episodesToMerge)
         {
             var (existingEpisode, ambiguity) =
-                Resolve(podcast, episodeToMerge, existingList, episodeMatchRegex, logger);
+                Resolve(podcast, episodeToMerge, existingList, usualIntervalDays, episodeMatchRegex, logger);
             if (ambiguity != null)
             {
                 failedEpisodes.Add(ambiguity.Candidates);
@@ -78,8 +82,8 @@ public class EpisodeMerger(
     {
         // Silent: a preview merges and adds nothing, so it must not log that it did.
         var (match, ambiguity) = Resolve(
-            podcast, incoming, existingEpisodes.ToList(), EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex),
-            NullLogger.Instance);
+            podcast, incoming, existingEpisodes.ToList(), UsualReleaseInterval.Days(existingEpisodes),
+            EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex), NullLogger.Instance);
         return new EpisodeMatchLookup(match, ambiguity != null);
     }
 
@@ -87,6 +91,7 @@ public class EpisodeMerger(
         Podcast podcast,
         Episode episodeToMerge,
         List<Episode> existingList,
+        int? usualIntervalDays,
         Regex? episodeMatchRegex,
         ILogger log)
     {
@@ -103,6 +108,31 @@ public class EpisodeMerger(
         if (classified.Any(x => x.Kind != EpisodeMatchKind.RepublishedAudio))
         {
             classified.RemoveAll(x => x.Kind == EpisodeMatchKind.RepublishedAudio);
+        }
+
+        // #2107: after the fallback above, so refusing last week's video does not hand the audio to an older one.
+        // Republished audio is its own rule (#1889) and keeps its own much longer gap.
+        if (usualIntervalDays is { } interval)
+        {
+            foreach (var later in classified
+                         .Where(x => x.Kind != EpisodeMatchKind.RepublishedAudio &&
+                                     UsualReleaseInterval.IsAudioForStoredVideoOnly(x.Episode, episodeToMerge) &&
+                                     UsualReleaseInterval.IsAtLeastOneIntervalLater(
+                                         podcast, x.Episode, episodeToMerge, interval))
+                         .ToList())
+            {
+                log.LogWarning(
+                    "Episode merge refused a later release's audio: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' released {IncomingRelease:O} not merged into video-only '{CandidateTitle}' ({CandidateId}) released {CandidateRelease:O}; usual release interval {IntervalDays} days.",
+                    podcast.Name,
+                    podcast.Id,
+                    episodeToMerge.Title,
+                    episodeToMerge.ReleaseUtc,
+                    later.Episode.Title,
+                    later.Episode.Id,
+                    later.Episode.ReleaseUtc,
+                    interval);
+                classified.Remove(later);
+            }
         }
 
         var matchingExisting = classified.Select(x => x.Episode).ToList();
