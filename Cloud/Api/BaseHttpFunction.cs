@@ -128,23 +128,26 @@ public abstract class BaseHttpFunction(
 
     protected Task<HttpResponseData> HandleMcpReadRequest(
         HttpRequestData req,
+        string apiRole,
         Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> authorised,
         Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct) =>
         HandleMcpReadRequest(
             req,
+            apiRole,
             0,
             (ctx, _, token) => authorised(ctx, token),
             (ctx, _, token) => unauthorised(ctx, token),
             ct);
 
     /// <summary>
-    /// An admin-only query that MCP may also read (cultpodcasts/Api#455). An Api-audience caller needs <c>admin</c> or
-    /// <c>read:mcp</c>; an MCP-resource token needs <c>use:mcp</c> and <c>admin</c>. As <c>HandleRequest</c>, no
-    /// caller is authorised in <c>TestMode</c>. Never use it for a command.
+    /// A query that MCP may also read (cultpodcasts/Api#455, #2142). An Api-audience caller needs
+    /// <paramref name="apiRole"/> (the role the query otherwise asks for) or <c>read:mcp</c>; an MCP-resource token
+    /// needs <c>use:mcp</c> and <c>admin</c>. No caller is authorised in <c>TestMode</c>. Never use it for a command.
     /// </summary>
     protected virtual async Task<HttpResponseData> HandleMcpReadRequest<T>(
         HttpRequestData req,
+        string apiRole,
         T model,
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
@@ -155,7 +158,7 @@ public abstract class BaseHttpFunction(
         var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
         var ctx = new HandlerContext(req, caller?.Principal);
 
-        if (!_hostingOptions.TestMode && caller != null && MayRead(caller))
+        if (!_hostingOptions.TestMode && caller != null && MayRead(caller, apiRole))
         {
             return await authorised(ctx, model, ct);
         }
@@ -164,7 +167,7 @@ public abstract class BaseHttpFunction(
         return await unauthorised(ctx, model, ct);
     }
 
-    private bool MayRead(McpReadPrincipal caller)
+    private bool MayRead(McpReadPrincipal caller, string apiRole)
     {
         var principal = caller.Principal;
         if (caller.IsMcpResource)
@@ -172,7 +175,7 @@ public abstract class BaseHttpFunction(
             return principal.HasScope("use:mcp") && principal.HasScope("admin");
         }
 
-        return principal.HasScope("admin") || _hostingOptions.UserRoles.Contains("admin") ||
+        return principal.HasScope(apiRole) || _hostingOptions.UserRoles.Contains(apiRole) ||
                principal.HasScope("read:mcp");
     }
 

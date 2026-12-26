@@ -31,7 +31,7 @@ public class TvShowController(
         HttpRequestData req,
         string tvShowIdentifier,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], tvShowIdentifier, getTvShowHandler.Handle, Unauthorised, ct);
+        HandleMcpReadRequest(req, "curate", tvShowIdentifier, getTvShowHandler.Handle, Unauthorised, ct);
 
     // Rare fallback: App Service decodes %2F to '/' (Azure/azure-functions-host#9290; same as PodcastGetSlash).
     [Function("TvShowGetSlash")]
