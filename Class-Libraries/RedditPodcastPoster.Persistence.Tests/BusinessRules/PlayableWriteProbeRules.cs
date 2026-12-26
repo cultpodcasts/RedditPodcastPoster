@@ -13,7 +13,7 @@ using RedditPodcastPoster.Persistence.Repositories;
 
 namespace RedditPodcastPoster.Persistence.Tests.BusinessRules;
 
-/// <summary>#2147 (slice 0 of #1937): counting saves and unchanged saves without changing what is written.</summary>
+/// <summary>#2147 (slice 0 of #1937): counting saves and the unchanged saves that are skipped.</summary>
 public class PlayableWriteProbeRules
 {
     private readonly DomainTestFixture _fixture = new();
@@ -28,10 +28,13 @@ public class PlayableWriteProbeRules
         _episode = _fixture.CreateStoredEpisode(_fixture.CreatePodcast());
         var container = _mocker.GetMock<Container>();
         container
-            .Setup(c => c.ReadItemAsync<Episode>(
+            .Setup(c => c.ReadItemAsync<JsonElement>(
                 It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => Response(_stored!, 1));
+            .ReturnsAsync(() => _mocker.GetMock<ItemResponse<JsonElement>>().Object);
+        _mocker.GetMock<ItemResponse<JsonElement>>()
+            .SetupGet(x => x.Resource)
+            .Returns(() => _stored == null ? default : JsonSerializer.SerializeToElement(_stored, Written));
         container
             .Setup(c => c.UpsertItemAsync(
                 It.IsAny<Episode>(), It.IsAny<PartitionKey?>(), It.IsAny<ItemRequestOptions>(),
@@ -69,8 +72,8 @@ public class PlayableWriteProbeRules
     }
 
     [Fact(DisplayName =
-        "A save that changes nothing but the database's own stamp is counted as a no-op, and is still written.")]
-    public async Task unchanged_save_is_counted_and_written()
+        "A save that changes nothing but the database's own stamp is counted as a no-op, and nothing is written.")]
+    public async Task unchanged_save_is_counted_and_skipped()
     {
         // Arrange
         _stored = Copy(_episode);
@@ -80,9 +83,9 @@ public class PlayableWriteProbeRules
         await SaveInPass(_episode);
 
         // Assert
-        _writes.Should().Be(1);
+        _writes.Should().Be(0);
         _log.Should().ContainSingle().Which.Should().Be((LogLevel.Warning,
-            $"PlayableWriteProbe task='Indexer' saves='1' noop='1' uncompared='0' ru='10.5' most-written='{_episode.Id}x1'."));
+            $"PlayableWriteProbe task='Indexer' saves='1' noop='1' ru='0' most-written=''."));
     }
 
     [Fact(DisplayName = "A save that changes a field is not counted as a no-op; saves and RU are summed per pass.")]
@@ -97,7 +100,7 @@ public class PlayableWriteProbeRules
         await SaveInPass(_episode, changed);
 
         // Assert
-        _log.Should().ContainSingle().Which.Message.Should().Contain("saves='2' noop='1' uncompared='0' ru='21'");
+        _log.Should().ContainSingle().Which.Message.Should().Contain("saves='2' noop='1' ru='10.5'");
     }
 
     [Fact(DisplayName =
@@ -139,25 +142,6 @@ public class PlayableWriteProbeRules
         var message = _log.Should().ContainSingle().Which.Message;
         message.Should().Contain($"most-written='{films[3].Id}x3,{films[5].Id}x2,");
         message.Split("most-written='")[1].Split(',').Should().HaveCount(5);
-    }
-
-    [Fact(DisplayName =
-        "A blind save, which reads nothing first, is counted as uncompared and no read is added for the probe.")]
-    public async Task blind_save_is_uncompared()
-    {
-        // Arrange
-        var film = new Film { Id = Guid.NewGuid(), Name = _fixture.CreateTitle(3) };
-
-        // Act
-        using (PlayableWriteProbe.Begin("Categoriser", Logger()))
-        {
-            await _mocker.CreateInstance<FilmRepository>().Save(film);
-        }
-
-        // Assert
-        _log.Should().ContainSingle().Which.Message.Should().Contain("saves='1' noop='0' uncompared='1'");
-        _mocker.GetMock<Container>().Invocations
-            .Should().NotContain(x => x.Method.Name == nameof(Container.ReadItemAsync));
     }
 
     [Fact(DisplayName = "A pass that saved nothing logs nothing, and a save outside any pass is not counted.")]

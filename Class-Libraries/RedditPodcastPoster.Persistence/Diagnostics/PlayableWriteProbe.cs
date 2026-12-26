@@ -1,22 +1,16 @@
 using System.Globalization;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
-using RedditPodcastPoster.Persistence.Providers;
 
 namespace RedditPodcastPoster.Persistence.Diagnostics;
 
 /// <summary>
-/// Read-only measurement of playable saves per task (#1937 slice 0): how many, how many changed nothing, and their
-/// RU. It never changes or skips a write, and adds no read. Saves outside a pass are not counted.
+/// Measurement of playable saves per task (#1937 slice 0): how many were asked for, how many were skipped because
+/// nothing changed, and the RU of the writes made. Saves outside a pass are not counted.
 /// </summary>
 public static class PlayableWriteProbe
 {
     private const int MostWrittenNamed = 5;
     private static readonly AsyncLocal<Pass?> Current = new();
-
-    /// <summary>The options the Cosmos serialiser writes with, so that items are compared in their written form.</summary>
-    private static readonly JsonSerializerOptions Written = new JsonSerializerOptionsProvider().GetJsonSerializerOptions();
 
     /// <summary>Counts the saves made until the returned pass is disposed, then logs one line if there were any.</summary>
     public static IDisposable Begin(string task, ILogger logger)
@@ -28,33 +22,10 @@ public static class PlayableWriteProbe
 
     /// <param name="id">The item written.</param>
     /// <param name="requestCharge">RU of the write.</param>
-    /// <param name="stored">The item as read just before the write, when the save already reads it.</param>
-    /// <param name="written">The item written.</param>
-    internal static void Record<T>(Guid id, double requestCharge, T? stored, T written) where T : class
-    {
-        if (Current.Value is { } pass)
-        {
-            pass.Add(id, requestCharge, stored is not null && Unchanged(stored, written), false);
-        }
-    }
+    internal static void Record(Guid id, double requestCharge) => Current.Value?.Add(id, requestCharge, false);
 
-    /// <summary>A write made without reading the stored item first, so it cannot be told whether it changed it.</summary>
-    internal static void RecordUncompared(Guid id, double requestCharge) =>
-        Current.Value?.Add(id, requestCharge, false, true);
-
-    private static bool Unchanged<T>(T stored, T written) => JsonNode.DeepEquals(Comparable(stored), Comparable(written));
-
-    private static JsonNode? Comparable<T>(T item)
-    {
-        var node = JsonSerializer.SerializeToNode(item, Written);
-        if (node is JsonObject document)
-        {
-            document.Remove("_ts");
-            document.Remove("_etag");
-        }
-
-        return node;
-    }
+    /// <summary>A save that changed nothing, so nothing was written.</summary>
+    internal static void RecordSkipped(Guid id) => Current.Value?.Add(id, 0, true);
 
     private sealed class Pass(string task, ILogger logger, Pass? outer) : IDisposable
     {
@@ -63,17 +34,19 @@ public static class PlayableWriteProbe
         private int _noop;
         private double _requestCharge;
         private int _saves;
-        private int _uncompared;
 
-        public void Add(Guid id, double requestCharge, bool noop, bool uncompared)
+        public void Add(Guid id, double requestCharge, bool noop)
         {
             lock (_gate)
             {
                 _saves++;
-                _writes[id] = _writes.GetValueOrDefault(id) + 1;
+                if (!noop)
+                {
+                    _writes[id] = _writes.GetValueOrDefault(id) + 1;
+                }
+
                 _requestCharge += requestCharge;
                 _noop += noop ? 1 : 0;
-                _uncompared += uncompared ? 1 : 0;
             }
         }
 
@@ -88,8 +61,8 @@ public static class PlayableWriteProbe
                     .Take(MostWrittenNamed)
                     .Select(x => $"{x.Key}x{x.Value}");
                 logger.LogWarning(
-                    "PlayableWriteProbe task='{Task}' saves='{Saves}' noop='{Noop}' uncompared='{Uncompared}' ru='{Ru}' most-written='{MostWritten}'.",
-                    task, _saves, _noop, _uncompared, _requestCharge.ToString("0.##", CultureInfo.InvariantCulture),
+                    "PlayableWriteProbe task='{Task}' saves='{Saves}' noop='{Noop}' ru='{Ru}' most-written='{MostWritten}'.",
+                    task, _saves, _noop, _requestCharge.ToString("0.##", CultureInfo.InvariantCulture),
                     string.Join(",", mostWritten));
             }
         }

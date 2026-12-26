@@ -8,6 +8,8 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 using RedditPodcastPoster.Persistence.Diagnostics;
 
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class NewsReportRepository(
@@ -42,12 +44,19 @@ public class NewsReportRepository(
 
         try
         {
+            var stored = await StoredDocument.Read(container, report.Id.ToString(), ToPartitionKey(report.NewsOrganisationId));
+            if (StoredDocument.Matches(stored, report, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(report.Id);
+                return true;
+            }
+
             var response = await container.ReplaceItemAsync(
                 report,
                 report.Id.ToString(),
                 ToPartitionKey(report.NewsOrganisationId),
                 new ItemRequestOptions { IfMatchEtag = etag });
-            PlayableWriteProbe.RecordUncompared(report.Id, response?.RequestCharge ?? 0);
+            PlayableWriteProbe.Record(report.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -156,8 +165,15 @@ public class NewsReportRepository(
             throw new ArgumentException("NewsReport Id and NewsOrganisationId must be set before save.");
         }
 
+        var stored = await StoredDocument.Read(container, report.Id.ToString(), ToPartitionKey(report.NewsOrganisationId));
+        if (StoredDocument.Matches(stored, report))
+        {
+            PlayableWriteProbe.RecordSkipped(report.Id);
+            return;
+        }
+
         var response = await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
-        PlayableWriteProbe.RecordUncompared(report.Id, response?.RequestCharge ?? 0);
+        PlayableWriteProbe.Record(report.Id, response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<NewsReport> reports)
