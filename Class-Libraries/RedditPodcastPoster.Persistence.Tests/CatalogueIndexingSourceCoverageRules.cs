@@ -27,7 +27,8 @@ public class CatalogueIndexingSourceCoverageRules
         "additionalYouTubeChannels",
         // Podcast-only curator flag (#1872): a podcast that becomes a TV show or news organisation is a catalogue
         // parent, which already gets the exact-title film offer (#1873), so the flag is not carried on indexing.
-        "carriesFilms"
+        "carriesFilms",
+        "declinedFilmIds"
     ];
 
     private readonly DomainTestFixture _fixture = new();

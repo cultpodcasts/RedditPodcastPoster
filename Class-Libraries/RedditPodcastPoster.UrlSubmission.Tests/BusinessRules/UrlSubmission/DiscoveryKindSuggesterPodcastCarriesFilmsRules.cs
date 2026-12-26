@@ -126,21 +126,142 @@ public class DiscoveryKindSuggesterPodcastCarriesFilmsRules
         mocker.GetMock<IPodcastRepository>().Verify(x => x.Save(It.IsAny<Podcast>()), Times.Never);
     }
 
-    [Fact(DisplayName =
-        "SuggestAsync applies the exact-title rules to a flagged podcast, so a longer title that merely contains the film's name is not offered.")]
-    public async Task flagged_podcast_contained_title_is_not_offered()
+    [Theory(DisplayName =
+        "SuggestAsync offers a flagged podcast a film whose two-or-more-word title appears as whole words inside a longer title, because a distinctive title identifies the film (#1938).")]
+    [InlineData("The Manson Massacre", "Revisiting The Manson Massacre tonight")]
+    [InlineData("Holy Hell", "Survivors on Holy Hell, ten years later")]
+    [InlineData("Heaven's Gate Story", "Watching Heaven\u2019s Gate Story with a member")]
+    public async Task flagged_podcast_distinctive_title_inside_a_longer_title_is_offered(string name, string title)
     {
         // Arrange
         var mocker = Setup(Holder(carriesFilms: true), out var films);
-        var film = new Film("The Manson Massacre") { Id = Guid.NewGuid() };
+        var film = Film(name);
         films.Setup(x => x.GetAll()).Returns(new[] { film }.ToAsyncEnumerable());
         var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
 
         // Act
-        var hold = await suggester.SuggestAsync(Result("Revisiting The Manson Massacre tonight"));
+        var hold = await suggester.SuggestAsync(Result(title));
+
+        // Assert
+        hold!.Candidates.Should().ContainSingle(c => c.Key == DiscoveryKindKeys.Film(film.Id));
+    }
+
+    [Theory(DisplayName =
+        "SuggestAsync never offers a one-word film title on a word match, with or without a leading article or a number, so \"Our Father, The Manic Cult Leader\" offers nothing for \"Manic\" (#1938).")]
+    [InlineData("Manic", "Our Father, The Manic Cult Leader")]
+    [InlineData("Faith", "Losing Faith in the church")]
+    [InlineData("The Cult", "Life After The Cult")]
+    [InlineData("Children", "Inside the Children of God")]
+    [InlineData("Waco 1993", "What happened at Waco 1993 and after")]
+    public async Task flagged_podcast_one_word_title_is_never_offered_on_a_word_match(string name, string title)
+    {
+        // Arrange
+        var mocker = Setup(Holder(carriesFilms: true), out var films);
+        films.Setup(x => x.GetAll()).Returns(new[] { Film(name) }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(Result(title));
 
         // Assert
         hold.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "SuggestAsync matches whole words only, so a film title inside a longer word, a possessive or a compound is not offered (#1938).")]
+    [InlineData("Holy Hell", "An Unholy Hellscape")]
+    [InlineData("Holy Hell", "Holy Hell's former members speak")]
+    [InlineData("Holy Hell", "A Holy Hell-raising week")]
+    public async Task flagged_podcast_partial_word_is_not_offered(string name, string title)
+    {
+        // Arrange
+        var mocker = Setup(Holder(carriesFilms: true), out var films);
+        films.Setup(x => x.GetAll()).Returns(new[] { Film(name) }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(Result(title));
+
+        // Assert
+        hold.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "SuggestAsync applies the duration rule to a word match and lists an exact title match first (#1938).")]
+    public async Task word_match_keeps_the_duration_rule_and_ranks_after_exact()
+    {
+        // Arrange
+        var mocker = Setup(Holder(carriesFilms: true), out var films);
+        var inside = Film("Holy Hell");
+        var exact = Film("Holy Hell The Sequel");
+        var wrongLength = Film("The Sequel Holy", TimeSpan.FromMinutes(12));
+        films.Setup(x => x.GetAll()).Returns(new[] { inside, wrongLength, exact }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(Result("Holy Hell The Sequel"));
+
+        // Assert
+        hold!.Candidates.Select(c => c.Key).Should()
+            .Equal(DiscoveryKindKeys.Film(exact.Id), DiscoveryKindKeys.Film(inside.Id));
+    }
+
+    [Fact(DisplayName =
+        "SuggestAsync does not offer a film the holding podcast was told to keep as podcast, even on an exact title, but still offers its other films (#1938).")]
+    public async Task declined_film_is_not_offered_again_to_that_podcast()
+    {
+        // Arrange
+        var declined = Film("Holy Hell");
+        var other = Film("Going Clear");
+        var holder = Holder(carriesFilms: true);
+        holder.DeclinedFilmIds = [declined.Id];
+        var mocker = Setup(holder, out var films);
+        films.Setup(x => x.GetAll()).Returns(new[] { declined, other }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var exact = await suggester.SuggestAsync(Result("Holy Hell"));
+        var stillOffered = await suggester.SuggestAsync(Result("Going Clear"));
+
+        // Assert
+        exact.Should().BeNull();
+        stillOffered!.Candidates.Should().ContainSingle(c => c.Key == DiscoveryKindKeys.Film(other.Id));
+    }
+
+    [Fact(DisplayName =
+        "RememberKeptAsPodcastAsync adds the offered catalogue films to the holding podcast and saves it once, so a repeat title stops prompting (#1938).")]
+    public async Task keep_as_podcast_is_remembered_on_the_holding_podcast()
+    {
+        // Arrange
+        var film = Film("Holy Hell");
+        var holder = Holder(carriesFilms: true);
+        var mocker = Setup(holder, out var films);
+        films.Setup(x => x.GetAll()).Returns(new[] { film }.ToAsyncEnumerable());
+        mocker.GetMock<IPodcastRepository>().Setup(x => x.GetPodcast(holder.Id)).ReturnsAsync(holder);
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        await suggester.RememberKeptAsPodcastAsync(Result("Holy Hell"));
+        await suggester.RememberKeptAsPodcastAsync(Result("Holy Hell"));
+
+        // Assert
+        holder.DeclinedFilmIds.Should().Equal(film.Id);
+        mocker.GetMock<IPodcastRepository>().Verify(x => x.Save(holder), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "RememberKeptAsPodcastAsync saves nothing when no catalogue film was offered, because there is no film and podcast pair to remember (#1938).")]
+    public async Task keep_as_podcast_without_a_film_offer_saves_nothing()
+    {
+        // Arrange
+        var mocker = Setup(Holder(carriesFilms: true), out _);
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        await suggester.RememberKeptAsPodcastAsync(Result("Holy Hell"));
+
+        // Assert
+        mocker.GetMock<IPodcastRepository>().Verify(x => x.Save(It.IsAny<Podcast>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -248,6 +369,9 @@ public class DiscoveryKindSuggesterPodcastCarriesFilmsRules
             x => x.SearchMoviesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
+
+    private static Film Film(string name, TimeSpan? length = null) =>
+        new(name) { Id = Guid.NewGuid(), Length = length ?? TimeSpan.FromMinutes(90) };
 
     private static Podcast Holder(bool? carriesFilms, bool removed = false, string? spotifyId = ShowId) =>
         new()
