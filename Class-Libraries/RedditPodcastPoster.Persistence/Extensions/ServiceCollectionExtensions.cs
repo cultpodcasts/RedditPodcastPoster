@@ -21,6 +21,8 @@ using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Stores;
 using RedditPodcastPoster.Text.EliminationTerms;
 using RedditPodcastPoster.Text.TitleCasing;
+using RedditPodcastPoster.Persistence.Abstractions.Auditing;
+using System.Reflection;
 
 namespace RedditPodcastPoster.Persistence.Extensions;
 
@@ -36,6 +38,8 @@ public static class ServiceCollectionExtensions
         public IServiceCollection AddRepositories()
         {
             services
+                .AddSingleton<IAuditActorAccessor>(_ =>
+                    new AuditActorAccessor(Assembly.GetEntryAssembly()?.GetName().Name))
                 .AddSingleton<ICosmosDbClientFactory, CosmosDbClientFactory>()
                 .AddSingleton(sp => sp.GetRequiredService<ICosmosDbClientFactory>().Create())
                 .AddSingleton<ICosmosDbContainerFactory, CosmosDbContainerFactory>()

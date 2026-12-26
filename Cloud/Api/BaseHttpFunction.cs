@@ -6,6 +6,7 @@ using Api.Configuration;
 using Api.Factories;
 using Api.Handlers;
 using RedditPodcastPoster.Auth0.Models;
+using RedditPodcastPoster.Persistence.Abstractions.Auditing;
 
 namespace Api;
 
@@ -36,6 +37,7 @@ public abstract class BaseHttpFunction(
         var roleCtr = 0;
         var clientPrincipal = await clientPrincipalFactory.CreateAsync(req);
         var ctx = new HandlerContext(req, clientPrincipal);
+        using var actor = BeginAuditActor(clientPrincipal);
 
         if (!_hostingOptions.TestMode)
         {
@@ -75,6 +77,7 @@ public abstract class BaseHttpFunction(
         var roleCtr = 0;
         var clientPrincipal = await clientPrincipalFactory.CreateAsync(req);
         var ctx = new HandlerContext(req, clientPrincipal);
+        using var actor = BeginAuditActor(clientPrincipal);
 
         while (!isAuthorised && roleCtr < roles.Length)
         {
@@ -108,6 +111,7 @@ public abstract class BaseHttpFunction(
             nameof(HandlePublicRequest), req.Url, req.Method);
         var clientPrincipal = await clientPrincipalFactory.CreateAsync(req);
         var ctx = new HandlerContext(req, clientPrincipal);
+        using var actor = BeginAuditActor(clientPrincipal);
         var isAuthorised = clientPrincipal != null;
 
         if (isAuthorised)
@@ -173,6 +177,19 @@ public abstract class BaseHttpFunction(
 
         return principal.HasScope(apiRole) || _hostingOptions.UserRoles.Contains(apiRole) ||
                principal.HasScope("read:mcp");
+    }
+
+    /// <summary>The caller, for the audit log (#1937). A caller with no subject leaves the host's own task.</summary>
+    private static IDisposable? BeginAuditActor(ClientPrincipal? principal)
+    {
+        if (principal?.Subject is not { Length: > 0 } subject)
+        {
+            return null;
+        }
+
+        return AuditActorAccessor.Begin(principal.IsMachine
+            ? AuditActor.System(AuditTaskNames.ApiInternalJob, principal.ClientId)
+            : AuditActor.Person(subject));
     }
 
     protected static Task<HttpResponseData> Unauthorised(IHandlerContext ctx, CancellationToken ct)

@@ -19,6 +19,7 @@ public class NewsShowController(
     ICatalogueRenameHandler catalogueRenameHandler,
     ICatalogueIndexHandler catalogueIndexHandler,
     IPostNewsReportNewsShowMoveHandler postNewsReportNewsShowMoveHandler,
+    IPostNewsReportShowClearPreviewHandler postNewsReportShowClearPreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsShowController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -157,6 +158,24 @@ public class NewsShowController(
             ["curate"],
             request.ToClearCommand(),
             postNewsReportNewsShowMoveHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>
+    /// Look-only trial run of <see cref="ClearReports"/> with the same body (cultpodcasts/Api#412 D2): a query that
+    /// changes nothing, so the agent read permission <c>read:mcp</c> is accepted here and not on the write route.
+    /// </summary>
+    [Function("NewsShowReportsClearPreview")]
+    public Task<HttpResponseData> PreviewClearReports(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/reports/clear/preview")]
+        HttpRequestData req,
+        [FromBody] Dtos.NewsReportNewsShowMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate", "read:mcp"],
+            request.ToClearCommand(),
+            postNewsReportShowClearPreviewHandler.Handle,
             Unauthorised,
             ct);
 }
