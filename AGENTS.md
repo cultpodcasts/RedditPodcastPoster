@@ -141,6 +141,15 @@ Rules:
 - The job is named `publish-status`, not `review-gate`, so the only thing called `review-gate` is the commit status. GitHub would otherwise require a check run and a status of the same name.
 - Follow-on after merge (needs Jon's OK): require `review-gate` on `main`, with its source pinned to **GitHub Actions** (the app that posts the status), not "any source".
 
+### When Claude takes part in a review (cultpodcasts/RedditPodcastPoster#2158)
+
+A Claude review run posts two visible comment lines, each on its own line, with the same trust and rendering rules as the verdict:
+
+- `Claude review started on head <full 40-char sha>` before its reviewers start.
+- `Claude review complete on head <full 40-char sha>` once its findings are posted as review threads.
+
+After a start the gate is red until a later completion, and then until the acceptable verdict that counts is no older than that completion. Without these lines the gate behaves as before, so reviews without Claude are unaffected. To release an abandoned run, post the completion line saying it was abandoned, then a fresh verdict. `/ship` and a hand-run `/code-review` do not post these lines; their inline comments are still covered by the review thread rule.
+
 ## Linking PRs to tickets (HARD)
 
 - Every PR for a ticket links it with a **closing keyword** so it shows under the issue's **Development** panel: same repo `Closes #N`; another repo `Closes cultpodcasts/<repo>#N` (e.g. Api / website companions of an RPP ticket: `Closes cultpodcasts/RedditPodcastPoster#N`). Do **not** use `Refs` for the ticket a PR delivers — `Refs` PRs are invisible under Development.
