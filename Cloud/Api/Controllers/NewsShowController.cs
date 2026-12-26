@@ -20,6 +20,7 @@ public class NewsShowController(
     ICatalogueIndexHandler catalogueIndexHandler,
     IPostNewsReportNewsShowMoveHandler postNewsReportNewsShowMoveHandler,
     IPostNewsReportShowClearPreviewHandler postNewsReportShowClearPreviewHandler,
+    IPostNewsShowCreatePreviewHandler postNewsShowCreatePreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsShowController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -38,6 +39,24 @@ public class NewsShowController(
             // A missing body binds to null: an empty command is refused by the service as "name is required" (400).
             request?.ToModel() ?? new NewsShowCreateCommand(),
             postNewsShowCreateHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>
+    /// Look-only trial run of <see cref="Create"/> with the same body (cultpodcasts/Api#501): a query that changes
+    /// nothing, so the agent read permission <c>read:mcp</c> is accepted here and not on the write route.
+    /// </summary>
+    [Function("NewsShowCreatePreview")]
+    public Task<HttpResponseData> PreviewCreate(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/preview")]
+        HttpRequestData req,
+        [FromBody] Dtos.NewsShowCreateRequest request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate", "read:mcp"],
+            request?.ToModel() ?? new NewsShowCreateCommand(),
+            postNewsShowCreatePreviewHandler.Handle,
             Unauthorised,
             ct);
 
