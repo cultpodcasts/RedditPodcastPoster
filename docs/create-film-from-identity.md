@@ -82,6 +82,14 @@ A command returns an acknowledgement, not the film: **202** `{ filmId, name }`. 
 | 503 | `error`, `retryable: true`: TMDB could not be read for an IMDb id sent alone. Nothing written |
 | 500 | `failureIndexing`, `filmId`, `name` when the search push failed |
 
+## Title lookup from an id (#2121)
+
+`POST catalogue/identity/lookup` (`curate`, writes nothing) takes `{ "kind": "Film", "imdbId" }` or
+`{ "kind": "Film", "tmdbId" }` with no `title`, for the New film dialog. It answers `Matched` with `title` and `ids`
+(`imdbId`, `tmdbId`, `release`), or `NoMatch` with a `message`. An IMDb id TMDB does not have takes its title from
+IMDb under the same film-type rule as creating a film. A failed TMDB read is **503** `retryable: true`, never
+`NoMatch`. Both ids, or a malformed id, are **400**.
+
 ## Companions (not in this PR)
 
 - Api Worker: proxy route and OpenAPI entry, following the move-to-film and trailer-attach routes.

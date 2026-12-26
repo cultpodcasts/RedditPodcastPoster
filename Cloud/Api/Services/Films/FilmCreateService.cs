@@ -220,8 +220,7 @@ public partial class FilmCreateService(
         string imdbId,
         CancellationToken cancellationToken)
     {
-        var suggestions = await imdb.SuggestAsync(imdbId, cancellationToken);
-        var match = suggestions.FirstOrDefault(x => string.Equals(x.ImdbId, imdbId, StringComparison.Ordinal));
+        var match = await ImdbFilmLookup.FindAsync(imdb, imdbId, cancellationToken);
         if (match is null)
         {
             logger.LogWarning(
@@ -231,13 +230,12 @@ public partial class FilmCreateService(
                 Error: "Neither TMDB nor IMDb returned a film for that IMDb id"), null);
         }
 
-        if (!match.IsFilm && match.Type is not ("tvSpecial" or "short" or "video"))
+        if (!ImdbFilmLookup.IsFilmType(match))
         {
             return (BadRequest($"That IMDb id is not a film (IMDb type: {match.Type ?? "unknown"})"), null);
         }
 
-        return (null, new TmdbMovieMetadata(
-            0, match.Title, null, null, null, null, null, [], ReleaseYear: match.Year));
+        return (null, ImdbFilmLookup.ToMetadata(match));
     }
 
     private async Task<FilmCreateResult> CreateFromTitleAsync(
