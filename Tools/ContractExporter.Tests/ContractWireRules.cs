@@ -59,6 +59,8 @@ public class ContractWireRules
                 "NewsReportDto",
                 "NewsReportNewsShowMoveRequest",
                 "NewsReportNewsShowMoveResponse",
+                "NewsReportShowClearPreviewItem",
+                "NewsReportShowClearPreviewResponse",
                 "NewsShowDto",
                 "PodcastChangeRequest",
                 "PodcastMergeActionDto",
