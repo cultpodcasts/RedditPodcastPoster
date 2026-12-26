@@ -61,29 +61,31 @@ public partial class HboMaxShowEpisodeReader(IHttpClientFactory httpClientFactor
         var incomplete = new List<int>();
         foreach (var season in seasons)
         {
-            var listed = season.Episodes;
-            if (listed.Count == 0)
+            var listed = season;
+            if (listed.Episodes.Count == 0)
             {
                 var (seasonPage, _) = await Fetch(client, new Uri($"{show}/s{season.SeasonNumber}"), cancellationToken);
-                listed = seasonPage is null
-                    ? []
-                    : HboMaxShowPageParser.Parse(seasonPage)
-                        .FirstOrDefault(x => x.SeasonNumber == season.SeasonNumber)?.Episodes ?? [];
+                listed = (seasonPage is null ? [] : HboMaxShowPageParser.Parse(seasonPage))
+                    .FirstOrDefault(x => x.SeasonNumber == season.SeasonNumber) ?? season;
             }
 
-            if (listed.Count == 0 || listed.Count < season.DeclaredEpisodes)
-            {
-                incomplete.Add(season.SeasonNumber);
-            }
-
-            foreach (var episode in listed)
+            var kept = 0;
+            foreach (var episode in listed.Episodes)
             {
                 // A link must stay on the site the show page was read from.
                 if (Uri.TryCreate(show, episode.Path, out var url) && url.Host == show.Host &&
                     url.Scheme == Uri.UriSchemeHttps)
                 {
                     episodes.Add(new HboMaxListedEpisode(season.SeasonNumber, episode.EpisodeNumber, episode.Title, url));
+                    kept++;
                 }
+            }
+
+            // Counted from the entries kept: a dropped entry must not leave its season looking complete.
+            var expected = Math.Max(listed.ListedEntries, season.DeclaredEpisodes ?? 0);
+            if (kept == 0 || kept < expected)
+            {
+                incomplete.Add(season.SeasonNumber);
             }
         }
 
@@ -98,6 +100,13 @@ public partial class HboMaxShowEpisodeReader(IHttpClientFactory httpClientFactor
         try
         {
             using var response = await client.GetAsync(url, cancellationToken);
+            // The client follows redirects, so the address answered for is checked as well as the one asked for.
+            var answered = response.RequestMessage?.RequestUri ?? url;
+            if (!IsShowPage(answered))
+            {
+                return (null, $"'{url}' redirected to '{answered}', which is not a HBO Max show page.");
+            }
+
             return response.StatusCode == HttpStatusCode.OK
                 ? (await response.Content.ReadAsStringAsync(cancellationToken), null)
                 : (null, $"'{url}' answered {(int)response.StatusCode}.");

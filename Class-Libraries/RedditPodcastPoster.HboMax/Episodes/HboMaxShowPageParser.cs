@@ -6,8 +6,15 @@ namespace RedditPodcastPoster.HboMax.Episodes;
 /// <summary>An episode a HBO Max show page lists. <see cref="Path"/> is the page's own <c>episodeUrl</c>.</summary>
 public sealed record HboMaxPageEpisode(int EpisodeNumber, string Title, string Path);
 
-/// <summary>A season the page names. A show page carries the episodes of one season only; the others are empty.</summary>
-public sealed record HboMaxPageSeason(int SeasonNumber, int? DeclaredEpisodes, IReadOnlyList<HboMaxPageEpisode> Episodes);
+/// <summary>
+/// A season the page names. A show page carries the episodes of one season only; the others are empty.
+/// <see cref="ListedEntries"/> counts the entries on the page, including any that could not be read.
+/// </summary>
+public sealed record HboMaxPageSeason(
+    int SeasonNumber,
+    int? DeclaredEpisodes,
+    int ListedEntries,
+    IReadOnlyList<HboMaxPageEpisode> Episodes);
 
 /// <summary>
 /// Reads the seasons and episodes a public HBO Max show or season page embeds in <c>__NEXT_DATA__</c> (#1811).
@@ -61,7 +68,8 @@ public static partial class HboMaxShowPageParser
             // The page holds the same season more than once; keep the fullest copy.
             if (!seasons.TryGetValue(number, out var held) || episodes.Count > held.Episodes.Count)
             {
-                seasons[number] = new HboMaxPageSeason(number, Number(element, "numberOfEpisodes"), episodes);
+                seasons[number] = new HboMaxPageSeason(
+                    number, Number(element, "numberOfEpisodes"), list.GetArrayLength(), episodes);
             }
         }
 

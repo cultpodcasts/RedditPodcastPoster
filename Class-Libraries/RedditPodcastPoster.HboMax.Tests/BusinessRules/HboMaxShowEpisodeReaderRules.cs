@@ -119,5 +119,40 @@ public class HboMaxShowEpisodeReaderRules
 
         // Assert
         result.Episodes.Should().BeEmpty();
+        result.IncompleteSeasons.Should().Equal(1);
+    }
+
+    [Fact(DisplayName = "An entry that cannot be read leaves its season incomplete even with no declared count.")]
+    public async Task unreadable_entry_is_reported()
+    {
+        // Arrange
+        var sut = Sut(new Dictionary<string, string>
+        {
+            [_showUrl] = Page((1, 0, [Episode(_showPath, 1, 1, _fixture.CreateTitle()), new { episodeNumber = 2 }]))
+        });
+
+        // Act
+        var result = await sut.Read(new Uri(_showUrl), CancellationToken.None);
+
+        // Assert
+        result.Episodes.Should().ContainSingle();
+        result.IncompleteSeasons.Should().Equal(1);
+    }
+
+    [Fact(DisplayName = "A show page that redirects away from HBO Max is not read.")]
+    public async Task redirect_away_is_unreadable()
+    {
+        // Arrange
+        var sut = new HboMaxShowEpisodeReader(Factory(
+            new Dictionary<string, string> { [_showUrl] = Page((1, 1, [Episode(_showPath, 1, 1, _fixture.CreateTitle())])) },
+            _requested,
+            answeredFrom: new Uri($"https://example.com{_showPath}")));
+
+        // Act
+        var result = await sut.Read(new Uri(_showUrl), CancellationToken.None);
+
+        // Assert
+        result.Error.Should().NotBeNull();
+        result.Episodes.Should().BeEmpty();
     }
 }

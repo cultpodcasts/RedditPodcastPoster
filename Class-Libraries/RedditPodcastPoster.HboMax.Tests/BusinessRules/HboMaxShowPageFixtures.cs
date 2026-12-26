@@ -42,13 +42,16 @@ internal static class HboMaxShowPageFixtures
                JsonSerializer.Serialize(data) + "</script></html>";
     }
 
-    public static IHttpClientFactory Factory(IReadOnlyDictionary<string, string> pages, List<string> requested)
+    /// <summary><paramref name="answeredFrom"/> stands for the address a followed redirect ended at.</summary>
+    public static IHttpClientFactory Factory(
+        IReadOnlyDictionary<string, string> pages, List<string> requested, Uri? answeredFrom = null)
     {
-        var client = new HttpClient(new PageHandler(pages, requested));
+        var client = new HttpClient(new PageHandler(pages, requested, answeredFrom));
         return Mock.Of<IHttpClientFactory>(x => x.CreateClient(It.IsAny<string>()) == client);
     }
 
-    private sealed class PageHandler(IReadOnlyDictionary<string, string> pages, List<string> requested)
+    private sealed class PageHandler(
+        IReadOnlyDictionary<string, string> pages, List<string> requested, Uri? answeredFrom)
         : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
@@ -57,7 +60,11 @@ internal static class HboMaxShowPageFixtures
             var url = request.RequestUri!.ToString();
             requested.Add(url);
             return Task.FromResult(pages.TryGetValue(url, out var page)
-                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(page) }
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(page),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, answeredFrom ?? request.RequestUri)
+                }
                 : new HttpResponseMessage(HttpStatusCode.NotFound));
         }
     }

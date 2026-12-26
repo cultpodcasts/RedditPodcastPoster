@@ -64,6 +64,12 @@ public class Processor(
         }
 
         var result = await resolver.Apply(plan, cancellationToken);
+        if (result.Refused is not null)
+        {
+            Console.WriteLine($"Nothing written: {result.Refused} Run again when the pages can be read.");
+            return 2;
+        }
+
         Console.WriteLine($"  linked={result.Linked} skipped={result.Skipped} failed={result.Failed}");
         return result.Failed > 0 ? 2 : 0;
     }

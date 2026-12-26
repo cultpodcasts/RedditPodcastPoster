@@ -2,7 +2,6 @@ using System.Text;
 using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
-using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
 
 namespace RedditPodcastPoster.HboMax.Episodes;
 
@@ -30,14 +29,18 @@ public sealed record HboMaxLinkPlan(
     IReadOnlyList<HboMaxListedEpisode> NotStored,
     IReadOnlyList<int> IncompleteSeasons);
 
-public sealed record HboMaxLinkApplyResult(int Linked, int Skipped, int Failed);
+/// <summary><see cref="Refused"/> says why nothing was written.</summary>
+public sealed record HboMaxLinkApplyResult(int Linked, int Skipped, int Failed, string? Refused = null);
 
 public interface IHboMaxEpisodeLinkResolver
 {
     /// <summary>Reads only: which stored episodes would get which HBO Max link.</summary>
     Task<HboMaxLinkPlan> Plan(TvShow show, CancellationToken cancellationToken);
 
-    /// <summary>Adds the planned links. An episode that changed, went, or gained a link meanwhile is left alone.</summary>
+    /// <summary>
+    /// Adds the planned links. An episode that changed, went, or gained a link meanwhile is left alone. Nothing is
+    /// written when a season could not be read in full: a title seen once may then not be the only one.
+    /// </summary>
     Task<HboMaxLinkApplyResult> Apply(HboMaxLinkPlan plan, CancellationToken cancellationToken);
 }
 
@@ -120,6 +123,12 @@ public sealed class HboMaxEpisodeLinkResolver(
     public async Task<HboMaxLinkApplyResult> Apply(HboMaxLinkPlan plan, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plan);
+        if (plan.IncompleteSeasons.Count > 0)
+        {
+            return new HboMaxLinkApplyResult(0, 0, 0,
+                $"Not every episode could be read for season(s) {string.Join(", ", plan.IncompleteSeasons)}.");
+        }
+
         int linked = 0, skipped = 0, failed = 0;
         foreach (var match in plan.Matches)
         {
@@ -133,8 +142,9 @@ public sealed class HboMaxEpisodeLinkResolver(
 
             var services = ServiceLinkMap.CloneWithoutNulls(read.Item.Services) ??
                            new Dictionary<string, ServiceLink>();
-            var key = StreamingServiceCatalog.TryResolveKey(match.Listed.Url) ?? ServiceKey;
-            services[key] = new ServiceLink { Url = match.Listed.Url };
+            // The key HasLink reads, so the guard and the write cannot disagree. Resolving a key from the URL would
+            // need the streaming catalogue, which this console does not load.
+            services[ServiceKey] = new ServiceLink { Url = match.Listed.Url };
             var outcome = await episodes.PatchFields(
                 plan.Show.Id,
                 match.EpisodeId,

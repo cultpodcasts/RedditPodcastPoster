@@ -3,6 +3,7 @@ using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.HboMax.Episodes;
+using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -157,7 +158,30 @@ public class HboMaxEpisodeLinkResolverRules
         result.Should().Be(new HboMaxLinkApplyResult(1, 0, 0));
         patch!.SetYouTubeId.Should().BeFalse();
         patch.Services!["discoveryPlus"].Url.Should().Be(other.Url);
-        patch.Services[HboMaxEpisodeLinkResolver.ServiceKey].Url.Should().Be(listed.Url);
+        patch.Services[StreamingServiceWire.ToKey(StreamingService.HboMax)].Url.Should().Be(listed.Url);
+    }
+
+    [Fact(DisplayName =
+        "Nothing is written when a season could not be read in full, since a title may not be the only one.")]
+    public async Task apply_refuses_an_incomplete_listing()
+    {
+        // Arrange
+        Stored("Pilot");
+        Listed("Pilot");
+        _mocker.GetMock<IHboMaxShowEpisodeReader>()
+            .Setup(x => x.Read(It.IsAny<Uri>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new HboMaxShowEpisodes(_listed, [2]));
+        var sut = Sut();
+        var plan = await sut.Plan(_show, CancellationToken.None);
+
+        // Act
+        var result = await sut.Apply(plan, CancellationToken.None);
+
+        // Assert
+        result.Linked.Should().Be(0);
+        result.Refused.Should().Contain("2");
+        _mocker.GetMock<ITvShowEpisodeRepository>().Verify(x => x.GetByTvShowId(_show.Id), Times.Once);
+        _mocker.GetMock<ITvShowEpisodeRepository>().VerifyNoOtherCalls();
     }
 
     [Fact(DisplayName = "An episode that gained a link after planning is not written.")]
