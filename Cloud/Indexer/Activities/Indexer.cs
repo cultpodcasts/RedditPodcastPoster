@@ -10,6 +10,7 @@ using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Updaters;
 using RedditPodcastPoster.PodcastServices.YouTube.Quota;
+using RedditPodcastPoster.Persistence.Diagnostics;
 
 namespace Indexer.Activities;
 
@@ -42,6 +43,7 @@ public class Indexer(
             "{nameofIndexer} initiated. task-activity-context-instance-id: '{contextInstanceId}'. Pass: {indexerContextWrapperPass}.",
             nameof(Indexer), functionContext.InvocationId, indexerContextWrapper.Pass);
         var indexerContext = indexerContextWrapper.IndexerContext;
+        using var writes = PlayableWriteProbe.Begin(nameof(Indexer), logger);
 
         if (indexerContext.IndexIds == null)
         {
