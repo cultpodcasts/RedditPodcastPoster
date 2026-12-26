@@ -248,7 +248,7 @@ How they meet:
 
 Deploy order across repos: **RPP, then Api, then website**. Each slice reaches Ready For Review alone.
 
-0. **RPP: probe (read-only):** `PlayableWriteProbe` at the persistence layer: saves, no-op candidates and RU per task, Warning-level, stable prefix. No behaviour change. It also reports the most-written ids per task (see the 2 MB limit). Depends on nothing.
+0. **RPP: probe (read-only, built in #2147):** `PlayableWriteProbe` at the persistence layer: saves, no-op candidates and RU per task, Warning-level, stable prefix. No behaviour change. It also reports the most-written ids per task (see the 2 MB limit): the line names the five items written most in that pass, so the figure across passes is summed from the lines. Depends on nothing.
 1. **RPP: no-op skip (D9):** the shared compare-and-skip in the four repositories (and the parent writes that cascade through `ParentMetadataVersion`), with business-rules tests ("a save that changes nothing does not write and does not move _ts"). Depends on slice 0 for the measured fraction (not for the code). Re-check the risk list including a grep of refresh-by-resave callers.
 1a. **RPP, then Api, then website: "nothing changed" outcome (D10)** for curator edits, plus the website audit of forms that send whole records. Depends on slice 1.
 2. **RPP: actor plumbing:** `IAuditActorAccessor`, the task-name constants, every host sets its actor, a test that every host registers one. Add a `ClientPrincipal` accessor for the M2M `azp` / `client_id` claim (only `Subject` and `HasScope` exist today) with a real-shaped M2M token test. Depends on nothing; can run beside slice 1.
