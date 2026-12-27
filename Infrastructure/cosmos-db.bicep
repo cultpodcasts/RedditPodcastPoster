@@ -280,6 +280,45 @@ resource episodeLookupMissesContainer 'Microsoft.DocumentDB/databaseAccounts/sql
   }
 }
 
+// Parent merge (#1921, docs/merge-podcasts-command-design.md): job status (7-day per-item ttl) and the rows saved before
+// a merge writes (90-day per-item ttl, partitioned by merge id). The saved document is not indexed.
+resource parentMergeJobsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'ParentMergeJobs'
+  properties: {
+    resource: {
+      id: 'ParentMergeJobs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
+resource parentMergeBackupsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'ParentMergeBackups'
+  properties: {
+    resource: {
+      id: 'ParentMergeBackups'
+      partitionKey: {
+        paths: ['/mergeId']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+      indexingPolicy: {
+        indexingMode: 'consistent'
+        includedPaths: [{ path: '/*' }]
+        excludedPaths: [{ path: '/document/*' }]
+      }
+    }
+    options: {}
+  }
+}
+
 // Curator-facing podcast kind-transfer job status (#1665): one doc per source podcast (id = ParentKindTransferJob.IdFor).
 // Opt-in TTL (defaultTtl -1): every job document carries its own 7-day `ttl` (604800 s), refreshed on each write.
 // Dedicated container so short-lived operational status stays out of LookUps. The single-flight lock marker

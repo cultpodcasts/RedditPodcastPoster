@@ -181,6 +181,12 @@ public static class ServiceCollectionExtensions
                     new ParentKindTransferJobStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentKindTransferJobsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentKindTransferJobStore>>()))
+                .AddSingleton<IParentMergeJobStore>(s =>
+                    new ParentMergeJobStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentMergeJobsContainer()))
+                .AddSingleton<IParentMergeBackupStore>(s =>
+                    new ParentMergeBackupStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentMergeBackupsContainer()))
                 .AddSingleton<IBacklogConfirmJobStore>(s =>
                     new BacklogConfirmJobStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateBacklogConfirmJobsContainer(),

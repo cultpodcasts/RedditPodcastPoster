@@ -158,6 +158,18 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.BacklogConfirmJobsContainer)} must not be blank when set (config key: cosmosdb__BacklogConfirmJobsContainer; omit it to use '{CosmosDbSettings.DefaultBacklogConfirmJobsContainer}').");
         }
 
+        if (string.IsNullOrWhiteSpace(options.ParentMergeJobsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.ParentMergeJobsContainer)} must not be blank when set (config key: cosmosdb__ParentMergeJobsContainer; omit it to use '{CosmosDbSettings.DefaultParentMergeJobsContainer}').");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.ParentMergeBackupsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.ParentMergeBackupsContainer)} must not be blank when set (config key: cosmosdb__ParentMergeBackupsContainer; omit it to use '{CosmosDbSettings.DefaultParentMergeBackupsContainer}').");
+        }
+
         if (string.IsNullOrWhiteSpace(options.DiscoveryIdentityHoldsContainer))
         {
             return ValidateOptionsResult.Fail(

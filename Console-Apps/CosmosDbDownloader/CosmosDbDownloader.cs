@@ -32,6 +32,7 @@ public class CosmosDbDownloader(
     IStagedSubmissionRepository stagedSubmissionRepository,
     IDiscoverySubmissionsRepository discoverySubmissionsRepository,
     IFileKeyClaimBackupReader fileKeyClaimReader,
+    IParentMergeBackupStore parentMergeBackupStore,
     IJsonSerializerOptionsProvider jsonSerializerOptionsProvider)
 {
     private const string FileExtension = ".json";
@@ -160,6 +161,11 @@ public class CosmosDbDownloader(
                 if (selection.FileKeyClaims)
                 {
                     downloads.Add(DownloadFileKeyClaims(ctx.AddTask("FileKeyClaims")));
+                }
+
+                if (selection.ParentMergeBackups)
+                {
+                    downloads.Add(DownloadParentMergeBackups(ctx.AddTask("ParentMergeBackups")));
                 }
 
                 await Task.WhenAll(downloads);
@@ -441,6 +447,29 @@ public class CosmosDbDownloader(
         }
 
         await DownloadFileKeyed(progress, stagedSubmissionRepository, "stagedsubmission", item => item.Id.ToString());
+    }
+
+    /// <summary>
+    /// Rows saved before a parent merge (#1921), one file per merge and item. The container is created by IaC after
+    /// this code can ship, so a missing container is skipped with a warning.
+    /// </summary>
+    private async Task DownloadParentMergeBackups(ProgressTask progress)
+    {
+        if (await OptionalContainer.CountOrNullWhenMissing(parentMergeBackupStore.Count) is null)
+        {
+            AnsiConsole.MarkupLine(
+                "[yellow]ParentMergeBackups container not found; skipped (it is created by the infrastructure deploy).[/]");
+            progress.Increment(1);
+            progress.StopTask();
+            return;
+        }
+
+        await DownloadFileKeyed(
+            progress,
+            () => parentMergeBackupStore.Count(),
+            parentMergeBackupStore.GetAll(),
+            "parentmergebackup",
+            row => $"{row.MergeId}_{row.Id}");
     }
 
     /// <summary>
