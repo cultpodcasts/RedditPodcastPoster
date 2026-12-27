@@ -53,6 +53,32 @@ public class FindMatchRules
         incoming.Id.Should().Be(incomingId);
     }
 
+    [Fact(DisplayName =
+        "Two stored episodes that match equally well are reported as ambiguous with no match, so a preview cannot " +
+        "name the wrong one.")]
+    public void equal_matches_are_ambiguous()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var spotifyId = _fixture.CreateSpotifyId();
+        var title = _fixture.CreateTitle();
+        var length = _fixture.CreateDuration();
+        var release = DomainTestFixture.UtcAtTime(-30, _fixture.CreateNonMidnightTimeOfDay());
+        Episode Copy() => _fixture.CreateStoredEpisode(podcast, e =>
+        {
+            e.Title = title;
+            e.Length = length;
+            e.ReleaseUtc = release;
+            EpisodeServicePresence.SetSpotifyIdentity(e, spotifyId);
+        });
+
+        // Act
+        var lookup = Merger().FindMatch(podcast, Copy(), [Copy(), Copy()]);
+
+        // Assert
+        lookup.Should().Be(new EpisodeMatchLookup(null, true));
+    }
+
     [Fact(DisplayName = "An episode with nothing stored to match is new, not ambiguous.")]
     public void nothing_to_match()
     {

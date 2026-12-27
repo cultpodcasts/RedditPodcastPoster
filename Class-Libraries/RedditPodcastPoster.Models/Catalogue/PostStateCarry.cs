@@ -19,6 +19,19 @@ namespace RedditPodcastPoster.Models.Catalogue;
 /// </summary>
 public static class PostStateCarry
 {
+    /// <summary>
+    /// True when <paramref name="item"/> holds state that <see cref="Carry"/> would move: it was posted to Reddit, X or
+    /// Bluesky. A skip reason alone is not a post (#1911).
+    /// </summary>
+    public static bool HasPostState(IPromotable item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return item.Posted || HasTweet(item) || item.BlueskyPosted;
+    }
+
+    private static bool HasTweet(IPromotable item) =>
+        item.OldTweeted == true || !string.IsNullOrWhiteSpace(item.TweetPost);
+
     /// <summary>Carries <paramref name="source"/>'s state onto <paramref name="target"/>. True when the target changed.</summary>
     public static bool Carry(IPromotable source, IPromotable target)
     {
@@ -32,7 +45,7 @@ public static class PostStateCarry
             changed = true;
         }
 
-        if (source.OldTweeted == true || !string.IsNullOrWhiteSpace(source.TweetPost))
+        if (HasTweet(source))
         {
             var targetWasTweeted = target.Tweeted;
             if (string.IsNullOrWhiteSpace(target.TweetPost) && !string.IsNullOrWhiteSpace(source.TweetPost))
