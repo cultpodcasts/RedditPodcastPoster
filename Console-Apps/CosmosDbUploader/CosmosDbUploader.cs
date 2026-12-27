@@ -57,7 +57,7 @@ public class CosmosDbUploader(
         foreach (var episode in ReadFiles<Episode>("episode"))
         {
             logger.LogInformation("Uploading episode '{Id}'.", episode.Id);
-            await episodeRepository.Save(episode);
+            await episodeRepository.Restore(episode);
         }
     }
 

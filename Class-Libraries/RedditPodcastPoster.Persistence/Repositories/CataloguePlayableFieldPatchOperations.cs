@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Azure.Cosmos;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Persistence.Providers;
+using RedditPodcastPoster.Persistence.Writes;
 
 namespace RedditPodcastPoster.Persistence.Repositories;
 
@@ -52,7 +54,10 @@ public static class CataloguePlayableFieldPatchOperations
         string id,
         PartitionKey partitionKey,
         string ifMatchETag,
-        CataloguePlayableFieldPatch patch)
+        CataloguePlayableFieldPatch patch,
+        IPlayableWritePolicy? audit = null,
+        string? kind = null,
+        Guid itemId = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ifMatchETag);
         if (patch.IsEmpty)
@@ -69,6 +74,21 @@ public static class CataloguePlayableFieldPatchOperations
 
         try
         {
+            if (audit?.Enabled == true &&
+                await StoredDocument.Read(container, id, partitionKey) is { } stored &&
+                stored.TryGetProperty("_etag", out var etag) && etag.GetString() == ifMatchETag)
+            {
+                if (!audit.TryAppend(stored, Changes(patch), kind!, itemId, out var log))
+                {
+                    return CataloguePlayablePatchOutcome.Patched;
+                }
+
+                if (log is not null)
+                {
+                    operations = [..operations, PatchOperation.Set("/auditLog", log)];
+                }
+            }
+
             await container.PatchItemAsync<object>(
                 id,
                 partitionKey,
@@ -88,6 +108,24 @@ public static class CataloguePlayableFieldPatchOperations
         {
             return CataloguePlayablePatchOutcome.Conflict;
         }
+    }
+
+    /// <summary>The patch as top-level members, a null value being a removal.</summary>
+    private static Dictionary<string, JsonNode?> Changes(CataloguePlayableFieldPatch patch)
+    {
+        var options = new JsonSerializerOptionsProvider().GetJsonSerializerOptions();
+        var changes = new Dictionary<string, JsonNode?>();
+        if (patch.SetServices)
+        {
+            changes["services"] = JsonSerializer.SerializeToNode(patch.Services, options);
+        }
+
+        if (patch.SetYouTubeId)
+        {
+            changes["youTubeId"] = JsonSerializer.SerializeToNode(patch.YouTubeId, options);
+        }
+
+        return changes;
     }
 
     internal static async Task<ETagged<T>?> ReadWithETag<T>(Container container, string id, PartitionKey partitionKey)
