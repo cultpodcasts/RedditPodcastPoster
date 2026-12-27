@@ -249,6 +249,24 @@ public class DiscoveryKindSuggesterPodcastCarriesFilmsRules
         mocker.GetMock<IPodcastRepository>().Verify(x => x.Save(holder), Times.Once);
     }
 
+    [Theory(DisplayName =
+        "A result is on a film podcast only when the podcast holding it is flagged carriesFilms, because only then is the curator asked whether it is a film (#2058).")]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(null, false)]
+    public async Task film_podcast_is_the_flagged_holder(bool? flag, bool expected)
+    {
+        // Arrange
+        var mocker = Setup(Holder(carriesFilms: flag), out _);
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var onFilmPodcast = await suggester.IsOnFilmPodcastAsync(Result("Holy Hell"));
+
+        // Assert
+        onFilmPodcast.Should().Be(expected);
+    }
+
     [Fact(DisplayName =
         "RememberKeptAsPodcastAsync saves nothing when no catalogue film was offered, because there is no film and podcast pair to remember (#1938).")]
     public async Task keep_as_podcast_without_a_film_offer_saves_nothing()

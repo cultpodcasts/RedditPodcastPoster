@@ -4,8 +4,9 @@ using Api.Contracts;
 namespace Api.Dtos;
 
 /// <summary>
-/// Query read model of <c>GET episode/{podcastId}/{episodeId}/film-candidates</c> (#2058): existing films ranked for
-/// one episode, best first.
+/// Query read model of <c>GET episode/{podcastId}/{episodeId}/film-candidates</c> and
+/// <c>GET DiscoveryCuration/{resultId}/film-candidates</c> (#2058): existing films ranked for one episode or discovery
+/// result, best first.
 /// </summary>
 [ExportContract]
 public sealed class FilmCandidatesResponse
@@ -23,6 +24,14 @@ public sealed class FilmCandidatesResponse
     [JsonPropertyName("films")]
     [JsonPropertyOrder(30)]
     public FilmCandidateDto[] Films { get; init; } = [];
+
+    /// <summary>
+    /// Only for a discovery result: whether it belongs to a podcast that carries films, so the curator is asked.
+    /// </summary>
+    [JsonPropertyName("carriesFilms")]
+    [JsonPropertyOrder(40)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CarriesFilms { get; init; }
 }
 
 [ExportContract]
