@@ -219,6 +219,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IFilmService, FilmService>()
             .AddScoped<IGetFilmHandler, GetFilmHandler>()
             .AddScoped<IGetFilmCandidatesHandler, GetFilmCandidatesHandler>()
+            .AddScoped<IGetDiscoveryFilmCandidatesHandler, GetDiscoveryFilmCandidatesHandler>()
             .AddScoped<IPostFilmHandler, PostFilmHandler>()
             .AddScoped<IFilmCreateService, FilmCreateService>()
             .AddScoped<IPostFilmCreateHandler, PostFilmCreateHandler>()

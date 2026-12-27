@@ -156,6 +156,14 @@ A video on a YouTube channel shared by several playlist-scoped podcasts, none of
 
 ---
 
+### GET `DiscoveryCuration/{resultId}/film-candidates`
+
+Query, `curate`: existing films ranked for one result in the queue (#2058), for the "Is this a film?" step of review. Query string: `q` (text, or a film, IMDb or TMDB id; blank uses the result's title) and `limit` (default 10, at most 200). Same body as the episode route `GET episode/{podcastId}/{episodeId}/film-candidates`, plus `carriesFilms`: true when the result is held by podcasts that all carry films and is not routed to a news organisation, news show or TV show. With nothing typed and `carriesFilms` false, no films are searched and `films` is empty. 404 when the result is not in the unprocessed queue.
+
+To attach the result to a film the curator picks, submit it with `kindDecisions[resultId] = "select"` and `selectedKindKeys[resultId] = "catalogue:film:<filmId>"`.
+
+---
+
 ### POST `DiscoveryCuration/submit-outcome`
 
 **CQRS query** (POST-with-body; no GET). Reads durable per-result stamps after Save so the UI can reconcile a lost HTTP response without re-ingesting. Does **not** change Cosmos state.
