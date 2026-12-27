@@ -94,6 +94,12 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public Service? PrimaryPostService { get; set; }
 
+    /// <summary>Set on a podcast removed by a merge (#1921): the podcast its episodes went to.</summary>
+    [JsonPropertyName("mergedInto")]
+    [JsonPropertyOrder(89)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? MergedInto { get; set; }
+
     [JsonPropertyName("spotifyId")]
     [JsonPropertyOrder(90)]
     public string SpotifyId { get; set; } = string.Empty;

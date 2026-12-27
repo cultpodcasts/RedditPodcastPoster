@@ -17,6 +17,7 @@ public class PodcastKindTransferEnqueueService(
     IParentKindTransferLockStore lockStore,
     IParentKindTransferJobStore jobStore,
     IPodcastKindTransferQueue queue,
+    IParentMergeLockStore mergeLocks,
     TimeProvider timeProvider,
     ILogger<PodcastKindTransferEnqueueService> logger) : IPodcastKindTransferEnqueueService
 {
@@ -47,6 +48,12 @@ public class PodcastKindTransferEnqueueService(
         {
             return new PodcastKindTransferEnqueueResult(
                 PodcastKindTransferEnqueueStatus.AlreadyRunning, podcastId, running.TargetKind, running.EnqueuedUtc);
+        }
+
+        if (await PodcastMergeClaim.IsHeld(mergeLocks, podcastId, now))
+        {
+            return new PodcastKindTransferEnqueueResult(
+                PodcastKindTransferEnqueueStatus.AlreadyRunning, podcastId, targetKind);
         }
 
         var job = new ParentKindTransferJob

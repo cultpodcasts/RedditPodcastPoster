@@ -565,7 +565,7 @@ public class PodcastMergePreviewServiceRules
             "SpotifyEpisodesQueryIsExpensive", "SpotifyEpisodeCount", "AppleEpisodeCount",
             "YouTubePlaylistOwnerChannelId", "YouTubePlaylistIdHistory", "YouTubePlaylistQueryIsExpensive",
             "YouTubeChannelSearchForbidden", "YouTubeIndexingHints", "YouTubeNotificationSubscriptionLeaseExpiry",
-            "CatalogueParentSameTitleMatching", "Description", "SortName", "LatestReleased", "LastIndexed"
+            "CatalogueParentSameTitleMatching", "Description", "SortName", "LatestReleased", "LastIndexed", "MergedInto"
         ];
         var fixture = new AutoFixture.Fixture();
         var specimens = new AutoFixture.Kernel.SpecimenContext(fixture);
