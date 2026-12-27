@@ -3,6 +3,7 @@ using System.Text.Json;
 using Api.Dtos;
 using Api.Models;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Serialization;
@@ -53,8 +54,9 @@ public class PodcastMergePreviewService(
                 .ThenBy(x => x.Id)
                 .Select(x => Plan(target, x, targetEpisodes))
                 .ToList();
+            // A conflicting row claims its target too, so the episode that could merge is not reported as clean.
             var claimedTwice = rows
-                .Where(x => x.Action == PodcastMergeActionDto.Merge)
+                .Where(x => x.TargetEpisodeId is not null)
                 .GroupBy(x => x.TargetEpisodeId)
                 .Where(x => x.Count() > 1)
                 .Select(x => x.Key)
@@ -207,7 +209,7 @@ public class PodcastMergePreviewService(
             Reason = reason,
             TargetEpisodeId = match?.Id,
             TargetTitle = match?.Title,
-            HasPostState = episode.Posted || episode.Tweeted || episode.BlueskyPosted
+            HasPostState = PostStateCarry.HasPostState(episode)
         };
 
     private static PodcastMergePreviewEpisodeDto With(
