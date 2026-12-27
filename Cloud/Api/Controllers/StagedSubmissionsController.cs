@@ -150,6 +150,34 @@ public class StagedSubmissionsController(
     }
 
     /// <summary>
+    /// What a signed-out queue URL is and what promoting it would do (#2172). The same access as promote; a query
+    /// that writes nothing.
+    /// </summary>
+    [Function("StagedSubmissionPromotePreview")]
+    public async Task<HttpResponseData> PromotePreview(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/promote/preview")]
+        HttpRequestData req,
+        [FromBody] StagedSubmissionPromoteRequest? body,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        // The flag is checked before auth, as for promote.
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        return await HandleRequest(
+            req,
+            [CuratorScope],
+            body,
+            HandlePromotePreview,
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
     /// "Add all high-confidence" (S9, #1686): commits every staged Discovery item with a High-confidence guess and a
     /// settled kind and parent. Full curators only (<c>curate</c>); a supervised curator's Adds still go to review.
     /// Answers with each item's outcome; one failure never undoes the others.
@@ -451,33 +479,12 @@ public class StagedSubmissionsController(
             return await ctx.BadRequest(new { Message = "A promote needs the caller's subject." }, ct);
         }
 
-        if (!Uri.TryCreate(body?.Url, UriKind.Absolute, out var url)
-            || (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
+        if (!TryReadPromoteUrl(body, out var url))
         {
             return await ctx.BadRequest(new { Message = "A promote needs an absolute http or https url." }, ct);
         }
 
-        // A supervised curator also holds curate. Their item is recorded as supervised, as a supervised discovery
-        // submit's is, so no direct commit (theirs or anyone's) can take it: only a supervisor's approval commits it.
-        var supervised = ctx.HasScope(SupervisedCuratorScope);
-        var submitter = new StagedSubmissionSubmitter
-        {
-            Subject = ctx.Subject,
-            Permission = supervised ? SupervisedCuratorScope : CuratorScope,
-            Supervised = supervised
-        };
-        // The options of a header-on website submit (SubmitUrlService): language and identity answers come at commit.
-        var submitOptions = new SubmitOptions(
-            null,
-            true,
-            EnforceLanguageGate: true,
-            SupportedLanguageCodes: await SupportedLanguageCodeSource.Load(lookupRepository));
-        var indexingContext = new IndexingContext
-        {
-            SkipPodcastDiscovery = false,
-            SkipExpensiveYouTubeQueries = false,
-            SkipExpensiveSpotifyQueries = false
-        };
+        var (submitter, submitOptions, indexingContext) = await PromoteInputs(ctx);
 
         StageOutcome outcome;
         try
@@ -513,6 +520,87 @@ public class StagedSubmissionsController(
                     (outcome.Guess?.Confidence ?? StagedSubmissionConfidence.Low).ToString())
                 : null,
             Message = outcome.RejectionMessage
+        }, ct);
+    }
+
+    private static bool TryReadPromoteUrl(StagedSubmissionPromoteRequest? body, out Uri url) =>
+        Uri.TryCreate(body?.Url, UriKind.Absolute, out url!)
+        && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
+
+    /// <summary>The submitter and options a promote and its preview share, so the two cannot disagree.</summary>
+    private async Task<(StagedSubmissionSubmitter, SubmitOptions, IndexingContext)> PromoteInputs(IHandlerContext ctx)
+    {
+        // A supervised curator also holds curate. Their item is recorded as supervised, as a supervised discovery
+        // submit's is, so no direct commit (theirs or anyone's) can take it: only a supervisor's approval commits it.
+        var supervised = ctx.HasScope(SupervisedCuratorScope);
+        var submitter = new StagedSubmissionSubmitter
+        {
+            Subject = ctx.Subject!,
+            Permission = supervised ? SupervisedCuratorScope : CuratorScope,
+            Supervised = supervised
+        };
+        // The options of a header-on website submit (SubmitUrlService): language and identity answers come at commit.
+        var submitOptions = new SubmitOptions(
+            null,
+            true,
+            EnforceLanguageGate: true,
+            SupportedLanguageCodes: await SupportedLanguageCodeSource.Load(lookupRepository));
+        var indexingContext = new IndexingContext
+        {
+            SkipPodcastDiscovery = false,
+            SkipExpensiveYouTubeQueries = false,
+            SkipExpensiveSpotifyQueries = false
+        };
+
+        return (submitter, submitOptions, indexingContext);
+    }
+
+    private async Task<HttpResponseData> HandlePromotePreview(
+        IHandlerContext ctx,
+        StagedSubmissionPromoteRequest? body,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(ctx.Subject))
+        {
+            return await ctx.BadRequest(new { Message = "A promote preview needs the caller's subject." }, ct);
+        }
+
+        if (!TryReadPromoteUrl(body, out var url))
+        {
+            return await ctx.BadRequest(new { Message = "A promote preview needs an absolute http or https url." }, ct);
+        }
+
+        var (submitter, submitOptions, indexingContext) = await PromoteInputs(ctx);
+        var preview = await stagedSubmissionService.PreviewPromoted(url, submitter, indexingContext, submitOptions, ct);
+        if (preview.Failure != null)
+        {
+            logger.LogWarning(preview.Failure, "Promote preview of '{Url}' could not read everything.", url);
+        }
+
+        return await ctx.Ok(new StagedSubmissionPromotePreviewResponse
+        {
+            Outcome = preview.Outcome.ToString(),
+            Readable = preview.Readable,
+            Title = preview.Title,
+            Publisher = preview.Publisher,
+            Thumbnail = preview.Thumbnail,
+            ContentKind = Enum.TryParse<ContentKindDto>(preview.ContentKind, out var contentKind) ? contentKind : null,
+            Existing = preview.Existing is { } existing
+                ? new StagedSubmissionPromotePreviewItem
+                {
+                    Id = existing.Id, Title = existing.Title, ParentName = existing.ParentName
+                }
+                : null,
+            SubmitWouldAddLink = preview.SubmitWouldAddLink,
+            Parent = preview.Parent is { } parent
+                ? new StagedSubmissionPromotePreviewParent
+                {
+                    Mode = parent.Mode.ToString(), Kind = parent.Kind.ToString(), Id = parent.Id, Name = parent.Name
+                }
+                : null,
+            StagedSubmissionId = preview.StagedSubmissionId,
+            NeedsAnswers = preview.NeedsAnswers?.ToArray() ?? [],
+            Message = preview.Message
         }, ct);
     }
 

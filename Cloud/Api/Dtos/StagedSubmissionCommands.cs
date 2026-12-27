@@ -96,6 +96,102 @@ public sealed class StagedSubmissionPromoteOutcomeDto
     public string? Message { get; init; }
 }
 
+/// <summary>
+/// What a signed-out queue URL is, and what promoting it would do (#2172): answered by POST
+/// StagedSubmissions/promote/preview, which writes nothing.
+/// </summary>
+[ExportContract]
+public sealed class StagedSubmissionPromotePreviewResponse
+{
+    /// <summary><c>NewItem</c>, <c>AlreadyInCatalogue</c>, <c>AlreadyAwaitingReview</c>, <c>Rejected</c> or <c>Unknown</c>.</summary>
+    [JsonPropertyName("outcome")]
+    public required string Outcome { get; init; }
+
+    /// <summary>False when the link's details could not be read; <c>message</c> says why.</summary>
+    [JsonPropertyName("readable")]
+    public bool Readable { get; init; }
+
+    [JsonPropertyName("title")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; init; }
+
+    /// <summary>Podcast, show, channel or publisher name.</summary>
+    [JsonPropertyName("publisher")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Publisher { get; init; }
+
+    [JsonPropertyName("thumbnail")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Uri? Thumbnail { get; init; }
+
+    [JsonPropertyName("contentKind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public ContentKindDto? ContentKind { get; init; }
+
+    /// <summary>The stored item holding the link, for <c>AlreadyInCatalogue</c>.</summary>
+    [JsonPropertyName("existing")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionPromotePreviewItem? Existing { get; init; }
+
+    /// <summary>A direct submit would add this link to <c>existing</c>. A promote never does.</summary>
+    [JsonPropertyName("submitWouldAddLink")]
+    public bool SubmitWouldAddLink { get; init; }
+
+    /// <summary>Where a <c>NewItem</c> would be filed.</summary>
+    [JsonPropertyName("parent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionPromotePreviewParent? Parent { get; init; }
+
+    [JsonPropertyName("stagedSubmissionId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? StagedSubmissionId { get; init; }
+
+    /// <summary>Questions asked at commit: <c>language</c>, <c>identity</c>.</summary>
+    [JsonPropertyName("needsAnswers")]
+    public string[] NeedsAnswers { get; init; } = [];
+
+    [JsonPropertyName("message")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Message { get; init; }
+}
+
+[ExportContract]
+public sealed class StagedSubmissionPromotePreviewItem
+{
+    [JsonPropertyName("id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Id { get; init; }
+
+    [JsonPropertyName("title")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; init; }
+
+    [JsonPropertyName("parentName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ParentName { get; init; }
+}
+
+[ExportContract]
+public sealed class StagedSubmissionPromotePreviewParent
+{
+    /// <summary><c>Existing</c>, <c>New</c> or <c>Ambiguous</c>.</summary>
+    [JsonPropertyName("mode")]
+    public required string Mode { get; init; }
+
+    /// <summary><c>Podcast</c>, <c>TvShow</c>, <c>NewsOrganisation</c> or <c>NewsShow</c>.</summary>
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Id { get; init; }
+
+    [JsonPropertyName("name")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Name { get; init; }
+}
+
 /// <summary>Body of POST StagedSubmissions/{id}/discard (proposal §4.2). The reason is required.</summary>
 public sealed class StagedSubmissionDiscardRequest
 {
