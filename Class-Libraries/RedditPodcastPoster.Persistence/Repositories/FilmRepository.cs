@@ -16,7 +16,8 @@ namespace RedditPodcastPoster.Persistence.Repositories;
 public class FilmRepository(
     Container filmsContainer,
     ILogger<FilmRepository> logger,
-    IFileKeyClaimStore fileKeyClaims)
+    IFileKeyClaimStore fileKeyClaims,
+    IPlayableWritePolicy? audit = null)
     : IFilmRepository
 {
     public async Task<Film?> GetFilm(Guid filmId)
@@ -38,12 +39,19 @@ public class FilmRepository(
         // Create, or a full document that was not read-modify-written here. An existing film a caller has read
         // and changed goes through Update, so this upsert cannot drop a trailer attached since that read.
         var partitionKey = new PartitionKey(film.Id.ToString());
-        if (StoredDocument.Matches(await StoredDocument.Read(filmsContainer, film.Id.ToString(), partitionKey), film))
+        var existing = await StoredDocument.Read(filmsContainer, film.Id.ToString(), partitionKey);
+        PlayableWritePolicy.SourceLog(existing, film);
+        if (StoredDocument.Matches(existing, film))
         {
             PlayableWriteProbe.RecordSkipped(film.Id);
         }
         else
         {
+            if (existing is { } current)
+            {
+                audit?.Append(current, film);
+            }
+
             var response = await filmsContainer.UpsertItemAsync(film, partitionKey);
             PlayableWriteProbe.Record(film.Id, response?.RequestCharge ?? 0);
         }
@@ -76,11 +84,17 @@ public class FilmRepository(
         {
             var stored = await StoredDocument.Read(
                 filmsContainer, film.Id.ToString(), new PartitionKey(film.Id.ToString()));
+            PlayableWritePolicy.SourceLog(stored, film);
             if (StoredDocument.Matches(stored, film, etag))
             {
                 PlayableWriteProbe.RecordSkipped(film.Id);
                 await fileKeyClaims.Acknowledge(film.FileKey);
                 return true;
+            }
+
+            if (stored is { } document)
+            {
+                audit?.Append(document, film);
             }
 
             var response = await filmsContainer.ReplaceItemAsync(
@@ -104,6 +118,7 @@ public class FilmRepository(
 
     public async Task<bool> TryCreate(Film film)
     {
+        PlayableWritePolicy.SourceLog(null, film);
         try
         {
             await filmsContainer.CreateItemAsync(film, new PartitionKey(film.Id.ToString()));
