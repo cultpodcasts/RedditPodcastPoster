@@ -144,6 +144,16 @@ public class CosmosDbContainerFactory(
             "cosmosdb:DiscoveryIdentityHoldsContainer");
     }
 
+    public Container CreateParentMergeJobsContainer()
+    {
+        return GetContainer(cosmosDbSettings.ParentMergeJobsContainer, "cosmosdb:ParentMergeJobsContainer");
+    }
+
+    public Container CreateParentMergeBackupsContainer()
+    {
+        return GetContainer(cosmosDbSettings.ParentMergeBackupsContainer, "cosmosdb:ParentMergeBackupsContainer");
+    }
+
     public Container CreateStagedSubmissionsContainer()
     {
         return GetContainer(cosmosDbSettings.StagedSubmissionsContainer, "cosmosdb:StagedSubmissionsContainer");
