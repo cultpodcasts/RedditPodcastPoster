@@ -1,6 +1,6 @@
 # Playable audit log: design and cost note (#1937)
 
-Status: **updated 27 Dec 2026. Jon's 23 Dec and 27 Dec answers are in; only O3 (below) is open.** Slice 1 of #1937. Build slices are separate tickets. The first version (PR #1969) proposed a dedicated `PlayableAuditLog` container; Jon replaced it with an embedded member (#1988).
+Status: **updated 27 Dec 2026. Jon's 23 Dec and 27 Dec answers are in; none is open.** Slice 1 of #1937. Build slices are separate tickets. The first version (PR #1969) proposed a dedicated `PlayableAuditLog` container; Jon replaced it with an embedded member (#1988).
 
 Jon, 20 Dec 2026: every update to a playable (episode, TV episode, news report, film) gains an audit entry (who / what / when / details); curator edits and every system write count; **no no-op writes** (a write that changes nothing must not happen, so no `_ts` bump and no entry). Lazy start: the log begins on a playable's first update after the feature ships; no backfill.
 
@@ -25,18 +25,15 @@ Signed by Jon, no longer open (22 Dec 2026 in a side chat; 23 Dec 2026 in commen
 | D11 | Task names | The proposed set (under Who) |
 | Saves | Full-entity saves | Accepted for now. Patch-based writes are a later follow-up |
 
-## Open decisions
+## Decisions of 27 Dec
 
-| # | Question | Recommendation |
-|---|----------|----------------|
-| O3 | Does the agent audit log's copy of a deleted record (Api#412 D6) include the record's `auditLog`? | **Yes**, so an undo restores the history too. The copy then holds curator Auth0 subject ids outside Cosmos, in `cultpodcasts-mcp-audit`; no read tool may return them. Nothing built so far depends on it |
-
-Answered by Jon on 27 Dec 2026:
+All three were answered by Jon on 27 Dec 2026; none is open.
 
 | # | Decision |
 |---|----------|
 | O1 | `/auditLog/*` **is excluded** from the indexing of the four playable containers (`Infrastructure/cosmos-db.bicep`, #2190; it provisions on merge) |
 | O2 | **Warn at 500 KB. At 1.5 MB stop appending**, log an Error and keep saving the playable. This loses records, against "no pruning", for that one item only, until it is looked at |
+| O3 | The agent audit log's copy of a deleted record (Api#412 D6) **includes its `auditLog`**, so an undo restores the history. **No read tool returns it**: the copy holds curator subject ids outside Cosmos, in `cultpodcasts-mcp-audit`. Built with the agent log (Api), not here |
 
 ## Where updates happen today
 
