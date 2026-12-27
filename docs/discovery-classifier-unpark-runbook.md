@@ -42,6 +42,10 @@ The run is local: export, CSVs and model all land in one run folder. **Have 3 GB
 
 The export holds production data. Delete the run folder once the new model is verified and no rollback needs it (the rollback uses the blob archive, not this folder).
 
+## The export and production Cosmos
+
+With `--only episodes,discovery` the export **reads only**. Episodes are never saved. `CosmosDbDownloader` does contain code that gives a discovery document with a blank `FileKey` one and saves it back to production Cosmos, but it checks every file key first and stops on a blank one ("File-key validation failed for Discovery Results"), so that save is not reached. If the run stops with that message, nothing has been written; fixing the data is a separate production write for Jon to decide. (Read from the code, not run.)
+
 ## Exact commands (JON/OPS ONLY)
 
 PowerShell, from the repo root. Set `$run` to a new, empty folder outside the repo: the downloader refuses to overwrite files. Until #1123 is merged, first `git switch feat/discovery-classifier-training-fixes`.
@@ -51,7 +55,7 @@ $repo = (Get-Location).Path
 $run = '<new empty folder outside the repo>'
 New-Item -ItemType Directory $run
 
-# Step 4: export (writes episode\ and discovery\ under the current folder)
+# Step 4: export (writes episode\ and discovery\ under the current folder; see "The export and production Cosmos")
 Push-Location $run
 dotnet run -c Release --project "$repo\Console-Apps\CosmosDbDownloader" -- --only episodes,discovery
 Pop-Location
@@ -65,7 +69,7 @@ dotnet run -c Release --project "$repo\Console-Apps\DiscoveryTrainingTrain" -- -
 # Step 8: compare (Verification, step A) before anything else
 Get-Content "$run\model\training-metrics.txt"
 
-# Steps 9-11: merge #1123 on Jon's go, deploy Discover with deploy.yml, check the logs
+# Steps 9-11: merge #1123 on Jon's go, deploy Discover with deploy.yml, then Verification B
 
 # Steps 12-13: archive and upload
 az login
@@ -100,7 +104,7 @@ The order matters. #1124 originally listed "upload blob, then deploy". #1123's o
 
 9. Jon: un-draft #1123 and take it through the normal review gate; merge only on his go (agent-doable up to the merge button; the merge itself is Jon's call).
 10. JON/OPS: deploy Discover (`discover-infra`) from `main` via `deploy.yml`. It is code-only; app settings are not changed (`UseManifestThreshold` defaults to true, so no new setting is needed). Wait until running instances are on that build. At this point the live v1 bundle is still served and behaves as before (settings threshold 0.05).
-11. JON/OPS: check the Discover logs for a clean start with the old bundle (see Verification, step B).
+11. JON/OPS: after the next discovery run, run the checks in Verification, step B, against the old bundle.
 
 ### Phase 3 - Archive and upload (JON/OPS ONLY)
 
@@ -130,11 +134,14 @@ No pass/fail criteria exist in the repo (open question for Jon below).
 
 ### B. After the code deploy (step 11) and after the upload + restart (step 15)
 
-- Discover start-up log (`DiscoveryResultScorer`): `Loaded discovery accept model trained at ... feature version N` and `Discovery scorer enabled. Auto-hide threshold: X.` After step 10 expect version 1 and 0.05. After step 14 expect feature version 2 and X equal to the manifest `AutoHideThreshold`, not 0.05. [after #1123 merges for the feature-version and threshold wording]
-- Blob sync log: `Discovery scorer model <ModelVersion> ready from blob cache` shows the new `2.<yyyyMMddTHHmmZ>` version. [after #1123 merges]
-- No `requires '...show-accept-rates.csv' but it is missing` error and no `Discovery scorer failed for result` errors (that path lets results through, so a failure shows as unscored items).
-- The scorer being off or failing to load makes `acceptProbability` null on new results, so check that new discovery results get a probability.
-- On the next scheduled discovery run, in the curation UI: the share of results with `autoHidden=true` should be near the training run's hidden share, and the hidden items should be ones curators would reject. Watch it for a few runs; stored results keep the score they were given at ingest (both fields persist on each `DiscoveryResult`).
+**A healthy start logs nothing.** Discover keeps `RedditPodcastPoster` at `Warning` (`Cloud/Discovery/host.json`, `Logging__LogLevel__RedditPodcastPoster` in `functions.bicep`), so the `Information` lines `Loaded discovery accept model ...`, `Discovery scorer enabled ...` and `... ready from blob cache` never appear. Their absence is not a failure. The loaded model version and threshold cannot be read from the logs.
+
+The scorer loads on first use, so check after a discovery run has happened:
+
+- No warnings or errors from it: `Failed to sync discovery scorer model from blob storage`, `Discovery scorer files missing`, `Discovery scorer enabled but neither ... is configured`, `requires '...show-accept-rates.csv' but it is missing` [after #1123 merges], `Discovery scorer failed for result`.
+- New discovery results carry **varied** `acceptProbability` values. A scorer that is off, did not load or failed on a result lets it through with **exactly 1 (100%)**, not with an empty value, so a run where every new result reads 100% means nothing was scored.
+- After the upload: the manifest under `current/` is the new one (`ModelVersion` `2.<yyyyMMddTHHmmZ>`, as the upload script printed). This shows what was uploaded, not what a worker loaded; the restart in step 14 is what makes it load.
+- In the curation UI, the share of new results with `autoHidden=true` should be near the training run's hidden share, and the hidden items should be ones curators would reject. Watch it for a few runs; stored results keep the score they were given at ingest (both fields persist on each `DiscoveryResult`).
 - Unknown/unverified here: any App Insights query or dashboard for scorer health; none is defined in the repo docs.
 
 ## Rollback
