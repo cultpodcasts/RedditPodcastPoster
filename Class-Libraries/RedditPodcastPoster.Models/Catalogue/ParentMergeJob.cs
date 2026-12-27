@@ -58,6 +58,14 @@ public sealed class ParentMergeJob : CosmosSelector, IFileKeyed
     [JsonPropertyOrder(19)]
     public string? FailureReason { get; set; }
 
+    /// <summary>
+    /// How many rows were saved and read back; set before the first write. Null means nothing has been written to
+    /// either parent yet, so a restart plans afresh.
+    /// </summary>
+    [JsonPropertyName("backedUpRows")]
+    [JsonPropertyOrder(21)]
+    public int? BackedUpRows { get; set; }
+
     /// <summary>Cosmos per-item TTL (seconds from the last write). Must serialise as <c>ttl</c>.</summary>
     [JsonPropertyName("ttl")]
     [JsonPropertyOrder(20)]

@@ -22,6 +22,7 @@ public class PodcastController(
     IPostPodcastKindTransferHandler postPodcastKindTransferHandler,
     IGetPodcastKindTransferStatusHandler getPodcastKindTransferStatusHandler,
     IGetPodcastMergePreviewHandler getPodcastMergePreviewHandler,
+    IGetPodcastMergeStatusHandler getPodcastMergeStatusHandler,
     IIndexPodcastHandler indexPodcastHandler,
     IRenamePodcastHandler renamePodcastHandler,
     IPostPodcastNewsMoveHandler postPodcastNewsMoveHandler,
@@ -205,6 +206,13 @@ public class PodcastController(
             // Typed PodcastMergePreview sorts after this catch-all (#2067). Same admin gate as that route.
             return HandleRequest(req, [PodcastMergeController.PreviewRole], resolution.HandlerRequest.PodcastId!.Value,
                 getPodcastMergePreviewHandler.Handle, Unauthorised, ct);
+        }
+
+        if (resolution.ContinuesAs == PodcastGetContinuation.MergeStatus)
+        {
+            // Typed PodcastMergeStatus sorts after this catch-all (#1921). Same admin gate as that route.
+            return HandleRequest(req, [PodcastMergeController.PreviewRole], resolution.MergeStatusQuery!,
+                getPodcastMergeStatusHandler.Handle, Unauthorised, ct);
         }
 
         if (resolution.ContinuesAs == PodcastGetContinuation.KindTransferStatus)

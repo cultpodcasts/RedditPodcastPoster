@@ -74,11 +74,17 @@ public class ContractWireRules
                 "PlayableMovePreviewResponse",
                 "PodcastChangeRequest",
                 "PodcastKindTransferPreviewResponse",
+                "PodcastMergeAcceptedResponse",
+
                 "PodcastMergeActionDto",
                 "PodcastMergeDifferenceDto",
                 "PodcastMergePreviewEpisodeDto",
                 "PodcastMergePreviewResponse",
+
+                "PodcastMergeRequest",
                 "PodcastMergeReasonDto",
+
+                "PodcastMergeStatusResponse",
                 "PublicEpisodeDto",
                 "SearchIndexerState",
                 "ServiceDto",

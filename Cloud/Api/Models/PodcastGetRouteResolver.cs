@@ -29,7 +29,10 @@ public enum PodcastGetContinuation
     MergePreview,
 
     /// <summary>Typed <c>GET podcast/{id}/kind</c>, the kind-transfer status (#2067).</summary>
-    KindTransferStatus
+    KindTransferStatus,
+
+    /// <summary>Typed <c>GET podcast/{id}/merge/{mergeId}</c>, the merge status (#1921).</summary>
+    MergeStatus
 }
 
 /// <summary>
@@ -41,7 +44,8 @@ public sealed record PodcastGetRouteResolution(
     PodcastGetContinuation ContinuesAs,
     PodcastGetRequest HandlerRequest,
     string? EpisodeRoutePodcastSegment = null,
-    Guid? EpisodeRouteEpisodeId = null);
+    Guid? EpisodeRouteEpisodeId = null,
+    PodcastMergeStatusQuery? MergeStatusQuery = null);
 
 /// <summary>
 /// Maps podcast GET route shapes to handler requests. Prod often selects PodcastGetSlash for
@@ -78,6 +82,7 @@ public static class PodcastGetRouteResolver
 
     private const string MergePreviewSegment = "merge-preview";
     private const string KindSegment = "kind";
+    private const string MergeSegment = "merge";
 
     /// <summary>
     /// <c>podcast/{*podcastIdentifier}</c> (PodcastGetSlash) — used when hosts decode %2F or when
@@ -105,6 +110,14 @@ public static class PodcastGetRouteResolver
         if (TryParseIdSuffix(podcastIdentifier, MergePreviewSegment, out var mergeTargetId))
         {
             return ForPodcastId(PodcastGetContinuation.MergePreview, mergeTargetId);
+        }
+
+        if (TryParseMergeStatus(podcastIdentifier, out var mergeStatus))
+        {
+            return ForPodcastId(PodcastGetContinuation.MergeStatus, mergeStatus.TargetId) with
+            {
+                MergeStatusQuery = mergeStatus
+            };
         }
 
         if (TryParseIdSuffix(podcastIdentifier, KindSegment, out var kindPodcastId))
@@ -143,6 +156,20 @@ public static class PodcastGetRouteResolver
         return parts.Length == 2 &&
                string.Equals(parts[1], segment, StringComparison.OrdinalIgnoreCase) &&
                Guid.TryParse(parts[0], out podcastId);
+    }
+
+    /// <summary>Exactly <c>{guid}/merge/{guid}</c>.</summary>
+    private static bool TryParseMergeStatus(string podcastIdentifier, out PodcastMergeStatusQuery query)
+    {
+        var parts = podcastIdentifier.Split('/');
+        var mergeId = Guid.Empty;
+        var targetId = Guid.Empty;
+        var matched = parts.Length == 3 &&
+                      string.Equals(parts[1], MergeSegment, StringComparison.OrdinalIgnoreCase) &&
+                      Guid.TryParse(parts[0], out targetId) &&
+                      Guid.TryParse(parts[2], out mergeId);
+        query = new PodcastMergeStatusQuery(targetId, mergeId);
+        return matched;
     }
 
     /// <summary>
