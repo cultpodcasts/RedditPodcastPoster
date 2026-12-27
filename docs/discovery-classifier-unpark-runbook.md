@@ -29,6 +29,55 @@ Deploys follow `docs/deployment.md`: merge to `main` then `deploy.yml`. Local `s
 - Upload script: copies live `current/` to `archive/<live ModelVersion>/` first (a `"1"` bundle becomes `archive/1.<trainedAt as yyyyMMddTHHmmZ>/`), waits for each copy to succeed, then uploads. New params `-ArchivePrefix` (default `archive`) and `-SkipArchive`; `-WhatIf` uploads nothing. Requires `show-accept-rates.csv` for feature version 2; uploads `training-metrics.txt` if present.
 - #1123 also edits `docs/deployment.md` and `docs/interim-deployment.md` with the same deploy-then-upload order below.
 
+## Disk space
+
+The run is local: export, CSVs and model all land in one run folder. **Have 3 GB free** on that drive before starting.
+
+| What | Size | Basis |
+|------|------|-------|
+| `episodes` + `discovery` export | about 1.0 GB on disk | An export of 24 Nov 2026: discovery 550 MB, episodes 390 MB. Discovery grows about 25 MB a month. |
+| `analysis\` CSVs | allow 0.6 GB | Not measured. Assumed no larger than the export they are read from. |
+| `model\` (MiniLM ONNX is kept twice: `onnx\` and the bundle) | about 0.2 GB | The download is about 90 MB (its published size, not measured here). |
+| Release build of the three console apps | about 0.25 GB | Measured: `bin` and `obj` of CosmosDbDownloader, DiscoveryTrainingExport and DiscoveryTrainingTrain. |
+
+The export holds production data. Delete the run folder once the new model is verified and no rollback needs it (the rollback uses the blob archive, not this folder).
+
+## Exact commands (JON/OPS ONLY)
+
+PowerShell, from the repo root. Set `$run` to a new, empty folder outside the repo: the downloader refuses to overwrite files. Until #1123 is merged, first `git switch feat/discovery-classifier-training-fixes`.
+
+```powershell
+$repo = (Get-Location).Path
+$run = '<new empty folder outside the repo>'
+New-Item -ItemType Directory $run
+
+# Step 4: export (writes episode\ and discovery\ under the current folder)
+Push-Location $run
+dotnet run -c Release --project "$repo\Console-Apps\CosmosDbDownloader" -- --only episodes,discovery
+Pop-Location
+
+# Step 6: training CSVs
+dotnet run -c Release --project "$repo\Console-Apps\DiscoveryTrainingExport" -- -e $run -o "$run\analysis"
+
+# Step 7: train (downloads MiniLM on first use)
+dotnet run -c Release --project "$repo\Console-Apps\DiscoveryTrainingTrain" -- -c "$run\analysis\discovery-results.csv" -o "$run\model"
+
+# Step 8: compare (Verification, step A) before anything else
+Get-Content "$run\model\training-metrics.txt"
+
+# Steps 9-11: merge #1123 on Jon's go, deploy Discover with deploy.yml, check the logs
+
+# Steps 12-13: archive and upload
+az login
+.\scripts\upload-discovery-model.ps1 -ModelDirectory "$run\model" -WhatIf
+.\scripts\upload-discovery-model.ps1 -ModelDirectory "$run\model"
+
+# Step 14: restart so the new model is loaded
+az functionapp restart -g AutomatedInfra -n discover-infra
+```
+
+The upload script on `main` does not archive until #1123 is merged, so run steps 12 to 13 from an up-to-date `main` after the merge. CosmosDbDownloader finds Cosmos from its usual user secrets; the other two apps work on the local files.
+
 ## Order of operations
 
 The order matters. #1124 originally listed "upload blob, then deploy". #1123's own docs say the opposite for a feature-version bump, and this runbook follows #1123: a version-2 bundle loaded by a worker still on the old binary is scored with version-1 features and the settings threshold, so probabilities and auto-hide are wrong until the new code is live. New code with the old version-1 bundle is the safe direction (the scorer branches on `FeatureVersion`). Not re-tested here.
