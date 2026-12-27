@@ -56,7 +56,7 @@ public sealed class DiscoveryKindSuggester(
         IReadOnlyList<Podcast> holders = mapped
             ? []
             : await FindLivePodcastHolders(discoveryResult, cancellationToken).ConfigureAwait(false);
-        var carriesFilms = holders.Count > 0 && holders.All(x => x.CarriesFilms == true);
+        var carriesFilms = AllCarryFilms(holders);
 
         // #1938: "Keep as podcast" for a film + podcast pair stops that film being offered again, however it matches.
         var declined = holders.SelectMany(x => x.DeclinedFilmIds ?? []).ToHashSet();
@@ -118,6 +118,19 @@ public sealed class DiscoveryKindSuggester(
             query);
         return new DiscoveryKindHold(target, query, distinct, discoveryResult.Id);
     }
+
+    public async Task<bool> IsOnFilmPodcastAsync(
+        DiscoveryResult discoveryResult,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(discoveryResult);
+
+        return !await IsMappedToParent(discoveryResult, cancellationToken).ConfigureAwait(false) &&
+               AllCarryFilms(await FindLivePodcastHolders(discoveryResult, cancellationToken).ConfigureAwait(false));
+    }
+
+    private static bool AllCarryFilms(IReadOnlyList<Podcast> holders) =>
+        holders.Count > 0 && holders.All(x => x.CarriesFilms == true);
 
     public async Task RememberKeptAsPodcastAsync(
         DiscoveryResult discoveryResult,

@@ -18,5 +18,11 @@ public interface IDiscoveryKindSuggester
     /// The curator chose "Keep as podcast": record the catalogue films offered for this result on each live podcast
     /// holding it, so they are not offered to that podcast again (#1938).
     /// </summary>
+    /// <summary>
+    /// #2058: true when the result is held by live podcasts that all carry films, so the curator is asked whether
+    /// it is a film. False for a result routed to a news organisation, news show or TV show.
+    /// </summary>
+    Task<bool> IsOnFilmPodcastAsync(DiscoveryResult discoveryResult, CancellationToken cancellationToken = default);
+
     Task RememberKeptAsPodcastAsync(DiscoveryResult discoveryResult, CancellationToken cancellationToken = default);
 }
