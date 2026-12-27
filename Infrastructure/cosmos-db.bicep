@@ -76,6 +76,20 @@ resource database 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases@2023-04-15
   }
 }
 
+// The playable containers (#1937). Every path is indexed as before, except the audit log: nothing queries it, and an
+// uncapped log would make every write pay to index it. _etag is excluded by the default policy too.
+var playableIndexingPolicy = {
+  indexingMode: 'consistent'
+  automatic: true
+  includedPaths: [
+    { path: '/*' }
+  ]
+  excludedPaths: [
+    { path: '/auditLog/*' }
+    { path: '/"_etag"/?' }
+  ]
+}
+
 resource podcastsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'Podcasts'
@@ -101,6 +115,7 @@ resource episodesContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/c
         paths: ['/podcastId']
         kind: 'Hash'
       }
+      indexingPolicy: playableIndexingPolicy
     }
     options: {}
   }
@@ -131,6 +146,7 @@ resource tvShowEpisodesContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatab
         paths: ['/tvShowId']
         kind: 'Hash'
       }
+      indexingPolicy: playableIndexingPolicy
     }
     options: {}
   }
@@ -146,6 +162,7 @@ resource filmsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
         paths: ['/id']
         kind: 'Hash'
       }
+      indexingPolicy: playableIndexingPolicy
     }
     options: {}
   }
@@ -191,6 +208,7 @@ resource newsReportsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabase
         paths: ['/newsOrganisationId']
         kind: 'Hash'
       }
+      indexingPolicy: playableIndexingPolicy
     }
     options: {}
   }
