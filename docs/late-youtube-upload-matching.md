@@ -25,7 +25,10 @@ video enriches a stored audio episode that has no YouTube id, whatever the relea
 1. No episode-match regex decision applies. In the indexer matcher the regex branch returns before this rule when it
    extracts a number (or a `title` group) from both titles. A regex that is silent on these titles does not block it.
 2. Both titles carry the same `Episode N` marker (`EpisodeTitlePartMarkers.SameEpisodeNumber`: `ep` / `episode`,
-   same number set, and no part or trailing `(N)` marker differs). A missing marker on either side is never "same".
+   same number set, and no part or trailing `(N)` marker differs). A missing marker on either side is never "same",
+   with one exception (#2202): a title with no marker that starts with a bare number and a space
+   (`02 The Unbreakable Cult | The recruiter`) takes it as its number when it is the other title's only episode
+   number (`... Episode Two ...`). The number is removed from that title's stem. This applies to this rule only.
 3. The titles have a non-empty, equal (or fuzzy score of at least 70) stem once the podcast name and the marker are
    removed and punctuation is collapsed (`LateYouTubeUploadMatch.Stem`).
 4. Both lengths are known and differ by less than `EpisodeDurationTolerance.TitleSupportedYouTubeAudio` (the greater of
