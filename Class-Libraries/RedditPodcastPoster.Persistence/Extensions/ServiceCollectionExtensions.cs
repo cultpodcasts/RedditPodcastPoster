@@ -21,6 +21,8 @@ using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Stores;
 using RedditPodcastPoster.Text.EliminationTerms;
 using RedditPodcastPoster.Text.TitleCasing;
+using RedditPodcastPoster.Persistence.Abstractions.Auditing;
+using System.Reflection;
 
 namespace RedditPodcastPoster.Persistence.Extensions;
 
@@ -36,6 +38,8 @@ public static class ServiceCollectionExtensions
         public IServiceCollection AddRepositories()
         {
             services
+                .AddSingleton<IAuditActorAccessor>(_ =>
+                    new AuditActorAccessor(Assembly.GetEntryAssembly()?.GetName().Name))
                 .AddSingleton<ICosmosDbClientFactory, CosmosDbClientFactory>()
                 .AddSingleton(sp => sp.GetRequiredService<ICosmosDbClientFactory>().Create())
                 .AddSingleton<ICosmosDbContainerFactory, CosmosDbContainerFactory>()
@@ -107,6 +111,15 @@ public static class ServiceCollectionExtensions
                         logger,
                         s.GetRequiredService<IFileKeyClaimStore>());
                 })
+                .AddSingleton<INewsShowRepository>(s =>
+                {
+                    var containerFactory = s.GetRequiredService<ICosmosDbContainerFactory>();
+                    var logger = s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NewsShowRepository>>();
+                    return new NewsShowRepository(
+                        containerFactory.CreateNewsShowsContainer(),
+                        logger,
+                        s.GetRequiredService<IFileKeyClaimStore>());
+                })
                 .AddSingleton<INewsReportRepository>(s =>
                 {
                     var containerFactory = s.GetRequiredService<ICosmosDbContainerFactory>();
@@ -117,6 +130,11 @@ public static class ServiceCollectionExtensions
                     new FileKeyClaimStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateFileKeyClaimsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<FileKeyClaimStore>>()))
+                // CosmosDbDownloader backup reader (#1765): the same FileKeyClaimStore instance, no second singleton.
+                .AddSingleton<IFileKeyClaimBackupReader>(s =>
+                    s.GetRequiredService<IFileKeyClaimStore>() as IFileKeyClaimBackupReader
+                    ?? throw new InvalidOperationException(
+                        $"{nameof(IFileKeyClaimStore)} is not a {nameof(IFileKeyClaimBackupReader)}."))
                 .AddScoped<IFileKeyAllocator, FileKeyAllocator>()
                 .AddSingleton<IActivityRepository>(s =>
                 {
@@ -133,21 +151,69 @@ public static class ServiceCollectionExtensions
                     new ParentKindTransferLockStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentKindTransferLockStore>>()))
+                .AddSingleton<IFilmTrailerClaimStore>(s =>
+                    new FilmTrailerClaimStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<FilmTrailerClaimStore>>()))
+                .AddSingleton<ITvShowTrailerClaimStore>(s =>
+                    new TvShowTrailerClaimStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<TvShowTrailerClaimStore>>()))
                 .AddSingleton<IParentIndexingLockStore>(s =>
                     new ParentIndexingLockStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentIndexingLockStore>>()))
+                .AddSingleton<IIndexPreviewHandoffStore>(s =>
+                    new IndexPreviewHandoffStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateIndexPreviewHandoffsContainer(),
+                        s.GetRequiredService<IJsonSerializerOptionsProvider>(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<IndexPreviewHandoffStore>>()))
+                .AddSingleton<IStagedSubmissionRepository>(s =>
+                    new StagedSubmissionRepository(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateStagedSubmissionsContainer(),
+                        s.GetService<TimeProvider>() ?? TimeProvider.System,
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<StagedSubmissionRepository>>()))
+                .AddSingleton<IStagedSubmissionClaimStore>(s =>
+                    new StagedSubmissionClaimStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateStagedSubmissionClaimsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<StagedSubmissionClaimStore>>()))
                 .AddSingleton<IParentKindTransferJobStore>(s =>
                     new ParentKindTransferJobStore(
-                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateParentKindTransferJobsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentKindTransferJobStore>>()))
+                .AddSingleton<IBacklogConfirmJobStore>(s =>
+                    new BacklogConfirmJobStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateBacklogConfirmJobsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BacklogConfirmJobStore>>()))
+                .AddSingleton<IDiscoveryIdentityHoldStore>(s =>
+                    new DiscoveryIdentityHoldStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateDiscoveryIdentityHoldsContainer(),
+                        s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<DiscoveryIdentityHoldStore>>()))
                 .AddSingleton<IFilmSearchPushWatermarkStore>(s =>
                     new FilmSearchPushWatermarkStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
+                .AddSingleton<IEpisodeLookupMissesStore>(s =>
+                    new EpisodeLookupMissesStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateEpisodeLookupMissesContainer()))
+                .AddSingleton<ID1SearchPushRetryStore>(s =>
+                    new D1SearchPushRetryStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
+                .AddSingleton<ID1SearchReconcileWatermarkStore>(s =>
+                    new D1SearchReconcileWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
                 .AddSingleton<IXOAuth2TokenStore>(s =>
                     new XOAuth2TokenStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<XOAuth2TokenStore>>()))
+                .AddSingleton<IXPostCuratorOrderStore>(s =>
+                    new XPostCuratorOrderStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
+                .AddSingleton<IXDailyPostSpendStore>(s =>
+                    new XDailyPostSpendStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
+                .AddSingleton<IXApiRateLimitStore>(s =>
+                    new XApiRateLimitStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
                 .BindConfiguration<CosmosDbSettings>("cosmosdb")
                 .AddSingleton<IValidateOptions<CosmosDbSettings>, CosmosDbSettingsValidator>();
             services.AddOptions<CosmosDbSettings>().ValidateOnStart();
@@ -183,7 +249,9 @@ public static class ServiceCollectionExtensions
             return services
                 .AddSingleton<IEliminationTermsProviderFactory, EliminationTermsProviderFactory>()
                 .AddSingleton<IAsyncInstance<IEliminationTermsProvider>>(s =>
-                    new AsyncInstance<IEliminationTermsProvider>(s.GetRequiredService<IEliminationTermsProviderFactory>()))
+                    new ExpiringEliminationTermsProvider(
+                        s.GetRequiredService<IEliminationTermsProviderFactory>(),
+                        s.GetService<TimeProvider>() ?? TimeProvider.System))
                 .AddStartupWarmer<EliminationTermsStartupWarmer>();
         }
 

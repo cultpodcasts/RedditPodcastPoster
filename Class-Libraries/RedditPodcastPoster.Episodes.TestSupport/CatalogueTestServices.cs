@@ -20,14 +20,20 @@ public static class CatalogueTestServices
         EpisodeLookupOptions? options = null,
         IEpisodePlatformMatcher? platformMatcher = null,
         ICatalogueShowEpisodeCounts? showEpisodeCounts = null,
-        ILogger<CatalogueLookupExecutor>? logger = null) =>
-        new(
-            CreatePlanner(timeProvider, options),
+        ICatalogueLookupMisses? lookupMisses = null,
+        ILogger<CatalogueLookupExecutor>? logger = null)
+    {
+        var resolvedOptions = options ?? new EpisodeLookupOptions();
+        return new(
+            CreatePlanner(timeProvider, resolvedOptions),
             new CatalogueEpisodeMatcher(platformMatcher ?? EpisodeDomainTestServices.CreatePlatformMatcher()),
             subjectClassifier ?? new NoCatalogueSubjectClassifier(),
             showEpisodeCounts ?? new CatalogueShowEpisodeCounts(),
+            lookupMisses ?? new CatalogueLookupMisses(),
+            Options.Create(resolvedOptions),
             timeProvider ?? TimeProvider.System,
             logger ?? NullLogger<CatalogueLookupExecutor>.Instance);
+    }
 
     /// <summary>Guard with the configured (default 10 s) timeout and a null logger.</summary>
     public static CatalogueRequestGuard CreateGuard(TimeProvider? timeProvider = null, EpisodeLookupOptions? options = null) =>
@@ -39,6 +45,26 @@ public static class CatalogueTestServices
 public sealed class FixedTimeProvider(DateTime utcNow) : TimeProvider
 {
     public override DateTimeOffset GetUtcNow() => new(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc), TimeSpan.Zero);
+}
+
+/// <summary>
+/// Clock the fakes advance, so budgets and measured durations are deterministic. <see cref="Advance"/> moves both the
+/// wall clock (<see cref="GetUtcNow"/>) and the timestamp (<see cref="GetTimestamp"/>, 1 tick = 100 ns) together.
+/// </summary>
+public sealed class ManualTimeProvider(DateTime start) : TimeProvider
+{
+    private DateTimeOffset _now = new(DateTime.SpecifyKind(start, DateTimeKind.Utc), TimeSpan.Zero);
+    private long _timestamp;
+
+    public void Advance(TimeSpan by)
+    {
+        _now += by;
+        _timestamp += by.Ticks;
+    }
+
+    public override DateTimeOffset GetUtcNow() => _now;
+    public override long GetTimestamp() => _timestamp;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 }
 
 /// <summary>

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.Adapters.Inputs;
 using RedditPodcastPoster.Episodes.Applying;
@@ -21,6 +22,7 @@ public class AppleEpisodeEnricher(
     IEpisodePlatformMatcher platformMatcher,
     IEpisodeCatalogueAdapter<AppleCatalogueInput> appleAdapter,
     IPlatformEnrichmentApplicator enrichmentApplicator,
+    ICatalogueLookupMisses lookupMisses,
     ILogger<AppleEpisodeEnricher> logger)
     : PlatformEpisodeEnricherTemplate(enrichmentApplicator), IAppleEpisodeEnricher
 {
@@ -29,11 +31,6 @@ public class AppleEpisodeEnricher(
         IndexingContext indexingContext,
         EnrichmentContext enrichmentContext)
     {
-        if (IsAudioCatalogueEnrichmentBypassedByDelayedYouTubePublishing(request, "Apple", logger))
-        {
-            return;
-        }
-
         if (request.Podcast.AppleId == null)
         {
             await applePodcastEnricher.AddId(request.Podcast);
@@ -44,7 +41,10 @@ public class AppleEpisodeEnricher(
             return;
         }
 
-        var findAppleEpisodeRequest = FindAppleEpisodeRequestFactory.Create(request.Podcast, request.Episode);
+        var findAppleEpisodeRequest = FindAppleEpisodeRequestFactory.Create(
+            request.Podcast,
+            request.Episode,
+            lookupMisses.GetKnown(request.Podcast.Id));
         var probeEpisode = new Episode
         {
             Title = request.Episode.Title,
@@ -57,6 +57,10 @@ public class AppleEpisodeEnricher(
             .Select(id => id!.Value)
             .ToHashSet();
 
+        // #2141: audio a usual release interval after a video-only episode belongs to a later release.
+        var usualIntervalDays = UsualReleaseInterval.Days(request.Episodes);
+        var refusedAppleIds = new HashSet<long>();
+
         var appleItem = await appleEpisodeResolver.FindEpisode(
             findAppleEpisodeRequest,
             indexingContext,
@@ -65,7 +69,18 @@ public class AppleEpisodeEnricher(
                  platformMatcher.CatalogueReleaseMatches(
                      probeEpisode,
                      CreateAppleCandidate(y),
-                     request.Podcast));
+                     request.Podcast) &&
+                 !IsLaterReleases(y));
+
+        if (refusedAppleIds.Count > 0)
+        {
+            logger.LogWarning(
+                "Apple enrich refused a later release's audio: episode-id='{EpisodeId}' podcast-id='{PodcastId}' apple-ids='{AppleIds}' usual-interval-days='{IntervalDays}'.",
+                request.Episode.Id,
+                request.Podcast.Id,
+                string.Join(",", refusedAppleIds),
+                usualIntervalDays);
+        }
         if (appleItem == null || request.Episodes.Any(x =>
                 EpisodeServicePresence.AppleEpisodeId(x) == appleItem.Id))
         {
@@ -85,6 +100,18 @@ public class AppleEpisodeEnricher(
             appleItem.Url.CleanAppleUrl(),
             appleItem.Image);
         ApplyResolvedCandidate(request, appleAdapter.Adapt(catalogueInput), enrichmentContext);
+
+        bool IsLaterReleases(AppleEpisode item)
+        {
+            if (!UsualReleaseInterval.IsLaterReleasesAudio(
+                    request.Podcast, request.Episode, CreateAppleCandidate(item), usualIntervalDays))
+            {
+                return false;
+            }
+
+            refusedAppleIds.Add(item.Id);
+            return true;
+        }
     }
 
     private static Episode CreateAppleCandidate(AppleEpisode apple)

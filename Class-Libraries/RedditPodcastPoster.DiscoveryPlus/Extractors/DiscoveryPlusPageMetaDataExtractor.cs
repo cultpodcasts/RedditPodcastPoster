@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -54,45 +55,114 @@ internal static partial class DiscoveryPlusCatalogMeta
         string html,
         NonPodcastServiceItemMetaData? openGraph)
     {
-        var title = CleanTitle(openGraph?.Title ?? FirstGroup(html, DocumentTitleRegex()));
-        if (string.IsNullOrWhiteSpace(title))
+        var rawTitle = CleanTitle(openGraph?.Title ?? FirstGroup(html, DocumentTitleRegex()));
+        if (string.IsNullOrWhiteSpace(rawTitle))
         {
             throw new NonPodcastServiceMetaDataExtractionException(
                 url,
                 "discovery+ page has neither og:title nor a usable document title. Geo/login walls often return a non-catalogue shell.");
         }
 
-        var showName = openGraph?.ShowName;
+        var (duration, release) = ResolveTiming(openGraph, html);
+
         if (IsMovie(url, html))
         {
-            showName = null;
-        }
-        else
-        {
-            showName ??= FirstGroup(html, TvSeriesNameRegex());
-            // Catalogue hubs: title-as-ShowName only on series paths. Ambiguous /watch/{id}
-            // pages without Movie markers must not inherit the title as podcastName.
-            if (showName is null && StreamingCataloguePathHints.IsSeriesPath(url))
-            {
-                showName = title;
-            }
+            return new NonPodcastServiceItemMetaData(
+                rawTitle,
+                WbdCatalogPageMeta.CleanWatchMarketingDescription(openGraph?.Description),
+                duration,
+                release,
+                WbdCatalogPageMeta.TryEpisodeImage(url, html, openGraph?.Image),
+                openGraph?.Explicit,
+                DiscoveryPlusPageMetaDataExtractor.Publisher,
+                ShowName: null,
+                MadeAsFilm: true);
         }
 
-        if (string.Equals(showName, DiscoveryPlusPageMetaDataExtractor.Publisher, StringComparison.OrdinalIgnoreCase))
-        {
-            showName = null;
-        }
+        var rawDescription = openGraph?.Description ?? string.Empty;
+        var description = WbdCatalogPageMeta.ResolveEpisodeDescription(url, html, rawDescription);
+        var showName = WbdCatalogPageMeta.ResolveShowName(
+            url,
+            html,
+            openGraph,
+            rawTitle,
+            DiscoveryPlusPageMetaDataExtractor.Publisher);
+        var title = WbdCatalogPageMeta.ResolveEpisodeTitle(url, rawTitle, rawDescription, showName) ?? rawTitle;
+        var image = WbdCatalogPageMeta.TryEpisodeImage(url, html, openGraph?.Image);
 
         return new NonPodcastServiceItemMetaData(
             title,
-            openGraph?.Description ?? string.Empty,
-            openGraph?.Duration,
-            openGraph?.Release,
-            openGraph?.Image,
+            description,
+            duration,
+            release,
+            image,
             openGraph?.Explicit,
             DiscoveryPlusPageMetaDataExtractor.Publisher,
             showName,
-            MadeAsFilm: IsMovie(url, html));
+            MadeAsFilm: false);
+    }
+
+    /// <summary>
+    /// Open Graph / JSON-LD first (<see cref="CatalogPageTimingMeta"/>), then discovery+ geo
+    /// availability windows when release is still missing or year-only (SSR omits episode air dates).
+    /// Duration is often absent from discovery+ HTML shells — leave null rather than inventing.
+    /// </summary>
+    private static (TimeSpan? Duration, DateTime? Release) ResolveTiming(
+        NonPodcastServiceItemMetaData? openGraph,
+        string html)
+    {
+        var (duration, release) = CatalogPageTimingMeta.Coalesce(
+            openGraph?.Duration,
+            openGraph?.Release,
+            html);
+
+        var availability = TryEarliestAvailabilityWindowStart(html);
+        if (availability is null)
+        {
+            return (duration, release);
+        }
+
+        if (release is null || IsYearOnlyUtcMidnight(release.Value))
+        {
+            // Availability is a datetime; catalogue air dates are calendar dates (UTC midnight).
+            release = DateTime.SpecifyKind(availability.Value.Date, DateTimeKind.Utc);
+        }
+
+        return (duration, release);
+    }
+
+    private static bool IsYearOnlyUtcMidnight(DateTime release) =>
+        release.Kind == DateTimeKind.Utc &&
+        release is { Month: 1, Day: 1, TimeOfDay: { Ticks: 0 } };
+
+    /// <summary>
+    /// discovery+ geo-redirect embeds <c>pageLocales.windows</c> like
+    /// <c>"us/en":["2026-11-26T02:00:00Z","2099-…"]</c> — the earliest start is the best SSR air hint.
+    /// </summary>
+    private static DateTime? TryEarliestAvailabilityWindowStart(string html)
+    {
+        DateTime? earliest = null;
+        foreach (Match windows in AvailabilityWindowsObjectRegex().Matches(html))
+        {
+            foreach (Match startMatch in AvailabilityWindowStartRegex().Matches(windows.Groups[1].Value))
+            {
+                if (!DateTime.TryParse(
+                        startMatch.Groups[1].Value,
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                        out var start))
+                {
+                    continue;
+                }
+
+                if (earliest is null || start < earliest)
+                {
+                    earliest = start;
+                }
+            }
+        }
+
+        return earliest;
     }
 
     /// <summary>
@@ -165,7 +235,12 @@ internal static partial class DiscoveryPlusCatalogMeta
     private static partial Regex CataloguePrimaryTypeRegex();
 
     [GeneratedRegex(
-        "\"@type\"\\s*:\\s*\"TVSeries\"[\\s\\S]{0,400}?\"name\"\\s*:\\s*\"([^\"]+)\"",
+        @"""windows""\s*:\s*\{([^}]*)\}",
         RegexOptions.CultureInvariant)]
-    private static partial Regex TvSeriesNameRegex();
+    private static partial Regex AvailabilityWindowsObjectRegex();
+
+    [GeneratedRegex(
+        @"""[^""]+""\s*:\s*\[\s*""(\d{4}-\d{2}-\d{2}T[^""]+)""",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex AvailabilityWindowStartRegex();
 }

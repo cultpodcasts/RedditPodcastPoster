@@ -11,7 +11,9 @@ public static class EpisodePublishResponseExtension
             Posted = outcome.Posted,
             Tweeted = outcome.Tweeted,
             BlueskyPosted = outcome.BlueskyPosted,
-            FailedTweetContent = outcome.FailedTweetContent
+            FailedTweetContent = outcome.FailedTweetContent,
+            TweetFailureReason = outcome.TweetFailureReason,
+            Message = outcome.Message
         };
     }
 }

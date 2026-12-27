@@ -18,7 +18,7 @@ public abstract class PlayableFieldsDto : IPlayableGuestFieldsDto
     /// <summary>
     /// Driven by <c>CatalogueReleasePrecision</c>: <c>yyyy-MM-dd</c> for Date,
     /// or UTC <c>yyyy-MM-ddTHH:mm:ssZ</c> for DateTimeUtc (including midnight).
-    /// Year precision is a film concern — see <see cref="FilmDto"/>.
+    /// Year precision (<c>yyyy</c>) is used by films (see <see cref="FilmDto"/>) and by news reports.
     /// </summary>
     [JsonPropertyName("release")]
     public string? Release { get; set; }
@@ -71,4 +71,9 @@ public abstract class PlayableFieldsDto : IPlayableGuestFieldsDto
 
     [JsonPropertyName("services")]
     public Dictionary<string, ServiceLinkDto>? Services { get; set; }
+
+    /// <summary>Extra YouTube uploads, in display order; omitted when the item has none (RPP #1526).</summary>
+    [JsonPropertyName("additionalYouTube")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public YouTubeAlternateDto[]? AdditionalYouTube { get; set; }
 }

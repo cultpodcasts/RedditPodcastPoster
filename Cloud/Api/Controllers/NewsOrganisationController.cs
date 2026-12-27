@@ -15,9 +15,12 @@ namespace Api.Controllers;
 
 public class NewsOrganisationController(
     IGetNewsOrganisationHandler getNewsOrganisationHandler,
+    IGetNewsOrganisationShowsHandler getNewsOrganisationShowsHandler,
     IPostNewsOrganisationHandler postNewsOrganisationHandler,
     ICatalogueRenameHandler catalogueRenameHandler,
     ICatalogueIndexHandler catalogueIndexHandler,
+    IPostNewsReportOrganisationMoveHandler postNewsReportOrganisationMoveHandler,
+    IDeleteNewsOrganisationHandler deleteNewsOrganisationHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsOrganisationController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -40,7 +43,28 @@ public class NewsOrganisationController(
         HttpRequestData req,
         string newsOrganisationIdentifier,
         CancellationToken ct) =>
-        Get(req, newsOrganisationIdentifier, ct);
+        // The host tries routes in function-name order, so this catch-all (it sorts before
+        // NewsOrganisationShowsGet) also receives GET newsorganisation/{guid}/shows as "{guid}/shows": dispatch it
+        // here (#1943).
+        TryParseShowsRoute(newsOrganisationIdentifier, out var organisationId)
+            ? GetShows(req, organisationId, ct)
+            : Get(req, newsOrganisationIdentifier, ct);
+
+    private static bool TryParseShowsRoute(string identifier, out Guid newsOrganisationId)
+    {
+        newsOrganisationId = Guid.Empty;
+        const string suffix = "/shows";
+        return identifier.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
+               Guid.TryParse(identifier.AsSpan(0, identifier.Length - suffix.Length), out newsOrganisationId);
+    }
+
+    [Function("NewsOrganisationShowsGet")]
+    public Task<HttpResponseData> GetShows(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "newsorganisation/{newsOrganisationId:guid}/shows")]
+        HttpRequestData req,
+        Guid newsOrganisationId,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate"], newsOrganisationId, getNewsOrganisationShowsHandler.Handle, Unauthorised, ct);
 
     [Function("NewsOrganisationPatch")]
     public Task<HttpResponseData> Patch(
@@ -103,4 +127,39 @@ public class NewsOrganisationController(
         string newsOrganisationIdentifier,
         CancellationToken ct) =>
         Index(req, newsOrganisationIdentifier, ct);
+
+    /// <summary>
+    /// Moves news reports from this organisation to another, keeping their ids (#1397): curate, like the other report
+    /// moves. Body: <c>targetNewsOrganisationId</c>, optional <c>reportIds</c> (1-500; omitted: the next 500), optional
+    /// <c>moveYouTubeChannels</c>. Search documents are swapped and short-link records deleted
+    /// (docs/move-news-reports-between-organisations.md).
+    /// </summary>
+    [Function("NewsOrganisationReportsMove")]
+    public Task<HttpResponseData> MoveReports(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsorganisation/{newsOrganisationId:guid}/reports/move")]
+        HttpRequestData req,
+        Guid newsOrganisationId,
+        [FromBody] Dtos.NewsReportOrganisationMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            request.ToCommand(newsOrganisationId),
+            postNewsReportOrganisationMoveHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>
+    /// Deletes an empty news organisation (#1397): admin only, like <c>NewsReportDelete</c> and rename, because it cannot
+    /// be undone. Refused (409) while it has any report or is being indexed. Optional query
+    /// <c>redirectToNewsOrganisationId</c>: the organisation its reports went to; when the names differ the old name route is
+    /// redirected to it, as an admin rename does.
+    /// </summary>
+    [Function("NewsOrganisationDelete")]
+    public Task<HttpResponseData> Delete(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = "newsorganisation/{newsOrganisationId:guid}")]
+        HttpRequestData req,
+        Guid newsOrganisationId,
+        CancellationToken ct) =>
+        HandleRequest(req, ["admin"], newsOrganisationId, deleteNewsOrganisationHandler.Handle, Unauthorised, ct);
 }

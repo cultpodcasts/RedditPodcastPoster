@@ -17,7 +17,8 @@ namespace Api.Services.Catalogue;
 /// than one is Conflict with the candidate ids.</item>
 /// <item>Index it now with <see cref="ICatalogueParentsUpdater.IndexParent"/> (the hourly indexer's discovery, merge,
 /// filters, time budget and indexer-state patch) using the curator indexing context: every resolver and expensive
-/// query on, no YouTube indexing hints.</item>
+/// query on, no YouTube indexing hints. A parent that is not auto-indexed but has a Spotify or Apple id gets an
+/// enrich-only pass instead (#1400): Spotify / Apple links only.</item>
 /// <item>Push the saved items to search straight away (<see cref="CataloguePlayableSearchSync.AfterIndex"/>).</item>
 /// </list>
 /// Like the podcast index it can run at any time, including during the hourly pass. The index runs on its own bounded
@@ -26,6 +27,7 @@ namespace Api.Services.Catalogue;
 public class CatalogueParentIndexService(
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ICatalogueParentsUpdater catalogueParentsUpdater,
     CataloguePlayableSearchSync searchSync,
     IOptions<IndexerOptions> indexerOptions,
@@ -37,6 +39,9 @@ public class CatalogueParentIndexService(
     public Task<CatalogueIndexResult> IndexNewsOrganisation(string identifier, CancellationToken cancellationToken) =>
         Index("news organisation", newsOrganisationRepository, newsOrganisationRepository.GetNewsOrganisation,
             identifier, cancellationToken);
+
+    public Task<CatalogueIndexResult> IndexNewsShow(string identifier, CancellationToken cancellationToken) =>
+        Index("news show", newsShowRepository, newsShowRepository.GetNewsShow, identifier, cancellationToken);
 
     private async Task<CatalogueIndexResult> Index<TEntity>(
         string kind,
@@ -72,8 +77,8 @@ public class CatalogueParentIndexService(
             }
 
             logger.LogInformation("Index {kind} '{name}' ({id}).", kind, entity.Name, entity.Id);
-            // The entity just resolved is indexed (no second lookup, so the route's kind is the kind indexed). It runs
-            // under the bounded on-demand budget (its own token).
+            // The entity just resolved is indexed as the route's kind (the updater re-reads that kind only, under the
+            // indexing lease, #1402). It runs under the bounded on-demand budget (its own token).
             var result = await catalogueParentsUpdater.IndexParent(
                 entity, CuratorIndexingContext.Create(indexerOptions.Value));
             switch (result.Status)
@@ -81,9 +86,19 @@ public class CatalogueParentIndexService(
                 case CatalogueParentIndexStatus.Indexed:
                     var search = await searchSync.AfterIndex(entity, result.Changed, cancellationToken);
                     return new CatalogueIndexResult(CatalogueIndexStatus.Ok,
-                        result.Changed.Select(x => x.Id).ToArray(), search);
+                        result.Changed.Select(x => x.Id).ToArray(), search, EnrichOnly: result.EnrichOnly);
+                case CatalogueParentIndexStatus.NotFound:
+                    // Deleted between resolve and the indexing lease (#1402): nothing saved, nothing to push.
+                    logger.LogWarning("Index {kind}: '{name}' ({id}) was deleted before it could be indexed.", kind,
+                        entity.Name, entity.Id);
+                    return new CatalogueIndexResult(CatalogueIndexStatus.NotFound);
                 case CatalogueParentIndexStatus.NotIndexable:
-                    return new CatalogueIndexResult(CatalogueIndexStatus.NotIndexable);
+                    return new CatalogueIndexResult(CatalogueIndexStatus.NotIndexable,
+                        NotIndexableReason: result.NotIndexableReason);
+                case CatalogueParentIndexStatus.NothingToEnrich:
+                    return new CatalogueIndexResult(CatalogueIndexStatus.NothingToEnrich);
+                case CatalogueParentIndexStatus.EnrichFailed:
+                    return new CatalogueIndexResult(CatalogueIndexStatus.EnrichFailed);
                 case CatalogueParentIndexStatus.SourcePodcastStillExists:
                     return new CatalogueIndexResult(CatalogueIndexStatus.SourcePodcastStillExists);
                 case CatalogueParentIndexStatus.TimedOut:

@@ -56,6 +56,11 @@ public class CosmosDbContainerFactory(
         return GetContainer(cosmosDbSettings.NewsOrganisationsContainer, "cosmosdb:NewsOrganisationsContainer");
     }
 
+    public Container CreateNewsShowsContainer()
+    {
+        return GetContainer(cosmosDbSettings.NewsShowsContainer, "cosmosdb:NewsShowsContainer");
+    }
+
     public Container CreateNewsReportsContainer()
     {
         return GetContainer(cosmosDbSettings.NewsReportsContainer, "cosmosdb:NewsReportsContainer");
@@ -104,5 +109,43 @@ public class CosmosDbContainerFactory(
     public Container CreatePushSubscriptionsContainer()
     {
         return GetContainer(cosmosDbSettings.PushSubscriptionsContainer, "cosmosdb:PushSubscriptionsContainer");
+    }
+
+    public Container CreateEpisodeLookupMissesContainer()
+    {
+        return GetContainer(cosmosDbSettings.EpisodeLookupMissesContainer, "cosmosdb:EpisodeLookupMissesContainer");
+    }
+
+    public Container CreateParentKindTransferJobsContainer()
+    {
+        return GetContainer(
+            cosmosDbSettings.ParentKindTransferJobsContainer, "cosmosdb:ParentKindTransferJobsContainer");
+    }
+
+    public Container CreateIndexPreviewHandoffsContainer()
+    {
+        return GetContainer(cosmosDbSettings.IndexPreviewHandoffsContainer, "cosmosdb:IndexPreviewHandoffsContainer");
+    }
+
+    public Container CreateStagedSubmissionClaimsContainer()
+    {
+        return GetContainer(
+            cosmosDbSettings.StagedSubmissionClaimsContainer, "cosmosdb:StagedSubmissionClaimsContainer");
+    }
+
+    public Container CreateBacklogConfirmJobsContainer()
+    {
+        return GetContainer(cosmosDbSettings.BacklogConfirmJobsContainer, "cosmosdb:BacklogConfirmJobsContainer");
+    }
+
+    public Container CreateDiscoveryIdentityHoldsContainer()
+    {
+        return GetContainer(cosmosDbSettings.DiscoveryIdentityHoldsContainer,
+            "cosmosdb:DiscoveryIdentityHoldsContainer");
+    }
+
+    public Container CreateStagedSubmissionsContainer()
+    {
+        return GetContainer(cosmosDbSettings.StagedSubmissionsContainer, "cosmosdb:StagedSubmissionsContainer");
     }
 }

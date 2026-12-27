@@ -17,6 +17,7 @@ public class DiscoverySubmissionsController(
     IGetDiscoverySubmissionsHandler getDiscoverySubmissionsHandler,
     IGetDiscoverySubmissionHandler getDiscoverySubmissionHandler,
     IPutDiscoverySubmissionReviewHandler putDiscoverySubmissionReviewHandler,
+    IDeleteDiscoverySubjectSuggestionHandler deleteDiscoverySubjectSuggestionHandler,
     IPostDiscoverySubmissionApplyHandler postDiscoverySubmissionApplyHandler,
     IPostDiscoverySubmissionRetryHandler postDiscoverySubmissionRetryHandler,
     IPostDiscoverySubmissionReleaseHandler postDiscoverySubmissionReleaseHandler,
@@ -28,6 +29,8 @@ public class DiscoverySubmissionsController(
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
+    protected override LogLevel RequestLineLevel => LogLevel.Debug;
+
     private const string Route = "DiscoverySubmissions";
     private const string ItemRoute = Route + "/{submissionId:guid}";
 
@@ -67,6 +70,23 @@ public class DiscoverySubmissionsController(
             SuperviseRoles,
             new DiscoverySubmissionReviewRoute<DiscoverySubmissionReviewRequest>(submissionId, request.ToModel()),
             putDiscoverySubmissionReviewHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>Removes one advisory subject suggestion. Empty 202; idempotent (#1995).</summary>
+    [Function("DiscoverySubjectSuggestionDelete")]
+    public Task<HttpResponseData> DeleteSubjectSuggestion(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = ItemRoute + "/subject-suggestions/{suggestionId:guid}")]
+        HttpRequestData req,
+        Guid submissionId,
+        Guid suggestionId,
+        FunctionContext _,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            SuperviseRoles,
+            new DiscoverySubjectSuggestionRoute(submissionId, suggestionId),
+            deleteDiscoverySubjectSuggestionHandler.Handle,
             Unauthorised,
             ct);
 

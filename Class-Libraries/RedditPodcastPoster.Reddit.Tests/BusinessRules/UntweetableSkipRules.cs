@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -7,6 +8,7 @@ using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.SocialPosting.Episodes;
 using RedditPodcastPoster.Twitter.Builders;
+using RedditPodcastPoster.Twitter.Configuration;
 using RedditPodcastPoster.Twitter.Models;
 using RedditPodcastPoster.Twitter.Posters;
 using RedditPodcastPoster.UrlShortening.Extensions;
@@ -22,13 +24,27 @@ public class UntweetableSkipRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
 
+    private int _releaseOffset;
+
+    /// <summary>Each episode created is older than the one before, so recency ranking keeps creation order (#1989).</summary>
+    private DateTime NextRelease() => DomainTestFixture.UtcToday.AddHours(-1 - _releaseOffset++);
+
+    public UntweetableSkipRules()
+    {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _mocker.Use(Options.Create(new TwitterOptions()));
+    }
+
     [Fact(DisplayName =
         "When BuildTweet fails because the title budget is exhausted, then the podcast episode is saved with tweetSkipReason and Tweeted=true, because the hourly run must not rewrite the shortener every hour.")]
     public async Task title_too_long_records_skip_reason_on_podcast_episode()
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        var item = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        var item = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
         item.Episode.OldTweeted = false;
         _mocker.GetMock<ITweetBuilder>()
             .Setup(x => x.BuildTweet(item, It.IsAny<Uri?>(), It.IsAny<bool>()))
@@ -58,7 +74,7 @@ public class UntweetableSkipRules
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        var item = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast))
+        var item = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()))
         {
             ContentKind = nameof(ContentKind.Film)
         };
@@ -87,10 +103,10 @@ public class UntweetableSkipRules
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        var first = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
-        var second = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        var first = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
+        var second = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([first, second]);
         _mocker.GetMock<IShortnerService>()
@@ -105,7 +121,7 @@ public class UntweetableSkipRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(first, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);

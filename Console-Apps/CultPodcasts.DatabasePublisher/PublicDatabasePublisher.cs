@@ -23,6 +23,7 @@ public class PublicDatabasePublisher(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     INewsReportRepository newsReportRepository,
+    INewsShowRepository newsShowRepository,
     IFilmRepository filmRepository,
     ILogger<PublicDatabasePublisher> logger
 )
@@ -96,7 +97,7 @@ public class PublicDatabasePublisher(
 
         var (plan, candidates) = await CreateProgress().StartAsync(async ctx =>
         {
-            var catalogue = await ReadCatalogueAsync(ctx.AddTask("Read catalogue", maxValue: 4));
+            var catalogue = await ReadCatalogueAsync(ctx.AddTask("Read catalogue", maxValue: 5));
 
             var fileKeyCheck = ctx.AddTask("File-key check: all kinds", maxValue: 1);
             PublicFileKeyGuard.EnsureValid(catalogue.Items);
@@ -117,11 +118,12 @@ public class PublicDatabasePublisher(
             return new PublicationReport(plan, Applied: false);
         }
 
-        await StageAsync(plan, candidates, baseline);
+        var stagedChildren = await StageAsync(plan, candidates, baseline);
         var migrationsFile = await WriteMigrationsAsync(options, plan);
         Apply(plan);
 
-        return new PublicationReport(plan, Applied: true, migrationsFile);
+        var (vanished, counts) = VanishedChildren.Find(baseline, plan, stagedChildren);
+        return new PublicationReport(plan, Applied: true, migrationsFile, vanished, counts);
     }
 
     /// <summary>
@@ -151,13 +153,14 @@ public class PublicDatabasePublisher(
     /// Builds every planned file from Cosmos into its staged file. Nothing but staged files is written; they are
     /// all discarded again if anything fails, including the folder having changed in the meantime.
     /// </summary>
-    private async Task StageAsync(
+    private async Task<IReadOnlyDictionary<string, IReadOnlyList<Guid>>> StageAsync(
         PublicationPlan plan,
         IReadOnlyCollection<Candidate> candidates,
         IReadOnlyCollection<BaselineFile> baseline)
     {
         var candidatesByKey = candidates.ToDictionary(c => c.Item.FileKey, StringComparer.OrdinalIgnoreCase);
         var baselineByKey = baseline.ToDictionary(b => b.FileKey, StringComparer.Ordinal);
+        var stagedChildIds = new System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<Guid>>(StringComparer.Ordinal);
         try
         {
             await CreateProgress().StartAsync(async ctx =>
@@ -175,11 +178,13 @@ public class PublicDatabasePublisher(
                     {
                         var data = await candidatesByKey[file.Item.FileKey].Build(PreviousReleases(file, baselineByKey));
                         await folder.StageAsync(data);
+                        stagedChildIds[file.Item.FileKey] = ChildIdsOf(data);
                         progress.Increment(1);
                     });
                 progress.StopTask();
             });
             folder.EnsureUnchanged(baseline);
+            return stagedChildIds;
         }
         catch
         {
@@ -187,6 +192,16 @@ public class PublicDatabasePublisher(
             throw;
         }
     }
+
+    private static IReadOnlyList<Guid> ChildIdsOf(IFileKeyed data) =>
+        data switch
+        {
+            PublicPodcast p => p.Episodes.Select(e => e.Id).ToList(),
+            PublicTvShow t => t.Episodes.Select(e => e.Id).ToList(),
+            PublicNewsOrganisation o => o.Reports.Select(r => r.Id).ToList(),
+            PublicNewsShow s => s.Reports.Select(r => r.Id).ToList(),
+            _ => []
+        };
 
     /// <summary>
     /// The release texts a planned file may keep: those of the file it replaces, or of the file it is moved from,
@@ -244,6 +259,15 @@ public class PublicDatabasePublisher(
                 new RemainingTimeColumn(),
                 new SpinnerColumn());
 
+    /// <summary>
+    /// Full parent documents once. A projected inventory of id/fileKey/name/removed via
+    /// <c>GetAllBy(selector, projection)</c> is valid against Cosmos (member-init only; see
+    /// <see cref="IFilterableRepository{TEntity}"/>), but the staged file build still needs the
+    /// parent bodies. Decisive production measurement (podcasts, ~6435 rows): projected+full was
+    /// ~1.37× one full read (~138+370 vs ~370 RU). Tiny kinds (tv-show/film, 2–8 rows) showed
+    /// higher ratios (~3×) dominated by Cosmos per-query RU floors — corroboration only, not
+    /// the decision driver. Two reads do not beat one full read.
+    /// </summary>
     private async Task<Catalogue> ReadCatalogueAsync(ProgressTask progress)
     {
         var podcasts = await podcastRepository.GetAll().ToListAsync();
@@ -252,10 +276,12 @@ public class PublicDatabasePublisher(
         progress.Increment(1);
         var organisations = await newsOrganisationRepository.GetAll().ToListAsync();
         progress.Increment(1);
+        var newsShows = await newsShowRepository.GetAll().ToListAsync();
+        progress.Increment(1);
         var films = await filmRepository.GetAll().ToListAsync();
         progress.Increment(1);
         progress.StopTask();
-        return new Catalogue(podcasts, shows, organisations, films);
+        return new Catalogue(podcasts, shows, organisations, newsShows, films);
     }
 
     /// <summary>
@@ -267,9 +293,10 @@ public class PublicDatabasePublisher(
         var livePodcasts = catalogue.Podcasts.Where(p => !(p.Removed ?? false)).ToList();
         var liveShows = catalogue.TvShows.Where(s => !(s.Removed ?? false)).ToList();
         var liveOrganisations = catalogue.NewsOrganisations.Where(o => !(o.Removed ?? false)).ToList();
+        var liveNewsShows = catalogue.NewsShows.Where(catalogue.IsLive).ToList();
         var liveFilms = catalogue.Films.Where(f => !(f.Removed ?? false)).ToList();
 
-        var parents = livePodcasts.Count + liveShows.Count + liveOrganisations.Count;
+        var parents = livePodcasts.Count + liveShows.Count + liveOrganisations.Count + liveNewsShows.Count;
         var progress = ctx.AddTask("Count episodes and reports", maxValue: Math.Max(parents, 1));
         if (parents == 0)
         {
@@ -285,6 +312,10 @@ public class PublicDatabasePublisher(
         await CountEachAsync(liveOrganisations, o => newsReportRepository.Count(o.Id), o =>
             candidates.Add(Candidate.For(
                 o.Id, o.FileKey, PublicKind.NewsOrganisation, previous => BuildNewsOrganisationAsync(o, previous))), progress);
+        await CountEachAsync(liveNewsShows, s => newsReportRepository.CountByNewsShowId(s.NewsOrganisationId, s.Id), s =>
+            candidates.Add(Candidate.For(
+                s.Id, s.FileKey, PublicKind.NewsShow, previous => BuildNewsShowAsync(s, previous, catalogue.OrganisationName(s.NewsOrganisationId)))),
+            progress);
         foreach (var film in liveFilms)
         {
             candidates.Add(Candidate.For(
@@ -355,7 +386,8 @@ public class PublicDatabasePublisher(
                           ?? EpisodeServicePresence.TryGetUrl(episode, StreamingServiceWire.ToKey(StreamingService.BbcSounds)),
                     InternetArchive = EpisodeServicePresence.TryGetUrl(episode, StreamingServiceWire.ToKey(StreamingService.InternetArchive))
                 },
-                Subjects = episode.Subjects.Any() ? episode.Subjects : null
+                Subjects = episode.Subjects.Any() ? episode.Subjects : null,
+                AdditionalYouTube = PublicCatalogueMapper.ToPublicYouTube(episode.AdditionalYouTube)
             });
         }
 
@@ -375,19 +407,56 @@ public class PublicDatabasePublisher(
         return PublicCatalogueMapper.ToPublic(organisation, reports, previous);
     }
 
+    private async Task<PublicNewsShow> BuildNewsShowAsync(
+        NewsShow show, BaselineReleaseText previous, string? liveOrganisationName)
+    {
+        var reports = await newsReportRepository.GetByNewsOrganisationId(show.NewsOrganisationId,
+                r => r.NewsShowId == show.Id && !r.Removed)
+            .ToListAsync();
+        // A removed organisation (or show) cascades parentRemoved onto its reports without setting removed on them.
+        // Filtered after the read: parentRemoved is absent on most documents, which a Cosmos `!= true` would drop.
+        return PublicCatalogueMapper.ToPublic(
+            show, reports.Where(r => r.ParentRemoved != true).ToList(), previous, liveOrganisationName);
+    }
+
     /// <summary>Everything in Cosmos, read once, whether or not it is live.</summary>
     private sealed record Catalogue(
         IReadOnlyList<Podcast> Podcasts,
         IReadOnlyList<TvShow> TvShows,
         IReadOnlyList<NewsOrganisation> NewsOrganisations,
+        IReadOnlyList<NewsShow> NewsShows,
         IReadOnlyList<Film> Films)
     {
-        public IReadOnlyList<CatalogueItem> Items { get; } =
+        private HashSet<Guid> LiveOrganisationIds { get; } =
+            [.. NewsOrganisations.Where(o => !(o.Removed ?? false)).Select(o => o.Id)];
+
+        private Dictionary<Guid, string> OrganisationNames { get; } =
+            NewsOrganisations.GroupBy(o => o.Id).ToDictionary(g => g.Key, g => g.First().Name);
+
+        /// <summary>
+        /// The organisation's own name, so a show file carries it even when the show's denormalised
+        /// <c>newsOrganisationName</c> is stale (#1650).
+        /// </summary>
+        public string? OrganisationName(Guid organisationId) => OrganisationNames.GetValueOrDefault(organisationId);
+
+        /// <summary>
+        /// A news show is live when it is not removed and its organisation is live. Removing an organisation
+        /// cascades <c>parentRemoved</c> onto its reports but does not set <c>removed</c> on its shows, so the show's
+        /// own flag alone would leave its file published after the organisation's file is gone.
+        /// </summary>
+        public bool IsLive(NewsShow show) =>
+            !(show.Removed ?? false) && LiveOrganisationIds.Contains(show.NewsOrganisationId);
+
+        private IReadOnlyList<CatalogueItem>? _items;
+
+        /// <summary>Built on first use (it asks <see cref="IsLive"/>, which a field initialiser cannot call).</summary>
+        public IReadOnlyList<CatalogueItem> Items => _items ??=
         [
             .. Podcasts.Select(p => new CatalogueItem(p.Id, p.FileKey, PublicKind.Podcast, p.Removed ?? false, p.Name)),
             .. TvShows.Select(s => new CatalogueItem(s.Id, s.FileKey, PublicKind.TvShow, s.Removed ?? false, s.Name)),
             .. NewsOrganisations.Select(o =>
                 new CatalogueItem(o.Id, o.FileKey, PublicKind.NewsOrganisation, o.Removed ?? false, o.Name)),
+            .. NewsShows.Select(s => new CatalogueItem(s.Id, s.FileKey, PublicKind.NewsShow, !IsLive(s), s.Name)),
             .. Films.Select(f => new CatalogueItem(f.Id, f.FileKey, PublicKind.Film, f.Removed ?? false, f.Name))
         ];
     }

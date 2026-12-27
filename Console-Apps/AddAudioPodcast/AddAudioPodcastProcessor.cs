@@ -5,6 +5,7 @@ using SpotifyAPI.Web;
 using RedditPodcastPoster.Catalogue.Episodes;
 using RedditPodcastPoster.Catalogue.Podcasts;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -107,6 +108,7 @@ public class AddAudioPodcastProcessor(
             foreach (var episode in episodes)
             {
                 episode.Id = Guid.NewGuid();
+                CatalogueCreated.Stamp(episode);
                 await subjectEnricher.EnrichSubjects(episode,
                     await subjectEnrichmentOptionsFactory.CreateAsync(podcast, episode));
                 episode.SetPodcastProperties(podcast, inheritLanguageIfUnset: true);

@@ -14,10 +14,17 @@ public sealed record HomepageCataloguePlayable
     /// <summary><c>NewsReport</c>, <c>TvShowEpisode</c> or <c>Film</c> (<see cref="Models.ContentKinds.ContentKind"/>).</summary>
     public required string ContentKind { get; init; }
     public required Guid Id { get; init; }
+
+    /// <summary>News organisation or TV show id. A film has no parent, so this stays null.</summary>
+    public Guid? ParentId { get; init; }
+
     public required string ParentName { get; init; }
     public string Title { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
     public DateTime Release { get; init; }
+
+    /// <summary>News report only: true when <see cref="Release"/> is only a year (#2024); otherwise null.</summary>
+    public bool? ReleaseYearOnly { get; init; }
     public TimeSpan Length { get; init; }
     public Dictionary<string, ServiceLink>? Services { get; init; }
     public EpisodeIds? Ids { get; init; }

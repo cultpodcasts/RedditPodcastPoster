@@ -23,6 +23,11 @@ public class PostEpisodeTrailerAttachHandler(
         {
             EpisodeTrailerAttachStatus.Accepted =>
                 await ctx.Accepted(result.ToDto(), cancellationToken),
+            // Same as Move to film: ambiguous / cancel are 200 command outcomes, nothing written.
+            EpisodeTrailerAttachStatus.IdentityDecisionRequired =>
+                await ctx.Ok(result.ToDto(), cancellationToken),
+            EpisodeTrailerAttachStatus.Cancelled =>
+                await ctx.Ok(result.ToDto(), cancellationToken),
             EpisodeTrailerAttachStatus.NotFound =>
                 await ctx.NotFound(
                     new
@@ -35,6 +40,8 @@ public class PostEpisodeTrailerAttachHandler(
                     cancellationToken),
             EpisodeTrailerAttachStatus.BadRequest =>
                 await ctx.BadRequest(ApiErrorResponse.Failure(result.Error ?? "Invalid request"), cancellationToken),
+            EpisodeTrailerAttachStatus.Conflict =>
+                await ctx.Conflict(result.ToDto(), cancellationToken),
             EpisodeTrailerAttachStatus.Failed =>
                 // Include ToDto so failureIndexing reaches the client (docs/film-trailers.md steps 2–4).
                 await ctx.InternalError(result.ToDto(), cancellationToken),

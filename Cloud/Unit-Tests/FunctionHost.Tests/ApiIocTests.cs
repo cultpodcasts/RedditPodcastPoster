@@ -3,6 +3,7 @@ using Api.Handlers.Discovery;
 using Api.Handlers.DiscoverySchedule;
 using Api.Handlers.Episodes;
 using Api.Handlers.Homepage;
+using Api.Handlers.News;
 using Api.Handlers.People;
 using Api.Handlers.Films;
 using Api.Handlers.Catalogue;
@@ -15,6 +16,7 @@ using Api.Handlers.Subjects;
 using Api.Handlers.SubmitUrl;
 using Api.Handlers.SupportedLanguages;
 using Api.Handlers.TitleCasingRules;
+using Api.Handlers.XPostOrder;
 using FluentAssertions;
 using Xunit;
 
@@ -25,11 +27,20 @@ public class ApiIocTests
     public static IEnumerable<object[]> EntryPoints =>
     [
         [typeof(IGetPodcastHandler)],
+        [typeof(IGetPodcastMergePreviewHandler)],
         [typeof(IPostPodcastHandler)],
         [typeof(IGetTvShowHandler)],
         [typeof(IPostTvShowHandler)],
         [typeof(IGetTvShowEpisodeHandler)],
         [typeof(IPostTvShowEpisodeHandler)],
+        [typeof(IPostNewsShowCreateHandler)],
+        [typeof(IGetNewsShowHandler)],
+        [typeof(IPostNewsShowHandler)],
+        [typeof(IGetNewsOrganisationShowsHandler)],
+        [typeof(IDeleteNewsOrganisationHandler)],
+        [typeof(IPostNewsReportNewsShowMoveHandler)],
+        [typeof(IPostTvShowNewsShowMoveHandler)],
+        [typeof(ICatalogueIndexHandler)],
         [typeof(IGetFilmHandler)],
         [typeof(IPostFilmHandler)],
         [typeof(IIndexPodcastHandler)],
@@ -37,6 +48,7 @@ public class ApiIocTests
         [typeof(ICatalogueRenameHandler)],
         [typeof(IGetEpisodeHandler)],
         [typeof(IGetOutgoingEpisodesHandler)],
+        [typeof(IGetAwaitingApprovalEpisodesHandler)],
         [typeof(IPostEpisodeHandler)],
         [typeof(IPublishEpisodeHandler)],
         [typeof(IDeleteEpisodeHandler)],
@@ -57,6 +69,9 @@ public class ApiIocTests
         [typeof(IPostDiscoveryCurationHandler)],
         [typeof(IGetDiscoveryScheduleHandler)],
         [typeof(IPutDiscoveryScheduleHandler)],
+        [typeof(IGetXPostOrderHandler)],
+        [typeof(IPutXPostOrderHandler)],
+        [typeof(IGetXPostQueueHandler)],
         [typeof(IGetSupportedLanguagesHandler)],
         [typeof(IPostSupportedLanguagesHandler)],
         [typeof(IDeleteSupportedLanguagesHandler)],

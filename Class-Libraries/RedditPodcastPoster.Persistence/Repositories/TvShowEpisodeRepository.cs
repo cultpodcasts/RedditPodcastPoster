@@ -6,6 +6,10 @@ using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Diagnostics;
+
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class TvShowEpisodeRepository(
@@ -30,6 +34,41 @@ public class TvShowEpisodeRepository(
     public Task<ETagged<TvShowEpisode>?> GetTvShowEpisodeWithETag(Guid tvShowId, Guid episodeId) =>
         CataloguePlayableFieldPatchOperations.ReadWithETag<TvShowEpisode>(
             container, episodeId.ToString(), ToPartitionKey(tvShowId));
+
+    public async Task<bool> TryReplace(TvShowEpisode episode, string etag)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(etag);
+        if (episode.Id == Guid.Empty || episode.TvShowId == Guid.Empty)
+        {
+            throw new ArgumentException("TvShowEpisode Id and TvShowId must be set before replace.");
+        }
+
+        try
+        {
+            var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.TvShowId));
+            if (StoredDocument.Matches(stored, episode, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(episode.Id);
+                return true;
+            }
+
+            var response = await container.ReplaceItemAsync(
+                episode,
+                episode.Id.ToString(),
+                ToPartitionKey(episode.TvShowId),
+                new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
+            return true;
+        }
+        catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
+                                             or HttpStatusCode.NotFound)
+        {
+            logger.LogWarning(
+                "{method}: tv-show episode '{EpisodeId}' changed or was deleted since it was read ({status}).",
+                nameof(TryReplace), episode.Id, ex.StatusCode);
+            return false;
+        }
+    }
 
     public Task<CataloguePlayablePatchOutcome> PatchFields(
         Guid tvShowId,
@@ -105,7 +144,15 @@ public class TvShowEpisodeRepository(
             throw new ArgumentException("TvShowEpisode Id and TvShowId must be set before save.");
         }
 
-        await container.UpsertItemAsync(episode, ToPartitionKey(episode.TvShowId));
+        var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.TvShowId));
+        if (StoredDocument.Matches(stored, episode))
+        {
+            PlayableWriteProbe.RecordSkipped(episode.Id);
+            return;
+        }
+
+        var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.TvShowId));
+        PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<TvShowEpisode> episodes)

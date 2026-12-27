@@ -8,6 +8,8 @@ public static class NewsReportExtension
         new NewsReportDto
         {
             NewsOrganisationId = report.NewsOrganisationId,
-            NewsOrganisationName = report.NewsOrganisationName
+            NewsOrganisationName = report.NewsOrganisationName,
+            NewsShowId = report.NewsShowId,
+            NewsShowName = report.NewsShowName
         }.WithPlayableFields(report);
 }

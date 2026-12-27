@@ -5,6 +5,7 @@ using RedditPodcastPoster.Catalogue.Podcasts;
 using RedditPodcastPoster.Episodes.Matching.Candidates;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Models;
@@ -27,6 +28,7 @@ public class DiscoveryChannelBanService(
     IPodcastUpdateService podcastUpdateService,
     IPodcastService podcastService,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ITvShowRepository tvShowRepository,
     ILogger<DiscoveryChannelBanService> logger) : IDiscoveryChannelBanService
 {
@@ -100,7 +102,7 @@ public class DiscoveryChannelBanService(
             if (await ParentOwns(identity, cancellationToken))
             {
                 return new DiscoveryChannelBanResult(DiscoveryChannelBanStatus.Conflict,
-                    "A news organisation or TV show already owns this channel.");
+                    "A news organisation, news show or TV show already owns this channel.");
             }
 
             var name = FirstName(result.ShowName, identity.YouTubeChannelTitle);
@@ -202,7 +204,7 @@ public class DiscoveryChannelBanService(
         var found = new List<Podcast>();
         if (identity.YouTubeChannelId is { } channel)
         {
-            found.AddRange(await podcastRepository.GetAllBy(x => x.YouTubeChannelId == channel)
+            found.AddRange(await podcastRepository.GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channel))
                 .ToListAsync(cancellationToken));
         }
 
@@ -280,8 +282,15 @@ public class DiscoveryChannelBanService(
         if (identity.YouTubeChannelId is { } channel)
         {
             if (await newsOrganisationRepository
-                    .GetAllBy(x => x.Indexing != null && x.Indexing.YouTubeChannelId == channel)
+                    .GetAllBy(NewsOrganisationCosmosFilters.HoldsYouTubeChannel(channel))
                     .AnyAsync(cancellationToken))
+            {
+                return true;
+            }
+
+            var newsShowStream = newsShowRepository
+                .GetAllBy(NewsShowCosmosFilters.HoldsYouTubeChannel(channel));
+            if (newsShowStream is not null && await newsShowStream.AnyAsync(cancellationToken))
             {
                 return true;
             }
@@ -303,6 +312,13 @@ public class DiscoveryChannelBanService(
                 return true;
             }
 
+            var newsShowSpotify = newsShowRepository
+                .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotify);
+            if (newsShowSpotify is not null && await newsShowSpotify.AnyAsync(cancellationToken))
+            {
+                return true;
+            }
+
             if (await tvShowRepository
                     .GetAllBy(x => x.Indexing != null && x.Indexing.SpotifyId == spotify)
                     .AnyAsync(cancellationToken))
@@ -316,6 +332,13 @@ public class DiscoveryChannelBanService(
             if (await newsOrganisationRepository
                     .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == apple)
                     .AnyAsync(cancellationToken))
+            {
+                return true;
+            }
+
+            var newsShowApple = newsShowRepository
+                .GetAllBy(x => x.Indexing != null && x.Indexing.AppleId == apple);
+            if (newsShowApple is not null && await newsShowApple.AnyAsync(cancellationToken))
             {
                 return true;
             }

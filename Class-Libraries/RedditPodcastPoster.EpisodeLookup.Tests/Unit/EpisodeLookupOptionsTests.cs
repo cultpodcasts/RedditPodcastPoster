@@ -13,7 +13,7 @@ namespace RedditPodcastPoster.EpisodeLookup.Tests.Unit;
 /// <summary>Planner tunables are validated at startup, so a bad configuration fails fast instead of at the first lookup.</summary>
 public class EpisodeLookupOptionsTests
 {
-    [Fact(DisplayName = "Defaults are valid: full read <=200 episodes, 14-day recent window, Index cap 20 pages, walks Spotify 4 / Apple 5 pages, 10 s timeout, 20 s non-Index full-read budget.")]
+    [Fact(DisplayName = "Defaults are valid: full read <=200 episodes, 14-day recent window, Index cap 20 pages, walks Spotify 4 / Apple 5 pages, 10 s timeout, 20 s full-read budget (all flows).")]
     public void Defaults_are_valid()
     {
         // Arrange
@@ -28,6 +28,8 @@ public class EpisodeLookupOptionsTests
         options.AppleBoundedWalkPages.Should().Be(5);
         options.RequestTimeout.Should().Be(TimeSpan.FromSeconds(10));
         options.FullShowReadBudget.Should().Be(TimeSpan.FromSeconds(20));
+        options.MissMemory.MissMemoryEnabled.Should().BeTrue();
+        options.MissMemory.MissRetryAfter.Should().Be(TimeSpan.FromHours(24));
     }
 
     [Theory(DisplayName = "Out-of-range values are invalid.")]
@@ -54,6 +56,25 @@ public class EpisodeLookupOptionsTests
             AppleBoundedWalkPages = appleWalk,
             RequestTimeout = TimeSpan.FromSeconds(timeoutSeconds),
             FullShowReadBudget = TimeSpan.FromSeconds(budgetSeconds)
+        };
+
+        // Assert
+        EpisodeLookupOptions.IsValid(options).Should().BeFalse();
+    }
+
+    [Theory(DisplayName =
+        "MissMemory.MissRetryAfter outside 1 second..7 days makes episodeLookup invalid even when other tunables are defaults.")]
+    [InlineData(0)]
+    [InlineData(8)]
+    public void Out_of_range_miss_retry_after_is_invalid(int retryAfterDays)
+    {
+        // Arrange
+        var options = new EpisodeLookupOptions
+        {
+            MissMemory = new LookupEpisodeMissOptions
+            {
+                MissRetryAfter = TimeSpan.FromDays(retryAfterDays)
+            }
         };
 
         // Assert

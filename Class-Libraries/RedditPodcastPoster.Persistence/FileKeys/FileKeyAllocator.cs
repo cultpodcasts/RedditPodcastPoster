@@ -21,6 +21,7 @@ public sealed class FileKeyAllocator(
     IPodcastRepository podcastRepository,
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     IFilmRepository filmRepository,
     IFileKeyClaimStore fileKeyClaims,
     ILogger<FileKeyAllocator> logger) : IFileKeyAllocator
@@ -101,6 +102,7 @@ public sealed class FileKeyAllocator(
             FileKeyKind.Podcast => Read(podcastRepository, candidate, id),
             FileKeyKind.TvShow => Read(tvShowRepository, candidate, id),
             FileKeyKind.NewsOrganisation => Read(newsOrganisationRepository, candidate, id),
+            FileKeyKind.NewsShow => Read(newsShowRepository, candidate, id),
             FileKeyKind.Film => Read(filmRepository, candidate, id),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
         };

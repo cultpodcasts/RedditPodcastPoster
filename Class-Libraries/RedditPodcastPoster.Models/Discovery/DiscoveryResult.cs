@@ -145,4 +145,13 @@ public class DiscoveryResult
     [JsonPropertyName("acceptError")]
     [JsonPropertyOrder(220)]
     public string? AcceptError { get; set; }
+
+    /// <summary>
+    /// The staged submission this result became when submitStaging is on (S9, #1686): the discovery UI links it to
+    /// Resume. Null for a result ingested immediately. Cleared on a restamp that is not staged.
+    /// </summary>
+    [JsonPropertyName("acceptedStagedSubmissionId")]
+    [JsonPropertyOrder(230)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? AcceptedStagedSubmissionId { get; set; }
 }

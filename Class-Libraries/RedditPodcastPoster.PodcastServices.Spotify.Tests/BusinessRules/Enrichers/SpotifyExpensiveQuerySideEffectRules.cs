@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using FluentAssertions;
+using RedditPodcastPoster.EpisodeLookup;
 using SpotifyAPI.Web;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.TestSupport;
@@ -109,6 +110,7 @@ public class SpotifyExpensiveQuerySideEffectRules
             EpisodeDomainTestServices.CreateEnrichmentApplicator(),
             new SpotifyExpensiveQuerySideEffect(NullLogger<SpotifyExpensiveQuerySideEffect>.Instance),
             new HtmlSanitiser(NullLogger<HtmlSanitiser>.Instance),
+            new CatalogueLookupMisses(),
             NullLogger<SpotifyEpisodeEnricher>.Instance);
 
     private sealed class ExpensiveQueryOnlySpotifyEpisodeResolver(bool? isExpensiveQuery) : ISpotifyEpisodeResolver

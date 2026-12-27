@@ -74,7 +74,7 @@ public class PodcastKindTransferStatusServiceRules
     }
 
     [Fact(DisplayName =
-        "Status is Queued when the LookUps job is Queued and no fresh lock is held.")]
+        "Status is Queued when the kind-transfer job is Queued and no fresh lock is held.")]
     public async Task queued_job_without_lock_is_queued()
     {
         // Arrange
@@ -178,7 +178,7 @@ public class PodcastKindTransferStatusServiceRules
     }
 
     [Fact(DisplayName =
-        "Status is Failed (not Running) when the LookUps job says Running but no fresh single-flight marker " +
+        "Status is Failed (not Running) when the kind-transfer job says Running but no fresh single-flight marker " +
         "exists, so a crashed worker cannot leave the curator polling Running forever.")]
     public async Task stale_running_job_without_lock_is_failed()
     {
@@ -201,5 +201,112 @@ public class PodcastKindTransferStatusServiceRules
         result.Status.Should().Be(PodcastKindTransferJobQueryStatus.Failed);
         result.FailureReason.Should().NotBeNullOrWhiteSpace();
         result.TargetKind.Should().Be(CatalogueParentKind.TvShow);
+    }
+
+    public static TheoryData<CatalogueParentKind> CompletedTransferTargets() =>
+        new()
+        {
+            CatalogueParentKind.TvShow,
+            CatalogueParentKind.NewsOrganisation
+        };
+
+    [Theory(DisplayName =
+        "After a completed transfer whose job document has expired (absent), status is Completed for the new " +
+        "parent's kind instead of an error or Idle, because the moved podcast is gone and the same-id parent proves " +
+        "the transfer succeeded.")]
+    [MemberData(nameof(CompletedTransferTargets))]
+    public async Task expired_job_after_completed_transfer_is_completed(CatalogueParentKind targetKind)
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        _podcast = null;
+        _job = null;
+        if (targetKind == CatalogueParentKind.TvShow)
+        {
+            _tvShow = _fixture.Create<TvShow>();
+            _tvShow.Id = podcastId;
+        }
+        else
+        {
+            _news = _fixture.Create<NewsOrganisation>();
+            _news.Id = podcastId;
+        }
+
+        var sut = _mocker.CreateInstance<PodcastKindTransferStatusService>();
+
+        // Act
+        var result = await sut.GetAsync(podcastId, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferJobQueryStatus.Completed);
+        result.TargetKind.Should().Be(targetKind);
+        result.ParentId.Should().Be(podcastId);
+    }
+
+    [Fact(DisplayName =
+        "With no job (never written or expired) and the podcast still present, status is Idle and not Queued, " +
+        "Running or Failed, because without a job nothing is in flight and the podcast was not moved.")]
+    public async Task expired_job_with_podcast_present_is_idle()
+    {
+        // Arrange
+        var podcastId = _podcast!.Id;
+        _job = null;
+        var sut = _mocker.CreateInstance<PodcastKindTransferStatusService>();
+
+        // Act
+        var result = await sut.GetAsync(podcastId, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferJobQueryStatus.Idle);
+        result.ParentId.Should().Be(podcastId);
+        result.FailureReason.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "After a failed transfer whose job document has expired, the unmoved podcast reports Idle with no stale " +
+        "Failed reason, so the curator can retry without an old failure lingering.")]
+    public async Task expired_job_after_failed_transfer_is_idle_without_failure()
+    {
+        // Arrange
+        var podcastId = _podcast!.Id;
+        _job = new ParentKindTransferJob
+        {
+            PodcastId = podcastId,
+            TargetKind = CatalogueParentKind.TvShow,
+            Phase = ParentKindTransferJobPhase.Failed,
+            EnqueuedUtc = _now,
+            CompletedUtc = _now,
+            FailureReason = _fixture.Create<string>()
+        };
+        var sut = _mocker.CreateInstance<PodcastKindTransferStatusService>();
+        var whileJobExists = await sut.GetAsync(podcastId, CancellationToken.None);
+        _job = null;
+
+        // Act
+        var afterExpiry = await sut.GetAsync(podcastId, CancellationToken.None);
+
+        // Assert
+        whileJobExists.Status.Should().Be(PodcastKindTransferJobQueryStatus.Failed);
+        afterExpiry.Status.Should().Be(PodcastKindTransferJobQueryStatus.Idle);
+        afterExpiry.FailureReason.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "With no job and neither a podcast nor a same-id TV show or news organisation, status is NotFound " +
+        "(not an exception), because an absent job is never an error.")]
+    public async Task absent_job_and_no_entity_is_not_found()
+    {
+        // Arrange
+        var podcastId = _fixture.CreateGuid();
+        _podcast = null;
+        _job = null;
+        var sut = _mocker.CreateInstance<PodcastKindTransferStatusService>();
+
+        // Act
+        var result = await sut.GetAsync(podcastId, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferJobQueryStatus.NotFound);
+        result.ParentId.Should().Be(podcastId);
     }
 }

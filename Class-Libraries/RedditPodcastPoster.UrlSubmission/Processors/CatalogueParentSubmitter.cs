@@ -11,7 +11,9 @@ using RedditPodcastPoster.PodcastServices.Abstractions.Heroes;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Languages;
+using RedditPodcastPoster.PodcastServices.YouTube.Resolvers;
 using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Planning;
 
 namespace RedditPodcastPoster.UrlSubmission.Processors;
 
@@ -25,7 +27,7 @@ public interface ICatalogueParentSubmitter
 }
 
 /// <summary>
-/// Stores a URL from a channel / show owned by a news organisation or TV show as a NewsReport /
+/// Stores a URL from a channel / show owned by a news organisation, news show or TV show as a NewsReport /
 /// TvShowEpisode, never as a podcast episode. The parent runs through the podcast pipeline as the same
 /// transient podcast the indexer uses (<see cref="CatalogueIndexingSource.ToTransientPodcast"/>), so
 /// categorise, cross-service matching, subjects and guests behave as for a podcast submit; the episode
@@ -42,7 +44,8 @@ public class CatalogueParentSubmitter(
     ICatalogueLanguageGate languageGate,
     IHeroEpisodePromoter heroEpisodePromoter,
     TimeProvider timeProvider,
-    ILogger<CatalogueParentSubmitter> logger) : ICatalogueParentSubmitter
+    ILogger<CatalogueParentSubmitter> logger,
+    ILogger<HeroAutoPromote> heroLogger) : ICatalogueParentSubmitter
 {
     public async Task<SubmitResult> Submit(
         CatalogueParentMatch parent,
@@ -50,6 +53,16 @@ public class CatalogueParentSubmitter(
         IndexingContext indexingContext,
         SubmitOptions submitOptions)
     {
+        if (submitOptions.ServiceLinkConflict == ServiceLinkConflictChoice.Cancel)
+        {
+            // #1483: a cancelled service-link conflict writes nothing here either (backstop: the Api returns
+            // Cancelled before submitting).
+            logger.LogInformation(
+                "Service-link conflict answered cancel for '{Url}' under {Kind} '{ParentId}': nothing written.",
+                url, parent.Kind, parent.Parent.Id);
+            return new SubmitResult(SubmitResultState.None, SubmitResultState.None, ContentKind: parent.ContentKind);
+        }
+
         var transient = (parent.Indexing ?? new CatalogueIndexingSource()).ToTransientPodcast(parent.Parent);
 
         // The parent's stored playables are its "episodes": the categoriser and processor match the URL against them
@@ -77,8 +90,15 @@ public class CatalogueParentSubmitter(
 
         if (submitOptions.EnforceLanguageGate || submitOptions.LanguageProbe)
         {
-            var parentNoun = parent.Kind == CatalogueParentKind.NewsOrganisation ? "News organisation" : "TV show";
-            var childNoun = parent.Kind == CatalogueParentKind.NewsOrganisation ? "Report" : "Episode";
+            var parentNoun = parent.Kind switch
+            {
+                CatalogueParentKind.NewsOrganisation => "News organisation",
+                CatalogueParentKind.NewsShow => "News show",
+                _ => "TV show"
+            };
+            var childNoun = parent.Kind is CatalogueParentKind.NewsOrganisation or CatalogueParentKind.NewsShow
+                ? "Report"
+                : "Episode";
             // Admit from categorised authority texts before create/enrich (same order as CategorisedItemProcessor).
             var podcastShaped = CatalogueLanguageTextReader.FromCategorisedItem(
                 categorisedItem,
@@ -113,6 +133,13 @@ public class CatalogueParentSubmitter(
                     ContentKind: parent.ContentKind,
                     DefaultLanguageFromDetection: admission.SetsDefaultLanguage);
             }
+        }
+
+        if (submitOptions.TargetNewsReportId is Guid targetReportId &&
+            parent.Kind is CatalogueParentKind.NewsOrganisation or CatalogueParentKind.NewsShow)
+        {
+            return await AttachToTargetedNewsReport(
+                parent, transient, categorisedItem, targetReportId, submitOptions);
         }
 
         var processed = await podcastProcessor.AddEpisodeToExistingPodcast(categorisedItem);
@@ -160,6 +187,8 @@ public class CatalogueParentSubmitter(
         Playable playable = parent.Parent switch
         {
             NewsOrganisation organisation => CatalogueParentKindMapper.ToNewsReport(episode, organisation),
+            NewsShow newsShow => CatalogueParentKindMapper.ToNewsReport(
+                episode, newsShow, parent.OwningOrganisationRemoved),
             TvShow show => CatalogueParentKindMapper.ToTvShowEpisode(episode, show),
             _ => throw new InvalidOperationException($"Unsupported catalogue parent '{parent.Parent.GetType().Name}'.")
         };
@@ -175,18 +204,25 @@ public class CatalogueParentSubmitter(
                 PlayableId: playable.Id);
         }
 
-        await Save(playable);
-        logger.LogInformation(
-            "Submit of '{Url}' stored {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}); no podcast created.",
-            url, parent.ContentKind, playable.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
-        await PromoteIfEligible(transient, episode, playable.Id, submitOptions);
-        return new SubmitResult(
+        var created = new SubmitResult(
             SubmitResultState.Created,
             SubmitResultState.None,
             processed.SubmitEpisodeDetails,
             ContentKind: parent.ContentKind,
             PlayableId: playable.Id,
-            CatalogueSearchSource: new CatalogueSearchSource(transient, episode, parent.Kind));
+            CatalogueSearchSource: BuildSearchSource(parent, transient, episode));
+        var plan = SubmitPlan.Of(new SubmitPlanSavePlayable(playable));
+        if (submitOptions.PlanOnly)
+        {
+            return created with { Plan = plan };
+        }
+
+        await Committer.Commit(plan);
+        logger.LogInformation(
+            "Submit of '{Url}' stored {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}); no podcast created.",
+            url, parent.ContentKind, playable.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
+        await PromoteIfEligible(transient, episode, playable.Id, submitOptions);
+        return created;
     }
 
     /// <summary>
@@ -228,23 +264,30 @@ public class CatalogueParentSubmitter(
                 PlayableId: existing.Id);
         }
 
-        await Save(existing);
-        logger.LogInformation(
-            "Submit of '{Url}' enriched {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}).",
-            url, parent.ContentKind, existing.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
-        return new SubmitResult(
+        var enriched = new SubmitResult(
             SubmitResultState.Enriched,
             SubmitResultState.None,
             processed.SubmitEpisodeDetails,
             ContentKind: parent.ContentKind,
             PlayableId: existing.Id,
-            CatalogueSearchSource: new CatalogueSearchSource(transient, merged, parent.Kind));
+            CatalogueSearchSource: BuildSearchSource(parent, transient, merged));
+        var plan = SubmitPlan.Of(new SubmitPlanSavePlayable(existing));
+        if (submitOptions.PlanOnly)
+        {
+            return enriched with { Plan = plan };
+        }
+
+        await Committer.Commit(plan);
+        logger.LogInformation(
+            "Submit of '{Url}' enriched {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}).",
+            url, parent.ContentKind, existing.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
+        return enriched;
     }
 
     /// <summary>Same rule as <c>CategorisedItemProcessor</c> for a podcast: flag on, not ignored / removed, in the week window.</summary>
     private Task PromoteIfEligible(Podcast transient, Episode episode, Guid playableId, SubmitOptions submitOptions) =>
         CatalogueHeroAutoPromotion.PromoteIfEligible(
-            logger, heroEpisodePromoter, timeProvider, transient, episode, playableId, submitOptions.CreationSource);
+            heroLogger, heroEpisodePromoter, timeProvider, transient, episode, playableId, submitOptions.CreationSource);
 
     /// <summary>What the podcast enricher may change on a matched episode, copied back onto the stored playable.</summary>
     private static void ApplyEnrichment(Episode merged, Playable target)
@@ -253,10 +296,9 @@ public class CatalogueParentSubmitter(
         target.Description = merged.Description;
         target.Length = merged.Length;
         target.Explicit = merged.Explicit;
-        target.SetRelease(merged.Release);
-        target.Services = merged.Services?.ToDictionary(
-            pair => pair.Key,
-            pair => new ServiceLink { Url = pair.Value.Url, Image = pair.Value.Image, Language = pair.Value.Language });
+        target.SetEnrichedRelease(merged.Release);
+
+        target.Services = ServiceLinkMap.CloneWithoutNulls(merged.Services);
         if (target is ICatalogueYouTubeItem catalogueYouTube)
         {
             // Keep the compact id the search pull reads (c.youTubeId) in step with services.youtube.url.
@@ -267,12 +309,126 @@ public class CatalogueParentSubmitter(
         target.Guests = merged.Guests is null ? null : [.. merged.Guests];
     }
 
+    private async Task<SubmitResult> AttachToTargetedNewsReport(
+        CatalogueParentMatch parent,
+        Podcast transient,
+        CategorisedItem categorisedItem,
+        Guid reportId,
+        SubmitOptions submitOptions)
+    {
+        // A report's Cosmos partition is its organisation, so a show target resolves the organisation through the
+        // show; an organisation target is its own partition (#1616).
+        var organisationId = parent.Parent is NewsShow show ? show.NewsOrganisationId : parent.Parent.Id;
+        var version = await newsReports.GetNewsReportWithETag(organisationId, reportId);
+        if (version == null)
+        {
+            throw new InvalidOperationException(
+                $"No news report '{reportId}' exists under organisation '{organisationId}'.");
+        }
+
+        var report = version.Item;
+        MergePlatformServices(report, categorisedItem);
+        if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly)
+        {
+            return new SubmitResult(
+                SubmitResultState.Enriched,
+                SubmitResultState.None,
+                ContentKind: parent.ContentKind,
+                PlayableId: report.Id);
+        }
+
+        var replaced = await newsReports.TryReplace(report, version.ETag);
+        if (!replaced)
+        {
+            version = await newsReports.GetNewsReportWithETag(organisationId, reportId) ??
+                      throw new InvalidOperationException(
+                          $"No news report '{reportId}' exists under organisation '{organisationId}'.");
+            report = version.Item;
+            MergePlatformServices(report, categorisedItem);
+            replaced = await newsReports.TryReplace(report, version.ETag);
+            if (!replaced)
+            {
+                throw new InvalidOperationException(
+                    $"Could not save news report '{reportId}' because it changed while the URL was being attached.");
+            }
+        }
+
+        logger.LogInformation(
+            "Submit of a discovery URL attached to news report '{PlayableId}' under '{ParentName}' ({ParentId}).",
+            report.Id, parent.Parent.Name, parent.Parent.Id);
+        return new SubmitResult(
+            SubmitResultState.Enriched,
+            SubmitResultState.None,
+            ContentKind: parent.ContentKind,
+            PlayableId: report.Id,
+            CatalogueSearchSource: BuildSearchSource(
+                parent, transient, CatalogueParentKnownEpisodes.ToEpisode(report, transient)));
+    }
+
+    private static CatalogueSearchSource BuildSearchSource(
+        CatalogueParentMatch parent,
+        Podcast transient,
+        Episode episode) =>
+        new(
+            transient,
+            episode,
+            parent.Kind,
+            parent.Parent is NewsShow newsShow ? newsShow.NewsOrganisationName : null);
+
+    private static void MergePlatformServices(ICatalogueYouTubeItem item, CategorisedItem categorisedItem)
+    {
+        var services = item.Services ?? new Dictionary<string, ServiceLink>();
+        AddService(services, ServiceKeys.YouTube, categorisedItem.ResolvedYouTubeItem?.Url,
+            categorisedItem.ResolvedYouTubeItem?.Image);
+        AddService(services, ServiceKeys.Spotify, categorisedItem.ResolvedSpotifyItem?.Url,
+            categorisedItem.ResolvedSpotifyItem?.Image);
+        AddService(services, ServiceKeys.Apple, categorisedItem.ResolvedAppleItem?.Url,
+            categorisedItem.ResolvedAppleItem?.Image);
+        item.Services = services;
+        if (string.IsNullOrWhiteSpace(item.YouTubeId) &&
+            item.Services.TryGetValue(ServiceKeys.YouTube, out var youtube) && youtube?.Url != null)
+        {
+            item.YouTubeId = YouTubeIdResolver.Extract(youtube.Url);
+        }
+    }
+
+    private static void AddService(
+        Dictionary<string, ServiceLink> services,
+        string key,
+        Uri? url,
+        Uri? image)
+    {
+        if (url == null)
+        {
+            return;
+        }
+
+        if (!services.TryGetValue(key, out var link) || link is null)
+        {
+            link = new ServiceLink();
+            services[key] = link;
+        }
+
+        link.Url ??= url;
+        link.Image ??= image;
+    }
+
     private async Task<IReadOnlyList<Playable>> LoadPlayables(CatalogueParentMatch parent)
     {
         var playables = new List<Playable>();
         if (parent.Kind == CatalogueParentKind.NewsOrganisation)
         {
             await foreach (var report in newsReports.GetByNewsOrganisationId(parent.Parent.Id))
+            {
+                playables.Add(report);
+            }
+        }
+        else if (parent.Kind == CatalogueParentKind.NewsShow)
+        {
+            // Only the show's own reports, not the whole desk (a show submit must not match a desk report, #1616).
+            var orgId = parent.Parent is NewsShow show ? show.NewsOrganisationId : parent.Parent.Id;
+            await foreach (var report in newsReports.GetByNewsOrganisationId(
+                               orgId, report => report.NewsShowId == parent.Parent.Id))
             {
                 playables.Add(report);
             }
@@ -288,18 +444,11 @@ public class CatalogueParentSubmitter(
         return playables;
     }
 
-    private async Task Save(Playable playable)
-    {
-        switch (playable)
-        {
-            case NewsReport report:
-                await newsReports.Save(report);
-                break;
-            case TvShowEpisode tvShowEpisode:
-                await tvShowEpisodes.Save(tvShowEpisode);
-                break;
-        }
-    }
+    /// <summary>Commits through the same repositories this submitter was given (see <see cref="SubmitPlanCommitter"/>).</summary>
+    private SubmitPlanCommitter Committer =>
+        _committer ??= new SubmitPlanCommitter(tvShowEpisodes: tvShowEpisodes, newsReports: newsReports);
+
+    private SubmitPlanCommitter? _committer;
 
     /// <summary>A stored playable that already has one of the new item's service urls or platform ids.</summary>
     private static Guid? FindExisting(IReadOnlyList<Playable> stored, Episode episode)
@@ -309,7 +458,7 @@ public class CatalogueParentSubmitter(
         {
             if (episode.Services is { Count: > 0 } services && playable.Services is { } existingServices &&
                 services.Any(pair => pair.Value?.Url is { } u &&
-                                     existingServices.TryGetValue(pair.Key, out var link) && link.Url == u))
+                                     existingServices.TryGetValue(pair.Key, out var link) && link?.Url == u))
             {
                 return playable.Id;
             }

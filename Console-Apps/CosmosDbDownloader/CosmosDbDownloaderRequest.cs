@@ -8,14 +8,14 @@ public class CosmosDbDownloaderRequest
         HelpText =
             "Download only these containers (comma-separated). Default: all. " +
             "Names: podcasts, episodes, lookups, titlecasing, subjects, discovery, pushsubscriptions, people, " +
-            "films, tvshows, tvshowepisodes, newsorganisations, newsreports.")]
+            "films, tvshows, tvshowepisodes, newsorganisations, newsreports, stagedsubmissions.")]
     public IEnumerable<string>? Only { get; set; }
 
     [Option("skip", Required = false, Separator = ',',
         HelpText =
             "Skip these containers (comma-separated). Cannot combine with --only. " +
             "Names: podcasts, episodes, lookups, titlecasing, subjects, discovery, pushsubscriptions, people, " +
-            "films, tvshows, tvshowepisodes, newsorganisations, newsreports.")]
+            "films, tvshows, tvshowepisodes, newsorganisations, newsreports, stagedsubmissions.")]
     public IEnumerable<string>? Skip { get; set; }
 
     [Option('o', "overwrite", Required = false, Default = false,

@@ -10,6 +10,10 @@ using RedditPodcastPoster.Persistence.Abstractions;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Diagnostics;
+
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class EpisodeRepository(
@@ -28,6 +32,47 @@ public class EpisodeRepository(
         catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
             return null;
+        }
+    }
+
+    public Task<ETagged<Episode>?> GetEpisodeWithETag(Guid podcastId, Guid episodeId) =>
+        CataloguePlayableFieldPatchOperations.ReadWithETag<Episode>(
+            container, episodeId.ToString(), ToPartitionKey(podcastId));
+
+    public async Task<bool> TryReplace(Episode episode, string etag)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(etag);
+        if (episode.Id == Guid.Empty || episode.PodcastId == Guid.Empty)
+        {
+            throw new ArgumentException("Episode Id and PodcastId must be set before replace.");
+        }
+
+        try
+        {
+            EpisodeServicePresence.FillYouTubeIdFromUrl(episode);
+            var stored = await StoredDocument.Read(
+                container, episode.Id.ToString(), ToPartitionKey(episode.PodcastId));
+            if (StoredDocument.Matches(stored, episode, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(episode.Id);
+                return true;
+            }
+
+            var response = await container.ReplaceItemAsync(
+                episode,
+                episode.Id.ToString(),
+                ToPartitionKey(episode.PodcastId),
+                new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
+            return true;
+        }
+        catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
+                                             or HttpStatusCode.NotFound)
+        {
+            logger.LogWarning(
+                "{method}: episode '{EpisodeId}' changed or was deleted since it was read ({status}).",
+                nameof(TryReplace), episode.Id, ex.StatusCode);
+            return false;
         }
     }
 
@@ -129,6 +174,51 @@ public class EpisodeRepository(
         return GetByPodcastIdCore(podcastId, selector);
     }
 
+    public IAsyncEnumerable<TProjection> GetByPodcastId<TProjection>(
+        Guid podcastId,
+        Expression<Func<Episode, bool>> selector,
+        Expression<Func<Episode, TProjection>> projection)
+    {
+        return GetByPodcastIdProjectedCore(podcastId, selector, projection);
+    }
+
+    private async IAsyncEnumerable<TProjection> GetByPodcastIdProjectedCore<TProjection>(
+        Guid podcastId,
+        Expression<Func<Episode, bool>> selector,
+        Expression<Func<Episode, TProjection>> projection,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var query = container
+            .GetItemLinqQueryable<Episode>(requestOptions: new QueryRequestOptions
+            {
+                PartitionKey = ToPartitionKey(podcastId)
+            })
+            .Where(x => x.PodcastId == podcastId)
+            .Where(selector)
+            .Select(projection);
+
+        var items = query.ToFeedIterator();
+        while (items.HasMoreResults)
+        {
+            FeedResponse<TProjection> response;
+            try
+            {
+                response = await items.ReadNextAsync(cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "{method}: error retrieving projected episodes by podcast-id.",
+                    nameof(GetByPodcastId));
+                throw;
+            }
+
+            foreach (var item in response)
+            {
+                yield return item;
+            }
+        }
+    }
+
     private async IAsyncEnumerable<Episode> GetByPodcastIdCore(
         Guid podcastId,
         Expression<Func<Episode, bool>> selector,
@@ -185,10 +275,18 @@ public class EpisodeRepository(
 
         // Save gate: any path that left services.youtube.url without ids.youtube (search reads the id only).
         EpisodeServicePresence.FillYouTubeIdFromUrl(episode);
-        var existingEpisode = await GetEpisode(episode.PodcastId, episode.Id);
+        var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.PodcastId));
+        if (StoredDocument.Matches(stored, episode))
+        {
+            PlayableWriteProbe.RecordSkipped(episode.Id);
+            return;
+        }
+
+        var existingEpisode = StoredDocument.As<Episode>(stored);
         var previousCountedState = existingEpisode is not null && IsCountedForHomepage(existingEpisode);
         var nextCountedState = IsCountedForHomepage(episode);
-        await container.UpsertItemAsync(episode, ToPartitionKey(episode.PodcastId));
+        var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.PodcastId));
+        PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
         await UpdateHomePageActiveEpisodeCount(previousCountedState, nextCountedState);
         await UpdatePodcastLatestReleasedOnSave(episode, existingEpisode);
     }

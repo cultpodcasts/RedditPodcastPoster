@@ -302,6 +302,49 @@ public class CatalogueEpisodeMatcherRules
         result.Should().BeNull();
     }
 
+    [Fact(DisplayName =
+        "#1675: when the podcast's episode-match regex gives the probe and a same-day candidate different episodematch " +
+        "values, Match rejects the candidate that its similar title and release would otherwise select.")]
+    public void Episode_match_regex_rejects_a_candidate_with_a_different_episode_number()
+    {
+        // Arrange
+        const string regex = @"\bCase\s+(?'episodematch'\w+?):";
+        var length = TimeSpan.FromMinutes(44);
+        var release = DomainTestFixture.UtcDateDaysAgo(2);
+        var lookup = Lookup($"Case 12A: {SharedTitle}", release, length, Service.Spotify);
+        var candidate = Audio($"Case 12B: {SharedTitle}", release, length);
+
+        // Act
+        var withoutRegex = _sut.Match(lookup, Probe(lookup), [candidate], null);
+        var withRegex = _sut.Match(lookup with { EpisodeMatchRegex = regex }, Probe(lookup), [candidate], null);
+
+        // Assert
+        withoutRegex.Should().BeSameAs(candidate);
+        withRegex.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "#1675: when the podcast's episode-match regex gives the probe and the candidate the same episodematch, " +
+        "Match still selects the candidate.")]
+    public void Episode_match_regex_keeps_a_candidate_with_the_same_episode_number()
+    {
+        // Arrange
+        const string regex = @"\bCase\s+(?'episodematch'\w+?):";
+        var length = TimeSpan.FromMinutes(44);
+        var release = DomainTestFixture.UtcDateDaysAgo(2);
+        var lookup = Lookup($"Case 12A: {SharedTitle}", release, length, Service.Spotify) with
+        {
+            EpisodeMatchRegex = regex
+        };
+        var candidate = Audio($"Case 12A: {SharedTitle} (remastered)", release, length);
+
+        // Act
+        var result = _sut.Match(lookup, Probe(lookup), [candidate], null);
+
+        // Assert
+        result.Should().BeSameAs(candidate);
+    }
+
     private static CatalogueLookup Lookup(string title, DateTime? released, TimeSpan? length, Service? authority, bool enriching = false) =>
         new("Podcast", title, released, length, authority, enriching);
 

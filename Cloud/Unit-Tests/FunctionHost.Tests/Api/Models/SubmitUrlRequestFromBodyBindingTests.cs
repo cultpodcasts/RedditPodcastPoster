@@ -285,6 +285,36 @@ public class SubmitUrlRequestFromBodyBindingTests
         bound.PrefetchedMeta!.MadeAsFilm.Should().BeFalse();
     }
 
+    [Fact(DisplayName =
+        "Isolated [FromBody] SubmitUrlRequest: parentKind NewsShow with parentId and parentName binds cleanly and " +
+        "survives ToModel (#1644).")]
+    public async Task parent_target_news_show_binds_and_survives_to_model()
+    {
+        // Arrange
+        var parentId = _fixture.CreateGuid();
+        var parentName = _fixture.CreateTitle();
+        var url = $"https://www.youtube.com/watch?v={_fixture.CreateYouTubeId()}";
+        var json = JsonSerializer.Serialize(new
+        {
+            url,
+            parentKind = "NewsShow",
+            parentId,
+            parentName
+        });
+
+        // Act
+        var bound = await BindAsync(json);
+        var model = global::Api.Dtos.Extensions.RequestModelExtensions.ToModel(bound);
+
+        // Assert
+        bound.ParentKind.Should().Be("NewsShow");
+        bound.ParentId.Should().Be(parentId);
+        bound.ParentName.Should().Be(parentName);
+        model.ParentKind.Should().Be("NewsShow");
+        model.ParentId.Should().Be(parentId);
+        model.ParentName.Should().Be(parentName);
+    }
+
     private static async Task<global::Api.Dtos.SubmitUrlRequest> BindAsync(string json)
     {
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));

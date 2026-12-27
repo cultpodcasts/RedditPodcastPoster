@@ -3,6 +3,7 @@ using RedditPodcastPoster.Episodes.Matching.Candidates;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Catalogue.Episodes;
@@ -37,11 +38,14 @@ internal sealed class PodcastUpdaterTestHarness
 
     public PodcastUpdaterTestHarness(
         SaveCallRecorder? saveCallRecorder = null,
-        ILogger<PodcastUpdater>? logger = null)
+        ILogger<PodcastUpdater>? logger = null,
+        TimeProvider? timeProvider = null)
     {
         SaveCallRecorder = saveCallRecorder ?? new SaveCallRecorder();
         EpisodeRepository = new InMemoryEpisodeRepository(SaveCallRecorder);
         PodcastRepository = new InMemoryPodcastRepository();
+        Time = timeProvider ?? new FakeTimeProvider(
+            new DateTimeOffset(DomainTestFixture.UtcToday.AddHours(12), TimeSpan.Zero));
 
         EliminationTermsProvider.Setup(x => x.GetEliminationTerms()).Returns(new EliminationTerms());
         _mocker.GetMock<IAsyncInstance<IEliminationTermsProvider>>()
@@ -58,6 +62,8 @@ internal sealed class PodcastUpdaterTestHarness
         TvShows.Setup(x => x.GetTvShow(It.IsAny<Guid>())).ReturnsAsync((TvShow?)null);
         NewsOrganisations.Setup(x => x.GetNewsOrganisation(It.IsAny<Guid>())).ReturnsAsync((NewsOrganisation?)null);
 
+        MissesStore = new InMemoryEpisodeLookupMissesStore();
+
         Updater = new PodcastUpdater(
             PodcastRepository,
             EpisodeRepository,
@@ -70,10 +76,14 @@ internal sealed class PodcastUpdaterTestHarness
             YouTubeQuotaUsageTracker.Object,
             HeroEpisodePromoter.Object,
             ShowEpisodeCounts,
+            LookupMisses,
+            MissesStore,
             UrlMembershipLookup.Object,
             TvShows.Object,
             NewsOrganisations.Object,
-            logger ?? NullLogger<PodcastUpdater>.Instance);
+            Time,
+            logger ?? NullLogger<PodcastUpdater>.Instance,
+            NullLogger<HeroAutoPromote>.Instance);
 
         EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
@@ -102,6 +112,10 @@ internal sealed class PodcastUpdaterTestHarness
 
     public CatalogueShowEpisodeCounts ShowEpisodeCounts { get; } = new();
 
+    public CatalogueLookupMisses LookupMisses { get; } = new();
+
+    public InMemoryEpisodeLookupMissesStore MissesStore { get; }
+
     public SaveCallRecorder SaveCallRecorder { get; }
 
     public InMemoryEpisodeRepository EpisodeRepository { get; }
@@ -129,6 +143,8 @@ internal sealed class PodcastUpdaterTestHarness
         _mocker.GetMock<IEliminationTermsProvider>();
 
     public Mock<IUrlMembershipLookup> UrlMembershipLookup => _mocker.GetMock<IUrlMembershipLookup>();
+
+    public TimeProvider Time { get; }
 
     public PodcastUpdater Updater { get; }
 

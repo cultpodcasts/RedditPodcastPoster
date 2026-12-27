@@ -23,6 +23,14 @@ public abstract class PublisherFieldsDto
     [JsonPropertyName("removed")]
     public bool Removed { get; set; }
 
+    /// <summary>
+    /// When true with <c>removed</c>, hourly Index still includes this publisher (#1606).
+    /// Omitted when null/false; GET may echo true.
+    /// </summary>
+    [JsonPropertyName("indexRemoved")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IndexRemoved { get; set; }
+
     [JsonPropertyName("twitterHandle")]
     public string TwitterHandle { get; set; } = "";
 

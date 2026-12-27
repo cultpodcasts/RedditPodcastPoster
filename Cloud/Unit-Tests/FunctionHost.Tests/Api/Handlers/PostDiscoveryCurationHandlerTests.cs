@@ -56,6 +56,29 @@ public class PostDiscoveryCurationHandlerTests
             s => s.SubmitAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact(DisplayName =
+        "A curate caller's submit carries the caller as the staging submitter (subject and curate permission), so a staged discovery item is attributed to them (S9, #1686).")]
+    public async Task curate_submit_carries_the_staging_submitter()
+    {
+        // Arrange
+        var subject = _fixture.Create<string>();
+        _submitResult = new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Failed);
+        DiscoverySubmitRequest? seen = null;
+        _mocker.GetMock<IDiscoveryCurationSubmitService>()
+            .Setup(s => s.SubmitAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<DiscoverySubmitRequest, CancellationToken>((request, _) => seen = request)
+            .ReturnsAsync(() => _submitResult);
+        var sut = _mocker.CreateInstance<PostDiscoveryCurationHandler>();
+
+        // Act
+        await sut.Handle(Context(subject, "curate"), new DiscoverySubmitRequest(), CancellationToken.None);
+
+        // Assert
+        seen!.StagingSubmitter.Should().NotBeNull();
+        seen.StagingSubmitter!.Subject.Should().Be(subject);
+        seen.StagingSubmitter.Permission.Should().Be("curate");
+    }
+
     [Theory(DisplayName =
         "INVARIANT: A curate:supervised caller can never reach the apply path that marks reports Processed, even when also holding curate, because only a supervisor may promote reports.")]
     [InlineData("curate:supervised")]
@@ -108,6 +131,72 @@ public class PostDiscoveryCurationHandlerTests
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact(DisplayName =
+        "When an unsupervised curator selects a film that holds a different link, the handler returns 409 with the outcome carrying the conflicting link, because a film holds one link per service (#1909).")]
+    public async Task film_link_conflict_returns_409_with_the_link()
+    {
+        // Arrange
+        var message = _fixture.Create<string>();
+        _submitResult = new DiscoveryCurationSubmitResult(
+            DiscoveryCurationSubmitStatus.KindTargetConflict,
+            new DiscoverySubmitOutcome(
+                "KindTargetConflict", true,
+                [new DiscoverySubmitItemOutcome(_fixture.Create<Guid>(), null, null, "KindTargetConflict", message)],
+                new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse(),
+                Conflict: DiscoverySubmitConflicts.KindTargetConflict));
+        var sut = _mocker.CreateInstance<PostDiscoveryCurationHandler>();
+
+        // Act
+        var result = await sut.Handle(Context(_fixture.Create<string>(), "curate"), new DiscoverySubmitRequest(),
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var body = await ReadJson(result);
+        body.ToString().Should().Contain(message);
+        body.GetProperty("conflict").GetString().Should().Be("KindTargetConflict");
+        body.TryGetProperty("documentIds", out _).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When the reports cannot be claimed, the 409 carries documentIds and no conflict discriminator, so a client never reads it as an item conflict (#1920).")]
+    public async Task unavailable_reports_409_has_no_conflict_discriminator()
+    {
+        // Arrange
+        var documentId = _fixture.Create<Guid>();
+        _submitResult = new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Conflict,
+            UnavailableDocumentIds: [documentId]);
+        var sut = _mocker.CreateInstance<PostDiscoveryCurationHandler>();
+
+        // Act
+        var result = await sut.Handle(Context(_fixture.Create<string>(), "curate"), new DiscoverySubmitRequest(),
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var body = await ReadJson(result);
+        body.GetProperty("documentIds")[0].GetGuid().Should().Be(documentId);
+        body.TryGetProperty("conflict", out _).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When a submit succeeds, the outcome omits the conflict discriminator, so the response is unchanged for existing clients (#1920).")]
+    public async Task successful_outcome_omits_the_conflict_discriminator()
+    {
+        // Arrange
+        _submitResult = new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Ok,
+            new DiscoverySubmitOutcome("Success", false, [], new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+        var sut = _mocker.CreateInstance<PostDiscoveryCurationHandler>();
+
+        // Act
+        var result = await sut.Handle(Context(_fixture.Create<string>(), "curate"), new DiscoverySubmitRequest(),
+            CancellationToken.None);
+
+        // Assert
+        var body = await ReadJson(result);
+        body.TryGetProperty("conflict", out _).Should().BeFalse();
     }
 
     [Fact(DisplayName =

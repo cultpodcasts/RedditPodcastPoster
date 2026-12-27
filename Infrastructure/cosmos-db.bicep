@@ -40,6 +40,14 @@ resource cosmosDbAccount 'Microsoft.DocumentDB/databaseAccounts@2025-05-01-previ
     diagnosticLogSettings: {
       enableFullTextQuery: 'None'
     }
+    // #1952: Continuous 7-day (no backup-storage charge). Periodic -> Continuous is one-way.
+    // Continuous30Days is billed and is the default if tier is omitted, so the tier stays explicit.
+    backupPolicy: {
+      type: 'Continuous'
+      continuousModeProperties: {
+        tier: 'Continuous7Days'
+      }
+    }
     consistencyPolicy: {
       defaultConsistencyLevel: 'Session'
       maxIntervalInSeconds: 5
@@ -158,6 +166,21 @@ resource newsOrganisationsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDa
   }
 }
 
+resource newsShowsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'NewsShows'
+  properties: {
+    resource: {
+      id: 'NewsShows'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+    }
+    options: {}
+  }
+}
+
 resource newsReportsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'NewsReports'
@@ -191,8 +214,9 @@ resource lookupContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/con
   }
 }
 
-// Short-lived file-key leases for concurrent creates. Opt-in TTL: uncommitted claims set `ttl`;
-// a committed claim uses -1 so it stays until an explicit delete (kind-transfer compensation).
+// File-key uniqueness (ADR 0005 / #1307). Opt-in TTL (defaultTtl -1): uncommitted leases set a 1d `ttl`;
+// committed claims use ttl -1 and accumulate forever (durable uniqueness). Explicit delete only for
+// compensation (e.g. kind-transfer) — not scheduled purge of committed rows.
 resource fileKeyClaimsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'FileKeyClaims'
@@ -233,6 +257,168 @@ resource pushSubscriptionsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDa
       partitionKey: {
         paths: ['/id']
         kind: 'Hash'
+      }
+    }
+    options: {}
+  }
+}
+
+// Index miss memory (#1558): one doc per podcast (id = podcast Guid). Opt-in TTL enabled; v1 items omit ttl.
+resource episodeLookupMissesContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'EpisodeLookupMisses'
+  properties: {
+    resource: {
+      id: 'EpisodeLookupMisses'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
+// Curator-facing podcast kind-transfer job status (#1665): one doc per source podcast (id = ParentKindTransferJob.IdFor).
+// Opt-in TTL (defaultTtl -1): every job document carries its own 7-day `ttl` (604800 s), refreshed on each write.
+// Dedicated container so short-lived operational status stays out of LookUps. The single-flight lock marker
+// (ParentKindTransferLock) deliberately stays in LookUps.
+resource parentKindTransferJobsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'ParentKindTransferJobs'
+  properties: {
+    resource: {
+      id: 'ParentKindTransferJobs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
+// Durable backlog-confirm job status (#1668): one doc per podcast (id = BacklogConfirmJob.IdFor, which is also the
+// jobId the API returns). Opt-in TTL (defaultTtl -1): every job document carries its own 7-day `ttl` (604800 s),
+// refreshed on each progress write. Dedicated container (not LookUps) so short-lived resumable operational state stays
+// out of lookups, backups, DatabasePublisher and search. Serverless account: no standing RU cost.
+resource backlogConfirmJobsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'BacklogConfirmJobs'
+  properties: {
+    resource: {
+      id: 'BacklogConfirmJobs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
+// Discovery identity holds (#1703): one doc per held discovery result (id = the discovery result id), an ambiguous
+// shared-channel YouTube video waiting for a curator to choose a podcast. Opt-in TTL (defaultTtl -1): each hold
+// carries its own `ttl` (Open 30 days, Resolved/Dismissed 7 days), set by the store on every write. Dedicated
+// container (not LookUps) so operational curator state stays out of lookups, backups, DatabasePublisher, PublishR2
+// and search. Serverless account: no standing RU cost.
+resource discoveryIdentityHoldsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'DiscoveryIdentityHolds'
+  properties: {
+    resource: {
+      id: 'DiscoveryIdentityHolds'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
+// Ephemeral backlog-index preview hand-off (#1656): header + episode chunks per podcast, each carrying
+// a 10-minute Cosmos `ttl` (600 s). Dedicated container so ephemeral operational state stays out of LookUps.
+resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'IndexPreviewHandoffs'
+  properties: {
+    resource: {
+      id: 'IndexPreviewHandoffs'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
+// Short-lived per-URL claims that make staging a link atomic (#1698): a conditional create before the staged
+// document is saved (409 = another call holds the link). Items carry a short per-item `ttl`; defaultTtl -1 turns
+// per-item TTL on. TTL needs indexing, so the policy is consistent with every path excluded: claims are only point-read, created and
+// deleted by id. Kept out of backups, DatabasePublisher and search. Idempotent on re-provision.
+resource stagedSubmissionClaimsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'StagedSubmissionClaims'
+  properties: {
+    resource: {
+      id: 'StagedSubmissionClaims'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+      indexingPolicy: {
+        indexingMode: 'consistent'
+        automatic: true
+        excludedPaths: [
+          { path: '/*' }
+        ]
+      }
+    }
+    options: {}
+  }
+}
+
+// Staged submits (#1211 / #1679): one doc per pending submit (partition /id). Opt-in TTL
+// (defaultTtl -1): the repository sets per-item ttl from state (pending 14 days, committed /
+// discarded 7 days). The account is Serverless (capacityMode: Serverless) and every other
+// container uses options: {} — no provisioned or shared-throughput RU is reserved, so this
+// container adds no standing RU cost; Serverless bills only consumed request units.
+// Indexing covers the cross-partition queries (active-by-normalisedUrl, by state, by
+// submitter, pending-list createdAt / source). Scraped / guess / commit / owner payloads are
+// excluded so large descriptions and identity candidates are not written into the index.
+// Idempotent: a second provision of the same resource and properties is a no-op.
+resource stagedSubmissionsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'StagedSubmissions'
+  properties: {
+    resource: {
+      id: 'StagedSubmissions'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+      indexingPolicy: {
+        indexingMode: 'consistent'
+        automatic: true
+        includedPaths: [
+          { path: '/state/?' }
+          { path: '/normalisedUrls/*' }
+          { path: '/submitter/subject/?' }
+          { path: '/createdAt/?' }
+          { path: '/source/?' }
+        ]
+        excludedPaths: [
+          { path: '/*' }
+        ]
       }
     }
     options: {}
@@ -312,6 +498,8 @@ resource discoverySubmissionsContainer 'Microsoft.DocumentDB/databaseAccounts/sq
   }
 }
 
+// Opt-in TTL: bookActivity sets item `ttl` (initiate 2d / complete 7d — ActivityBookingTtl).
+// Items without `ttl` (legacy stock) never expire; do not bulk-delete without explicit apply.
 resource activityContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'Activity'
@@ -322,6 +510,7 @@ resource activityContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/c
         paths: ['/id']
         kind: 'Hash'
       }
+      defaultTtl: -1
     }
     options: {}
   }
@@ -338,6 +527,9 @@ resource bookActivity 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/contai
     var collection = context.getCollection();
     var collectionLink = collection.getSelfLink();
     const initiate= "initiate", complete= "complete", type= "Activity";
+    // Keep in sync with Azure.ActivityBookingTtl (Cloud/Azure/ActivityBookingTtl.cs).
+    const initiateTtlSeconds = 172800;
+    const completeTtlSeconds = 604800;
     var isAccepted = collection.queryDocuments(
         collection.getSelfLink(),
         "SELECT * FROM root r where r.type='"+type+"' and r.id='"+req.id+"'",
@@ -353,7 +545,8 @@ resource bookActivity 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/contai
                     id: req.id,
                     status: req.status,
                     type: type,
-                    operationType: req.operationType
+                    operationType: req.operationType,
+                    ttl: initiateTtlSeconds
                 };
                 var isAccepted = collection.createDocument(
                     collectionLink,
@@ -375,6 +568,7 @@ resource bookActivity 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/contai
                     if (doc.status === initiate) {
                         if (req.status == complete) {
                             doc.status= req.status;
+                            doc.ttl = completeTtlSeconds;
                             collection.replaceDocument(doc._self, doc, function (err, updatedDoc) {
                                 if (err) throw new Error("Error: " + err.message);
                                 context.getResponse().setBody(updatedDoc);

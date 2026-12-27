@@ -67,7 +67,7 @@ public class EpisodeRepositorySaveYouTubeIdRules
         var written = new List<Episode>();
         var container = _mocker.GetMock<Container>();
         container
-            .Setup(c => c.ReadItemAsync<Episode>(
+            .Setup(c => c.ReadItemAsync<System.Text.Json.JsonElement>(
                 It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new CosmosException("synthetic", HttpStatusCode.NotFound, 0, string.Empty, 0));

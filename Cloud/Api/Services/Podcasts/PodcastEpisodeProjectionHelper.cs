@@ -8,12 +8,14 @@ public class PodcastEpisodeProjectionHelper(IEpisodeRepository episodeRepository
 {
     public async Task HydrateDetachedEpisodePodcastProjection(DomainPodcast podcast, CancellationToken c)
     {
+        // Same domain projection as HydrateEpisodePodcastProjections / restore: trim + ParentRemoved (#1621).
         await foreach (var episode in episodeRepository.GetByPodcastId(podcast.Id).WithCancellation(c))
         {
-            episode.PodcastName = podcast.Name;
-            episode.PublisherSearchTerms = podcast.SearchTerms;
-            episode.ParentRemoved = podcast.Removed;
-            await episodeRepository.Save(episode);
+            var (updated, _) = episode.SetPodcastProperties(podcast, inheritLanguageIfUnset: false);
+            if (updated)
+            {
+                await episodeRepository.Save(episode);
+            }
         }
     }
 

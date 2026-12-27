@@ -2,6 +2,7 @@ using CreateSearchIndex;
 using FluentAssertions;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Persistence.Configuration;
+using RedditPodcastPoster.Search.Models;
 
 namespace CreateSearchIndex.Tests;
 
@@ -36,7 +37,7 @@ public class RemovedParentExclusionRules
 
     [Fact(DisplayName =
         "The episode data source SQL also excludes episodes carrying the retired podcastRemoved key, " +
-        "because the EpisodeWireRewrite rollback writes podcastRemoved: true back and a removed podcast's episodes must stay out of search in either wire state.")]
+        "because the retired GATE 1 wire-rewrite rollback wrote podcastRemoved: true back and a removed podcast's episodes must stay out of search in either wire state.")]
     public void episode_datasource_sql_keeps_legacy_podcastRemoved_guard()
     {
         // Arrange
@@ -95,12 +96,15 @@ public class RemovedParentExclusionRules
             Endpoint = "https://synthetic.documents.example/", AuthKeyOrResourceToken = "synthetic",
             DatabaseId = "db", PodcastsContainer = "podcasts", EpisodesContainer = "episodes",
             TvShowsContainer = "tvshows", TvShowEpisodesContainer = "tvshowepisodes", FilmsContainer = "films",
-            NewsOrganisationsContainer = "newsorganisations", NewsReportsContainer = "newsreports",
+            NewsOrganisationsContainer = "newsorganisations", NewsShowsContainer = "newsshows", NewsReportsContainer = "newsreports",
             SubjectsContainer = "subjects", PeopleContainer = "people", ActivitiesContainer = "activities",
             DiscoveryContainer = "discovery", DiscoverySubmissionsContainer = "submissions",
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
             TitleCasingRulesContainer = "titlecasing",
-            PushSubscriptionsContainer = "push"
+            PushSubscriptionsContainer = "push",
+            EpisodeLookupMissesContainer = "episodelookupmisses",
+            ParentKindTransferJobsContainer = "parentkindtransferjobs",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         };
 
         // Act
@@ -119,6 +123,38 @@ public class RemovedParentExclusionRules
     }
 
     [Fact(DisplayName =
+        "The news report data source SQL projects newsShowId and newsShowName as explicit nulls when a report has no show, and the TV show episode one carries neither, " +
+        "because a report moved back to the desk drops both fields in Cosmos and an omitted field would leave the stale show on the already-indexed Azure document.")]
+    public void news_report_datasource_sql_projects_null_show_fields_for_desk_reports()
+    {
+        // Arrange
+        var settings = new CosmosDbSettings
+        {
+            Endpoint = "https://synthetic.documents.example/", AuthKeyOrResourceToken = "synthetic",
+            DatabaseId = "db", PodcastsContainer = "podcasts", EpisodesContainer = "episodes",
+            TvShowsContainer = "tvshows", TvShowEpisodesContainer = "tvshowepisodes", FilmsContainer = "films",
+            NewsOrganisationsContainer = "newsorganisations", NewsShowsContainer = "newsshows", NewsReportsContainer = "newsreports",
+            SubjectsContainer = "subjects", PeopleContainer = "people", ActivitiesContainer = "activities",
+            DiscoveryContainer = "discovery", DiscoverySubmissionsContainer = "submissions",
+            LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
+            TitleCasingRulesContainer = "titlecasing",
+            PushSubscriptionsContainer = "push",
+            EpisodeLookupMissesContainer = "episodelookupmisses",
+            ParentKindTransferJobsContainer = "parentkindtransferjobs",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
+        };
+
+        // Act
+        var siblings = PlayableSearchSources.Siblings(settings, "synthetic-index");
+
+        // Assert
+        var news = siblings.Single(x => x.ContentKind == SearchContentKind.NewsReport).Query;
+        news.Should().Contain("IIF(IS_DEFINED(c.newsShowId) AND IS_STRING(c.newsShowId), c.newsShowId, null) as newsShowId");
+        news.Should().Contain("IIF(IS_DEFINED(c.newsShowName) AND IS_STRING(c.newsShowName), c.newsShowName, null) as newsShowName");
+        siblings.Single(x => x.ContentKind == SearchContentKind.TvShowEpisode).Query.Should().NotContain("newsShow");
+    }
+
+    [Fact(DisplayName =
         "The TV show episode and news report data source SQL keeps a playable whose removed is absent, null or false, " +
         "because explicit null means the item is not removed (same rule as Playable.IsRemoved / #1153).")]
     public void sibling_datasource_sql_treats_null_removed_as_not_removed()
@@ -129,12 +165,15 @@ public class RemovedParentExclusionRules
             Endpoint = "https://synthetic.documents.example/", AuthKeyOrResourceToken = "synthetic",
             DatabaseId = "db", PodcastsContainer = "podcasts", EpisodesContainer = "episodes",
             TvShowsContainer = "tvshows", TvShowEpisodesContainer = "tvshowepisodes", FilmsContainer = "films",
-            NewsOrganisationsContainer = "newsorganisations", NewsReportsContainer = "newsreports",
+            NewsOrganisationsContainer = "newsorganisations", NewsShowsContainer = "newsshows", NewsReportsContainer = "newsreports",
             SubjectsContainer = "subjects", PeopleContainer = "people", ActivitiesContainer = "activities",
             DiscoveryContainer = "discovery", DiscoverySubmissionsContainer = "submissions",
             LookUpsContainer = "lookups", FileKeyClaimsContainer = "filekeyclaims",
             TitleCasingRulesContainer = "titlecasing",
-            PushSubscriptionsContainer = "push"
+            PushSubscriptionsContainer = "push",
+            EpisodeLookupMissesContainer = "episodelookupmisses",
+            ParentKindTransferJobsContainer = "parentkindtransferjobs",
+            IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
         };
 
         // Act

@@ -46,6 +46,26 @@ public class TwitterOptionsValidatorRules
         result.Succeeded.Should().BeTrue();
     }
 
+    [Theory(DisplayName =
+        "When DailyBudgetDollars is negative or above the limit, or UrlPostCostDollars is not positive, validation fails naming the config key, because a typo must not lift or break the X daily spend guard (#1203).")]
+    [InlineData(-1.0, 0.20)]
+    [InlineData(20.01, 0.20)]
+    [InlineData(2.0, 0.0)]
+    public void daily_budget_out_of_range_fails(double budget, double cost)
+    {
+        // Arrange
+        var options = CreateValidOAuth1Options();
+        options.DailyBudgetDollars = (decimal)budget;
+        options.UrlPostCostDollars = (decimal)cost;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().ContainAny("twitter__DailyBudgetDollars", "twitter__UrlPostCostDollars");
+    }
+
     [Fact(DisplayName =
         "When AuthMode is OAuth2 and OAuth2ClientId, OAuth2ClientSecret, absolute ApiBaseAddress, and positive RequestTimeoutSeconds are set, validation succeeds.")]
     public void oauth2_complete_options_succeed()
@@ -150,6 +170,122 @@ public class TwitterOptionsValidatorRules
     }
 
     [Fact(DisplayName =
+        "When TwitterOptions is constructed without setting MaxPosts or MaxFailures, MaxPosts is 1 and MaxFailures is 5, because unset hosts keep the historical one-tweet-per-run cadence and Bluesky's failure budget.")]
+    public void default_max_posts_is_one_and_max_failures_is_five()
+    {
+        // Arrange
+        var options = new TwitterOptions();
+
+        // Act
+        var maxPosts = options.MaxPosts;
+        var maxFailures = options.MaxFailures;
+
+        // Assert
+        maxPosts.Should().Be(1);
+        maxFailures.Should().Be(5);
+    }
+
+    [Fact(DisplayName =
+        "When MaxPosts is not positive, validation fails with the MaxPosts config key.")]
+    public void max_posts_must_be_positive()
+    {
+        // Arrange
+        var options = CreateValidOAuth1Options();
+        options.MaxPosts = 0;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeFalse();
+        result.Failures.Should().Contain(f =>
+            f.Contains($"{TwitterOptions.SectionName}__{nameof(TwitterOptions.MaxPosts)}"));
+    }
+
+    [Fact(DisplayName =
+        "When MaxFailures is not positive, validation fails with the MaxFailures config key.")]
+    public void max_failures_must_be_positive()
+    {
+        // Arrange
+        var options = CreateValidOAuth1Options();
+        options.MaxFailures = 0;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeFalse();
+        result.Failures.Should().Contain(f =>
+            f.Contains($"{TwitterOptions.SectionName}__{nameof(TwitterOptions.MaxFailures)}"));
+    }
+
+    [Fact(DisplayName =
+        "When MaxPosts is at the inclusive upper bound, validation succeeds, because that value is still a safe cap.")]
+    public void max_posts_at_upper_bound_succeeds()
+    {
+        // Arrange
+        var options = CreateValidOAuth1Options();
+        options.MaxPosts = TwitterOptions.MaxPostsLimit;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "When MaxPosts is above the upper bound, validation fails with the MaxPosts config key, because a typo must not spend a run of credits.")]
+    public void max_posts_above_upper_bound_fails()
+    {
+        // Arrange
+        var options = CreateValidOAuth1Options();
+        options.MaxPosts = TwitterOptions.MaxPostsLimit + 1;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeFalse();
+        result.Failures.Should().Contain(f =>
+            f.Contains($"{TwitterOptions.SectionName}__{nameof(TwitterOptions.MaxPosts)}") &&
+            f.Contains(TwitterOptions.MaxPostsLimit.ToString()));
+    }
+
+    [Fact(DisplayName =
+        "When MaxFailures is at the inclusive upper bound, validation succeeds.")]
+    public void max_failures_at_upper_bound_succeeds()
+    {
+        // Arrange
+        var options = CreateValidOAuth1Options();
+        options.MaxFailures = TwitterOptions.MaxFailuresLimit;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "When MaxFailures is above the upper bound, validation fails with the MaxFailures config key.")]
+    public void max_failures_above_upper_bound_fails()
+    {
+        // Arrange
+        var options = CreateValidOAuth1Options();
+        options.MaxFailures = TwitterOptions.MaxFailuresLimit + 1;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeFalse();
+        result.Failures.Should().Contain(f =>
+            f.Contains($"{TwitterOptions.SectionName}__{nameof(TwitterOptions.MaxFailures)}") &&
+            f.Contains(TwitterOptions.MaxFailuresLimit.ToString()));
+    }
+
+    [Fact(DisplayName =
         "When RequestTimeoutSeconds is not positive, validation fails with the RequestTimeoutSeconds config key.")]
     public void request_timeout_must_be_positive()
     {
@@ -184,7 +320,7 @@ public class TwitterOptionsValidatorRules
     }
 
     [Fact(DisplayName =
-        "AddTwitterServices registers TwitterOptions IValidateOptions and IStartupValidator; AddXOAuth2TokenServices alone does not register TwitterOptions validation.")]
+        "AddTwitterServices registers TwitterOptions IValidateOptions and IAsyncStartupValidator; AddXOAuth2TokenServices alone does not register TwitterOptions validation.")]
     public void posting_registration_includes_validator_exchange_does_not()
     {
         // Arrange
@@ -202,12 +338,12 @@ public class TwitterOptionsValidatorRules
         var postingHasValidator = posting.Any(d =>
             d.ServiceType == typeof(IValidateOptions<TwitterOptions>) &&
             d.ImplementationType == typeof(TwitterOptionsValidator));
-        var postingHasStartupValidator = posting.Any(d => d.ServiceType == typeof(IStartupValidator));
+        var postingHasStartupValidator = posting.Any(d => d.ServiceType == typeof(IAsyncStartupValidator));
         var exchangeHasValidator = exchange.Any(d =>
             d.ServiceType == typeof(IValidateOptions<TwitterOptions>));
 
         // Assert
-        // AddHttpClient (used by AddXOAuth2TokenServices) also registers IStartupValidator, so absence of
+        // AddHttpClient (used by AddXOAuth2TokenServices) also registers IAsyncStartupValidator, so absence of
         // that service type alone cannot prove exchange skipped Twitter ValidateOnStart — see the behavioural Fact.
         postingHasValidator.Should().BeTrue();
         postingHasStartupValidator.Should().BeTrue();
@@ -215,8 +351,8 @@ public class TwitterOptionsValidatorRules
     }
 
     [Fact(DisplayName =
-        "When ValidateOnStart is enabled and AuthMode OAuth1 is missing ConsumerKey, IStartupValidator.Validate throws OptionsValidationException naming that config key.")]
-    public void validate_on_start_rejects_incomplete_oauth1_options()
+        "When ValidateOnStart is enabled and AuthMode OAuth1 is missing ConsumerKey, IAsyncStartupValidator.ValidateAsync throws OptionsValidationException naming that config key.")]
+    public async Task validate_on_start_rejects_incomplete_oauth1_options()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -232,20 +368,20 @@ public class TwitterOptionsValidatorRules
         services.AddTwitterOptionsValidation(validateOnStart: true);
 
         using var provider = services.BuildServiceProvider();
-        var startupValidator = provider.GetRequiredService<IStartupValidator>();
+        var startupValidator = provider.GetRequiredService<IAsyncStartupValidator>();
 
         // Act
-        var act = () => startupValidator.Validate();
+        var act = () => startupValidator.ValidateAsync();
 
         // Assert
-        act.Should().Throw<OptionsValidationException>()
+        (await act.Should().ThrowAsync<OptionsValidationException>())
             .Which.Failures.Should().Contain(f =>
                 f.Contains($"{TwitterOptions.SectionName}__{nameof(TwitterOptions.ConsumerKey)}"));
     }
 
     [Fact(DisplayName =
-        "When only AddXOAuth2TokenServices is registered with incomplete twitter credentials, IStartupValidator.Validate does not throw OptionsValidationException for twitter, because exchange consoles skip ValidateOnStart.")]
-    public void exchange_registration_does_not_validate_twitter_options_on_start()
+        "When only AddXOAuth2TokenServices is registered with incomplete twitter credentials, IAsyncStartupValidator.ValidateAsync does not throw OptionsValidationException for twitter, because exchange consoles skip ValidateOnStart.")]
+    public async Task exchange_registration_does_not_validate_twitter_options_on_start()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -260,13 +396,13 @@ public class TwitterOptionsValidatorRules
         services.AddXOAuth2TokenServices();
 
         using var provider = services.BuildServiceProvider();
-        var startupValidator = provider.GetService<IStartupValidator>();
+        var startupValidator = provider.GetService<IAsyncStartupValidator>();
 
         // Act
-        var act = () => startupValidator?.Validate();
+        var act = () => startupValidator?.ValidateAsync() ?? Task.CompletedTask;
 
         // Assert
-        act.Should().NotThrow<OptionsValidationException>();
+        await act.Should().NotThrowAsync<OptionsValidationException>();
     }
 
     [Fact(DisplayName =
@@ -328,5 +464,23 @@ public class TwitterOptionsValidatorRules
         act.Should().Throw<OptionsValidationException>()
             .Which.Failures.Should().Contain(f =>
                 f.Contains($"{TwitterOptions.SectionName}__{nameof(TwitterOptions.ConsumerKey)}"));
+    }
+
+    [Fact(DisplayName =
+        "A budget and price that together allow more than 100 posts a day are refused, because a mistyped price " +
+        "would lift the spend guard while each post is still billed at the real price.")]
+    public void a_mistyped_price_is_refused()
+    {
+        // Arrange
+        var options = CreateValidOAuth2Options();
+        options.DailyBudgetDollars = 2.00m;
+        options.UrlPostCostDollars = 0.0002m;
+
+        // Act
+        var result = _sut.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("URL posts a day");
     }
 }

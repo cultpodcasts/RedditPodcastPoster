@@ -18,6 +18,8 @@ namespace Api.Controllers;
 public class FilmController(
     IGetFilmHandler getFilmHandler,
     IPostFilmHandler postFilmHandler,
+    IPostFilmCreateHandler postFilmCreateHandler,
+    IDeleteFilmHandler deleteFilmHandler,
     ICatalogueRenameHandler catalogueRenameHandler,
     IPublishEpisodeHandler publishEpisodeHandler,
     IClientPrincipalFactory clientPrincipalFactory,
@@ -32,7 +34,7 @@ public class FilmController(
         HttpRequestData req,
         string filmIdentifier,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], filmIdentifier, getFilmHandler.Handle, Unauthorised, ct);
+        HandleMcpReadRequest(req, "curate", filmIdentifier, getFilmHandler.Handle, Unauthorised, ct);
 
     // Rare fallback: App Service decodes %2F to '/' (Azure/azure-functions-host#9290; same as PodcastGetSlash).
     [Function("FilmGetSlash")]
@@ -42,6 +44,25 @@ public class FilmController(
         string filmIdentifier,
         CancellationToken ct) =>
         Get(req, filmIdentifier, ct);
+
+    /// <summary>
+    /// Creates an empty film from a TMDB / IMDb identity (RPP #1413), without moving an episode. Body: <c>tmdbId</c>
+    /// and / or <c>imdbId</c>, or <c>title</c> with the identity prompt answer; optional <c>title</c> (name) and
+    /// <c>publisher</c>. 202 <c>{ filmId, name }</c>: the client GETs the film (docs/create-film-from-identity.md).
+    /// </summary>
+    [Function("FilmCreate")]
+    public Task<HttpResponseData> Create(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "film")]
+        HttpRequestData req,
+        [FromBody] Dtos.FilmCreateRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            new FilmCreateCommand(request.ToModel()),
+            postFilmCreateHandler.Handle,
+            Unauthorised,
+            ct);
 
     [Function("FilmPatch")]
     public Task<HttpResponseData> Patch(
@@ -57,6 +78,14 @@ public class FilmController(
             postFilmHandler.Handle,
             Unauthorised,
             ct);
+
+    [Function("FilmDelete")]
+    public Task<HttpResponseData> Delete(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = "film/{filmId:guid}")]
+        HttpRequestData req,
+        Guid filmId,
+        CancellationToken ct) =>
+        HandleRequest(req, ["admin"], filmId, deleteFilmHandler.Handle, Unauthorised, ct);
 
     [Function("FilmPublish")]
     public Task<HttpResponseData> Publish(

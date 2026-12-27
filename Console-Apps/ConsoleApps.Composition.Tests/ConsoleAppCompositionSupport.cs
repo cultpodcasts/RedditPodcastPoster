@@ -24,11 +24,13 @@ internal static class ConsoleAppCompositionSupport
 {
     private const string CosmosTestAuthKey = "dGVzdC1jb3Ntb3Mta2V5";
 
-    internal static ServiceCollection CreateServiceCollection(Action<IServiceCollection> configure)
+    internal static ServiceCollection CreateServiceCollection(
+        Action<IServiceCollection> configure,
+        IDictionary<string, string?>? settings = null)
     {
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Warning));
-        services.AddSingleton(CreateSyntheticConfiguration());
+        services.AddSingleton(CreateSyntheticConfiguration(settings));
         configure(services);
         var mocker = new AutoMocker();
         ReplaceCosmosWithTestDoubles(services, mocker);
@@ -49,7 +51,7 @@ internal static class ConsoleAppCompositionSupport
         provider.GetRequiredService(entryPointType);
     }
 
-    private static IConfiguration CreateSyntheticConfiguration()
+    private static IConfiguration CreateSyntheticConfiguration(IDictionary<string, string?>? settings)
     {
         var values = new Dictionary<string, string?>
         {
@@ -62,6 +64,7 @@ internal static class ConsoleAppCompositionSupport
             ["cosmosdb:TvShowEpisodesContainer"] = "TvShowEpisodes",
             ["cosmosdb:FilmsContainer"] = "Films",
             ["cosmosdb:NewsOrganisationsContainer"] = "NewsOrganisations",
+            ["cosmosdb:NewsShowsContainer"] = "NewsShows",
             ["cosmosdb:NewsReportsContainer"] = "NewsReports",
             ["cosmosdb:SubjectsContainer"] = "Subjects",
             ["cosmosdb:PeopleContainer"] = "People",
@@ -72,6 +75,9 @@ internal static class ConsoleAppCompositionSupport
             ["cosmosdb:FileKeyClaimsContainer"] = "FileKeyClaims",
             ["cosmosdb:TitleCasingRulesContainer"] = "TitleCasingRules",
             ["cosmosdb:PushSubscriptionsContainer"] = "PushSubscriptions",
+            ["cosmosdb:EpisodeLookupMissesContainer"] = "EpisodeLookupMisses",
+            ["cosmosdb:ParentKindTransferJobsContainer"] = "ParentKindTransferJobs",
+            ["cosmosdb:IndexPreviewHandoffsContainer"] = "IndexPreviewHandoffs",
             ["youtube:Applications:0:ApiKey"] = "test-youtube-cli-key",
             ["youtube:Applications:0:Name"] = "test-cli",
             ["youtube:Applications:0:Usage"] = "Cli",
@@ -131,6 +137,7 @@ internal static class ConsoleAppCompositionSupport
 
         return new ConfigurationBuilder()
             .AddInMemoryCollection(values)
+            .AddInMemoryCollection(settings ?? new Dictionary<string, string?>())
             .Build();
     }
 
@@ -148,6 +155,7 @@ internal static class ConsoleAppCompositionSupport
         containerFactory.Setup(x => x.CreateTvShowEpisodesContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateFilmsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateNewsOrganisationsContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateNewsShowsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateNewsReportsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateSubjectsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreatePeopleContainer()).Returns(container);
@@ -158,6 +166,14 @@ internal static class ConsoleAppCompositionSupport
         containerFactory.Setup(x => x.CreateFileKeyClaimsContainer()).Returns(container);
         containerFactory.Setup(x => x.CreateTitleCasingRulesContainer()).Returns(container);
         containerFactory.Setup(x => x.CreatePushSubscriptionsContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateEpisodeLookupMissesContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateParentKindTransferJobsContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateIndexPreviewHandoffsContainer()).Returns(container);
+        // No cosmosdb:StagedSubmissionsContainer key above on purpose: the setting defaults, so apps compose without it (#1678).
+        containerFactory.Setup(x => x.CreateStagedSubmissionsContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateStagedSubmissionClaimsContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateBacklogConfirmJobsContainer()).Returns(container);
+        containerFactory.Setup(x => x.CreateDiscoveryIdentityHoldsContainer()).Returns(container);
 
         services.AddSingleton(containerFactory.Object);
         services.AddSingleton(_ => new CosmosClient("https://localhost:8081", CosmosTestAuthKey));

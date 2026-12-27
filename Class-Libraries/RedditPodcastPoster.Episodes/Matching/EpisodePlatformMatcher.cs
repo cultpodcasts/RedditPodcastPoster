@@ -11,8 +11,6 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     : IEpisodePlatformMatcher
 {
     private const int MinFuzzyTitleScore = 70;
-    private static readonly TimeSpan DurationTolerance = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan CrossPlatformDurationTolerance = TimeSpan.FromMinutes(5);
 
     private readonly IReadOnlyList<IReleaseMatchStrategy> _releaseMatchStrategies = releaseMatchStrategies.ToList();
     private readonly CompareInfo _compareInfo = CultureInfo.InvariantCulture.CompareInfo;
@@ -79,49 +77,76 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     {
         if (episodeMatchRegex == null)
         {
-            if (incomingEpisode.Title == existingEpisode.Title)
+            if (string.Equals(incomingEpisode.Title, existingEpisode.Title, StringComparison.OrdinalIgnoreCase))
             {
                 // Offset confidence model: title is never alone. Exact title Certain only when
                 // duration and the release-strategy chain also align — otherwise months-late
                 // Spotify with a recycled/shared title wrong-merges onto the wrong YouTube row.
-                if (DurationsMatch(existingEpisode, incomingEpisode, podcast) &&
+                if (DurationsMatch(existingEpisode, incomingEpisode, titleSupported: true) &&
                     EpisodesReleaseMatch(existingEpisode, incomingEpisode, podcast))
                 {
                     return EpisodeMatchKind.Certain;
                 }
 
-                return EpisodeMatchKind.None;
+                // The releases cannot align for a late YouTube upload (#1806, #2076) or republished audio (#1889).
+                return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast)
+                    ? EpisodeMatchKind.Heuristic
+                    : RepublishedAudio(existingEpisode, incomingEpisode, podcast);
             }
 
-            return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
+            return ByDefaultHeuristics(existingEpisode, incomingEpisode, podcast);
         }
 
-        var incomingMatch = episodeMatchRegex.Match(incomingEpisode.Title);
-        var existingMatch = episodeMatchRegex.Match(existingEpisode.Title);
-
-        if (incomingMatch.Groups["episodematch"].Success &&
-            existingMatch.Groups["episodematch"].Success)
+        Match incomingMatch;
+        Match existingMatch;
+        try
         {
-            return Certain(incomingMatch.Groups["episodematch"].Value ==
-                           existingMatch.Groups["episodematch"].Value);
+            incomingMatch = episodeMatchRegex.Match(incomingEpisode.Title);
+            existingMatch = episodeMatchRegex.Match(existingEpisode.Title);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return ByDefaultHeuristics(existingEpisode, incomingEpisode, podcast);
+        }
+
+        // The one definition of "same episode number" (#1675): numeric, case-insensitive, shared with the YouTube finders.
+        // Compare, not AreSame: an equal number with conflicting parts ("EP 6 Part 1" / "Part 2") is Different (#1837).
+        var numberVerdict = EpisodeNumbers.Compare(existingEpisode.Title, incomingEpisode.Title, episodeMatchRegex);
+        if (numberVerdict != EpisodeNumberVerdict.Unknown)
+        {
+            return Certain(numberVerdict == EpisodeNumberVerdict.Same);
         }
 
         if (incomingMatch.Groups["title"].Success && existingMatch.Groups["title"].Success)
         {
             var incomingTitle = incomingMatch.Groups["title"].Value;
             var existingTitle = existingMatch.Groups["title"].Value;
-            if (incomingTitle == existingTitle ||
+            if (string.Equals(incomingTitle, existingTitle, StringComparison.OrdinalIgnoreCase) ||
                 _compareInfo.Compare(incomingTitle, existingTitle, CompareOptions.IgnoreSymbols) == 0)
             {
                 return EpisodeMatchKind.Certain;
             }
         }
 
-        return Heuristic(MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast));
+        return ByDefaultHeuristics(existingEpisode, incomingEpisode, podcast);
     }
 
-    private static EpisodeMatchKind Heuristic(bool matched) =>
-        matched ? EpisodeMatchKind.Heuristic : EpisodeMatchKind.None;
+    private EpisodeMatchKind ByDefaultHeuristics(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast) =>
+        MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast)
+            ? EpisodeMatchKind.Heuristic
+            : RepublishedAudio(existingEpisode, incomingEpisode, podcast);
+
+    private static EpisodeMatchKind RepublishedAudio(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast) =>
+        MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast)
+            ? EpisodeMatchKind.RepublishedAudio
+            : EpisodeMatchKind.None;
+
     private bool MatchesByDefaultHeuristics(
         Episode existingEpisode,
         Episode incomingEpisode,
@@ -132,8 +157,53 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
             return true;
         }
 
-        return MatchesByReleaseAndDuration(existingEpisode, incomingEpisode, podcast);
+        if (MatchesByReleaseAndDuration(existingEpisode, incomingEpisode, podcast))
+        {
+            return true;
+        }
+
+        return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast);
     }
+
+    /// <summary>
+    /// #1889: incoming Spotify or Apple audio released more than <see cref="RepublishedAudioMatch.MinReleaseGap"/> after a
+    /// stored YouTube episode that lacks that platform. No
+    /// release window can hold for audio republished years later, so <see cref="RepublishedAudioMatch"/> (same title
+    /// stem of three or more words, no number conflict, tight duration) stands in for it. The result is
+    /// <see cref="EpisodeMatchKind.RepublishedAudio"/>: a fallback the merge scorer still guards. Audio older than the video, or
+    /// within that gap of it, is not republished audio and stays behind the release gate.
+    /// </summary>
+    private static bool MatchesByRepublishedAudio(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast) =>
+        IsYouTubeToMissingAudioPlatformPair(existingEpisode, incomingEpisode) &&
+        incomingEpisode.ReleaseUtc - existingEpisode.ReleaseUtc > RepublishedAudioMatch.MinReleaseGap &&
+        RepublishedAudioMatch.IsSameEpisode(
+            existingEpisode.Title,
+            existingEpisode.Length,
+            incomingEpisode.Title,
+            incomingEpisode.Length,
+            podcast.Name);
+
+    /// <summary>
+    /// #1806: an incoming YouTube video uploaded long after a stored audio episode that lacks YouTube. No release
+    /// window can hold for a late upload, so the shared <c>Episode N</c> marker, the same title stem and a duration in
+    /// the YouTube-audio band stand in for it (<see cref="LateYouTubeUploadMatch"/>). Only this direction (a YouTube
+    /// video enriching stored audio) is covered, and the result is <see cref="EpisodeMatchKind.Heuristic"/> so the
+    /// merge scorer still guards it. A different YouTube id on the stored episode never reaches here (<c>Classify</c>).
+    /// </summary>
+    private static bool MatchesByLateYouTubeUpload(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast) =>
+        IsYouTubeToMissingAudioPlatformPair(incomingEpisode, existingEpisode) &&
+        LateYouTubeUploadMatch.IsSameEpisode(
+            existingEpisode.Title,
+            existingEpisode.Length,
+            incomingEpisode.Title,
+            incomingEpisode.Length,
+            podcast.Name);
 
     private bool MatchesByFuzzyTitleAndDuration(
         Episode existingEpisode,
@@ -145,7 +215,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
             return false;
         }
 
-        if (!DurationsMatch(existingEpisode, incomingEpisode, podcast))
+        if (!DurationsMatch(existingEpisode, incomingEpisode, titleSupported: true))
         {
             return false;
         }
@@ -166,7 +236,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
             return false;
         }
 
-        if (!DurationsMatch(existingEpisode, incomingEpisode, podcast))
+        if (!DurationsMatch(existingEpisode, incomingEpisode, titleSupported: false))
         {
             return false;
         }
@@ -207,23 +277,29 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         return false;
     }
 
-    private static bool DurationsMatch(Episode existingEpisode, Episode incomingEpisode, Podcast podcast)
+    private static bool DurationsMatch(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        bool titleSupported)
     {
-        var tolerance = GetDurationTolerance(existingEpisode, incomingEpisode, podcast);
+        var tolerance = GetDurationTolerance(existingEpisode, incomingEpisode, titleSupported);
         return Math.Abs((existingEpisode.Length - incomingEpisode.Length).Ticks) < tolerance.Ticks;
     }
 
     private static TimeSpan GetDurationTolerance(
         Episode existingEpisode,
         Episode incomingEpisode,
-        Podcast podcast)
+        bool titleSupported)
     {
         if (HasCrossPlatformYouTubeAudioPair(existingEpisode, incomingEpisode))
         {
-            return CrossPlatformDurationTolerance;
+            return EpisodeDurationTolerance.ForYouTubeAudioPair(
+                existingEpisode.Length,
+                incomingEpisode.Length,
+                titleSupported);
         }
 
-        return DurationTolerance;
+        return EpisodeDurationTolerance.SamePlatform;
     }
 
     private static bool HasCrossPlatformYouTubeAudioPair(Episode existingEpisode, Episode incomingEpisode)

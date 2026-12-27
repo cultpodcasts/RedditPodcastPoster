@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.TestSupport;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -66,6 +67,7 @@ public class SpotifyEpisodeEnricherCatalogueReleaseReducerRules
             EpisodeDomainTestServices.CreateEnrichmentApplicator(),
             new SpotifyExpensiveQuerySideEffect(NullLogger<SpotifyExpensiveQuerySideEffect>.Instance),
             _htmlSanitiser,
+            new CatalogueLookupMisses(),
             NullLogger<SpotifyEpisodeEnricher>.Instance);
 
         var enrichmentContext = new EnrichmentContext();

@@ -1,10 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
+using RedditPodcastPoster.BBC.Catalogue;
 using RedditPodcastPoster.BBC.Clients;
-using RedditPodcastPoster.BBC.DTOs;
-using RedditPodcastPoster.BBC.Extensions;
+using RedditPodcastPoster.BBC.Enrichers;
 using RedditPodcastPoster.BBC.Extractors;
 using RedditPodcastPoster.BBC.Factories;
-using RedditPodcastPoster.BBC.Matching;
 
 namespace RedditPodcastPoster.BBC.Extensions;
 
@@ -17,6 +16,8 @@ public static class ServiceCollectionExtensions
             .AddScoped(s => s.GetService<IBBCHttpClientFactory>()!.Create())
             .AddScoped<IBBCPageMetaDataExtractor, BBCPageMetaDataExtractor>()
             .AddScoped<IiPlayerPageMetaDataExtractor, iPlayerPageMetaDataExtractor>()
-            .AddScoped< ISoundsPageMetaDataExtractor, SoundsPageMetaDataExtractor>();
+            .AddScoped<ISoundsPageMetaDataExtractor, SoundsPageMetaDataExtractor>()
+            .AddScoped<IBbcSoundsRssCatalogue, BbcSoundsRssCatalogue>()
+            .AddScoped<IBbcSoundsEpisodeEnricher, BbcSoundsEpisodeEnricher>();
     }
 }

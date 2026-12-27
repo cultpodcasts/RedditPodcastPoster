@@ -7,6 +7,9 @@ namespace RedditPodcastPoster.ContentPublisher.Models;
 
 public class PodcastResult
 {
+    [JsonIgnore]
+    public Guid ParentId { get; set; }
+
     [JsonPropertyName("podcastName")]
     public required string PodcastName { get; set; }
 
@@ -25,6 +28,9 @@ public class PodcastResult
     [JsonPropertyName("release")]
     public DateTime Release { get; set; }
 
+    /// <summary>News report only: the release is only a year (#2024).</summary>
+    public bool? ReleaseYearOnly { get; set; }
+
     [JsonPropertyName("ids")]
     public EpisodeIds? Ids { get; set; }
 
@@ -42,6 +48,11 @@ public class PodcastResult
 
     [JsonPropertyName("images")]
     public EpisodeImages? Images { get; set; } = null;
+
+    /// <summary>#1500: a curator removed this episode's image; the homepage shows no art for it.</summary>
+    [JsonPropertyName("imageRemoved")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ImageRemoved { get; set; }
 
     [JsonPropertyName("knownTerms")]
     [JsonPropertyOrder(271)]

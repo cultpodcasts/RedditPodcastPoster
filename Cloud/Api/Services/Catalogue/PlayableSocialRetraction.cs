@@ -1,3 +1,4 @@
+using Api.Models;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Bluesky.Managers;
 using RedditPodcastPoster.Bluesky.Models;
@@ -47,7 +48,7 @@ public class PlayableSocialRetraction(
         return gone;
     }
 
-    public async Task<bool?> RemoveTweet(PostStatusChange change, IPromotable item, SocialPostRemovalTarget target)
+    public async Task<TweetRetraction?> RemoveTweet(PostStatusChange change, IPromotable item, SocialPostRemovalTarget target)
     {
         if (!change.UnTweet)
         {
@@ -77,6 +78,6 @@ public class PlayableSocialRetraction(
             item.ClearTweetState();
         }
 
-        return gone;
+        return new TweetRetraction(gone, result, gone ? null : item.TweetPost);
     }
 }

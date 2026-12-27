@@ -13,6 +13,10 @@ public static class FileKeyFactory
     /// <summary>Prefix for NewsOrganisation file keys.</summary>
     public const string NewsOrganisationPrefix = "news-";
 
+    /// <summary>Prefix for NewsShow file keys. Distinct from <see cref="NewsOrganisationPrefix"/> so a show slug
+    /// and an outlet slug can never collide in the flat <c>/news/{slug}</c> space (#1616).</summary>
+    public const string NewsShowPrefix = "newsshow-";
+
     /// <summary>
     /// Prefix of the slug used when a name gives no usable slug (for example a name written only in Korean,
     /// or only emoji). The rest is the first <see cref="IdSlugLength"/> hex digits of the item's id.
@@ -34,6 +38,7 @@ public static class FileKeyFactory
         FileKeyKind.Podcast => string.Empty,
         FileKeyKind.TvShow => TvShowPrefix,
         FileKeyKind.NewsOrganisation => NewsOrganisationPrefix,
+        FileKeyKind.NewsShow => NewsShowPrefix,
         FileKeyKind.Film => FilmPrefix,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
     };
@@ -104,6 +109,9 @@ public static class FileKeyFactory
     public static string GetNewsOrganisationFileKey(string name) =>
         NewsOrganisationPrefix + GetFileKey(name);
 
+    public static string GetNewsShowFileKey(string name) =>
+        NewsShowPrefix + GetFileKey(name);
+
     /// <summary><see cref="PrefixFor"/> of <paramref name="kind"/> plus
     /// <see cref="GetFileKey(string, Guid, string?)"/>.</summary>
     public static string GetFileKey(FileKeyKind kind, string name, Guid id, string? fallbackSlug = null) =>
@@ -120,6 +128,10 @@ public static class FileKeyFactory
     /// <inheritdoc cref="GetFileKey(string, Guid, string?)"/>
     public static string GetNewsOrganisationFileKey(string name, Guid id, string? fallbackSlug = null) =>
         GetFileKey(FileKeyKind.NewsOrganisation, name, id, fallbackSlug);
+
+    /// <inheritdoc cref="GetFileKey(string, Guid, string?)"/>
+    public static string GetNewsShowFileKey(string name, Guid id, string? fallbackSlug = null) =>
+        GetFileKey(FileKeyKind.NewsShow, name, id, fallbackSlug);
 
     /// <summary>
     /// <paramref name="fileKey"/> when <paramref name="isTaken"/> says it is free, otherwise the first free

@@ -14,6 +14,14 @@ public class PodcastDto
     [JsonPropertyName("lang")]
     public string? Language { get; set; }
 
+    /// <summary>
+    /// Publisher search terms denormalised onto episodes as <c>publisherSearchTerms</c> (#1621).
+    /// Null when unset/cleared; same wire name as <see cref="PublisherFieldsDto.SearchTerms"/>.
+    /// </summary>
+    [JsonPropertyName("searchTerms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SearchTerms { get; set; }
+
     [JsonPropertyName("removed")]
     public bool? Removed { get; set; }
 
@@ -25,6 +33,23 @@ public class PodcastDto
 
     [JsonPropertyName("alwaysPromoteAsHero")]
     public bool? AlwaysPromoteAsHero { get; set; }
+
+    /// <summary>Podcast carries films (#1872). Omitted when off.</summary>
+    [JsonPropertyName("carriesFilms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CarriesFilms { get; set; }
+
+    [JsonPropertyName("declinedFilmIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid[]? DeclinedFilmIds { get; set; }
+
+    /// <summary>
+    /// When true with <c>removed</c>, hourly Index still includes this podcast (#1606).
+    /// Omitted when null/false; GET may echo true.
+    /// </summary>
+    [JsonPropertyName("indexRemoved")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IndexRemoved { get; set; }
 
     [JsonPropertyName("releaseAuthority")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -48,6 +73,18 @@ public class PodcastDto
 
     [JsonPropertyName("nullAppleId")]
     public bool? NullAppleId { get; set; }
+
+    [JsonPropertyName("bbcSoundsBrandPid")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BbcSoundsBrandPid { get; set; }
+
+    /// <summary>
+    /// True when any episode under this podcast has a <c>services.bbcSounds</c> (or legacy
+    /// <c>services.bbc</c>) URL. Curator UI uses this to gate BBC Sounds brand-PID URL lookup
+    /// and the "are you sure this is a BBC podcast?" confirm (website #734).
+    /// </summary>
+    [JsonPropertyName("hasBbcSoundsEpisode")]
+    public bool HasBbcSoundsEpisode { get; set; }
 
     [JsonPropertyName("youTubePublicationDelay")]
     public string? YouTubePublishingDelayTimeSpan { get; set; }
@@ -90,6 +127,14 @@ public class PodcastDto
 
     [JsonPropertyName("youTubePlaylistId")]
     public string? YouTubePlaylistId { get; set; }
+
+    /// <summary>Further YouTube channels beside the main channel (#1615). Empty when none.</summary>
+    [JsonPropertyName("additionalYouTubeChannels")]
+    public AdditionalYouTubeChannelDto[] AdditionalYouTubeChannels { get; set; } = [];
+
+    /// <summary>Channel ids of <see cref="AdditionalYouTubeChannels"/>, in order (older clients).</summary>
+    [JsonPropertyName("additionalYouTubeChannelIds")]
+    public string[] AdditionalYouTubeChannelIds { get; set; } = [];
 
     /// <summary>Former YouTube playlist ids (id + replaced-at UTC), newest last. Read-only for operators.</summary>
     [JsonPropertyName("youTubePlaylistIdHistory")]

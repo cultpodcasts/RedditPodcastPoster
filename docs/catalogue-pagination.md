@@ -55,6 +55,121 @@ delay. Spotify episode matching does not read the floor. Name-search with no `Re
 does not paginate the show, even when the request carries an episode release: a single-episode
 match must not download the catalogue. An Apple published-before ceiling is a separate change.
 
+**Curator hub Index:** default `POST podcast/index/{name}` keeps `ReleasedSince` from
+`indexer__ReleasedDaysAgo` (prod: 2). `POST podcast/index/{name}/backlog` sets
+`ReleasedSince` to the documented cold-start floor (`CuratorIndexingContext.BacklogReleasedSince`,
+Unix epoch UTC) so `PodcastUpdater` accepts the context while newest-first provider pagination
+still walks essentially the full catalogue (stops only before that floor; Cosmos loads episodes
+on/after it). Do **not** leave backlog `ReleasedSince` null — `PodcastUpdater.Update` throws.
+The same on-demand HTTP budget still applies — a long walk may return 504 TimedOut.
+
+**Backlog index is admin only, with a dry-run count (#1433):** `POST podcast/index/{name}/backlog` requires the
+`admin` permission (curate is rejected with 401), because a full walk spends provider quota and writes the whole back
+catalogue. Before running it, the website asks `GET podcast/index/{name}/backlog/preview` (also admin only, a query:
+it saves nothing to the catalogue — it keeps a 10-minute preview hand-off in the dedicated `IndexPreviewHandoffs`
+container — and takes no lease). `PodcastUpdater.Preview` runs the same `DiscoverAndMerge` pass as `Update`
+(short-episode floor, catalogue-owned URL drop, ignore-all, elimination terms) and answers
+`{ newEpisodeCount, ignoredEpisodeCount }`; it runs inside the on-demand budget and a long walk answers 504 TimedOut.
+The count is an estimate: enrichment (which can still drop or alter an episode) is not run.
+
+**Preview hand-off (#1656):** the confirm used to repeat the preview's catalogue walk, which on a large back
+catalogue outlived the 150 s on-demand budget (the curator saw only "An error occured indexing podcast"). The
+preview now keeps the episodes it discovered in the dedicated `IndexPreviewHandoffs` Cosmos container
+(`IndexPreviewHandoff` header + `IndexPreviewHandoffChunk` documents, partitioned on `/id`, `defaultTtl: -1`, per-item
+Cosmos `ttl` 600 s / 10 minutes, written header-last — intentionally excluded from `LookUps` and from
+`CosmosDbDownloader`/`CosmosDbUploader` because it is ephemeral operational state). `IndexBacklogAsync` indexes that
+set through `IndexingContext.PreviewedEpisodes` with no second walk (scoping enrichment and elimination filtering to
+the episodes touched by the hand-off, while keeping cross-episode ID context and lookup-miss scope over the full
+window). The previewed set still goes through the same merge, ignore-all/elimination, short-episode,
+catalogue-owned-drop, enrich and save steps (including cross-platform `MergedEpisodes` candidates), so an episode
+stored since the preview is merged, not duplicated.
+
+*Freshness & accept-after-expiry contract:* episodes published between the count and the confirm are intentionally not
+picked up; the hourly run catches them. The preview response says so (`previewExpiresUtc`, `message`) and the confirm
+response says `usedPreview` with the same note. Because Cosmos TTL deletion is eventual, `TryGet` also enforces
+`ExpiresUtc <= nowUtc` in app code. When the caller is confirming a preview (`POST podcast/index/{name}/backlog` with
+`{ "requirePreview": true }`) and the hand-off has expired, is missing, or is unreadable, the API does **not** run the
+slow full catalogue walk: it logs `IndexerPreviewHandoffExpired` (Warning) and returns HTTP **409 Conflict** with
+`CatalogueIndexRejection` (`{ "reason": "previewExpired", "message": "The preview expired (previews are kept for 10 minutes). Count the backlog again before indexing." }`).
+HTTP 409 + `CatalogueIndexRejection` matches the handler's existing command-rejection envelope (`409 indexingInProgress`,
+`504 TimedOut`), satisfies CQRS (a command outcome, never a resource read model), and is already forwarded verbatim by
+the Cloudflare Api Worker. Direct backlog confirms without a preview (`{}` or omitted body, `requirePreview: false`,
+such as when the preview timed out and the admin chose "index anyway") still fall back to discovering for themselves
+unchanged.
+
+**Scoped confirm enrichment (#1661):** the backlog confirm's `ReleasedSince` is the Unix epoch, so every stored episode of
+the back catalogue is "in window". Enriching all of them (plus the new episodes) before the single `episodeRepository.Save`
+could outlive the 150 s on-demand budget (or Cloudflare's ~100 s proxy timeout), and a budget cut saves nothing, so a retry
+would make no progress. Every backlog confirm — with a live hand-off **or** the direct walk fallback — therefore enriches and
+elimination-filters only the episodes the pass **added or merged** (`MergeResult.AddedEpisodes` plus
+`MergeResult.MergedEpisodes[].Existing`, de-duplicated and still inside the indexing scope;
+`IndexingContext.ScopesEnrichmentToAddedAndMerged` = `UseBacklogPreviewHandoff || PreviewedEpisodes != null`, applied in
+`PodcastUpdater.DiscoverAndMerge`). The stored back catalogue stays in the enrichment *context* (platform-id collision
+scope, known ids) and in the lookup-miss scope (miss rows are not pruned); only the enrichment/filter *targets* narrow.
+Unrelated stored episodes missing a YouTube/audio link are left for the hourly indexer (its normal in-window set,
+unchanged) and the Enrich CLI. Per-lookup caps and cooperative `ThrowIfCancellationRequested` checks are unchanged: a confirm cut
+by the budget still saves nothing, keeps the hand-off, and the retry (same previewed set, merged against what is stored
+now) saves each episode once. The hourly indexer, hub Index and Index CLI never set the backlog policy and keep their full
+in-window enrichment set. Rules: `PodcastServices.Tests/BusinessRules/Indexing/PodcastUpdaterBacklogEnrichmentScopeRules.cs`,
+`IndexerBacklogPreviewHandoffRules.cs`, `FunctionHost.Tests/Api/Services/CuratorIndexingContextRules.cs`.
+
+*Optional request body contract (`POST podcast/index/{name}/backlog`):* the body is optional and the controller reads it
+itself (`IndexPodcastBacklogRequestReader`), **after** authorisation and **without** `[FromBody]`. The Isolated worker's
+`[FromBody]` conversion throws when `Content-Type` is absent and on an empty body, and `FunctionInputBindingBadRequestMiddleware`
+turns that into HTTP 400 before any controller code runs, so it would have rejected callers that send no body and would
+have answered 400 instead of 401 to unauthenticated callers. `Content-Type` is never consulted.
+
+| Body | Result |
+| --- | --- |
+| none, empty, or whitespace-only (any or no `Content-Type`) | `RequirePreview = false` |
+| JSON `null` or `{}` (any or no `Content-Type`) | `RequirePreview = false` |
+| `{ "requirePreview": false }` / `{ "requirePreview": true }` (property name case-insensitive; other properties ignored) | `RequirePreview` as sent |
+| malformed JSON; a JSON array, string, number or boolean; `requirePreview` that is not a JSON boolean (string, number, object, array) | HTTP **400** `{ "error": "Request body could not be read." }` (the same envelope as other input-binding failures); the handler is not called |
+| `{ "requirePreview": null }` | HTTP **400**, same envelope: `requirePreview` is the safety switch that stops a confirm running the slow full walk, so a null is ambiguous and is rejected rather than read as `false` |
+| unauthenticated or non-admin caller | HTTP **401** before the body is read |
+
+`POST podcast/index/{name}` (the curator hub Index) takes no body. A confirm that completes discards the hand-off (scoped by `AttemptId` and header/chunk ETag); a confirm cut
+by the budget keeps it, so the retry stays inside the lifetime. A budget/cancel 504 on the confirm answers a message
+that says some episodes may already be saved (and will reach search on the next pull-indexer run), to retry confirm
+within 10 minutes with a kept preview, or to run a fresh preview then confirm. Top-up of later episodes is #1655.
+
+```mermaid
+sequenceDiagram
+    participant Admin as Admin / UI
+    participant Api as Cloud/Api (Indexer)
+    participant Store as Cosmos IndexPreviewHandoffs<br/>(ttl = 600s / 10 min)
+    participant Updater as PodcastUpdater
+
+    Admin->>Api: GET podcast/index/{name}/backlog/preview
+    Api->>Updater: Preview(podcast, Backlog)
+    Updater-->>Api: previewed episodes + counts
+    Api->>Store: Save chunks then header (ttl: 600)
+    Api-->>Admin: 200 { newEpisodeCount, ignoredEpisodeCount, previewExpiresUtc, message }
+
+    alt Confirm within 10 min (POST .../backlog { requirePreview: true })
+        Admin->>Api: POST podcast/index/{name}/backlog { requirePreview: true }
+        Api->>Store: TryGet(podcastId, nowUtc)
+        Store-->>Api: live snapshot
+        Api->>Updater: Update(podcast, PreviewedEpisodes) [no walk; enrich added + merged only]
+        Api->>Store: Delete(podcastId, attemptId) [If-Match ETag]
+        Api-->>Admin: 200 { indexedEpisodes, usedPreview: true, message }
+    else Confirm after expiry (POST .../backlog { requirePreview: true })
+        Admin->>Api: POST podcast/index/{name}/backlog { requirePreview: true }
+        Api->>Store: TryGet(podcastId, nowUtc)
+        Store-->>Api: null (expired / missing)
+        Api-->>Admin: 409 { reason: "previewExpired", message } (no walk)
+    else Direct backlog index (POST .../backlog {})
+        Admin->>Api: POST podcast/index/{name}/backlog {}
+        Api->>Store: TryGet(podcastId, nowUtc)
+        Store-->>Api: null
+        Api->>Updater: Update(podcast) [full catalogue walk]
+        Api-->>Admin: 200 { indexedEpisodes }
+    end
+```
+
+The confirm no longer persists what the walk learns (expensive-query flags, YouTube indexing hints, additional-channel
+flags, show episode counts); the hourly Indexer learns them.
+
 ### Episode lookup planner (single-episode FindEpisode, Spotify + Apple)
 
 A single-episode lookup is planned by size and flow, and both platforms run the SAME plan through the shared
@@ -82,8 +197,7 @@ probe: Spotify reads page 0 (needed by most plans anyway) and takes `Paging.Tota
 |-----------|------|---------|------|
 | no show id (for that platform) | `Index` | any | nothing: no API call; logged `plan='none' stage='skipped-no-show'` (a search can't succeed and indexing never learns a show id from it) |
 | no show id | Submit / Discovery / Enrich | any | `title-search` |
-| known ≤ 200 (`FullShowReadMaxEpisodes`) | `Index` | any | `full-show-read` (unbudgeted) |
-| known ≤ 200 | Submit / Discovery / Enrich | any | `full-show-read` within `FullShowReadBudget` (20 s, reading + subject classification) → `title-search` (skipped when the full read completed) |
+| known ≤ 200 (`FullShowReadMaxEpisodes`) | any flow (incl. `Index`) | any | `full-show-read` within `FullShowReadBudget` (20 s, reading + subject classification) → `title-search` (skipped when the full read completed). Index was unbudgeted until Nov 2026; enrich misses on ~135–179 episode shows burned the podcast 60 s backstop |
 | > 200 or unknown | `Index` | any | `newest-pages` until a page is older than min(window start, release − 14 d), cap `IndexMaxPages` (20); **no search** (1 page when neither date is known) |
 | > 200 or unknown | Submit / Discovery / Enrich | within `RecentWindow` (14 d) | `newest-pages` (1 page) → `title-search` → `bounded-walk` |
 | > 200 or unknown | Submit / Discovery / Enrich | older or undated | `title-search` → `bounded-walk` |
@@ -97,7 +211,7 @@ probe: Spotify reads page 0 (needed by most plans anyway) and takes `Paging.Tota
   Apple hits are hydrated through amp-api `GetEpisode` when possible.
 - Pages are read once per lookup and reused across steps, ids are tried once, and pages are pass-cached
   (`SpotifyShowEpisodePages`, `AppleShowEpisodePages`; both `IPodcastPassApiCacheSource`). Failed pages are not cached.
-- **Full-read budget** (non-Index): checked after each page is read and its new candidates are classified (a soft
+- **Full-read budget** (all flows, including Index): checked after each page is read and its new candidates are classified (a soft
   cap: it can overshoot by one page, e.g. ~12 s for 50 YouTube-discovered Spotify candidates). When it is
   spent the candidates already classified are still matched, then the plan moves to `title-search`, else a clean
   `miss`. Logged at Information as `Catalogue episode lookup budget spent: platform=… flow=… stage='full-show-read'
@@ -127,13 +241,28 @@ counts as missing (a clean miss, never an exception). Caller cancellation is sti
 writes them onto `spotifyEpisodeCount` / `appleEpisodeCount` when they change (no backfill job; historic
 records fill in as the indexer runs).
 
-**Logging.** One line per lookup: `Catalogue episode lookup: platform=… flow=… plan=… stage=… show-episodes=… pages-read=…`.
-Stage values are `full-show-read`, `newest-pages`, `title-search`, `bounded-walk` and `miss`
-(`CatalogueLookupExecutor.StageMiss`).
+**Miss memory (#1558).** Index only: after a miss, the `EpisodeLookupMisses` Cosmos document (id = podcast Guid,
+partition `/id`) remembers the page-0 fingerprint `(newest catalogue id, show total)`. While that fingerprint is
+unchanged and `LastFullAttemptUtc` is within `missMemory.missRetryAfter` (default 24 h), the next Index lookup
+logs `stage='skipped-unchanged'` (one page read, no search/classifier). Submit, discovery and enrich always run
+the full plan. Mutations are scoped in `ICatalogueLookupMisses`; `PodcastUpdater` upserts/deletes the miss
+document separately from the podcast save (prune out-of-scope, cap 50; delete when empty).
+
+**Logging.** One line per lookup: `Catalogue episode lookup: platform=… flow=… plan=… stage=… show-episodes=… pages-read=… candidates=… classified=… classify-ms=…`.
+The last three fields (#1557 step 1) measure classification: `candidates` handed to `ICatalogueSubjectClassifier` (sum over
+steps, including budgeted full-read pages), `classified` (those handed to subject/guest classification: when
+enriching a YouTube-discovered episode, only the candidates inside the submit match band of the lookup's release, all of
+them when undated; none otherwise; some may be served from the classifier's per-scope memo) and
+`classify-ms` (time inside `ClassifyAsync`, measured with the injected `TimeProvider`; for `classified=0` lookups it is
+only the ignore-list lookup). If the classifier throws, no lookup line is logged. Existing fields keep their order; new
+fields are only ever appended.
+Stage values are `full-show-read`, `newest-pages`, `title-search`, `bounded-walk`, `miss`, `skipped-no-show` and
+`skipped-unchanged` (`CatalogueLookupExecutor.StageSkippedUnchanged`).
 
 **Options** (`episodeLookup` section, validated at startup with `ValidateOnStart`): `FullShowReadMaxEpisodes`
 (default 200, 0..1000), `FullShowReadMaxPages` (default 20, 1..100), `RecentWindow` (default 14 days, > 0), `IndexMaxPages` (default 20, 1..100),
-`SpotifyBoundedWalkPages` (4) and `AppleBoundedWalkPages` (5) (1..20), `RequestTimeout` (10 s, 1..120 s).
+`SpotifyBoundedWalkPages` (4) and `AppleBoundedWalkPages` (5) (1..20), `RequestTimeout` (10 s, 1..120 s),
+`missMemory.missMemoryEnabled` (true), `missMemory.missRetryAfter` (24 h, 1 s..7 d).
 
 **History.** PR #1017 (7 Oct 2026) replaced the Spotify show walk in `SpotifyEpisodeResolver` with a title search
 in every flow, including the indexer's enrichment; a recent episode whose YouTube title differed from its audio
@@ -189,24 +318,34 @@ Both flags are **nullable**. Helpers `HasExpensiveSpotifyEpisodesQuery()` /
 
 | Flag | Default | Hourly indexer allows expensive when |
 |------|---------|--------------------------------------|
-| `SkipExpensiveSpotifyQueries` | `true` | Primary pass **and** `hour % 6 == 0` |
-| `SkipExpensiveYouTubeQueries` | `true` | Primary pass **and** `hour % 24 == 0` (midnight UTC) |
+| `SkipExpensiveSpotifyQueries` | `true` | That batch's turn on `HourlyIndexingSchedule` (8 runs/day; each batch twice) |
+| `SkipExpensiveYouTubeQueries` | `true` | That batch's turn on `HourlyIndexingSchedule` (1 run/day; rotates over 4 batches) |
 
 Console / API submit / discovery curation often set these to `false`.
 
-`IndexingStrategy` owns the hour formulas; `Indexer` combines them with
-`IsPrimaryPass(pass, totalPasses)`.
+`HourlyIndexingSchedule.For(utcNow)` is the single source of truth for pass pairing, Spotify
+discovery (`IndexSpotify` every run), YouTube resolving (`hour % 3 == 0`), and expensive Spotify /
+YouTube turns. `IndexingStrategy.GetPassPlan(pass)` and `Indexer` read from it; pass pairing is
+unchanged (even hours → passes 1–2, odd → 3–4).
 
-**Batches 2–4 do not get an expensive-allowed YouTube pass, and do not need a daily full walk from that gate.**
-Expensive YouTube queries are midnight UTC only. That hour is even, so passes 1–2 run, and the primary pass is 1.
-Batches 2, 3 and 4 therefore always have `SkipExpensiveYouTubeQueries` set. The hourly indexer still sets
-`UseYouTubeIndexingHints` on every pass. A large oldest-first playlist with fresh hints is checked from the channel
-uploads head (newest-first) on every YouTube-enabled hour for its batch — four times a day, including those
-skip-expensive hours — so a video appended to the tail is found without waiting for an expensive-allowed pass.
-When the last full walk is older than `FullWalkDueAfter` (24h less 1h of slack), the next YouTube-enabled pass
-walks the playlist in full even though expensive queries are skipped. Playlists at or under the uploads-head
-item threshold are paginated to the end on every YouTube-enabled pass; the expensive flag no longer changes that
-walk.
+**Expensive Spotify (2b):** hours `0/6/12/18` (lower pair) and `3/9/15/21` (upper pair); within the
+pair, `(hour / 6) % 2` picks which pass gets the turn — each batch twice a day.
+
+**Expensive YouTube (2c):** still once a day (same quota as before), rotating by
+`(whole days since 31 Dec 2025) % 4` (`ExpensiveYouTubeRotationOriginUtc`): pass 1 at hour 0, pass 2
+at hour 0, pass 3 at hour 3, pass 4 at hour 3. Each batch gets a turn every 4 days, always on a
+YouTube-resolving hour. The count is continuous across year ends; the former day-of-year count
+restarted at 1 each January and repeated or skipped a batch (#2011).
+
+**Uploads-head still covers skip-expensive hours.** Batches that are not on today's expensive-YouTube
+turn keep `SkipExpensiveYouTubeQueries` set. The hourly indexer still sets `UseYouTubeIndexingHints`
+on every pass. A large oldest-first playlist with fresh hints is checked from the channel uploads
+head (newest-first) on every YouTube-enabled hour for its batch — four times a day, including those
+skip-expensive hours — so a video appended to the tail is found without waiting for an
+expensive-allowed pass. When the last full walk is older than `FullWalkDueAfter` (24h less 1h of
+slack), the next YouTube-enabled pass walks the playlist in full even though expensive queries are
+skipped. Playlists at or under the uploads-head item threshold are paginated to the end on every
+YouTube-enabled pass; the expensive flag no longer changes that walk.
 
 ---
 
@@ -441,19 +580,27 @@ podcasts through `PodcastUpdater` (a hints-only change still saves), parents thr
 `/indexing/youTubeIndexingHints` patch. Curator saves load and save the stored hints unchanged.
 
 `YouTubeIndexingHintsPlanner` picks **uploads-head** only when the caller opted in
-(`IndexingContext.UseYouTubeIndexingHints`), the hints match the playlist, `playlistItemCount` >
+(`IndexingContext.UseYouTubeIndexingHints`), the stored `youTubePlaylistOwnerChannelId` is blank or
+equals `youTubeChannelId` (otherwise `channel-not-playlist-owner` — the channel UU playlist cannot
+explain growth of a foreign playlist; #1183), the hints match the playlist, `playlistItemCount` >
 threshold, `lastFullWalk` is younger than `FullWalkInterval` less `FullWalkSlack` (defaults **24h**
 and **1h**, so the daily walk is due after 23h and start-time jitter cannot slip it a pass) and there
 is a `ReleasedSince` window. Otherwise it runs the normal full walk (`not-opted-in`, `skip-youtube`,
-`playlist-changed`, `full-walk-due`, `no-window`, …).
+`channel-not-playlist-owner`, `playlist-changed`, `full-walk-due`, `no-window`, …).
+
+`youTubePlaylistOwnerChannelId` is written from a Valid playlist Check (`OwnerChannelId`) when the
+playlist id **changes**, or when a non-blank playlist remains and the stored owner is still blank
+(fill-when-owner-blank — one Validate so legacy foreign-playlist parents pick up the skip without
+mutating the playlist id). Cleared when the playlist id is cleared. Unchanged playlists that already
+have an owner do not re-Validate.
 
 **Opt-in:** only the hourly Cloud indexer (`Cloud/Indexer/Activities/Indexer.cs`) sets
 `UseYouTubeIndexingHints`. Api "index podcast" (curator re-index) and the Index console app
 (`--released-since` backfills) always walk in full, so they recover an in-window episode the uploads
 check would never offer again (an earlier failed pass, or a window wider than the watermark). Their
 complete walks still refresh the hints.
-The uploads-head check is **not** gated on `SkipExpensiveYouTubeQueries`. Batches 2–4, which never
-get an expensive-allowed pass (see §2), still run it on every YouTube-enabled hour, so a new item
+The uploads-head check is **not** gated on `SkipExpensiveYouTubeQueries`. Batches that are not on
+today's expensive-YouTube turn (see §2) still run it on every YouTube-enabled hour, so a new item
 appended to the tail of an oldest-first playlist is discovered for a podcast in any batch. The
 age-based full walk (`full-walk-due`) also runs on a skip-expensive pass.
 
@@ -600,7 +747,7 @@ pass `null` today. It is **not** the cross-service early-stop pattern; date-scop
 | Order probe sample | Lead-in ≤ 3 episodes | First page sample (≥ 2 dated) | First page sample (equal dates = newest-first) |
 | Expensive-query flag | Yes | Yes | **No** |
 | Flag cleared on flip to newest-first | Yes | Yes | N/A |
-| Expensive allowed (hourly) | `hour % 6 == 0` + primary pass | `hour % 24 == 0` + primary pass | N/A |
+| Expensive allowed (hourly) | `HourlyIndexingSchedule` (each batch 2×/day) | `HourlyIndexingSchedule` (1×/day, rotates over 4 batches) | N/A |
 | SkipExpensive + ReleasedSince still walks | Provider: **yes** | Arbitrary: always; ascending known-expensive: still may full-walk on live probe | N/A |
 | Circuit-breaker log level | **Error** | **Error** (Arbitrary) | **Error** (unordered + window) |
 | Flag-flip log level | **Warning** | **Warning** | N/A |
@@ -616,7 +763,7 @@ pass `null` today. It is **not** the cross-service early-stop pattern; date-scop
 | YouTube episode public today but not indexed, and its playlist item was added days ago | Scheduled upload — added-at is outside the window, video-published-at is inside | `contentDetails.videoPublishedAt` vs `snippet.publishedAt` on the playlist item |
 | SubmitUrl `-m` pages entire Apple catalogue | Broken newest-first probe (fixed: equal dates) or missing `ReleasedSince`; or unordered head hit MaxPages | Apple circuit-breaker Error; MatchOtherServices ReleasedSince |
 | Expensive flag stuck `true` forever | Probe never returned conclusive newest-first (should not happen — Apply clears) | Flag-flip Warning history |
-| Quota spike on YouTube | Mis-tagged Arbitrary on a huge playlist; or many ascending full walks | Arbitrary circuit-breaker; hour-0 expensive YouTube pass; `YouTubeIndexingHints` fallback reasons |
+| Quota spike on YouTube | Mis-tagged Arbitrary on a huge playlist; or many ascending full walks | Arbitrary circuit-breaker; today's expensive YouTube pass (rotating batch); `YouTubeIndexingHints` fallback reasons |
 
 ---
 
@@ -634,6 +781,10 @@ pass `null` today. It is **not** the cross-service early-stop pattern; date-scop
 | `Apple pagination circuit-breaker tripped:` | Error | `ApplePodcastService` via `AppleCataloguePagination` |
 | `Catalogue episode lookup:` | Info | `CatalogueLookupExecutor` (one line per single-episode lookup) |
 | `Catalogue request timeout guard fired:` | Warning | `CatalogueRequestGuard` (Spotify + Apple, 10 s) |
+| `IndexerPreviewHandoffUsed` | Warning | `PodcastUpdater` (confirm indexed the previewed episodes, no walk) |
+| `IndexerPreviewHandoffMissing` | Warning | `Indexer` (direct confirm found no live hand-off and discovered for itself) |
+| `IndexerPreviewHandoffExpired` | Warning | `Indexer` (confirm-of-preview found expired/missing hand-off; returned 409 `previewExpired`, no walk) |
+| `IndexerPreviewHandoffSaveFailed` | Warning | `Indexer` (preview could not keep its episodes; count still answered) |
 
 KQL: [indexing-app-insights-queries.md](indexing-app-insights-queries.md) (§11 for the episode lookup lines).
 
@@ -653,5 +804,9 @@ Before changing pagination, order probes, flags, or `PlaylistOrder`:
 - [ ] Do not make expensive-query flags sticky-true-only
 - [ ] Keep single-episode lookups on the shared planner: no platform-specific strategy, every page read bounded
 - [ ] Do not treat equal Apple release timestamps as “not newest-first”
-- [ ] If changing hourly gates, update `IndexingStrategy` tests / cost-analysis notes
+- [ ] If changing hourly gates, update `HourlyIndexingSchedule` / `HourlyIndexingScheduleRules` / cost-analysis notes
 - [ ] Run `dotnet test` on affected `*Tests` projects + `pwsh ./scripts/assert-unit-test-guardrails.ps1 -GitChanged`
+
+## Backlog confirm is a durable job (#1668)
+
+`POST podcast/index/{name}/backlog` no longer runs the confirm inside the request: it returns 202 and a queue worker imports the preview's episodes in batches (each batch is one on-demand `Indexer.Index` with `PreviewedEpisodes`, enrichment scoped to the batch's added and merged episodes), persisting its offset to `BacklogConfirmJobs`. The preview hand-off, its 10-minute life, `409 previewExpired` and the `IndexerPreviewHandoff*` log prefixes are unchanged. See [backlog-confirm-job.md](backlog-confirm-job.md).

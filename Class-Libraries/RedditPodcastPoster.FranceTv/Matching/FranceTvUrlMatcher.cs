@@ -6,7 +6,9 @@ public static class FranceTvUrlMatcher
 {
     /// <summary>
     /// Series hub: <c>/{channel}/{show-slug}/</c>.
-    /// Episode: <c>/{channel}/{show-slug}/{digits}-{slug}.html</c>.
+    /// Episode (show-scoped): <c>/{channel}/{show-slug}/{digits}-{slug}.html</c>.
+    /// Episode (channel-scoped): <c>/{channel}/{digits}-{slug}.html</c> (e.g. <c>/societe/8887125-….html</c>).
+    /// Keep website <c>podcast-url-matcher</c> <c>franceTv</c> in sync.
     /// </summary>
     public static bool IsSubmitUrl(Uri url) =>
         IsSeriesUrl(url) || IsEpisodeUrl(url);
@@ -33,10 +35,17 @@ public static class FranceTvUrlMatcher
         }
 
         var parts = url.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length == 3 &&
+        if (parts.Length == 3)
+        {
+            return IsCatalogueSegment(parts[0]) &&
+                   IsCatalogueSegment(parts[1]) &&
+                   IsEpisodeFileSegment(parts[2]);
+        }
+
+        // Channel-scoped episode: /{channel}/{digits}-{slug}.html (#1627).
+        return parts.Length == 2 &&
                IsCatalogueSegment(parts[0]) &&
-               IsCatalogueSegment(parts[1]) &&
-               IsEpisodeFileSegment(parts[2]);
+               IsEpisodeFileSegment(parts[1]);
     }
 
     private static bool IsFranceTvHost(Uri url) =>

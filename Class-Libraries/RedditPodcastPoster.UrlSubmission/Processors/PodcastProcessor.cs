@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Episodes.Curation;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.People;
@@ -25,27 +26,65 @@ public class PodcastProcessor(
     IEpisodeGuestEnricher guestEnricher,
     ILogger<PodcastProcessor> logger) : IPodcastProcessor
 {
-    public async Task<SubmitResult> AddEpisodeToExistingPodcast(CategorisedItem categorisedItem)
+    public SubmitResult? RefuseMobileVersionCreate(CategorisedItem categorisedItem) =>
+        MobileVersionSubmitRefusal.Applies(categorisedItem) && FindMatchingEpisode(categorisedItem) == null
+            ? MobileVersionSubmitRefusal.Refuse(categorisedItem)
+            : null;
+
+    private Episode? FindMatchingEpisode(CategorisedItem categorisedItem)
     {
         var matchingEpisodes = categorisedItem.MatchingEpisode != null
             ? [categorisedItem.MatchingEpisode]
-            : categorisedItem.MatchingPodcastEpisodes!.Where(episode =>
+            : (categorisedItem.MatchingPodcastEpisodes ?? []).Where(episode =>
+                // #1484: a split-off held for curator approval (AwaitingApproval or Rejected) is matched only by its own
+                // service id. By title alone (after a partly saved overwrite) it would be enriched in place of the
+                // stored episode; by id it is that episode, and matching it (still hidden) avoids a duplicate public
+                // episode.
+                SplitOffMatching.MayMatch(episode, categorisedItem) &&
                 episodeHelper.IsMatchingEpisode(episode, categorisedItem)).ToArray();
 
-        Episode? matchingEpisode;
+        // #1484: of several matches, the episode holding the submitted (authority) service's id is the one submitted,
+        // e.g. a split-off holding the submitted Spotify id over its stored episode matching by YouTube id and title.
+        if (matchingEpisodes.Length > 1)
+        {
+            var holdingAuthorityId = matchingEpisodes
+                .Where(episode => SplitOffMatching.HoldsAuthorityId(episode, categorisedItem))
+                .ToArray();
+            if (holdingAuthorityId.Length > 0)
+            {
+                matchingEpisodes = holdingAuthorityId;
+            }
+        }
+
         if (matchingEpisodes.Count() > 1)
         {
             var title = categorisedItem.ResolvedAppleItem?.EpisodeTitle ??
                         categorisedItem.ResolvedSpotifyItem?.EpisodeTitle ??
                         categorisedItem.ResolvedYouTubeItem?.EpisodeTitle ??
                         categorisedItem.ResolvedNonPodcastServiceItem?.Title;
-            matchingEpisode = string.IsNullOrWhiteSpace(title)
+            return string.IsNullOrWhiteSpace(title)
                 ? null
                 : FuzzyMatcher.Match(title, matchingEpisodes, x => x.Title);
         }
         else
         {
-            matchingEpisode = matchingEpisodes.SingleOrDefault();
+            return matchingEpisodes.SingleOrDefault();
+        }
+    }
+
+    public async Task<SubmitResult> AddEpisodeToExistingPodcast(CategorisedItem categorisedItem)
+    {
+        var matchingEpisode = FindMatchingEpisode(categorisedItem);
+
+        if (matchingEpisode == null && MobileVersionSubmitRefusal.Applies(categorisedItem))
+        {
+            // #1892: the create path never adds a 📱 mobile-version title. Nothing has been applied to the podcast yet.
+            var refusal = MobileVersionSubmitRefusal.Refuse(categorisedItem);
+            logger.LogWarning(
+                "{prefix} podcast '{podcastName}' ({podcastId}), title '{episodeTitle}'.",
+                MobileVersionSubmitRefusal.LogPrefix, categorisedItem.MatchingPodcast!.Name,
+                categorisedItem.MatchingPodcast.Id, MobileVersionSubmitRefusal.YouTubeTitleOf(categorisedItem));
+            return refusal;
         }
 
         logger.LogInformation(

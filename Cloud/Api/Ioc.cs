@@ -5,7 +5,10 @@ using Api.Configuration;
 using Api.Extensions;
 using Api.Factories;
 using Api.Services;
+using Api.Services.Catalogue;
+using Api.Services.Podcasts;
 using Api.Services.Discovery;
+using Api.Services.SubmitUrl;
 using Azure.Diagnostics;
 using iTunesSearch.Library;
 using RedditPodcastPoster.Auth0.Extensions;
@@ -36,6 +39,7 @@ using RedditPodcastPoster.Text.Extensions;
 using RedditPodcastPoster.Twitter.Extensions;
 using RedditPodcastPoster.UrlShortening.Extensions;
 using RedditPodcastPoster.UrlSubmission.Extensions;
+using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api;
 
@@ -53,6 +57,7 @@ public static class Ioc
             .AddAppleServices()
             .AddPodcastServices()
             .AddEdgeApiClient(bypassCertificateValidation: false)
+            .AddApiWorkerManagedIdentity()
             .AddCatalogueServices()
             .AddSocialPostingServices()
             .AddRemoteClient()
@@ -61,6 +66,7 @@ public static class Ioc
             .AddSubjectProvider()
             .AddPeopleServices()
             .AddUrlSubmission()
+            .AddScoped<IStagedSubmissionSearchUploader, StagedSubmissionSearchUploader>()
             .AddDiscoveryRepository()
             .AddDiscoverySubmissionsRepository()
             .AddSingleton<IDiscoveryResultDeduplicator, DiscoveryResultDeduplicator>()
@@ -73,7 +79,10 @@ public static class Ioc
             .AddCloudflareClients()
             .AddShortnerServices()
             .AddRedirectServices()
-            .AddPushSubscriptionsRepository()
+            .AddScoped<ICatalogueNameRedirectGuard, CatalogueNameRedirectGuard>()
+            // #1792: replaces AddUrlSubmission's no-op default so URL-submit creates read the redirect store (Api only).
+            .AddScoped<RedditPodcastPoster.UrlSubmission.Services.ICatalogueParentNameGuard, CatalogueParentNameGuardAdapter>()
+            .AddPushSubscriptions()
             .AddScoped<IClientPrincipalFactory, ClientPrincipalFactory>()
             .AddAuth0Validation()
             .AddNonPodcastScrapers()
@@ -93,9 +102,12 @@ public static class Ioc
             .AddApiSubmitUrl()
             .AddApiDiscovery()
             .AddApiDiscoverySchedule()
+            .AddApiXPostOrder()
             .AddApiSupportedLanguages()
+            .AddApiEliminationTerms()
             .AddApiTitleCasingRules()
             .BindConfiguration<HostingOptions>("hosting")
+            .AddApiDiscoveryReviewNotifications()
             .BindConfiguration<IndexerOptions>("indexer")
             .BindConfiguration<MemoryProbeOptions>("memoryProbe")
             .AddSingleton<IValidateOptions<HostingOptions>, HostingOptionsValidator>()

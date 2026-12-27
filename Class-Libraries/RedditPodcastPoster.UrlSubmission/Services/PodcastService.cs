@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Extensions;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Apple;
@@ -14,6 +16,7 @@ using RedditPodcastPoster.PodcastServices.YouTube.Resolvers;
 using RedditPodcastPoster.PodcastServices.YouTube.Video;
 using RedditPodcastPoster.PodcastServices.Abstractions.Categorisers;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.UrlSubmission.Exceptions;
 using RedditPodcastPoster.UrlSubmission.Models;
 using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 
@@ -41,42 +44,15 @@ public class PodcastService(
             : await MatchYouTubeChannelOwner(ids, url, indexingContext);
     }
 
-    public Task<bool?> IsVideoInPodcastPlaylist(Podcast podcast, Uri url, IndexingContext indexingContext) =>
-        IsVideoInPlaylist(podcast.YouTubePlaylistId, url, indexingContext);
-
-    /// <summary>
-    /// True when <paramref name="playlistId"/> is blank (null and empty are the same: channel-wide), the URL's
-    /// <c>list=</c> is the playlist, or YouTube lists the video in it. False when not in it, when the stored id is
-    /// malformed (no API call), or when YouTube says the playlist does not exist; null only when it could not be
-    /// checked (quota, outage).
-    /// </summary>
-    private async Task<bool?> IsVideoInPlaylist(string? playlistId, Uri url, IndexingContext indexingContext)
+    public Task<bool?> IsVideoInPodcastPlaylist(
+        Podcast podcast, Uri url, IndexingContext indexingContext, string? youTubeChannelId = null)
     {
-        if (string.IsNullOrWhiteSpace(playlistId))
-        {
-            return true;
-        }
-
-        if (string.Equals(YouTubePlaylistIdResolver.Extract(url), playlistId, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (!YouTubePlaylistIdFormat.IsValid(playlistId))
-        {
-            logger.LogWarning(
-                "Stored youtube-playlist-id '{PlaylistId}' is malformed; treating '{Url}' as not in it. Fix the stored id.",
-                playlistId, url);
-            return false;
-        }
-
-        var videoId = YouTubeIdResolver.Extract(url);
-        if (string.IsNullOrWhiteSpace(videoId) || indexingContext.SkipYouTubeUrlResolving)
-        {
-            return null;
-        }
-
-        return await youTubePlaylistMembership.Contains(youTubeService, playlistId, videoId);
+        var playlistId = !string.IsNullOrWhiteSpace(youTubeChannelId) &&
+                         CatalogueParentYouTubeChannels.Of(podcast).Holds(youTubeChannelId)
+            ? CatalogueParentYouTubeChannels.Of(podcast).PlaylistIdOn(youTubeChannelId)
+            : podcast.YouTubePlaylistId;
+        return youTubePlaylistMembership.IsVideoInPlaylist(
+            youTubeService, playlistId, url, indexingContext.SkipYouTubeUrlResolving);
     }
 
     /// <summary>
@@ -86,16 +62,19 @@ public class PodcastService(
     /// <item>No podcast on the channel: undecided, the router looks for an owning parent (existing behaviour).</item>
     /// <item>Removed podcasts never compete with live ones; a channel with only removed podcasts returns one, so the
     /// submit is refused as removed rather than re-creating the podcast.</item>
-    /// <item>One live podcast and no parent on the channel: it owns the video, with no membership call (whatever
-    /// YouTube said, the outcome would be the same).</item>
+    /// <item>One live podcast and no resolvable parent on the channel: if it is playlist-scoped, a news organisation
+    /// or TV show that matches the channel title but has no youtube-channel-id yet (unclaimed) is treated as the
+    /// channel-wide parent so playlist misses go there (#1609); otherwise the lone podcast owns the video with no
+    /// membership call. Ambiguous parents still keep that lone podcast (main-compatible; #1184).</item>
     /// <item>A podcast whose playlist contains the video wins (null and empty playlist ids are both channel-wide;
-    /// malformed or deleted playlists count as not containing it).</item>
+    /// malformed, deleted, or private/inaccessible playlists count as not containing it).</item>
     /// <item>Otherwise a news organisation or TV show that claims the channel (channel-wide, or its playlist contains
     /// the video) wins over a channel-wide podcast.</item>
     /// <item>A playlist-scoped parent whose playlist does not contain the video never takes it.</item>
     /// <item>Otherwise the channel-wide podcast (indexAll / title-regex / channel-title tie-breaks); else the only
     /// playlist podcast keeps it (legacy, even when a playlist-scoped parent shares the channel); else several
-    /// playlist podcasts that all miss are ambiguous.</item>
+    /// playlist podcasts that all miss are ambiguous. When parents are ambiguous and there is exactly one
+    /// channel-wide podcast, that podcast keeps the URL; with none, ambiguous parents fail closed (#1184).</item>
     /// <item>Membership that could not be checked (quota, outage) fails closed.</item>
     /// </list>
     /// </summary>
@@ -103,7 +82,8 @@ public class PodcastService(
         EpisodeUrlOwnerIds ids, Uri url, IndexingContext indexingContext)
     {
         var channelId = ids.YouTubeChannelId!;
-        var all = await podcastRepository.GetAllBy(podcast => podcast.YouTubeChannelId == channelId).ToArrayAsync();
+        // Main youTubeChannelId or additionalYouTubeChannels (#1615), same as news HoldsYouTubeChannel.
+        var all = await podcastRepository.GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channelId)).ToArrayAsync();
         if (all.Length == 0)
         {
             return new EpisodeUrlOwner(null, ids);
@@ -117,20 +97,53 @@ public class PodcastService(
             return Podcast(all.OrderBy(x => x.Id).First());
         }
 
-        var parent = await catalogueParentLookup.FindByOwner(ids);
+        CatalogueParentMatch? parent = null;
+        AmbiguousParentNameException? ambiguousParents = null;
+        try
+        {
+            parent = await catalogueParentLookup.FindByOwner(ids, url, indexingContext);
+        }
+        catch (AmbiguousParentNameException ex)
+        {
+            // Decision (#1184): do not fail the URL before podcast membership. A lone podcast still keeps it
+            // (main-compatible). With several podcasts, membership / the single channel-wide podcast may still
+            // decide; only when nothing channel-wide remains do we rethrow.
+            ambiguousParents = ex;
+        }
+
         if (live.Length == 1 && parent == null)
         {
+            if (ambiguousParents != null)
+            {
+                logger.LogWarning(ambiguousParents,
+                    "Multiple parents claim youtube-channel-id '{ChannelId}' with no tie-break, but the only live podcast on it keeps '{Url}' (main-compatible).",
+                    channelId, url);
+                return Podcast(live[0]);
+            }
+
+            // Sole live podcast on the channel and no catalogue parent claims the channel id (main or
+            // additionalYouTubeChannels). Do not fall back to FindUnclaimedByYouTubeChannelTitle: that matched US
+            // "A Current Affair" for Nine's @ACurrentAffair9 (#1609 rejected). Persist the channel on the desk
+            // (e.g. 9 News Australia additional channel) so FindByOwner wins; until then keep the podcast.
             return Podcast(live[0]);
         }
 
-        var playlistPodcasts = live.Where(x => !string.IsNullOrWhiteSpace(x.YouTubePlaylistId)).ToArray();
-        var channelWide = live.Where(x => string.IsNullOrWhiteSpace(x.YouTubePlaylistId)).ToArray();
+        // Playlist that scopes *this* channel: main playlist for the main channel, or the additional entry's own
+        // playlist (#1615) — never the main playlist for an additional channel.
+        var playlistPodcasts = live
+            .Where(x => !string.IsNullOrWhiteSpace(CatalogueParentYouTubeChannels.Of(x).PlaylistIdOn(channelId)))
+            .ToArray();
+        var channelWide = live
+            .Where(x => CatalogueParentYouTubeChannels.Of(x).ClaimsChannelWide(channelId))
+            .ToArray();
 
         var containing = new List<Podcast>();
         var unknown = new List<Podcast>();
         foreach (var candidate in playlistPodcasts)
         {
-            var inPlaylist = await IsVideoInPlaylist(candidate.YouTubePlaylistId, url, indexingContext);
+            var playlistId = CatalogueParentYouTubeChannels.Of(candidate).PlaylistIdOn(channelId);
+            var inPlaylist = await youTubePlaylistMembership.IsVideoInPlaylist(
+                youTubeService, playlistId, url, indexingContext.SkipYouTubeUrlResolving);
             if (inPlaylist == true)
             {
                 containing.Add(candidate);
@@ -158,9 +171,13 @@ public class PodcastService(
                 $"{string.Join(", ", unknown.Select(x => $"'{x.Id}'"))} on youtube-channel-id '{channelId}'. Retry, or submit with a podcast name.");
         }
 
+        // The parent's playlist on *this* channel: an additional channel of a news organisation is not scoped by
+        // the main channel's playlist (#1370).
         var parentClaims = parent == null
             ? false
-            : await IsVideoInPlaylist(parent.Indexing?.YouTubePlaylistId, url, indexingContext);
+            : await youTubePlaylistMembership.IsVideoInPlaylist(
+                youTubeService, parent.YouTubeChannels.PlaylistIdOn(channelId), url,
+                indexingContext.SkipYouTubeUrlResolving);
         if (parentClaims == null)
         {
             throw FailClosed(
@@ -181,7 +198,19 @@ public class PodcastService(
 
         if (channelWide.Length > 0)
         {
+            if (ambiguousParents != null && channelWide.Length == 1)
+            {
+                logger.LogWarning(ambiguousParents,
+                    "Multiple parents claim youtube-channel-id '{ChannelId}' with no tie-break; keeping the single channel-wide podcast for '{Url}' (main-compatible).",
+                    channelId, url);
+            }
+
             return Podcast(BreakChannelTie(channelWide, ids, channelId));
+        }
+
+        if (ambiguousParents != null)
+        {
+            throw ambiguousParents;
         }
 
         if (playlistPodcasts.Length == 1)
@@ -192,8 +221,15 @@ public class PodcastService(
             return Podcast(playlistPodcasts[0]);
         }
 
-        throw FailClosed(
-            $"'{url}' is not in the playlist of any of the {playlistPodcasts.Length} podcasts on youtube-channel-id '{channelId}'. Submit it with a podcast name.");
+        // Several playlist-scoped podcasts share the channel and none contain the video: do not invent a
+        // channel-wide owner. Surface the candidates so Submit URL can return a structured 409 conflict
+        // and the curator picks (cultpodcasts/RedditPodcastPoster#1635 Option A). Discovery ingest still
+        // Error-paths this AmbiguousPodcastNameException unless a follow-up maps it to an identity hold.
+        var ambiguousIds = playlistPodcasts.Select(x => x.Id).ToArray();
+        logger.LogWarning(
+            "'{Url}' is not in the playlist of any of the {Count} podcasts on youtube-channel-id '{ChannelId}'. Ambiguous podcast ids: {PodcastIds}.",
+            url, ambiguousIds.Length, channelId, string.Join(", ", ambiguousIds));
+        throw new AmbiguousPodcastNameException($"youtube-channel:{channelId}", ambiguousIds);
     }
 
     private InvalidOperationException FailClosed(string message)
@@ -235,7 +271,8 @@ public class PodcastService(
             var episodeId = SpotifyIdResolver.GetEpisodeId(url);
             if (string.IsNullOrWhiteSpace(episodeId))
             {
-                throw new ArgumentException($"Unable to extract spotify-episode-id from '{url}'.", nameof(url));
+                throw new UnsupportedLinkException($"Unable to extract spotify-episode-id from '{url}'.",
+                    "This is not a Spotify episode link. Use the link to one episode.");
             }
 
             var findSpotifyEpisodeRequest = new FindSpotifyEpisodeRequest(string.Empty, string.Empty,
@@ -255,14 +292,23 @@ public class PodcastService(
             var videoId = YouTubeIdResolver.Extract(url);
             if (string.IsNullOrWhiteSpace(videoId))
             {
-                throw new ArgumentException($"Unable to extract youtube-video-id from '{url}'.", nameof(url));
+                throw new UnsupportedLinkException($"Unable to extract youtube-video-id from '{url}'.",
+                    "This is not a YouTube video link. Use the link to one video.");
             }
 
             var episodes =
                 await youTubeVideoService.GetVideoContentDetails(youTubeService, [videoId], indexingContext, true);
-            if (episodes == null || !episodes.Any())
+            // Null means YouTube could not be asked (retryable); empty means it has no such video.
+            if (episodes == null)
             {
                 throw new InvalidOperationException($"Unable to find youtube-video for youtube-video-id '{videoId}'.");
+            }
+
+            if (!episodes.Any())
+            {
+                throw new LinkTargetNotFoundException(
+                    $"Unable to find youtube-video for youtube-video-id '{videoId}'.",
+                    "YouTube has no video at this link. It may have been removed or made private.");
             }
 
             var snippet = episodes.First().Snippet;
@@ -274,7 +320,8 @@ public class PodcastService(
             var podcastId = AppleIdResolver.GetPodcastId(url);
             if (podcastId == null)
             {
-                throw new ArgumentException($"Unable to extract apple-episode-id from '{url}'.", nameof(url));
+                throw new UnsupportedLinkException($"Unable to extract apple-episode-id from '{url}'.",
+                    "This is not an Apple Podcasts episode link. Use the link to one episode.");
             }
 
             return new EpisodeUrlOwnerIds(ApplePodcastId: podcastId);
@@ -285,7 +332,8 @@ public class PodcastService(
             return EpisodeUrlOwnerIds.None;
         }
 
-        throw new ArgumentException($"Unable to determine service for url '{url}'.", nameof(url));
+        throw new UnsupportedLinkException($"Unable to determine service for url '{url}'.",
+            "Links from this site are not supported.");
     }
 
     private async Task<Podcast?> MatchPodcast(EpisodeUrlOwnerIds ids)

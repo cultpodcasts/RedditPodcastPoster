@@ -16,6 +16,10 @@ namespace RedditPodcastPoster.UrlSubmission.Models;
 /// <param name="ParentId">The news organisation / TV show id (with <paramref name="ContentKind"/>); null for a film.</param>
 /// <param name="CatalogueSearchSource">Set when a news report / TV episode was saved: the host indexes it now.</param>
 /// <param name="FilmSearchSource">Set when a film was saved: the host indexes it now.</param>
+/// <param name="FilmServiceLinkConflict">
+/// #1909: the chosen film already holds a different Spotify / Apple link; nothing was written. Reported by the probe
+/// so the curation preflight answers 409 before anything is claimed.
+/// </param>
 public record DiscoverySubmitResult(
     DiscoverySubmitResultState State,
     Episode? Episode = null,
@@ -25,5 +29,6 @@ public record DiscoverySubmitResult(
     CatalogueSearchSource? CatalogueSearchSource = null,
     CatalogueLanguageHold? LanguageHold = null,
     CatalogueIdentityHold? IdentityHold = null,
-    Film? FilmSearchSource = null
+    Film? FilmSearchSource = null,
+    FilmServiceLinkConflict? FilmServiceLinkConflict = null
 );

@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Text;
+using RedditPodcastPoster.Models.Languages;
 
 namespace RedditPodcastPoster.UrlSubmission.Languages;
 
@@ -11,7 +11,7 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
 {
     private const int ExcerptLength = 140;
 
-    private static readonly Dictionary<string, string[]> LatinWords = new(StringComparer.Ordinal)
+    internal static readonly Dictionary<string, string[]> LatinWords = new(StringComparer.Ordinal)
     {
         ["en"] = ["the", "and", "of", "to", "in", "is", "for", "that", "with", "on", "this", "are", "was"],
         ["es"] = ["el", "la", "los", "las", "de", "del", "que", "en", "una", "por", "con", "para", "como", "este", "esta"],
@@ -27,8 +27,12 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
         ["vi"] = ["của", "và", "là", "một", "những", "được", "trong", "cho", "không", "với", "này"],
         ["pl"] = ["się", "nie", "jest", "jak", "ale", "jego", "przez", "tylko", "czy", "oraz", "tego"],
         ["sv"] = ["och", "att", "det", "som", "för", "med", "inte", "den", "har", "ett", "till"],
-        ["da"] = ["og", "at", "det", "som", "for", "med", "ikke", "den", "har", "til", "på"],
-        ["no"] = ["og", "det", "som", "for", "med", "ikke", "den", "har", "til", "på", "en"],
+        // Danish and Norwegian Bokmål (#1815). AGENT-AUTHORED, not reviewed by a native speaker. Rule: a word spelled
+        // the same in both is in both lists or in neither (og ikke på til); every other word is one only one of the two
+        // uses. Excluded as shared with Swedish or other lists, or used in both: at en det som for med den har av
+        // efter mig dig nu blir bliver meget bare nå meg ut.
+        ["da"] = ["og", "ikke", "på", "til", "af", "hvad", "noget", "nogen", "havde", "måske", "lidt", "gør", "uden"],
+        ["no"] = ["og", "ikke", "på", "til", "hva", "noe", "noen", "mye", "hadde", "kanskje", "litt", "gjør", "etter"],
         ["fi"] = ["ja", "on", "ei", "että", "oli", "hän", "mutta", "kun", "niin", "ole", "sen"],
         ["hu"] = ["hogy", "nem", "egy", "van", "meg", "csak", "volt", "mint", "már", "ezt", "vagy"],
         ["cs"] = ["je", "se", "na", "že", "pro", "jsou", "ale", "jako", "aby", "když", "jsem"],
@@ -37,13 +41,30 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
         ["is"] = ["og", "að", "ekki", "það", "sem", "er", "til", "fyrir", "en", "við", "þetta"],
         ["cy"] = ["yn", "mae", "ar", "bod", "wedi", "ond", "fel", "gan", "hefyd", "am", "ni"],
         ["af"] = ["die", "van", "en", "is", "nie", "het", "vir", "wat", "met", "sy", "dat"],
-        ["sw"] = ["na", "ya", "wa", "kwa", "ni", "katika", "au", "hii", "hiyo", "yake", "lakini"]
+        ["sw"] = ["na", "ya", "wa", "kwa", "ni", "katika", "au", "hii", "hiyo", "yake", "lakini"],
+        // siSwati: only words Zulu, Xhosa, Southern Ndebele and Sesotho do not share (ngoba, noma, kanye,
+        // njengoba and lapho are shared and left out). Needs review by a siSwati reader (#1796).
+        ["ss"] = ["futsi", "kutsi", "kodvwa", "kantsi", "bantfu", "bantfwana", "sikhatsi", "ngenca", "tinsuku", "tintfo", "lokutsite", "kwetfu"],
+        // nr, st, tn, ts, ve, nso (#1797): AGENT-DERIVED from word counts of each language's Wikipedia
+        // (CC BY-SA 4.0), not reviewed by a native speaker. Only words the neighbouring languages' texts hardly use,
+        // so common shared particles (le, ya, ka, go) are left out and much text stays undetected.
+        ["nr"] = ["begodu", "bonyana", "nanyana", "nofana", "ngombana", "kodwana", "lokha", "bese", "ngemva", "khulu", "sele"],
+        ["st"] = ["ho", "ea", "oa", "hore", "hae", "kapa", "eo", "bakeng", "ileng", "haholo", "empa", "hape"],
+        ["tn"] = ["jwa", "fa", "jaaka", "kgotsa", "nna", "yone", "fela", "gagwe", "morago", "gonne"],
+        ["ts"] = ["leswi", "leyi", "naswona", "leswaku", "kumbe", "loko", "lowu", "leti", "leri", "lexi", "swinene", "eka"],
+        ["ve"] = ["vha", "kha", "uri", "zwa", "zwi", "hu", "musi", "zwo", "khou", "nahone", "zwine", "fhedzi"],
+        ["nso"] = ["tša", "tše", "bja", "gomme", "goba", "bjalo", "yeo", "tšeo", "bjo", "kudu", "ge"]
     };
 
     private static readonly string[] ScriptOrder =
     [
         "ko", "ja", "zh", "th", "el", "he", "gu", "ta", "te", "bn", "pa", "si", "hi", "fa", "ur", "ar", "uk", "bg", "sr", "ru"
     ];
+
+    /// <summary>Every non-English code <see cref="Detect"/> can return: the word lists and the scripts.</summary>
+    public static IReadOnlySet<string> DetectableCodes =>
+        LatinWords.Keys.Concat(ScriptOrder).Append("mr").Where(code => code != "en")
+            .ToHashSet(StringComparer.Ordinal);
 
     public CatalogueLanguageDetection Detect(CatalogueLanguageTexts texts)
     {
@@ -254,7 +275,7 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
         _ => "ru"
     };
 
-    private static IEnumerable<string> Tokens(string text)
+    internal static IEnumerable<string> Tokens(string text)
     {
         var current = new StringBuilder();
         foreach (var ch in text.ToLowerInvariant())
@@ -282,11 +303,6 @@ public sealed class CatalogueLanguageDetector : ICatalogueLanguageDetector
     private static string Excerpt(string text) =>
         text.Length <= ExcerptLength ? text : text[..ExcerptLength].TrimEnd() + "…";
 
-    private static string EnglishName(string code)
-    {
-        var culture = CultureInfo.GetCultures(CultureTypes.NeutralCultures)
-            .FirstOrDefault(item =>
-                item.TwoLetterISOLanguageName.Equals(code, StringComparison.OrdinalIgnoreCase));
-        return string.IsNullOrWhiteSpace(culture?.EnglishName) ? code : culture.EnglishName;
-    }
+    private static string EnglishName(string code) =>
+        NeutralCultureLanguageLookup.TryResolveByCode(code, out var name) ? name : code;
 }

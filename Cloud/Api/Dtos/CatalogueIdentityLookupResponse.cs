@@ -20,6 +20,11 @@ public class CatalogueIdentityLookupResponse
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Message { get; set; }
 
+    /// <summary>The film's title, on a lookup by id.</summary>
+    [JsonPropertyName("title")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; set; }
+
     [JsonPropertyName("ids")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CatalogueIdentityIdsBody? Ids { get; set; }
@@ -59,4 +64,11 @@ public class CatalogueIdentityIdsBody
     [JsonPropertyName("tvdbId")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? TvdbId { get; set; }
+
+    /// <summary>
+    /// Proposed film release from TMDB when this body is a film match (RPP #1410): <c>yyyy-MM-dd</c> or a year.
+    /// </summary>
+    [JsonPropertyName("release")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Release { get; set; }
 }

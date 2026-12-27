@@ -5,6 +5,7 @@ using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.People.Enrichers;
 using RedditPodcastPoster.Subjects.Extensions;
 using RedditPodcastPoster.Subjects.Matching;
+using RedditPodcastPoster.Subjects.Models;
 
 namespace RedditPodcastPoster.Discovery.Adapters;
 
@@ -29,7 +30,19 @@ public class EnrichedEpisodeResultAdapter(
             Description = episode.EpisodeResult.Description
         };
 
-        var subjects = await subjectMatcher.MatchSubjects(matchEpisode);
+        // A matched podcast's DescriptionRegex trims the promo boilerplate before the description is matched against
+        // subjects (the regex is only compiled by DescriptionRegexTokens.Create; no regex / no match / timeout falls
+        // back to the full description). The stored description is unchanged. #1831
+        var regexPodcast = episode.PodcastResults.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.DescriptionRegex));
+        var options = regexPodcast == null
+            ? null
+            : new SubjectEnrichmentOptions(
+                IgnoredAssociatedSubjects: null,
+                IgnoredSubjects: null,
+                DefaultSubject: null,
+                DescriptionRegex: regexPodcast.DescriptionRegex,
+                PodcastName: regexPodcast.PodcastName);
+        var subjects = await subjectMatcher.MatchSubjects(matchEpisode, options);
 
         discoveryResult.Urls.Apple = episode.EpisodeResult.Urls.Apple;
         discoveryResult.Urls.Spotify = episode.EpisodeResult.Urls.Spotify;

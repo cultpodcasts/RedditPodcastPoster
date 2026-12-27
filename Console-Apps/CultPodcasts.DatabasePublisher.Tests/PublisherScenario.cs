@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using CultPodcasts.DatabasePublisher.Consistency;
 using System.Text.Json;
@@ -57,8 +58,16 @@ internal sealed class PublisherScenario : IDisposable
 
         _mocker.Setup<INewsOrganisationRepository, IAsyncEnumerable<NewsOrganisation>>(r => r.GetAll())
             .Returns(() => NewsOrganisations.ToAsyncEnumerable());
+        _mocker.Setup<INewsShowRepository, IAsyncEnumerable<NewsShow>>(r => r.GetAll())
+            .Returns(() => NewsShows.ToAsyncEnumerable());
         _mocker.Setup<INewsReportRepository, Task<int>>(r => r.Count(It.IsAny<Guid>()))
             .ReturnsAsync((Guid organisationId) => NewsReports.Count(r => r.NewsOrganisationId == organisationId));
+        _mocker.Setup<INewsReportRepository, Task<int>>(r => r.CountByNewsShowId(It.IsAny<Guid>(), It.IsAny<Guid>()))
+            .ReturnsAsync((Guid organisationId, Guid newsShowId) =>
+            {
+                NewsShowCountCalls.Enqueue((organisationId, newsShowId));
+                return NewsReports.Count(r => r.NewsOrganisationId == organisationId && r.NewsShowId == newsShowId);
+            });
         _mocker.Setup<INewsReportRepository, IAsyncEnumerable<NewsReport>>(
                 r => r.GetByNewsOrganisationId(It.IsAny<Guid>(), It.IsAny<Expression<Func<NewsReport, bool>>>()))
             .Returns((Guid organisationId, Expression<Func<NewsReport, bool>> selector) =>
@@ -103,7 +112,11 @@ internal sealed class PublisherScenario : IDisposable
     public List<TvShow> TvShows { get; } = [];
     public List<TvShowEpisode> TvShowEpisodes { get; } = [];
     public List<NewsOrganisation> NewsOrganisations { get; } = [];
+    public List<NewsShow> NewsShows { get; } = [];
     public List<NewsReport> NewsReports { get; } = [];
+
+    /// <summary>The (organisation, show) pairs the publisher counted reports for, in call order.</summary>
+    public ConcurrentQueue<(Guid OrganisationId, Guid NewsShowId)> NewsShowCountCalls { get; } = new();
     public List<Film> Films { get; } = [];
 
     public Podcast GivenPodcast(Action<Podcast>? customize = null)
@@ -165,6 +178,21 @@ internal sealed class PublisherScenario : IDisposable
         customize?.Invoke(organisation);
         NewsOrganisations.Add(organisation);
         return organisation;
+    }
+
+    /// <summary>The news show a podcast becomes when it is transferred under an organisation.</summary>
+    public NewsShow GivenNewsShow(
+        NewsOrganisation organisation,
+        Action<NewsShow>? customize = null)
+    {
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        customize?.Invoke(show);
+        NewsShows.Add(show);
+        return show;
     }
 
     public NewsReport GivenNewsReport(

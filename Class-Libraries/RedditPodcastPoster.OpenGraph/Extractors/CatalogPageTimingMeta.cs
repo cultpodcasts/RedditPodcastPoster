@@ -54,6 +54,14 @@ public static partial class CatalogPageTimingMeta
             }
         }
 
+        // HBO Max contentDetails: "runtime":"44m" / "runtime":"1h 28m" (quoted key — not CSS).
+        // Prefer the longest positive clock when trailer/clip freights precede the episode.
+        var quotedClock = TryLongestQuotedClockRuntime(html);
+        if (quotedClock is { TotalSeconds: > 0 })
+        {
+            return quotedClock;
+        }
+
         var bareSeconds = DurationBareSecondsRegex().Match(html);
         if (bareSeconds.Success &&
             int.TryParse(bareSeconds.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) &&
@@ -122,6 +130,26 @@ public static partial class CatalogPageTimingMeta
             return fromBegin;
         }
 
+        // discovery+ / WBD catalogues: og:video:release_date is often a full ISO date, else a year.
+        var ogVideoRelease = OgVideoReleaseDateRegex().Match(html);
+        if (ogVideoRelease.Success)
+        {
+            var raw = WebUtilityHtmlDecode(
+                ogVideoRelease.Groups[1].Success
+                    ? ogVideoRelease.Groups[1].Value
+                    : ogVideoRelease.Groups[2].Value);
+            if (TryParseIsoUtc(raw, out var fromOgVideo))
+            {
+                return fromOgVideo;
+            }
+
+            if (int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var ogYear) &&
+                ogYear is >= 1900 and <= 2100)
+            {
+                return new DateTime(ogYear, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            }
+        }
+
         // Generic SEO: "Release Date 2022" (year only → UTC midnight Jan 1).
         var yearLabel = ReleaseDateYearLabelRegex().Match(html);
         if (yearLabel.Success &&
@@ -133,6 +161,9 @@ public static partial class CatalogPageTimingMeta
 
         return null;
     }
+
+    private static string WebUtilityHtmlDecode(string value) =>
+        System.Net.WebUtility.HtmlDecode(value).Trim();
 
     private static bool TryParseIsoUtc(string raw, out DateTime release) =>
         DateTime.TryParse(
@@ -175,6 +206,30 @@ public static partial class CatalogPageTimingMeta
                 {
                     best = parsed;
                 }
+            }
+        }
+
+        return best;
+    }
+
+    private static TimeSpan? TryLongestQuotedClockRuntime(string html)
+    {
+        TimeSpan? best = null;
+        foreach (Match match in QuotedClockRuntimeRegex().Matches(html))
+        {
+            var hours = match.Groups[1].Success
+                ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)
+                : 0;
+            var minutes = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+            if (hours <= 0 && minutes <= 0)
+            {
+                continue;
+            }
+
+            var candidate = new TimeSpan(hours, minutes, 0);
+            if (best is null || candidate > best)
+            {
+                best = candidate;
             }
         }
 
@@ -323,6 +378,15 @@ public static partial class CatalogPageTimingMeta
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex IsoDurationInJsonRegex();
 
+    /// <summary>
+    /// WBD Max <c>contentDetails.runtime</c>: <c>"runtime":"44m"</c> or <c>"runtime":"1h 28m"</c>.
+    /// Requires a quoted JSON property name so CSS <c>transition-duration</c> cannot match.
+    /// </summary>
+    [GeneratedRegex(
+        @"\\*""runtime\\*""\s*:\s*\\*""(?:(\d+)\s*h\s*)?(\d+)\s*m\\*""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuotedClockRuntimeRegex();
+
     [GeneratedRegex(
         @"\\*""duration\\*""\s*:\s*(\d+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -365,4 +429,13 @@ public static partial class CatalogPageTimingMeta
         @"Release\s*Date\s*(?:[:\-]|\s|<[^>]+>)*(\d{4})",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReleaseDateYearLabelRegex();
+
+    /// <summary>
+    /// WBD / discovery+ Open Graph: <c>og:video:release_date</c> is often a calendar year only
+    /// (series release year), sometimes a full ISO date.
+    /// </summary>
+    [GeneratedRegex(
+        @"property\s*=\s*[""']og:video:release_date[""'][^>]*content\s*=\s*[""']([^""']+)[""']|content\s*=\s*[""']([^""']+)[""'][^>]*property\s*=\s*[""']og:video:release_date[""']",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OgVideoReleaseDateRegex();
 }

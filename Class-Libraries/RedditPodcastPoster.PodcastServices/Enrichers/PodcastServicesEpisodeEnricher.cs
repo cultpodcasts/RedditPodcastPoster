@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.BBC.Enrichers;
+using RedditPodcastPoster.Episodes.Matching.Candidates;
 using RedditPodcastPoster.SocialPosting.Episodes;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
@@ -14,6 +16,7 @@ public class PodcastServicesEpisodeEnricher(
     IAppleEpisodeEnricher appleEpisodeEnricher,
     ISpotifyEpisodeEnricher spotifyEpisodeEnricher,
     IYouTubeEpisodeEnricher youTubeEpisodeEnricher,
+    IBbcSoundsEpisodeEnricher bbcSoundsEpisodeEnricher,
     IPodcastEpisodeFilter podcastEpisodeFilter,
 #pragma warning disable CS9113 // Parameter is unread.
     ILogger<PodcastServicesEpisodeEnricher> logger
@@ -28,7 +31,7 @@ public class PodcastServicesEpisodeEnricher(
     )
     {
         var results = new List<EnrichmentResult>();
-        var cancellationToken = indexingContext.CancellationToken;
+        var cancellationToken = PodcastRunScope.Current.CancellationToken;
         foreach (var episode in newEpisodes)
         {
             // The indexer's per-podcast budget: stop between calls so a slow enrichment is cancelled, not abandoned.
@@ -36,8 +39,13 @@ public class PodcastServicesEpisodeEnricher(
             var enrichmentContext = new EnrichmentContext();
             var enrichmentRequest = new EnrichmentRequest(podcast, episodes, episode);
 
-            if (EpisodeServicePresence.TryGetUrl(episode, ServiceKeys.Spotify) == null ||
-                string.IsNullOrWhiteSpace(EpisodeServicePresence.SpotifyEpisodeId(episode)))
+            // In the Index flow the planner plans nothing for a podcast with no Spotify show id (stage 'skipped-no-show'),
+            // so the call does no work and only writes a miss Warning. Other flows may search by show name.
+            var skipSpotifyNoShow = indexingContext.LookupFlow == EpisodeLookupFlow.Index &&
+                                    string.IsNullOrWhiteSpace(podcast.SpotifyId);
+            if (!skipSpotifyNoShow &&
+                (EpisodeServicePresence.TryGetUrl(episode, ServiceKeys.Spotify) == null ||
+                 string.IsNullOrWhiteSpace(EpisodeServicePresence.SpotifyEpisodeId(episode))))
             {
                 await spotifyEpisodeEnricher.Enrich(enrichmentRequest, indexingContext, enrichmentContext);
             }
@@ -56,6 +64,13 @@ public class PodcastServicesEpisodeEnricher(
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await youTubeEpisodeEnricher.Enrich(enrichmentRequest, indexingContext, enrichmentContext);
+            }
+
+            if (podcast.HasBbcSoundsBrand() &&
+                !EpisodeServicePresence.HasUrl(episode, StreamingService.BbcSounds))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await bbcSoundsEpisodeEnricher.Enrich(enrichmentRequest, indexingContext, enrichmentContext);
             }
 
             if (enrichmentContext.Updated)

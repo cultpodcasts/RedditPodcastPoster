@@ -4,9 +4,12 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -52,7 +55,11 @@ public class EpisodeFilmMoveServiceRules
             .Returns((Expression<Func<Film, bool>> selector) => _films.Where(selector.Compile()).ToAsyncEnumerable());
         TakenFileKeys<IFilmRepository, Film>(() => _films);
         _mocker.Use<IFileKeyClaimStore>(new InMemoryFileKeyClaimStore());
-        _mocker.Use<IFileKeyAllocator>(_mocker.CreateInstance<FileKeyAllocator>());
+        var realAllocator = _mocker.CreateInstance<FileKeyAllocator>();
+        _mocker.GetMock<IFileKeyAllocator>()
+            .Setup(a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()))
+            .Returns((FileKeyKind kind, string name, Guid id, string? fallbackSlug) =>
+                realAllocator.Allocate(kind, name, id, fallbackSlug));
         films
             .Setup(r => r.Save(It.IsAny<Film>()))
             .Callback<Film>(film =>
@@ -77,7 +84,7 @@ public class EpisodeFilmMoveServiceRules
                 It.IsAny<int?>(),
                 It.IsAny<CatalogueIdentityChoice>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ReturnsAsync(CatalogueIdentityAdmission.Proceed());
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ApplyMissing(It.IsAny<Film>(), It.IsAny<CatalogueAuthorityIds?>()))
@@ -221,7 +228,7 @@ public class EpisodeFilmMoveServiceRules
         var ids = new CatalogueAuthorityIds(imdb, tmdb, TvdbId: null);
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ResolveFilmAsync(
-                title, It.IsAny<int?>(), CatalogueIdentityChoice.Unset, null, It.IsAny<CancellationToken>()))
+                title, It.IsAny<int?>(), CatalogueIdentityChoice.Unset, null, It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ReturnsAsync(CatalogueIdentityAdmission.Proceed(ids));
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ApplyMissing(It.IsAny<Film>(), ids))
@@ -275,7 +282,7 @@ public class EpisodeFilmMoveServiceRules
             ]);
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ResolveFilmAsync(
-                title, It.IsAny<int?>(), CatalogueIdentityChoice.Unset, null, It.IsAny<CancellationToken>()))
+                title, It.IsAny<int?>(), CatalogueIdentityChoice.Unset, null, It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ReturnsAsync(CatalogueIdentityAdmission.NeedsPrompt(hold));
         _podcasts.Seed(podcast);
         _episodes.Seed(episode);
@@ -315,7 +322,7 @@ public class EpisodeFilmMoveServiceRules
         var ids = new CatalogueAuthorityIds(imdb, tmdb, TvdbId: null);
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ResolveFilmAsync(
-                title, It.IsAny<int?>(), CatalogueIdentityChoice.Select, selectedKey, It.IsAny<CancellationToken>()))
+                title, It.IsAny<int?>(), CatalogueIdentityChoice.Select, selectedKey, It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ReturnsAsync(CatalogueIdentityAdmission.Proceed(ids));
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ApplyMissing(It.IsAny<Film>(), ids))
@@ -357,7 +364,7 @@ public class EpisodeFilmMoveServiceRules
         episode.Title = title;
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ResolveFilmAsync(
-                title, It.IsAny<int?>(), CatalogueIdentityChoice.Continue, null, It.IsAny<CancellationToken>()))
+                title, It.IsAny<int?>(), CatalogueIdentityChoice.Continue, null, It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ReturnsAsync(CatalogueIdentityAdmission.Proceed());
         _podcasts.Seed(podcast);
         _episodes.Seed(episode);
@@ -398,7 +405,7 @@ public class EpisodeFilmMoveServiceRules
         _mocker.GetMock<ICatalogueIdentityEnricher>().Verify(
             e => e.ResolveFilmAsync(
                 It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CatalogueIdentityChoice>(),
-                It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()),
             Times.Never);
         _mocker.GetMock<IEpisodeServiceMaterialiser>().Verify(
             m => m.MaterialiseAsync(
@@ -419,7 +426,7 @@ public class EpisodeFilmMoveServiceRules
         episode.Title = title;
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(e => e.ResolveFilmAsync(
-                title, It.IsAny<int?>(), CatalogueIdentityChoice.Unset, null, It.IsAny<CancellationToken>()))
+                title, It.IsAny<int?>(), CatalogueIdentityChoice.Unset, null, It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ThrowsAsync(new InvalidOperationException(_fixture.Create<string>()));
         _podcasts.Seed(podcast);
         _episodes.Seed(episode);
@@ -496,7 +503,7 @@ public class EpisodeFilmMoveServiceRules
     }
 
     [Fact(DisplayName =
-        "The search document keeps the episode guid and switches ContentKind to Film with no series name, as the catalogue migrator does.")]
+        "The search document keeps the episode guid and switches ContentKind to Film with no series name, as kind transfer does.")]
     public async Task search_swap_uses_same_guid_and_film_kind()
     {
         // Arrange
@@ -539,6 +546,122 @@ public class EpisodeFilmMoveServiceRules
         (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
     }
 
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    [Theory(DisplayName =
+        "Moving an episode to a new film whose name is a live film/ redirect source, or when the redirect store cannot be read, is a Conflict (retryable only when unreadable): no file key, film, search push or episode delete, and the episode row stays (#1791).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked)]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable)]
+    public async Task new_film_refused_by_the_redirect_guard_writes_nothing(CatalogueNameRedirectOutcome outcome)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var blocked = outcome == CatalogueNameRedirectOutcome.Blocked;
+        var key = blocked ? CatalogueRedirect.KeyFor(CatalogueRedirectKind.Film, episode.Title.Trim()) : null;
+        var target = blocked ? _fixture.CreateTitle() : null;
+        GuardSays(new CatalogueNameRedirectCheck(outcome, _fixture.Create<string>(), key, target));
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Conflict);
+        result.Retryable.Should().Be(!blocked);
+        result.RedirectKey.Should().Be(key);
+        result.RedirectTarget.Should().Be(target);
+        _savedFilms.Should().BeEmpty();
+        _uploadedSearchDocuments.Should().BeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+        _mocker.GetMock<IFileKeyAllocator>().Verify(
+            a => a.Allocate(It.IsAny<FileKeyKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string?>()),
+            Times.Never);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, episode.Title.Trim()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A name a film already holds is the existing-name Conflict and, like a resume of a film with the episode id, never consults the redirect guard, even when the name is a live redirect source (#1791).")]
+    public async Task existing_name_and_resume_never_consult_the_redirect_guard()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var clashing = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        var resuming = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(clashing, resuming);
+        var existing = CatalogueParentKindMapper.ToFilm(podcast, _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        existing.Name = clashing.Title.Trim();
+        _films.Add(existing);
+        _films.Add(CatalogueParentKindMapper.ToFilm(podcast, resuming));
+        GuardSays(new CatalogueNameRedirectCheck(
+            CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>(), _fixture.Create<string>(),
+            _fixture.Create<string>()));
+
+        // Act
+        var clash = await Move(podcast.Id, clashing.Id);
+        var resume = await Move(podcast.Id, resuming.Id);
+
+        // Assert
+        clash.Status.Should().Be(EpisodeFilmMoveStatus.Conflict);
+        clash.FilmId.Should().Be(existing.Id);
+        clash.RedirectKey.Should().BeNull();
+        resume.Status.Should().Be(EpisodeFilmMoveStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Moving an episode to a new film with a clear name consults the redirect guard once with the film kind and the request title (trimmed), then moves as before (#1791).")]
+    public async Task clear_name_consults_the_guard_with_the_film_kind_and_moves()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var title = _fixture.CreateTitle();
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id, $"  {title}  ");
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Accepted);
+        result.Retryable.Should().BeFalse();
+        _savedFilms.Should().ContainSingle().Which.Name.Should().Be(title);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.Film, title), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled the episode move to a film fails before any write and the episode row stays (#1791).")]
+    public async Task cancelled_redirect_check_fails_the_move_before_any_write()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Failed);
+        _savedFilms.Should().BeEmpty();
+        _uploadedSearchDocuments.Should().BeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+    }
+
     [Fact(DisplayName =
         "A title containing '/' is a bad request and nothing is written, because the film route uses the name as one path segment.")]
     public async Task slash_in_title_is_bad_request()
@@ -559,7 +682,7 @@ public class EpisodeFilmMoveServiceRules
     }
 
     [Fact(DisplayName =
-        "A removed episode cannot be moved to a film, because the migrator only moves active episodes, and the search swap receives no upload.")]
+        "A removed episode cannot be moved to a film, because only active episodes are moved, and the search swap receives no upload.")]
     public async Task removed_episode_is_bad_request()
     {
         // Arrange
@@ -576,6 +699,30 @@ public class EpisodeFilmMoveServiceRules
         result.Status.Should().Be(EpisodeFilmMoveStatus.BadRequest);
         _savedFilms.Should().BeEmpty();
         _uploadedSearchDocuments.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "A held or rejected episode cannot be moved to a new film, because a split-off stays hidden until a curator approves it, and nothing is written.")]
+    [InlineData(ApprovalStatus.AwaitingApproval)]
+    [InlineData(ApprovalStatus.Rejected)]
+    public async Task held_episode_is_bad_request(ApprovalStatus status)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        episode.ApprovalStatus = status;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.BadRequest);
+        result.Error.Should().Be("An episode held for approval cannot be moved to a film");
+        _savedFilms.Should().BeEmpty();
+        _uploadedSearchDocuments.Should().BeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
     }
 
     [Fact(DisplayName =
@@ -787,4 +934,39 @@ public class EpisodeFilmMoveServiceRules
                 It.IsAny<Expression<Func<TEntity, string>>>()))
             .Returns((Expression<Func<TEntity, bool>> selector, Expression<Func<TEntity, string>> projection) =>
                 store().Where(selector.Compile()).Select(projection.Compile()).ToAsyncEnumerable());
+
+    private (List<string> Upserted, List<string> Deleted) CaptureD1()
+    {
+        var upserted = new List<string>();
+        var deleted = new List<string>();
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((docs, _) => upserted.AddRange(docs.Select(d => d.Id)))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => deleted.AddRange(ids))
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        return (upserted, deleted);
+    }
+
+    [Fact(DisplayName =
+        "Moving an episode to a film upserts the film's D1 document, which has the episode's id and so replaces the episode's D1 row (#1875, #1885).")]
+    public async Task move_mirrors_film_upsert_to_d1()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var (upserted, deleted) = CaptureD1();
+
+        // Act
+        var result = await Move(podcast.Id, episode.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeFilmMoveStatus.Accepted);
+        upserted.Should().Equal(episode.Id.ToString());
+        deleted.Should().Equal();
+    }
 }

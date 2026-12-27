@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Episodes.Logging;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Adaptors;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
@@ -20,7 +21,9 @@ public class DiscoveryUrlSubmitter(
     IEpisodeUrlRouter episodeUrlRouter,
     IDiscoveryResultProcessor discoveryResultProcessor,
     ICatalogueParentSubmitter catalogueParentSubmitter,
+    ICatalogueParentLookup catalogueParentLookup,
     ISubmitResultAdaptor submitResultAdaptor,
+    IPodcastRepository podcastRepository,
     ILogger<DiscoveryUrlSubmitter> logger
 ) : IDiscoveryUrlSubmitter
 {
@@ -37,9 +40,29 @@ public class DiscoveryUrlSubmitter(
         // Discovery path always tags creates as Discovery regardless of caller-supplied CreationSource.
         submitOptions = submitOptions with { CreationSource = EpisodeCreationSource.Discovery };
 
-        var spotify = await Route(discoveryResult.Urls.Spotify, indexingContext);
-        var apple = await Route(discoveryResult.Urls.Apple, indexingContext);
-        var youTube = await Route(discoveryResult.Urls.YouTube, indexingContext);
+        if (submitOptions.Parent is { } target)
+        {
+            var parent = await catalogueParentLookup.FindById(target.Kind, target.Id);
+            if (parent == null)
+            {
+                throw new SubmitParentNotFoundException(target.Kind, target.Id);
+            }
+
+            Uri[] urls =
+            [
+                .. new Uri?[] { discoveryResult.Urls.Spotify, discoveryResult.Urls.Apple, discoveryResult.Urls.YouTube }
+                    .Where(url => url != null)
+                    .Select(url => url!)
+            ];
+            var routes = urls
+                .Select(url => new RoutedUrl(url, new EpisodeUrlRoute(Owner: null, Podcast: null, parent)))
+                .ToArray();
+            return await SubmitToParent(discoveryResult, routes, indexingContext, submitOptions);
+        }
+
+        var spotify = await Route(discoveryResult.Urls.Spotify, indexingContext, submitOptions.PodcastId);
+        var apple = await Route(discoveryResult.Urls.Apple, indexingContext, submitOptions.PodcastId);
+        var youTube = await Route(discoveryResult.Urls.YouTube, indexingContext, submitOptions.PodcastId);
         RoutedUrl?[] routed = [spotify, apple, youTube];
         var present = routed.Where(x => x != null).Select(x => x!).ToArray();
 
@@ -73,6 +96,24 @@ public class DiscoveryUrlSubmitter(
 
         var submitResult = await discoveryResultProcessor.CreateSubmitResult(discoveryResult, indexingContext,
             submitOptions, spotifyPodcast, applePodcast, youTubePodcast);
+        // #1909: the chosen film holds a different Spotify / Apple link. Reported by the probe (the curation preflight
+        // answers 409 before anything is claimed) and thrown on a real ingest, where it is the item's error. Nothing
+        // was written either way.
+        if (submitResult.FilmServiceLinkConflict is { } filmConflict)
+        {
+            if (submitOptions.LanguageProbe)
+            {
+                return new DiscoverySubmitResult(
+                    DiscoverySubmitResultState.LanguageProbeClear,
+                    ContentKind: submitResult.ContentKind,
+                    PlayableId: submitResult.PlayableId,
+                    FilmServiceLinkConflict: filmConflict);
+            }
+
+            throw new InvalidOperationException(
+                $"Discovery-result '{discoveryResult.Id}' was not attached to the film: {filmConflict.Message}");
+        }
+
         if (submitOptions.LanguageProbe ||
             submitResult.LanguageHold != null ||
             submitResult.IdentityHold != null)
@@ -80,8 +121,20 @@ public class DiscoveryUrlSubmitter(
             return ProbeResult(submitResult);
         }
 
-        // Defensive: Reject / RequiresCurator come only from Netflix title hubs and Vimeo, which a discovery URL
-        // (Spotify / Apple / YouTube) cannot be today. A readable reason beats the adaptor's "Unknown state".
+        // A redirect-source name refusal (#1792): the film / TV show / news organisation this result would create has a
+        // name that is a live redirect source (Blocked), or the redirect store could not be read (Unavailable, retryable).
+        // Nothing was written. The message tells the curator which, so a retryable one is told to retry.
+        if (submitResult.NameRedirectRefusal is { } redirectRefusal)
+        {
+            throw new InvalidOperationException(
+                $"Discovery-result '{discoveryResult.Id}' was classified as {submitResult.ContentKind} but could not be created " +
+                (redirectRefusal.IsRetryable
+                    ? $"(retryable, retry shortly): {redirectRefusal.Message}"
+                    : $"(not retryable until the name or the stale redirect is changed): {redirectRefusal.Message}"));
+        }
+
+        // Defensive: otherwise Reject / RequiresCurator come only from Netflix title hubs and Vimeo, which a discovery
+        // URL (Spotify / Apple / YouTube) cannot be today. A readable reason beats the adaptor's "Unknown state".
         if (submitResult.Rejected || submitResult.RequiresCurator)
         {
             throw new InvalidOperationException(
@@ -132,8 +185,33 @@ public class DiscoveryUrlSubmitter(
             FilmSearchSource: submitResult.FilmSearchSource);
     }
 
-    private async Task<RoutedUrl?> Route(Uri? url, IndexingContext indexingContext) =>
-        url == null ? null : new RoutedUrl(url, await episodeUrlRouter.RouteByOwner(url, indexingContext));
+    /// <summary>
+    /// Routes the URL by its owner. When that is ambiguous (several playlist-scoped podcasts share the YouTube channel and
+    /// none holds the video) and the curator chose one of the named candidates (<paramref name="chosenPodcastId"/>, the
+    /// answer to a discovery identity hold, #1703), the chosen podcast keeps the URL. A choice that is not one of the
+    /// candidates, and any ambiguity with no choice, still throws, so a choice never overrides a decided owner.
+    /// </summary>
+    private async Task<RoutedUrl?> Route(Uri? url, IndexingContext indexingContext, Guid? chosenPodcastId)
+    {
+        if (url == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return new RoutedUrl(url, await episodeUrlRouter.RouteByOwner(url, indexingContext));
+        }
+        catch (AmbiguousPodcastNameException ex) when
+            (chosenPodcastId is { } chosen && ex.PodcastIds.Contains(chosen))
+        {
+            var podcast = await podcastRepository.GetPodcast(chosen) ?? throw new SubmitPodcastNotFoundException(chosen);
+            logger.LogInformation(
+                "'{Url}' is ambiguous between podcasts {PodcastIds}; the curator chose podcast '{PodcastId}'.",
+                url, string.Join(", ", ex.PodcastIds), chosen);
+            return new RoutedUrl(url, new EpisodeUrlRoute(Owner: null, Podcast: podcast, Parent: null));
+        }
+    }
 
     /// <summary>
     /// Stores the item under the news organisation / TV show through the toolbar's parent submitter: the first owned
@@ -147,10 +225,10 @@ public class DiscoveryUrlSubmitter(
         SubmitOptions submitOptions)
     {
         var parent = parentRoutes[0].Route.Parent!;
-        if (parent.Parent.IsRemoved())
+        if (parent.IsRemoved)
         {
             throw new InvalidOperationException(
-                $"{parent.Kind} '{parent.Parent.Name}' ({parent.Parent.Id}) owns the channel of this discovery result but is removed.");
+                $"{parent.Kind} '{parent.Parent.Name}' ({parent.Parent.Id}) (or its owning organisation) is removed and cannot take this discovery result.");
         }
 
         logger.LogInformation(

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using RedditPodcastPoster.BBC.Enrichers;
 using RedditPodcastPoster.SocialPosting.Episodes;
 using RedditPodcastPoster.Configuration;
 using RedditPodcastPoster.Episodes.Adapters;
@@ -26,6 +27,7 @@ internal static class PodcastServicesEpisodeEnricherTestSupport
         Mock<ISpotifyEpisodeEnricher> spotifyEnricher,
         Mock<IAppleEpisodeEnricher> appleEnricher,
         Mock<IYouTubeEpisodeEnricher> youTubeEnricher,
+        Mock<IBbcSoundsEpisodeEnricher>? bbcSoundsEnricher = null,
         TimeSpan? delayedPublicationEvaluationThreshold = null)
     {
         var episodeFilter = new PodcastEpisodeFilter(
@@ -39,6 +41,7 @@ internal static class PodcastServicesEpisodeEnricherTestSupport
             appleEnricher.Object,
             spotifyEnricher.Object,
             youTubeEnricher.Object,
+            (bbcSoundsEnricher ?? new Mock<IBbcSoundsEpisodeEnricher>(MockBehavior.Loose)).Object,
             episodeFilter,
             NullLogger<PodcastServicesEpisodeEnricher>.Instance);
     }

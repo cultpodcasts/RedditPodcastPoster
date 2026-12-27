@@ -33,6 +33,7 @@ internal static class FunctionHostTestSupport
             ["cosmosdb:TvShowEpisodesContainer"] = "TvShowEpisodes",
             ["cosmosdb:FilmsContainer"] = "Films",
             ["cosmosdb:NewsOrganisationsContainer"] = "NewsOrganisations",
+            ["cosmosdb:NewsShowsContainer"] = "NewsShows",
             ["cosmosdb:NewsReportsContainer"] = "NewsReports",
             ["cosmosdb:SubjectsContainer"] = "Subjects",
             ["cosmosdb:PeopleContainer"] = "People",
@@ -43,6 +44,9 @@ internal static class FunctionHostTestSupport
             ["cosmosdb:FileKeyClaimsContainer"] = "FileKeyClaims",
             ["cosmosdb:TitleCasingRulesContainer"] = "TitleCasingRules",
             ["cosmosdb:PushSubscriptionsContainer"] = "PushSubscriptions",
+            ["cosmosdb:EpisodeLookupMissesContainer"] = "EpisodeLookupMisses",
+            ["cosmosdb:ParentKindTransferJobsContainer"] = "ParentKindTransferJobs",
+            ["cosmosdb:IndexPreviewHandoffsContainer"] = "IndexPreviewHandoffs",
             ["discover:DynamicLookbackOverlap"] = "00:10:00",
             ["discover:scorer:Enabled"] = "false",
             ["listenNotes:Key"] = "test-listen-notes-key",
@@ -168,6 +172,7 @@ internal static class FunctionHostTestSupport
         mockContainerFactory.Setup(x => x.CreateTvShowEpisodesContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateFilmsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateNewsOrganisationsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateNewsShowsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateNewsReportsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateSubjectsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreatePeopleContainer()).Returns(mockContainer.Object);
@@ -178,6 +183,14 @@ internal static class FunctionHostTestSupport
         mockContainerFactory.Setup(x => x.CreateFileKeyClaimsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateTitleCasingRulesContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreatePushSubscriptionsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateEpisodeLookupMissesContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateParentKindTransferJobsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateIndexPreviewHandoffsContainer()).Returns(mockContainer.Object);
+        // No cosmosdb:StagedSubmissionsContainer key above on purpose: the setting defaults, so the host composes without it (#1678).
+        mockContainerFactory.Setup(x => x.CreateStagedSubmissionsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateStagedSubmissionClaimsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateBacklogConfirmJobsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateDiscoveryIdentityHoldsContainer()).Returns(mockContainer.Object);
 
         services.AddSingleton(mockContainerFactory.Object);
         services.AddSingleton(_ => new CosmosClient("https://localhost:8081", CosmosTestAuthKey));

@@ -4,6 +4,7 @@ using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Models.Services;
+using RedditPodcastPoster.Models.YouTube;
 
 namespace RedditPodcastPoster.Episodes.TestSupport.Fakes;
 
@@ -50,6 +51,38 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         return Task.FromResult<Episode?>(Clone(episode));
     }
 
+    public string? NextETag { get; set; } = "etag-1";
+
+    /// <summary>When set, the next <see cref="TryReplace"/> returns false and does not write.</summary>
+    public bool FailNextReplace { get; set; }
+
+    public List<(Episode Episode, string ETag)> Replaces { get; } = [];
+
+    public Task<ETagged<Episode>?> GetEpisodeWithETag(Guid podcastId, Guid episodeId)
+    {
+        if (!_episodes.TryGetValue(episodeId, out var episode) || episode.PodcastId != podcastId)
+        {
+            return Task.FromResult<ETagged<Episode>?>(null);
+        }
+
+        return Task.FromResult<ETagged<Episode>?>(new ETagged<Episode>(Clone(episode), NextETag ?? "etag-1"));
+    }
+
+    public Task<bool> TryReplace(Episode episode, string etag)
+    {
+        if (FailNextReplace)
+        {
+            FailNextReplace = false;
+            Replaces.Add((Clone(episode), etag));
+            return Task.FromResult(false);
+        }
+
+        _episodes[episode.Id] = Clone(episode);
+        _savedEpisodes.Add(Clone(episode));
+        Replaces.Add((Clone(episode), etag));
+        return Task.FromResult(true);
+    }
+
     public Task<int> Count(Guid podcastId) =>
         Task.FromResult(_episodes.Values.Count(x => x.PodcastId == podcastId));
 
@@ -75,10 +108,44 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         await Task.CompletedTask;
     }
 
+    private readonly List<Expression<Func<Episode, bool>>> _podcastSelectorQueries = [];
+
+    /// <summary>The selectors passed to <see cref="GetByPodcastId(Guid, Expression{Func{Episode, bool}})"/>, in call order.</summary>
+    public IReadOnlyList<Expression<Func<Episode, bool>>> PodcastSelectorQueries => _podcastSelectorQueries;
+
+    /// <summary>
+    /// How many podcast-scoped selector queries would return <paramref name="probe"/> — lets a test count reads by
+    /// the shape of what they select (for example "episodes with a platform id") without inspecting expression text.
+    /// </summary>
+    public int CountPodcastSelectorQueriesSelecting(Episode probe) =>
+        _podcastSelectorQueries.Count(selector => CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile()(probe));
+
+    /// <summary>Number of projected <c>GetByPodcastId</c> reads, so tests can assert a read happens once.</summary>
+    public int ProjectedPodcastReads { get; private set; }
+
+    public async IAsyncEnumerable<TProjection> GetByPodcastId<TProjection>(
+        Guid podcastId,
+        Expression<Func<Episode, bool>> selector,
+        Expression<Func<Episode, TProjection>> projection)
+    {
+        ProjectedPodcastReads++;
+        var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
+        var project = CosmosLinqInMemoryRewriter.ForInMemory(projection).Compile();
+        foreach (var episode in _episodes.Values
+                     .Where(x => x.PodcastId == podcastId)
+                     .Where(predicate))
+        {
+            yield return project(episode);
+        }
+
+        await Task.CompletedTask;
+    }
+
     public async IAsyncEnumerable<Episode> GetByPodcastId(
         Guid podcastId,
         Expression<Func<Episode, bool>> selector)
     {
+        _podcastSelectorQueries.Add(selector);
         var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
         foreach (var episode in _episodes.Values
                      .Where(x => x.PodcastId == podcastId)
@@ -247,7 +314,9 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             BlueskyPost = episode.BlueskyPost,
             Ignored = episode.Ignored,
             Removed = episode.Removed,
+            ApprovalStatus = episode.ApprovalStatus,
             Subjects = [.. episode.Subjects],
+            RemovedSubjects = [.. episode.RemovedSubjects],
             SearchTerms = episode.SearchTerms,
             PodcastName = episode.PodcastName,
             PublisherSearchTerms = episode.PublisherSearchTerms,
@@ -270,6 +339,21 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
                     Spotify = episode.Ids.Spotify,
                     Apple = episode.Ids.Apple,
                     YouTube = episode.Ids.YouTube
-                }
+                },
+            AdditionalYouTube = episode.AdditionalYouTube is { Count: > 0 }
+                ? episode.AdditionalYouTube.Select(item => new YouTubeAlternate
+                {
+                    YouTubeId = item.YouTubeId,
+                    Url = item.Url,
+                    Image = item.Image,
+                    Title = item.Title,
+                    ChannelId = item.ChannelId,
+                    ChannelName = item.ChannelName,
+                    Release = item.Release,
+                    Length = item.Length,
+                    SourceEpisodeId = item.SourceEpisodeId,
+                    AddedAt = item.AddedAt
+                }).ToList()
+                : null
         };
 }

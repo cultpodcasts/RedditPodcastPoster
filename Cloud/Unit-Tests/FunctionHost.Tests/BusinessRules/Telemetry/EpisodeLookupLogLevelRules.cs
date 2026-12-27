@@ -60,18 +60,21 @@ public class EpisodeLookupLogLevelRules
     }
 
     [Fact(DisplayName =
-        "Other RedditPodcastPoster categories stay at Warning in function apps, because their pagination logs are high-volume.")]
+        "Other RedditPodcastPoster categories stay at Warning in function apps, because their pagination logs are high-volume (and low-volume PodcastUpdater hand-off telemetry uses Warning so it reaches App Insights).")]
     public void other_reddit_podcast_poster_categories_stay_at_warning()
     {
         // Arrange
         using var factory = CreateLoggerFactory();
 
         // Act
-        var logger = factory.CreateLogger("RedditPodcastPoster.PodcastServices.Spotify.Providers.SpotifyShowEpisodePages");
+        var paginationLogger = factory.CreateLogger("RedditPodcastPoster.PodcastServices.Spotify.Providers.SpotifyShowEpisodePages");
+        var updaterLogger = factory.CreateLogger(typeof(RedditPodcastPoster.PodcastServices.Updaters.PodcastUpdater).FullName!);
 
         // Assert
-        logger.IsEnabled(LogLevel.Information).Should().BeFalse();
-        logger.IsEnabled(LogLevel.Warning).Should().BeTrue();
+        paginationLogger.IsEnabled(LogLevel.Information).Should().BeFalse();
+        paginationLogger.IsEnabled(LogLevel.Warning).Should().BeTrue();
+        updaterLogger.IsEnabled(LogLevel.Information).Should().BeFalse();
+        updaterLogger.IsEnabled(LogLevel.Warning).Should().BeTrue();
     }
 
     [Fact(DisplayName =

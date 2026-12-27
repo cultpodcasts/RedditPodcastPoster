@@ -1,10 +1,13 @@
+using Api.Services.SubmitUrl;
 using RedditPodcastPoster.UrlSubmission.Models;
 
 namespace Api.Dtos.Extensions;
 
 public static class SubmitUrlLookupResponseExtension
 {
-    public static SubmitUrlLookupResponse ToDto(this UrlMembershipLookupResult result) =>
+    public static SubmitUrlLookupResponse ToDto(
+        this UrlMembershipLookupResult result,
+        SubmitUrlLookupAnnotations annotations = default) =>
         new()
         {
             Known = result.Known,
@@ -15,6 +18,10 @@ public static class SubmitUrlLookupResponseExtension
             PodcastIds = result.PodcastIds,
             Service = result.Service,
             ContentKind = result.ContentKind,
-            ParentName = result.ParentName
+            ParentName = result.ParentName,
+            Rejected = result.Rejected,
+            Message = result.RejectionMessage,
+            Staged = annotations.Staged,
+            Owner = annotations.Owner
         };
 }

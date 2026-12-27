@@ -41,6 +41,66 @@ public class TwitterOptions
     /// </summary>
     public bool ShortUrlOnlyWhenShareImage { get; set; }
     public long TwitterId { get; set; }
+
+    /// <summary>
+    /// Inclusive upper bound for <see cref="MaxPosts"/>. A typo such as 20 or 200 must not pass
+    /// validation, because X bills per post.
+    /// </summary>
+    public const int MaxPostsLimit = 10;
+
+    /// <summary>
+    /// Inclusive upper bound for <see cref="MaxFailures"/>.
+    /// </summary>
+    public const int MaxFailuresLimit = 20;
+
+    /// <summary>
+    /// Maximum tweets sent in one run. Podcast episodes and TV, news and film items are ranked together
+    /// for X (see <c>XPostRanker</c>). Defaults to 1, which is the historical one-tweet-per-run cadence.
+    /// Must be between 1 and <see cref="MaxPostsLimit"/> inclusive. Production Functions set this
+    /// with <c>twitter__MaxPosts</c>.
+    /// </summary>
+    public int MaxPosts { get; set; } = 1;
+
+    /// <summary>
+    /// Maximum unsuccessful posts in one run before the run stops. Run-wide X refusals
+    /// (rate limit, depleted credits, rejected credentials) stop the run immediately and
+    /// do not use this budget. Untweetable and DuplicateForbidden results are skips, not
+    /// failures: those documents are already resolved and do not spend this budget. Defaults to 5,
+    /// matching Bluesky. Must be between 1 and <see cref="MaxFailuresLimit"/> inclusive.
+    /// </summary>
+    public int MaxFailures { get; set; } = 5;
+
+    /// <summary>
+    /// Dollars per UTC day the X daily spend guard allows for URL posts (#1203). Default 2.00, which is
+    /// <see cref="DailyUrlPostCap"/> = 10 posts at <see cref="UrlPostCostDollars"/>. Production Functions set this
+    /// with <c>twitter__DailyBudgetDollars</c>. Counts per UTC day across all runs, unlike per-run <see cref="MaxPosts"/>.
+    /// </summary>
+    public decimal DailyBudgetDollars { get; set; } = 2.00m;
+
+    /// <summary>
+    /// What X charges for one Create post that carries a URL (every X post here does). Default 0.20.
+    /// <c>twitter__UrlPostCostDollars</c>. Must be greater than 0.
+    /// </summary>
+    public decimal UrlPostCostDollars { get; set; } = 0.20m;
+
+    /// <summary>
+    /// Hero reserve K (#1993, docs/budgeted-x-posting.md D3b): of the day's <see cref="DailyUrlPostCap"/> slots, the last
+    /// K may only be spent on hero items. A non-hero is refused once the day's count reaches
+    /// <c>DailyUrlPostCap - K</c>; a hero may use any free slot. Default 0 (no reserve, identical to greedy posting).
+    /// <c>twitter__HeroReserveSlots</c>. A negative value is treated as 0 with a Warning; a value at or above the cap
+    /// leaves only heroes posting.
+    /// </summary>
+    public int HeroReserveSlots { get; set; }
+
+    /// <summary>Inclusive upper bound for <see cref="DailyBudgetDollars"/>: a typo must not lift the guard.</summary>
+    public const decimal DailyBudgetDollarsLimit = 20.00m;
+
+    /// <summary>The most URL posts a day that the budget and price together may allow.</summary>
+    public const int DailyUrlPostCapLimit = 100;
+
+    /// <summary>URL posts allowed per UTC day: floor(<see cref="DailyBudgetDollars"/> / <see cref="UrlPostCostDollars"/>).</summary>
+    public int DailyUrlPostCap =>
+        UrlPostCostDollars > 0 ? (int)Math.Floor(DailyBudgetDollars / UrlPostCostDollars) : 0;
 }
 
 public enum TwitterAuthMode

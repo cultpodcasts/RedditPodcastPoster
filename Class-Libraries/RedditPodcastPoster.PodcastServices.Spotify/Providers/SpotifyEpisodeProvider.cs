@@ -49,6 +49,13 @@ public class SpotifyEpisodeProvider(
             return true;
         }
 
+        // Age-restricted episodes (reason=market) are kept (#1795). The wrapped provider has already logged the
+        // Warning for them, so no second log here; every other non-playable reason is still dropped and logged.
+        if (SpotifyNonPlayableSkipLogger.IsKeptDespiteMarket(episode))
+        {
+            return true;
+        }
+
         SpotifyNonPlayableSkipLogger.Log(logger, episode, market);
         return false;
     }

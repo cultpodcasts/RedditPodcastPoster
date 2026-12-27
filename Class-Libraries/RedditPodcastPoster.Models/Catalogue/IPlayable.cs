@@ -1,4 +1,5 @@
 using RedditPodcastPoster.Models.Services;
+using RedditPodcastPoster.Models.YouTube;
 
 namespace RedditPodcastPoster.Models.Catalogue;
 
@@ -12,6 +13,12 @@ namespace RedditPodcastPoster.Models.Catalogue;
 public interface IPlayable
 {
     bool IsRemoved();
+
+    /// <summary>The history of changes (#1937). Never published. See <see cref="AuditRecord"/>.</summary>
+    List<AuditRecord>? AuditLog { get; set; }
+
+    /// <summary>UTC creation stamp (#1929); null on rows created before it existed. See <see cref="CatalogueCreated"/>.</summary>
+    DateTime? Created { get; set; }
 
     /// <summary>Semantic release (year / date / UTC datetime). Prefer <see cref="SetRelease"/>.</summary>
     CatalogueRelease? Release { get; set; }
@@ -38,6 +45,12 @@ public interface IPlayable
     string[]? Guests { get; set; }
 
     Dictionary<string, ServiceLink>? Services { get; set; }
+
+    /// <summary>
+    /// Extra YouTube uploads of this item (RPP #1411), in display order. The primary upload stays on
+    /// <c>services.youtube</c>. Omitted when there are none.
+    /// </summary>
+    List<YouTubeAlternate>? AdditionalYouTube { get; set; }
 
     /// <summary>Sets <see cref="Release"/> and syncs <see cref="ReleaseSort"/>.</summary>
     void SetRelease(CatalogueRelease? release);

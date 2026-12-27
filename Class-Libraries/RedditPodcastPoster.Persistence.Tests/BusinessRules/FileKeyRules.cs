@@ -31,6 +31,7 @@ public class FileKeyRules
     private readonly List<Podcast> _podcasts = [];
     private readonly List<TvShow> _shows = [];
     private readonly List<NewsOrganisation> _organisations = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<Film> _films = [];
 
     public FileKeyRules()
@@ -38,6 +39,7 @@ public class FileKeyRules
         Filterable<IPodcastRepository, Podcast>(_podcasts);
         Filterable<ITvShowRepository, TvShow>(_shows);
         Filterable<INewsOrganisationRepository, NewsOrganisation>(_organisations);
+        Filterable<INewsShowRepository, NewsShow>(_newsShows);
         Filterable<IFilmRepository, Film>(_films);
         _mocker.Use<IFileKeyClaimStore>(new InMemoryFileKeyClaimStore());
     }
@@ -380,7 +382,7 @@ public class FileKeyRules
     }
 
     [Fact(DisplayName =
-        "Every kind maps to its own prefix in one place: podcasts none, TV shows tvshow-, news organisations news-, films film-.")]
+        "Every kind maps to its own prefix in one place: podcasts none, TV shows tvshow-, news organisations news-, news shows newsshow-, films film-.")]
     public void prefix_for_each_kind()
     {
         // Arrange
@@ -395,8 +397,28 @@ public class FileKeyRules
             [FileKeyKind.Podcast] = string.Empty,
             [FileKeyKind.TvShow] = FileKeyFactory.TvShowPrefix,
             [FileKeyKind.NewsOrganisation] = FileKeyFactory.NewsOrganisationPrefix,
+            [FileKeyKind.NewsShow] = FileKeyFactory.NewsShowPrefix,
             [FileKeyKind.Film] = FileKeyFactory.FilmPrefix
         });
+    }
+
+    [Fact(DisplayName =
+        "NewsShow file keys use the newsshow- prefix and suffix duplicates independently of news organisations, so a show and an outlet never collide.")]
+    public async Task allocate_news_show_uses_own_prefix_and_suffixes_duplicates()
+    {
+        // Arrange
+        var name = _fixture.CreateTitle();
+        var orgKey = FileKeyFactory.GetNewsOrganisationFileKey(name);
+        _organisations.Add(new NewsOrganisation(name) { Id = _fixture.CreateGuid(), FileKey = orgKey });
+        var showKey = FileKeyFactory.GetNewsShowFileKey(name);
+        _newsShows.Add(new NewsShow(name) { Id = _fixture.CreateGuid(), FileKey = showKey });
+
+        // Act
+        var allocated = await Allocator.Allocate(FileKeyKind.NewsShow, name, _fixture.CreateGuid());
+
+        // Assert
+        allocated.Should().Be(showKey + "_2");
+        allocated.Should().StartWith(FileKeyFactory.NewsShowPrefix);
     }
 
     [Fact(DisplayName =
@@ -495,6 +517,7 @@ public class FileKeyRules
         {
             (new TvShow(name).FileKey, FileKeyFactory.TvShowPrefix),
             (new NewsOrganisation(name).FileKey, FileKeyFactory.NewsOrganisationPrefix),
+            (new NewsShow(name).FileKey, FileKeyFactory.NewsShowPrefix),
             (new Film(name).FileKey, FileKeyFactory.FilmPrefix)
         };
 

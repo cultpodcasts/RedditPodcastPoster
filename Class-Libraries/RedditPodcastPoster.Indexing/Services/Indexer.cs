@@ -24,6 +24,7 @@ public class Indexer(
     ISubjectEnrichmentOptionsFactory subjectEnrichmentOptionsFactory,
     IEpisodeGuestEnricher guestEnricher,
     IParentIndexingLockStore indexingLockStore,
+    IIndexPreviewHandoffStore previewHandoffStore,
     IOptions<PodcastUpdateBudgetOptions> budgetOptions,
     TimeProvider timeProvider,
     ILogger<Indexer> logger
@@ -42,6 +43,21 @@ public class Indexer(
     public const string AbandonedOutlivesRequestMessagePrefix = "IndexerOnDemandAbandonedOutlivesRequest";
 
     /// <summary>
+    /// Stable log prefix when a direct backlog confirm found no live preview hand-off (none was kept, it expired, or
+    /// the read failed) and so discovers for itself — the slow path that can exceed the on-demand budget (#1656).
+    /// </summary>
+    public const string PreviewHandoffMissingMessagePrefix = "IndexerPreviewHandoffMissing";
+
+    /// <summary>
+    /// Stable log prefix when a confirm-of-preview found no live preview hand-off (expired, missing, or unreadable) and
+    /// returned <see cref="IndexStatus.PreviewExpired"/> instead of running the slow full catalogue walk (#1656).
+    /// </summary>
+    public const string PreviewHandoffExpiredMessagePrefix = "IndexerPreviewHandoffExpired";
+
+    /// <summary>Stable log prefix when a backlog preview could not keep its episodes for the confirm (#1656).</summary>
+    public const string PreviewHandoffSaveFailedMessagePrefix = "IndexerPreviewHandoffSaveFailed";
+
+    /// <summary>
     /// A marker with no heartbeat for this long belongs to an index that died.
     /// At least on-demand budget (<see cref="PodcastUpdateBudgetOptions.MaxOnDemandBudgetSeconds"/>) plus abandon
     /// grace and drain (~195s); five minutes covers that with margin.
@@ -55,9 +71,106 @@ public class Indexer(
     /// </summary>
     public static readonly TimeSpan IndexingLockHeartbeatInterval = TimeSpan.Zero;
 
+    /// <summary>Maximum time a best-effort preview hand-off save or delete may run before cancelling.</summary>
+    public static readonly TimeSpan HandoffBestEffortTimeout = TimeSpan.FromSeconds(10);
+
     private readonly PodcastUpdateBudgetOptions _budget = budgetOptions.Value ?? new PodcastUpdateBudgetOptions();
 
     public async Task<IndexResponse> Index(string podcastName, IndexingContext indexingContext)
+    {
+        var (failure, podcastId) = await ResolvePodcastToIndex(podcastName);
+        if (failure.HasValue)
+        {
+            return new IndexResponse(failure.Value);
+        }
+
+        return await Index(podcastId!.Value, indexingContext);
+    }
+
+    /// <summary>
+    /// Dry run of <see cref="Index(string, IndexingContext)"/> (cultpodcasts/RedditPodcastPoster#1433): counts the
+    /// episodes an index would add. Statuses mirror an index (<c>NotFound</c>, <c>NotPerformed</c> for a removed or
+    /// not auto-indexed podcast, <c>TimedOut</c>) but there is no lease, so it is never <c>AlreadyRunning</c>.
+    /// </summary>
+    public async Task<IndexPreviewResponse> Preview(string podcastName, IndexingContext indexingContext)
+    {
+        var (failure, podcastId) = await ResolvePodcastToIndex(podcastName);
+        if (failure.HasValue)
+        {
+            return new IndexPreviewResponse(failure.Value);
+        }
+
+        var podcast = await podcastRepository.GetPodcast(podcastId!.Value);
+        if (podcast == null)
+        {
+            return new IndexPreviewResponse(IndexStatus.NotFound);
+        }
+
+        if (podcast.Removed == true && !podcast.IsIndexRemoved())
+        {
+            logger.LogWarning("Podcast '{PodcastName}' with id '{PodcastId}' is removed and will not be previewed.",
+                podcast.Name,
+                podcast.Id);
+            return new IndexPreviewResponse(IndexStatus.NotPerformed);
+        }
+
+        var performAutoIndex = podcast.IndexAllEpisodes ||
+                               !string.IsNullOrWhiteSpace(podcast.EpisodeIncludeTitleRegex);
+        if (!performAutoIndex)
+        {
+            // An on-demand index of this podcast only enriches stored episodes; it adds none.
+            return new IndexPreviewResponse(IndexStatus.NotPerformed);
+        }
+
+        // Same short-episode choice as Index: shorts are skipped unless the podcast bypasses the check.
+        var previewContext = indexingContext with
+        {
+            SkipShortEpisodes = podcast.BypassShortEpisodeChecking != true
+        };
+
+        var budget = _budget.OnDemandBudget;
+        Task<IndexPreviewResult>? previewTask = null;
+        using var budgetCts = new CancellationTokenSource(budget, timeProvider);
+        try
+        {
+            using (PodcastRunScope.Enter(new PodcastRunScope(budgetCts.Token)))
+            {
+                previewTask = podcastUpdater.Preview(podcast, previewContext);
+            }
+
+            var preview = await previewTask.WaitAsync(budget + _budget.OnDemandAbandonGrace, timeProvider);
+            var handoffExpiresUtc = indexingContext.UseBacklogPreviewHandoff
+                ? await KeepForConfirm(podcast, preview)
+                : null;
+            return new IndexPreviewResponse(IndexStatus.Performed, preview.NewEpisodeCount,
+                preview.IgnoredEpisodeCount, handoffExpiresUtc);
+        }
+        catch (Exception ex) when (budgetCts.IsCancellationRequested &&
+                                   ex is OperationCanceledException or TimeoutException)
+        {
+            var abandoned = ex is TimeoutException;
+            logger.LogError(
+                BudgetExceededMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}' budget-seconds='{BudgetSeconds}' abandoned='{Abandoned}' dry-run='true'.",
+                podcast.Id, podcast.Name, (int) budget.TotalSeconds, abandoned);
+            if (abandoned && previewTask != null)
+            {
+                ObserveAbandonedUpdate(previewTask, podcast);
+                await DrainAbandonedUpdate(previewTask, _budget.OnDemandAbandonDrain, podcast);
+            }
+
+            return new IndexPreviewResponse(IndexStatus.TimedOut);
+        }
+    }
+
+    public async Task<IndexTargetResolution> ResolveTarget(string podcastName)
+    {
+        var (failure, podcastId) = await ResolvePodcastToIndex(podcastName);
+        return new IndexTargetResolution(failure, podcastId);
+    }
+
+    /// <summary>Resolves the single podcast an on-demand index of this name acts on, or why it cannot.</summary>
+    private async Task<(IndexStatus? Failure, Guid? PodcastId)> ResolvePodcastToIndex(string podcastName)
     {
         var podcasts = await FindPodcastsByName(podcastName);
 
@@ -65,11 +178,12 @@ public class Indexer(
         {
             logger.LogWarning(
                 "No podcast found for name '{PodcastName}'.", podcastName);
-            return new IndexResponse(IndexStatus.NotFound);
+            return (IndexStatus.NotFound, null);
         }
 
+        // Align with Index(Guid) / Preview: Removed+IndexRemoved still auto-indexes (#1606).
         var canIndex = podcasts.Where(x =>
-            !(x.Removed.HasValue && x.Removed.Value) &&
+            (!(x.Removed.HasValue && x.Removed.Value) || x.IsIndexRemoved()) &&
             (x.IndexAllEpisodes || !string.IsNullOrWhiteSpace(x.EpisodeIncludeTitleRegex))).ToArray();
         if (!canIndex.Any() || canIndex.Count() > 1)
         {
@@ -79,12 +193,11 @@ public class Indexer(
             }
             else
             {
-                return new IndexResponse(IndexStatus.NotPerformed);
+                return (IndexStatus.NotPerformed, null);
             }
         }
 
-        var podcast = canIndex.Single();
-        return await Index(podcast.Id, indexingContext);
+        return (null, canIndex.Single().Id);
     }
 
     public async Task<IndexResponse> Index(Guid podcastId, IndexingContext indexingContext, bool forceIndex = false)
@@ -95,7 +208,7 @@ public class Indexer(
             return new IndexResponse(IndexStatus.NotFound);
         }
 
-        if (podcast.Removed == true)
+        if (podcast.Removed == true && !podcast.IsIndexRemoved())
         {
             logger.LogWarning("Podcast '{PodcastName}' with id '{PodcastId}' is removed and will not be indexed.",
                 podcast.Name,
@@ -112,6 +225,7 @@ public class Indexer(
 
         IndexStatus status;
         IndexedEpisode[]? updatedEpisodes = null;
+        IndexPreviewHandoffSnapshot? previewHandoff = null;
 
         var performAutoIndex = podcast.IndexAllEpisodes ||
                                !string.IsNullOrWhiteSpace(podcast.EpisodeIncludeTitleRegex);
@@ -153,8 +267,29 @@ public class Indexer(
                 using var budgetCts = new CancellationTokenSource(budget, timeProvider);
                 try
                 {
-                    var onDemandContext = indexingContext with { CancellationToken = budgetCts.Token };
-                    updateTask = podcastUpdater.Update(podcast, enrichOnly, onDemandContext);
+                    // Copy so the update's bypass flags stay on this run; the budget token travels on the run scope.
+                    var onDemandContext = indexingContext with { };
+                    if (indexingContext.UseBacklogPreviewHandoff && !enrichOnly)
+                    {
+                        previewHandoff = await TakePreviewHandoff(
+                            podcast,
+                            indexingContext.RequireBacklogPreviewHandoff,
+                            budgetCts.Token);
+                        if (previewHandoff != null)
+                        {
+                            onDemandContext = onDemandContext with { PreviewedEpisodes = previewHandoff.Episodes };
+                        }
+                        else if (indexingContext.RequireBacklogPreviewHandoff)
+                        {
+                            return new IndexResponse(IndexStatus.PreviewExpired);
+                        }
+                    }
+
+                    using (PodcastRunScope.Enter(new PodcastRunScope(budgetCts.Token)))
+                    {
+                        updateTask = podcastUpdater.Update(podcast, enrichOnly, onDemandContext);
+                    }
+
                     var results = await updateTask.WaitAsync(budget + _budget.OnDemandAbandonGrace, timeProvider);
 
                     updatedEpisodes = results.MergeResult.AddedEpisodes
@@ -211,6 +346,11 @@ public class Indexer(
                     }
 
                     status = IndexStatus.Performed;
+                    if (previewHandoff != null)
+                    {
+                        // One preview feeds one confirm. A later confirm walks (or follows a new preview).
+                        await DiscardPreviewHandoff(podcast, previewHandoff.AttemptId);
+                    }
                 }
                 catch (Exception ex) when (budgetCts.IsCancellationRequested &&
                                            ex is OperationCanceledException or TimeoutException)
@@ -241,7 +381,105 @@ public class Indexer(
 
         updatedEpisodes = Collapse(updatedEpisodes);
 
-        return new IndexResponse(status, updatedEpisodes);
+        return new IndexResponse(status, updatedEpisodes, previewHandoff != null && status == IndexStatus.Performed);
+    }
+
+    /// <summary>
+    /// Keeps the episodes a backlog preview found so the confirm can save them without walking the catalogue again
+    /// (#1656 / #1655). Best effort: a failure or slow write is bounded and logged, and never fails the count the
+    /// curator asked for; the confirm falls back to discovering for itself.
+    /// </summary>
+    private async Task<DateTime?> KeepForConfirm(Podcast podcast, IndexPreviewResult preview)
+    {
+        if (preview.Episodes == null)
+        {
+            return null;
+        }
+
+        using var timeoutCts = new CancellationTokenSource(HandoffBestEffortTimeout, timeProvider);
+        try
+        {
+            return await previewHandoffStore.Save(
+                podcast.Id,
+                preview.Episodes,
+                preview.NewEpisodeCount,
+                preview.IgnoredEpisodeCount,
+                timeProvider.GetUtcNow().UtcDateTime,
+                timeoutCts.Token);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                PreviewHandoffSaveFailedMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. The confirm will discover for itself.",
+                podcast.Id, podcast.Name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The live preview hand-off for <paramref name="podcast"/>, or null (logged) when none is live. When
+    /// <paramref name="requirePreview"/> is true, logs <see cref="PreviewHandoffExpiredMessagePrefix"/> so the caller
+    /// returns <see cref="IndexStatus.PreviewExpired"/> instead of running the slow full catalogue walk.
+    /// </summary>
+    private async Task<IndexPreviewHandoffSnapshot?> TakePreviewHandoff(
+        Podcast podcast,
+        bool requirePreview,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var handoff = await previewHandoffStore.TryGet(
+                podcast.Id,
+                timeProvider.GetUtcNow().UtcDateTime,
+                cancellationToken);
+            if (handoff != null)
+            {
+                return handoff;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to read the preview hand-off of podcast '{PodcastName}' with id '{PodcastId}'.",
+                podcast.Name, podcast.Id);
+        }
+
+        if (requirePreview)
+        {
+            logger.LogWarning(
+                PreviewHandoffExpiredMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. The preview hand-off expired or is missing; refusing slow fallback walk so the curator can count again.",
+                podcast.Id, podcast.Name);
+        }
+        else
+        {
+            logger.LogWarning(
+                PreviewHandoffMissingMessagePrefix +
+                " podcast-id='{PodcastId}' podcast-name='{PodcastName}'. No live preview; the confirm discovers for itself and may exceed the on-demand budget.",
+                podcast.Id, podcast.Name);
+        }
+
+        return null;
+    }
+
+    private async Task DiscardPreviewHandoff(Podcast podcast, Guid expectedAttemptId)
+    {
+        using var timeoutCts = new CancellationTokenSource(HandoffBestEffortTimeout, timeProvider);
+        try
+        {
+            await previewHandoffStore.Delete(podcast.Id, expectedAttemptId, timeoutCts.Token);
+        }
+        catch (Exception ex)
+        {
+            // It expires on its own; the index outcome stands.
+            logger.LogWarning(ex, "Failed to discard the preview hand-off of podcast '{PodcastName}' with id '{PodcastId}'.",
+                podcast.Name, podcast.Id);
+        }
     }
 
     private async Task<List<Podcast>> FindPodcastsByName(string podcastName)
@@ -287,7 +525,7 @@ public class Indexer(
         }
     }
 
-    private void ObserveAbandonedUpdate(Task<IndexPodcastResult> updateTask, Podcast podcast)
+    private void ObserveAbandonedUpdate(Task updateTask, Podcast podcast)
     {
         updateTask.ContinueWith(task =>
             {

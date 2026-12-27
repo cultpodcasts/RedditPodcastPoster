@@ -61,6 +61,12 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.NewsOrganisationsContainer)} must not be null or empty (config key: cosmosdb__NewsOrganisationsContainer).");
         }
 
+        if (string.IsNullOrWhiteSpace(options.NewsShowsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.NewsShowsContainer)} must not be null or empty (config key: cosmosdb__NewsShowsContainer).");
+        }
+
         if (string.IsNullOrWhiteSpace(options.NewsReportsContainer))
         {
             return ValidateOptionsResult.Fail(
@@ -100,7 +106,8 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
         if (string.IsNullOrWhiteSpace(options.LookUpsContainer))
         {
             return ValidateOptionsResult.Fail(
-                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.LookUpsContainer)} must not be null or empty (config key: cosmosdb__LookUpsContainer).");
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.LookUpsContainer)} must not be null or empty (config key: cosmosdb__LookUpsContainer). " +
+                "Locally, set cosmosdb:LookUpsContainer in dotnet user-secrets (secrets.json). The D1 push-retry queue (#1709) and the other LookUps singletons are stored in this container, and there is no default.");
         }
 
         if (string.IsNullOrWhiteSpace(options.FileKeyClaimsContainer))
@@ -119,6 +126,48 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
         {
             return ValidateOptionsResult.Fail(
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.PushSubscriptionsContainer)} must not be null or empty (config key: cosmosdb__PushSubscriptionsContainer).");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.EpisodeLookupMissesContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.EpisodeLookupMissesContainer)} must not be null or empty (config key: cosmosdb__EpisodeLookupMissesContainer).");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.ParentKindTransferJobsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.ParentKindTransferJobsContainer)} must not be null or empty (config key: cosmosdb__ParentKindTransferJobsContainer).");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.IndexPreviewHandoffsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.IndexPreviewHandoffsContainer)} must not be null or empty (config key: cosmosdb__IndexPreviewHandoffsContainer).");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.StagedSubmissionsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.StagedSubmissionsContainer)} must not be blank when set (config key: cosmosdb__StagedSubmissionsContainer; omit it to use '{CosmosDbSettings.DefaultStagedSubmissionsContainer}').");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.BacklogConfirmJobsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.BacklogConfirmJobsContainer)} must not be blank when set (config key: cosmosdb__BacklogConfirmJobsContainer; omit it to use '{CosmosDbSettings.DefaultBacklogConfirmJobsContainer}').");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.DiscoveryIdentityHoldsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.DiscoveryIdentityHoldsContainer)} must not be blank when set (config key: cosmosdb__DiscoveryIdentityHoldsContainer; omit it to use '{CosmosDbSettings.DefaultDiscoveryIdentityHoldsContainer}').");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.StagedSubmissionClaimsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.StagedSubmissionClaimsContainer)} must not be blank when set (config key: cosmosdb__StagedSubmissionClaimsContainer; omit it to use '{CosmosDbSettings.DefaultStagedSubmissionClaimsContainer}').");
         }
 
         return ValidateOptionsResult.Success;

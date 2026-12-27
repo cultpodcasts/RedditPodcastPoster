@@ -8,4 +8,5 @@ public record DiscoverySubmitOutcomeItem(
     Guid? EpisodeId = null,
     string? Message = null,
     string? EpisodeName = null,
-    string? ShowName = null);
+    string? ShowName = null,
+    Guid? StagedSubmissionId = null);

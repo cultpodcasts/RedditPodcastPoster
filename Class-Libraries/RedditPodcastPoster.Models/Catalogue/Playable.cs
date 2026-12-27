@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Services;
+using RedditPodcastPoster.Models.YouTube;
 
 namespace RedditPodcastPoster.Models.Catalogue;
 
@@ -10,6 +11,17 @@ namespace RedditPodcastPoster.Models.Catalogue;
 /// </summary>
 public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IPromotable
 {
+    /// <summary>
+    /// UTC instant this playable was created (#1929). Set once, on every create path, by
+    /// <see cref="CatalogueCreated.Stamp{T}(T)"/>; never rewritten by an update, enrichment, merge or attach, and
+    /// carried by a move. Null on every row created before it existed: such a row is never posted on an Apple URL.
+    /// Not exported to a DTO or to search.
+    /// </summary>
+    [JsonPropertyName("created")]
+    [JsonPropertyOrder(3)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? Created { get; set; }
+
     [JsonPropertyName("title")]
     [JsonPropertyOrder(10)]
     public string Title { get; set; } = string.Empty;
@@ -110,9 +122,9 @@ public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IP
         !string.IsNullOrWhiteSpace(TweetSkipReason);
 
     /// <summary>
-    /// Legacy Cosmos flag (<c>bluesky</c>). Populated only by deserialization of pre-migration
-    /// documents. Do not set to <c>true</c> in application code — store
-    /// <see cref="BlueskyPost"/> after a network post.
+    /// Legacy Cosmos flag (<c>bluesky</c>). May be set to <c>true</c> by a curator/manual mark via the
+    /// change API (<c>blueskyPosted: true</c>). When recording a real network post, store
+    /// <see cref="BlueskyPost"/> (AT URI) instead of setting this flag.
     /// </summary>
     [JsonPropertyName("bluesky")]
     [JsonPropertyOrder(43)]
@@ -201,13 +213,43 @@ public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IP
     [JsonPropertyOrder(151)]
     public Dictionary<string, ServiceLink>? Services { get; set; }
 
+    /// <summary>
+    /// Extra YouTube uploads of this item (RPP #1411), in display order. The primary upload stays on
+    /// <c>services.youtube</c>. Omitted when there are none.
+    /// </summary>
+    [JsonPropertyName("additionalYouTube")]
+    [JsonPropertyOrder(153)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<YouTubeAlternate>? AdditionalYouTube { get; set; }
+
     [JsonPropertyName("guests")]
     [JsonPropertyOrder(160)]
     public string[]? Guests { get; set; }
 
+    /// <summary>
+    /// The history of changes (#1937). Empty until a writer exists, omitted from the document while null, and never
+    /// published.
+    /// </summary>
+    [JsonPropertyName("auditLog")]
+    [JsonPropertyOrder(900)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AuditRecord>? AuditLog { get; set; }
+
     public bool IsRemoved() => Removed == true;
 
     public void SetRelease(CatalogueRelease? release) => Release = release;
+
+    /// <summary>
+    /// The release an enrichment found. A year-only release is a curator's statement that the day is unknown, so an
+    /// upload time never fills it (#2024).
+    /// </summary>
+    public void SetEnrichedRelease(CatalogueRelease? release)
+    {
+        if (Release?.Precision != CatalogueReleasePrecision.Year)
+        {
+            Release = release;
+        }
+    }
 
     public void ClearBlueskyPostState()
     {

@@ -23,7 +23,6 @@ public class PodcastEpisodeProvider(
 
     public Task<IEnumerable<PodcastEpisode>> GetUntweetedPodcastEpisodes(
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         IReadOnlyList<PodcastEpisode>? preloadedRecentCandidates = null)
     {
         var releasedSince = GetReleasedSince(_postingCriteria.TweetDays);
@@ -35,7 +34,6 @@ public class PodcastEpisodeProvider(
                 podcast,
                 episodes,
                 youTubeRefreshed,
-                spotifyRefreshed,
                 _postingCriteria.TweetDays),
             preloadedRecentCandidates);
     }
@@ -69,7 +67,6 @@ public class PodcastEpisodeProvider(
 
     public Task<IEnumerable<PodcastEpisode>> GetBlueskyReadyPodcastEpisodes(
         bool youTubeRefreshed,
-        bool spotifyRefreshed,
         IReadOnlyList<PodcastEpisode>? preloadedRecentCandidates = null)
     {
         var releasedSince = GetReleasedSince(_postingCriteria.BlueSkyDays);
@@ -81,7 +78,6 @@ public class PodcastEpisodeProvider(
                 podcast,
                 episodes,
                 youTubeRefreshed,
-                spotifyRefreshed,
                 _postingCriteria.BlueSkyDays),
             preloadedRecentCandidates);
     }
@@ -171,7 +167,9 @@ public class PodcastEpisodeProvider(
             podcastEpisodes.AddRange(filtered);
         }
 
-        logger.LogInformation(
+        // Warning so App Insights adaptive sampling does not drop the only signal that a social
+        // run had ready vs filtered candidates (#1631).
+        logger.LogWarning(
             "{method} candidate summary. Total-candidates: {totalCandidates}, removed-podcast-candidates: {removedPodcastCandidates}, filtered-out-candidates: {filteredOutCandidates}, ready-candidates: {readyCandidates}.",
             methodName,
             totalCandidateEpisodeCount,

@@ -28,6 +28,8 @@ public class CatalogueRenameHandlerTests
             .ReturnsAsync(() => _result);
         service.Setup(s => s.RenameFilm(It.IsAny<CatalogueRenameCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _result);
+        service.Setup(s => s.RenameNewsShow(It.IsAny<CatalogueRenameCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _result);
         _ctx = _mocker.GetMock<IHandlerContext>();
     }
 
@@ -39,6 +41,7 @@ public class CatalogueRenameHandlerTests
         {
             "news" => sut.HandleNewsOrganisation(_ctx.Object, command, CancellationToken.None),
             "tv" => sut.HandleTvShow(_ctx.Object, command, CancellationToken.None),
+            "newsshow" => sut.HandleNewsShow(_ctx.Object, command, CancellationToken.None),
             _ => sut.HandleFilm(_ctx.Object, command, CancellationToken.None)
         };
     }
@@ -47,6 +50,7 @@ public class CatalogueRenameHandlerTests
     [InlineData("news")]
     [InlineData("tv")]
     [InlineData("film")]
+    [InlineData("newsshow")]
     public async Task ok_returns_index_state(string kind)
     {
         // Arrange
@@ -107,5 +111,38 @@ public class CatalogueRenameHandlerTests
             It.Is<ApiErrorResponse>(r => (r.Error ?? string.Empty).Contains("news organisation")),
             It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A news show rename maps Conflict 409, NotFound 404, BadRequest 400, InvalidName 500 and a failure to a 500 naming the news show, " +
+        "and a success answers with the CatalogueRenameResponse command outcome only, never a news show read model (CQRS).")]
+    public async Task news_show_rename_is_a_command_with_the_shared_status_mapping()
+    {
+        // Arrange
+        foreach (var status in new[] { CatalogueRenameStatus.Conflict, CatalogueRenameStatus.NotFound,
+                     CatalogueRenameStatus.BadRequest, CatalogueRenameStatus.InvalidName })
+        {
+            _result = new CatalogueRenameResult(status);
+            await Handle("newsshow");
+        }
+
+        _result = new CatalogueRenameResult(CatalogueRenameStatus.Failed);
+        await Handle("newsshow");
+        _result = new CatalogueRenameResult(CatalogueRenameStatus.Ok,
+            new EntitySearchIndexerResponse { IndexerState = IndexerState.Executed });
+
+        // Act
+        await Handle("newsshow");
+
+        // Assert
+        _ctx.Verify(x => x.Conflict(), Times.Once);
+        _ctx.Verify(x => x.NotFound(), Times.Once);
+        _ctx.Verify(x => x.BadRequest(), Times.Once);
+        _ctx.Verify(x => x.InternalError(), Times.Once);
+        _ctx.Verify(x => x.InternalError(
+            It.Is<ApiErrorResponse>(r => (r.Error ?? string.Empty).Contains("news show")),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Verify(x => x.Ok(It.IsAny<CatalogueRenameResponse>(), It.IsAny<CancellationToken>()), Times.Once);
+        _ctx.Invocations.Count(i => i.Method.Name == nameof(IHandlerContext.Ok)).Should().Be(1);
     }
 }

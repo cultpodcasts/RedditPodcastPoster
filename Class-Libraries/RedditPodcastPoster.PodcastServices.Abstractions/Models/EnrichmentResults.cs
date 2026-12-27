@@ -21,7 +21,9 @@ public class EnrichmentResults(IList<EnrichmentResult> updatedEpisodes)
                 ? $" SpotifyUrl: '{EpisodeServicePresence.TryGetUrl(enrichmentResult.Episode, ServiceKeys.Spotify)}'"
                 : string.Empty;
             var appleReport = string.Empty;
-            ;
+            var bbcSoundsReport = enrichmentResult.EnrichmentContext.BbcSoundsUrlUpdated
+                ? $" BbcSoundsUrl: '{EpisodeServicePresence.TryGetUrl(enrichmentResult.Episode, StreamingService.BbcSounds)}'"
+                : string.Empty;
             var episodeReport = string.Empty;
             if (enrichmentResult.EnrichmentContext.AppleUrlUpdated)
             {
@@ -39,7 +41,7 @@ public class EnrichmentResults(IList<EnrichmentResult> updatedEpisodes)
             }
 
             report.AppendLine(
-                $"Title: '{enrichmentResult.Episode.Title}'.{episodeReport}{youTubeReport}{appleReport}{spotifyReport} Episode-Id: '{enrichmentResult.Episode.Id}'.'");
+                $"Title: '{enrichmentResult.Episode.Title}'.{episodeReport}{youTubeReport}{appleReport}{spotifyReport}{bbcSoundsReport} Episode-Id: '{enrichmentResult.Episode.Id}'.'");
         }
 
         return report.ToString();

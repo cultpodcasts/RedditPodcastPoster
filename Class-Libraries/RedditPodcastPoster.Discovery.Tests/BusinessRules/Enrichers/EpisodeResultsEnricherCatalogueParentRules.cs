@@ -27,6 +27,7 @@ public class EpisodeResultsEnricherCatalogueParentRules
     private readonly List<Podcast> _podcasts = [];
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<TvShow> _shows = [];
+    private readonly List<NewsShow> _newsShows = [];
 
     public EpisodeResultsEnricherCatalogueParentRules()
     {
@@ -39,6 +40,9 @@ public class EpisodeResultsEnricherCatalogueParentRules
         _mocker.GetMock<ITvShowRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
             .Returns((Expression<Func<TvShow, bool>> p) => ToAsync(_shows.Where(p.Compile())));
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> p) => ToAsync(_newsShows.Where(p.Compile())));
         _mocker.Use<IEpisodeResultEnricher>(new EpisodeResultEnricher());
     }
 
@@ -70,6 +74,33 @@ public class EpisodeResultsEnricherCatalogueParentRules
         var show = new TvShow(_fixture.Create<string>()) { Indexing = new CatalogueIndexingSource() };
         indexing(show.Indexing);
         _shows.Add(show);
+        return show;
+    }
+
+    private NewsShow AddNewsShow(
+        NewsOrganisation organisation,
+        Action<CatalogueIndexingSource>? indexing = null,
+        string? additionalChannelId = null,
+        bool removed = false)
+    {
+        var show = new NewsShow(_fixture.Create<string>())
+        {
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            Removed = removed ? true : null
+        };
+        if (indexing is not null)
+        {
+            show.Indexing = new CatalogueIndexingSource();
+            indexing(show.Indexing);
+        }
+
+        if (additionalChannelId is not null)
+        {
+            show.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        }
+
+        _newsShows.Add(show);
         return show;
     }
 
@@ -198,6 +229,8 @@ public class EpisodeResultsEnricherCatalogueParentRules
             r => r.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()), Times.Once);
         _mocker.GetMock<ITvShowRepository>().Verify(
             r => r.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()), Times.Once);
+        _mocker.GetMock<INewsShowRepository>().Verify(
+            r => r.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -470,6 +503,225 @@ public class EpisodeResultsEnricherCatalogueParentRules
         }
 
         return prefix + new string(chars);
+    }
+
+    [Fact(DisplayName =
+        "A discovered video on a podcast's additional YouTube channel is matched to that podcast and, when the podcast indexes every episode, is index-all without a playlist lookup, because the main playlist does not scope an additional channel (#1615).")]
+    public async Task podcast_additional_channel_is_matched_channel_wide()
+    {
+        // Arrange
+        var additionalChannelId = _fixture.Create<string>();
+        var podcast = AddPodcast(p =>
+        {
+            p.YouTubeChannelId = _fixture.Create<string>();
+            p.YouTubePlaylistId = CreatePlaylistId();
+            p.IndexAllEpisodes = true;
+            p.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        });
+        var result = CreateEpisodeResult(ids => ids.YouTube = additionalChannelId);
+        AttachYouTube(result, CreateVideoId());
+
+        // Act
+        var enriched = await Enrich(result);
+
+        // Assert
+        var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
+        match.PodcastId.Should().Be(podcast.Id);
+        match.IndexAllEpisodes.Should().BeTrue();
+        match.YouTubePlaylistId.Should().BeEmpty();
+        _mocker.GetMock<IYouTubePlaylistMembership>().Verify(m => m.Contains(
+            It.IsAny<IYouTubeServiceWrapper>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A discovered video on a news organisation's additional YouTube channel is matched to the organisation, and when the organisation indexes every episode it is index-all without a playlist lookup, because the main playlist does not scope an additional channel.")]
+    public async Task additional_channel_is_matched_channel_wide()
+    {
+        // Arrange
+        var additionalChannelId = _fixture.Create<string>();
+        var organisation = AddOrganisation(i =>
+        {
+            i.YouTubeChannelId = _fixture.Create<string>();
+            i.YouTubePlaylistId = CreatePlaylistId();
+            i.IndexAllEpisodes = true;
+        });
+        organisation.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        var result = CreateEpisodeResult(ids => ids.YouTube = additionalChannelId);
+        AttachYouTube(result, CreateVideoId());
+
+        // Act
+        var enriched = await Enrich(result);
+
+        // Assert
+        var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
+        match.PodcastId.Should().Be(organisation.Id);
+        match.IndexAllEpisodes.Should().BeTrue();
+        _mocker.GetMock<IYouTubePlaylistMembership>().Verify(m => m.Contains(
+            It.IsAny<IYouTubeServiceWrapper>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When a news organisation is matched by its Spotify id and the discovered video is on one of its additional YouTube channels, the match reports no YouTube playlist, because the main channel's playlist does not scope an additional channel (#1370).")]
+    public async Task spotify_matched_organisation_on_additional_channel_reports_no_main_playlist()
+    {
+        // Arrange
+        var spotifyId = _fixture.Create<string>();
+        var additionalChannelId = _fixture.Create<string>();
+        var organisation = AddOrganisation(i =>
+        {
+            i.SpotifyId = spotifyId;
+            i.YouTubeChannelId = _fixture.Create<string>();
+            i.YouTubePlaylistId = CreatePlaylistId();
+        });
+        organisation.AdditionalYouTubeChannels = [AdditionalYouTubeChannel.ChannelWide(additionalChannelId)];
+        var result = CreateEpisodeResult(ids =>
+        {
+            ids.Spotify = spotifyId;
+            ids.YouTube = additionalChannelId;
+        });
+        AttachYouTube(result, CreateVideoId());
+
+        // Act
+        var enriched = await Enrich(result);
+
+        // Assert
+        var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
+        match.PodcastId.Should().Be(organisation.Id);
+        match.YouTubePlaylistId.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "A news organisation that indexes every episode and scopes one of its additional YouTube channels to a playlist eliminates a discovered video on that channel only when the video is in that channel's playlist (never the main playlist), and reports that playlist, including when membership cannot be checked.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task playlist_scoped_additional_channel_eliminates_only_videos_in_its_playlist(bool? inPlaylist)
+    {
+        // Arrange
+        var additionalChannelId = _fixture.Create<string>();
+        var mainPlaylistId = CreatePlaylistId();
+        var additionalPlaylistId = CreatePlaylistId();
+        var videoId = CreateVideoId();
+        var organisation = AddOrganisation(i =>
+        {
+            i.YouTubeChannelId = _fixture.Create<string>();
+            i.YouTubePlaylistId = mainPlaylistId;
+            i.IndexAllEpisodes = true;
+        });
+        organisation.AdditionalYouTubeChannels =
+            [AdditionalYouTubeChannel.ForPlaylist(additionalChannelId, additionalPlaylistId)];
+        var result = CreateEpisodeResult(ids => ids.YouTube = additionalChannelId);
+        AttachYouTube(result, videoId);
+        _mocker.GetMock<IYouTubePlaylistMembership>()
+            .Setup(m => m.Contains(It.IsAny<IYouTubeServiceWrapper>(), additionalPlaylistId, videoId))
+            .ReturnsAsync(inPlaylist);
+
+        // Act
+        var enriched = await Enrich(result);
+
+        // Assert
+        var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
+        match.PodcastId.Should().Be(organisation.Id);
+        match.IndexAllEpisodes.Should().Be(inPlaylist == true);
+        match.YouTubePlaylistId.Should().Be(additionalPlaylistId);
+        _mocker.GetMock<IYouTubePlaylistMembership>().Verify(m => m.Contains(
+            It.IsAny<IYouTubeServiceWrapper>(), mainPlaylistId, It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When a news organisation is matched by its Spotify id and the discovered video is on one of its playlist-scoped additional YouTube channels, the match reports that channel's playlist, not the main channel's (#1370).")]
+    public async Task spotify_matched_organisation_on_playlist_scoped_additional_channel_reports_that_playlist()
+    {
+        // Arrange
+        var spotifyId = _fixture.Create<string>();
+        var additionalChannelId = _fixture.Create<string>();
+        var additionalPlaylistId = CreatePlaylistId();
+        var organisation = AddOrganisation(i =>
+        {
+            i.SpotifyId = spotifyId;
+            i.YouTubeChannelId = _fixture.Create<string>();
+            i.YouTubePlaylistId = CreatePlaylistId();
+        });
+        organisation.AdditionalYouTubeChannels =
+            [AdditionalYouTubeChannel.ForPlaylist(additionalChannelId, additionalPlaylistId)];
+        var result = CreateEpisodeResult(ids =>
+        {
+            ids.Spotify = spotifyId;
+            ids.YouTube = additionalChannelId;
+        });
+        AttachYouTube(result, CreateVideoId());
+
+        // Act
+        var enriched = await Enrich(result);
+
+        // Assert
+        var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
+        match.PodcastId.Should().Be(organisation.Id);
+        match.YouTubePlaylistId.Should().Be(additionalPlaylistId);
+    }
+
+    [Fact(DisplayName =
+        "A discovered video on a news show's main or additional YouTube channel is matched to the show's id (with " +
+        "index-all when flagged, and without scoping additional channels to the main playlist), so discovery sees " +
+        "show-owned channels just like organisation-owned channels (#1644).")]
+    public async Task news_show_main_and_additional_channels_are_matched()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.Create<string>());
+        _organisations.Add(organisation);
+        var mainChannelId = _fixture.Create<string>();
+        var additionalChannelId = _fixture.Create<string>();
+        var show = AddNewsShow(
+            organisation,
+            i =>
+            {
+                i.YouTubeChannelId = mainChannelId;
+                i.YouTubePlaylistId = CreatePlaylistId();
+                i.IndexAllEpisodes = true;
+            },
+            additionalChannelId);
+        var mainResult = CreateEpisodeResult(ids => ids.YouTube = mainChannelId);
+        AttachYouTube(mainResult, CreateVideoId(), show.Indexing!.YouTubePlaylistId);
+        var additionalResult = CreateEpisodeResult(ids => ids.YouTube = additionalChannelId);
+        AttachYouTube(additionalResult, CreateVideoId());
+        var sut = _mocker.CreateInstance<EpisodeResultsEnricher>();
+
+        // Act
+        var enriched = await sut.EnrichWithPodcastDetails([mainResult, additionalResult]).ToListAsync();
+
+        // Assert
+        var mainMatch = enriched[0].PodcastResults.Should().ContainSingle().Subject;
+        mainMatch.PodcastId.Should().Be(show.Id);
+        mainMatch.IndexAllEpisodes.Should().BeTrue();
+
+        var additionalMatch = enriched[1].PodcastResults.Should().ContainSingle().Subject;
+        additionalMatch.PodcastId.Should().Be(show.Id);
+        additionalMatch.IndexAllEpisodes.Should().BeTrue();
+        additionalMatch.YouTubePlaylistId.Should().BeEmpty();
+        _mocker.GetMock<IYouTubePlaylistMembership>().Verify(m => m.Contains(
+            It.IsAny<IYouTubeServiceWrapper>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A discovered video owned by an unremoved news show under a removed owning news organisation is marked " +
+        "Removed and suppresses unrelated shows, because the owning organisation's removal suppresses its shows too (#1644).")]
+    public async Task news_show_under_removed_organisation_is_marked_removed()
+    {
+        // Arrange
+        var organisation = new NewsOrganisation(_fixture.Create<string>()) { Removed = true };
+        _organisations.Add(organisation);
+        var channelId = _fixture.Create<string>();
+        var show = AddNewsShow(organisation, i => i.YouTubeChannelId = channelId);
+        var result = CreateEpisodeResult(ids => ids.YouTube = channelId);
+
+        // Act
+        var enriched = await Enrich(result);
+
+        // Assert
+        var match = enriched.Single().PodcastResults.Should().ContainSingle().Subject;
+        match.PodcastId.Should().Be(show.Id);
+        match.Removed.Should().BeTrue();
+        match.SuppressesUnrelatedShows.Should().BeTrue();
     }
 
     private static async IAsyncEnumerable<T> ToAsync<T>(IEnumerable<T> items)

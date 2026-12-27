@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.Adapters.Inputs;
 using RedditPodcastPoster.Episodes.Applying;
@@ -26,6 +27,7 @@ public class SpotifyEpisodeEnricher(
     IPlatformEnrichmentApplicator enrichmentApplicator,
     ISpotifyEnrichmentSideEffect enrichmentSideEffect,
     IHtmlSanitiser htmlSanitiser,
+    ICatalogueLookupMisses lookupMisses,
     ILogger<SpotifyEpisodeEnricher> logger)
     : PlatformEpisodeEnricherTemplate(enrichmentApplicator), ISpotifyEpisodeEnricher
 {
@@ -34,23 +36,26 @@ public class SpotifyEpisodeEnricher(
         IndexingContext indexingContext,
         EnrichmentContext enrichmentContext)
     {
-        if (IsAudioCatalogueEnrichmentBypassedByDelayedYouTubePublishing(request, "Spotify", logger))
-        {
-            return;
-        }
-
-        var findSpotifyEpisodeRequest = FindSpotifyEpisodeRequestFactory.Create(request.Podcast, request.Episode);
+        var findSpotifyEpisodeRequest = FindSpotifyEpisodeRequestFactory.Create(
+            request.Podcast,
+            request.Episode,
+            lookupMisses.GetKnown(request.Podcast.Id));
+        var expectedRelease = findSpotifyEpisodeRequest.Released ?? request.Episode.ReleaseUtc;
         var probeEpisode = new Episode
         {
             Title = request.Episode.Title,
             Length = request.Episode.Length,
-            ReleaseUtc = findSpotifyEpisodeRequest.Released ?? request.Episode.ReleaseUtc
+            ReleaseUtc = expectedRelease
         };
         var assignedSpotifyIds = request.Episodes
             .Select(EpisodeServicePresence.SpotifyEpisodeId)
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Select(id => id!)
             .ToHashSet(StringComparer.Ordinal);
+
+        // #2141: audio a usual release interval after a video-only episode belongs to a later release.
+        var usualIntervalDays = UsualReleaseInterval.Days(request.Episodes);
+        var refusedSpotifyIds = new HashSet<string>(StringComparer.Ordinal);
 
         var findEpisodeResult = await spotifyEpisodeResolver.FindEpisode(
             findSpotifyEpisodeRequest,
@@ -60,7 +65,18 @@ public class SpotifyEpisodeEnricher(
                  platformMatcher.CatalogueReleaseMatches(
                      probeEpisode,
                      CreateSpotifyCandidate(y),
-                     request.Podcast));
+                     request.Podcast) &&
+                 !IsLaterReleases(y));
+
+        if (refusedSpotifyIds.Count > 0)
+        {
+            logger.LogWarning(
+                "Spotify enrich refused a later release's audio: episode-id='{EpisodeId}' podcast-id='{PodcastId}' spotify-ids='{SpotifyIds}' usual-interval-days='{IntervalDays}'.",
+                request.Episode.Id,
+                request.Podcast.Id,
+                string.Join(",", refusedSpotifyIds),
+                usualIntervalDays);
+        }
 
         if (findEpisodeResult.FullEpisode != null &&
             !findEpisodeResult.FullEpisode.IsSpotifyFree() &&
@@ -95,7 +111,7 @@ public class SpotifyEpisodeEnricher(
                 request.Podcast.Id,
                 request.Podcast.Name,
                 request.Podcast.SpotifyId,
-                findSpotifyEpisodeRequest.Released ?? request.Episode.ReleaseUtc,
+                expectedRelease,
                 request.Episode.Length,
                 findSpotifyEpisodeRequest.EnrichingYouTubeDiscoveredEpisode,
                 request.Podcast.ReleaseAuthority,
@@ -104,6 +120,18 @@ public class SpotifyEpisodeEnricher(
         }
 
         enrichmentSideEffect.OnFindComplete(request.Podcast, findEpisodeResult.IsExpensiveQuery);
+
+        bool IsLaterReleases(SimpleEpisode item)
+        {
+            if (!UsualReleaseInterval.IsLaterReleasesAudio(
+                    request.Podcast, request.Episode, CreateSpotifyCandidate(item), usualIntervalDays))
+            {
+                return false;
+            }
+
+            refusedSpotifyIds.Add(item.Id);
+            return true;
+        }
     }
 
     private static Episode CreateSpotifyCandidate(SimpleEpisode spotify)

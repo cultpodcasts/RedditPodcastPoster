@@ -28,6 +28,7 @@ public class CatalogueParentIndexRules
     private readonly SearchCleanupMock _search = new();
     private readonly List<TvShow> _shows = [];
     private readonly List<NewsOrganisation> _organisations = [];
+    private readonly List<NewsShow> _newsShows = [];
     private readonly List<EpisodeSearchRecord> _uploaded = [];
     private readonly List<(Publisher Parent, IndexingContext Context)> _indexed = [];
     private CatalogueParentIndexResult _indexResult = new(CatalogueParentIndexStatus.Indexed);
@@ -49,6 +50,13 @@ public class CatalogueParentIndexRules
         organisations.Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
             .Returns((Expression<Func<NewsOrganisation, bool>> predicate) =>
                 _organisations.Where(predicate.Compile()).ToAsyncEnumerable());
+
+        var newsShows = _mocker.GetMock<INewsShowRepository>();
+        newsShows.Setup(x => x.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.SingleOrDefault(x => x.Id == id));
+        newsShows.Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns((Expression<Func<NewsShow, bool>> predicate) =>
+                _newsShows.Where(predicate.Compile()).ToAsyncEnumerable());
 
         _mocker.GetMock<ICatalogueParentsUpdater>()
             .Setup(x => x.IndexParent(It.IsAny<Publisher>(), It.IsAny<IndexingContext>()))
@@ -84,6 +92,26 @@ public class CatalogueParentIndexRules
     {
         var report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Length = _fixture.CreateDuration() };
         report.SetNewsOrganisationProperties(organisation);
+        return report;
+    }
+
+    private NewsShow SeedNewsShow(NewsOrganisation organisation, string? name = null)
+    {
+        var show = new NewsShow(name ?? _fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        _newsShows.Add(show);
+        return show;
+    }
+
+    private NewsReport ReportUnder(NewsOrganisation organisation, NewsShow show)
+    {
+        var report = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid(), Length = _fixture.CreateDuration() };
+        report.SetNewsOrganisationProperties(organisation);
+        report.SetNewsShowProperties(show, organisation.Removed);
         return report;
     }
 
@@ -203,11 +231,16 @@ public class CatalogueParentIndexRules
 
     [Theory(DisplayName =
         "A refused, busy, or timed-out index maps to its status and nothing is pushed to search: NotIndexable, " +
-        "SourcePodcastStillExists, AlreadyRunning (409), and TimedOut (what was saved is not known at the cut).")]
+        "SourcePodcastStillExists, AlreadyRunning (409), TimedOut (what was saved is not known at the cut), and " +
+        "NothingToEnrich (an enrich-only pass that filled no link, #1400), and EnrichFailed (its lookups did not " +
+        "finish, #1400), and NotFound (the parent was deleted before the indexing lease, #1402).")]
     [InlineData(CatalogueParentIndexStatus.NotIndexable, CatalogueIndexStatus.NotIndexable)]
     [InlineData(CatalogueParentIndexStatus.SourcePodcastStillExists, CatalogueIndexStatus.SourcePodcastStillExists)]
     [InlineData(CatalogueParentIndexStatus.TimedOut, CatalogueIndexStatus.TimedOut)]
     [InlineData(CatalogueParentIndexStatus.AlreadyRunning, CatalogueIndexStatus.AlreadyRunning)]
+    [InlineData(CatalogueParentIndexStatus.NothingToEnrich, CatalogueIndexStatus.NothingToEnrich)]
+    [InlineData(CatalogueParentIndexStatus.EnrichFailed, CatalogueIndexStatus.EnrichFailed)]
+    [InlineData(CatalogueParentIndexStatus.NotFound, CatalogueIndexStatus.NotFound)]
     public async Task refused_index_maps_status(CatalogueParentIndexStatus indexStatus, CatalogueIndexStatus expected)
     {
         // Arrange
@@ -220,6 +253,47 @@ public class CatalogueParentIndexRules
         // Assert
         result.Status.Should().Be(expected);
         _uploaded.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When the parent is not indexable, the reason (Removed or NotAutoIndexed) is passed through, because the hub " +
+        "page tells the curator why (#1400).")]
+    [InlineData(CatalogueParentNotIndexableReason.Removed)]
+    [InlineData(CatalogueParentNotIndexableReason.NotAutoIndexed)]
+    public async Task not_indexable_passes_reason_through(CatalogueParentNotIndexableReason reason)
+    {
+        // Arrange
+        var organisation = SeedOrganisation();
+        _indexResult = new CatalogueParentIndexResult(CatalogueParentIndexStatus.NotIndexable, NotIndexableReason: reason);
+
+        // Act
+        var result = await Sut.IndexNewsOrganisation(organisation.Name, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueIndexStatus.NotIndexable);
+        result.NotIndexableReason.Should().Be(reason);
+        _uploaded.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When an enrich-only pass fills Spotify / Apple links on a news organisation that is not auto-indexed, the " +
+        "result is Ok with EnrichOnly set and the enriched reports pushed to search, because the hub page reports " +
+        "how many links were filled (#1400).")]
+    public async Task enrich_only_index_is_ok_and_flags_enrich_only()
+    {
+        // Arrange
+        var organisation = SeedOrganisation();
+        var report = ReportUnder(organisation);
+        _indexResult = new CatalogueParentIndexResult(CatalogueParentIndexStatus.Indexed, [report], EnrichOnly: true);
+
+        // Act
+        var result = await Sut.IndexNewsOrganisation(organisation.Name, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueIndexStatus.Ok);
+        result.EnrichOnly.Should().BeTrue();
+        result.IndexedIds.Should().Equal(report.Id);
+        _uploaded.Should().ContainSingle().Which.Id.Should().Be(report.Id.ToString());
     }
 
     [Fact(DisplayName =
@@ -254,5 +328,41 @@ public class CatalogueParentIndexRules
 
         // Assert
         result.Status.Should().Be(CatalogueIndexStatus.Failed);
+    }
+
+    [Fact(DisplayName =
+        "A curator indexes a NewsShow by name or id: the show is indexed, saved reports upload under the owning " +
+        "organisation's seriesName, an ambiguous show name is Conflict, and NotIndexable(Removed) passes through (#1644).")]
+    public async Task index_news_show_indexes_pushes_to_search_and_maps_refusals()
+    {
+        // Arrange
+        var organisation = SeedOrganisation();
+        var show = SeedNewsShow(organisation);
+        var dupOne = SeedNewsShow(organisation, show.Name + " Dup");
+        var dupTwo = SeedNewsShow(organisation, dupOne.Name);
+        var report = ReportUnder(organisation, show);
+        _indexResult = new CatalogueParentIndexResult(CatalogueParentIndexStatus.Indexed, [report]);
+
+        // Act
+        var byName = await Sut.IndexNewsShow(show.Name.ToLowerInvariant(), CancellationToken.None);
+        var ambiguous = await Sut.IndexNewsShow(dupOne.Name, CancellationToken.None);
+        _indexResult = new CatalogueParentIndexResult(
+            CatalogueParentIndexStatus.NotIndexable,
+            NotIndexableReason: CatalogueParentNotIndexableReason.Removed);
+        var removed = await Sut.IndexNewsShow(show.Id.ToString(), CancellationToken.None);
+
+        // Assert
+        byName.Status.Should().Be(CatalogueIndexStatus.Ok);
+        byName.IndexedIds.Should().Equal(report.Id);
+        _indexed.Should().HaveCount(2);
+        _indexed[0].Parent.Should().BeSameAs(show);
+        _indexed[1].Parent.Should().BeSameAs(show);
+        _uploaded.Should().ContainSingle().Which.SeriesName.Should().Be(organisation.Name);
+
+        ambiguous.Status.Should().Be(CatalogueIndexStatus.Conflict);
+        ambiguous.AmbiguousIds.Should().BeEquivalentTo([dupOne.Id, dupTwo.Id]);
+
+        removed.Status.Should().Be(CatalogueIndexStatus.NotIndexable);
+        removed.NotIndexableReason.Should().Be(CatalogueParentNotIndexableReason.Removed);
     }
 }

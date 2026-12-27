@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.Podcasts;
@@ -50,7 +51,9 @@ public static class FilmTrailerFactory
             Release = episode.ReleaseUtc == default ? null : episode.ReleaseUtc,
             Length = episode.Length,
             Ids = CopyPodcastPlatformIds(episode),
-            Services = CopyPodcastPlatformServices(episode)
+            Services = CopyPodcastPlatformServices(episode),
+            // #1898: the episode's posted / tweeted / Bluesky state goes with the item (the row is deleted).
+            PostState = SocialPostState.From(episode)
         };
     }
 
@@ -61,16 +64,16 @@ public static class FilmTrailerFactory
             return null;
         }
 
-        if (services.TryGetValue(ServiceKeys.YouTube, out var youTube) && youTube.Url is not null)
+        if (services.TryGetValue(ServiceKeys.YouTube, out var youTube) && youTube?.Url is not null)
         {
             return youTube.Url;
         }
 
         return services
-            .Where(x => x.Value.Url is not null)
+            .Where(x => x.Value?.Url is not null)
             .OrderBy(x => AudioOnlyKeys.Contains(x.Key))
             .ThenBy(x => x.Key, StringComparer.Ordinal)
-            .Select(x => x.Value.Url)
+            .Select(x => x.Value!.Url)
             .FirstOrDefault();
     }
 

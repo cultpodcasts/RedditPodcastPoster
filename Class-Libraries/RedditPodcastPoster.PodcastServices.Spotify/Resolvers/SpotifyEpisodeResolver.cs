@@ -97,7 +97,11 @@ public class SpotifyEpisodeResolver(
             Flow = indexingContext.LookupFlow,
             WindowStart = indexingContext.ReleasedSince,
             ShowEpisodeCount = request.ShowEpisodeCount,
-            YouTubePublished = request.YouTubePublished
+            YouTubePublished = request.YouTubePublished,
+            PodcastId = request.PodcastId,
+            EpisodeId = request.EpisodeId,
+            KnownMisses = request.KnownMisses,
+            EpisodeMatchRegex = request.EpisodeMatchRegex
         };
 
     private Task<FullEpisode?> GetFullEpisode(
@@ -112,6 +116,15 @@ public class SpotifyEpisodeResolver(
     {
         if (episode == null || episode.IsSpotifyFree())
         {
+            return episode;
+        }
+
+        // Age-restricted (18+) episodes come back non-playable with reason 'market' when no user token is
+        // supplied. The show lists the episode and it was matched by title/date, so keep it (#1795);
+        // every other non-playable reason (payment_required, absent) is still dropped.
+        if (SpotifyNonPlayableSkipLogger.IsMarketUnavailable(episode.GetSpotifyRestrictionReason()))
+        {
+            SpotifyNonPlayableSkipLogger.LogReturnedDespiteMarket(logger, episode, market);
             return episode;
         }
 

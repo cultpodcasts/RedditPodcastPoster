@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq.AutoMock;
 using FluentAssertions;
 using Moq;
 using SpotifyAPI.Web;
@@ -121,11 +123,83 @@ public class SpotifyEpisodeProviderRules
         result.Results![0].SpotifyId.Should().Be(free.Id);
     }
 
+    [Fact(DisplayName =
+        "When the inner provider returns a non-playable SimpleEpisode with restrictions.reason=market (an age-restricted episode), " +
+        "GetEpisodes keeps and maps it without logging a second skip or Error, " +
+        "because the hourly Indexer path (EpisodeProvider -> SpotifyEpisodeRetrievalHandler -> SpotifyEpisodeProvider) " +
+        "must admit age-restricted episodes and the inner provider has already warned (#1795).")]
+    public async Task Market_restricted_non_playable_episode_is_kept_without_a_second_log()
+    {
+        // Arrange
+        var free = CreateSimpleEpisode(DomainTestFixture.UtcDateDaysAgo(1), isPlayable: true);
+        var ageRestricted = CreateRestrictedEpisode(DomainTestFixture.UtcDateDaysAgo(1), "market");
+        var inner = CreateInnerProvider([free, ageRestricted], expensive: false);
+        var logger = new AutoMocker().GetMock<ILogger<SpotifyEpisodeProvider>>();
+        var sut = CreateSut(inner.Object, logger.Object);
+        var request = new GetEpisodesRequest(new SpotifyPodcastId(_fixture.CreateSpotifyId()), Market: null);
+
+        // Act
+        var result = await sut.GetEpisodes(request, new IndexingContext());
+
+        // Assert
+        result.Results!.Select(x => x.SpotifyId).Should().BeEquivalentTo(free.Id, ageRestricted.Id);
+        logger.Verify(
+            x => x.Log(
+                It.IsAny<LogLevel>(),
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the inner provider returns a non-playable SimpleEpisode with restrictions.reason=payment_required or no restrictions, " +
+        "GetEpisodes still excludes it, because only the market restriction is kept (#1795).")]
+    public async Task Payment_required_and_unrestricted_non_playable_episodes_are_still_excluded()
+    {
+        // Arrange
+        var free = CreateSimpleEpisode(DomainTestFixture.UtcDateDaysAgo(1), isPlayable: true);
+        var paid = CreateRestrictedEpisode(DomainTestFixture.UtcDateDaysAgo(1), "payment_required");
+        var noReason = CreateSimpleEpisode(DomainTestFixture.UtcDateDaysAgo(1), isPlayable: false);
+        var inner = CreateInnerProvider([free, paid, noReason], expensive: false);
+        var sut = CreateSut(inner.Object);
+        var request = new GetEpisodesRequest(new SpotifyPodcastId(_fixture.CreateSpotifyId()), Market: null);
+
+        // Act
+        var result = await sut.GetEpisodes(request, new IndexingContext());
+
+        // Assert
+        result.Results.Should().ContainSingle().Which.SpotifyId.Should().Be(free.Id);
+    }
+
+    private SimpleEpisode CreateRestrictedEpisode(DateTime release, string reason)
+    {
+        var id = _fixture.CreateSpotifyId();
+        return new SimpleEpisodeWithRestrictions
+        {
+            Id = id,
+            Name = _fixture.CreateTitle(),
+            HtmlDescription = $"<p>{_fixture.CreateTitle()}</p>",
+            DurationMs = (int)_fixture.CreateDuration().TotalMilliseconds,
+            ReleaseDate = release.ToString("yyyy-MM-dd"),
+            Explicit = false,
+            IsPlayable = false,
+            Restrictions = new Dictionary<string, string> { ["reason"] = reason },
+            ExternalUrls = new Dictionary<string, string>
+            {
+                ["spotify"] = _fixture.DefaultSpotifyUrl(id).ToString()
+            },
+            Images = [],
+            Type = ItemType.Episode
+        };
+    }
+
     private Mock<ISpotifyPodcastEpisodesProvider> CreateInnerProvider(
         IList<SimpleEpisode> episodes,
         bool expensive)
     {
-        var inner = new Mock<ISpotifyPodcastEpisodesProvider>();
+        var inner = new AutoMocker().GetMock<ISpotifyPodcastEpisodesProvider>();
         inner
             .Setup(x => x.GetEpisodes(It.IsAny<GetEpisodesRequest>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync(new PodcastEpisodesResult(episodes, expensive));
@@ -153,11 +227,13 @@ public class SpotifyEpisodeProviderRules
         };
     }
 
-    private SpotifyEpisodeProvider CreateSut(ISpotifyPodcastEpisodesProvider inner) =>
+    private SpotifyEpisodeProvider CreateSut(
+        ISpotifyPodcastEpisodesProvider inner,
+        ILogger<SpotifyEpisodeProvider>? logger = null) =>
         new(
             inner,
             new HtmlSanitiser(NullLogger<HtmlSanitiser>.Instance),
             new SpotifyEpisodeAdapter(),
             new EpisodeFromCandidateFactory(),
-            NullLogger<SpotifyEpisodeProvider>.Instance);
+            logger ?? NullLogger<SpotifyEpisodeProvider>.Instance);
 }

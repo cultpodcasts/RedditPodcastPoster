@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
@@ -17,6 +18,7 @@ using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Posting;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.People.Resolvers;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -48,6 +50,10 @@ public class CatalogueSocialPostRules
 
     public CatalogueSocialPostRules()
     {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _mocker.GetMock<ITextSanitiser>()
             .Setup(x => x.SanitiseTitle(It.IsAny<PostModel>()))
             .ReturnsAsync((PostModel pm) => pm.EpisodeTitle);
@@ -88,6 +94,24 @@ public class CatalogueSocialPostRules
             MinimumDuration = TimeSpan.FromMinutes(1), TweetDays = 2, RedditDays = 2, BlueSkyDays = 2,
             CategoriserDays = 2
         }));
+        // Real filter behind AutoMocker so catalogue candidates share podcast readiness (incl. YouTube delay) — #1057.
+        var realFilter = new PodcastEpisodeFilter(
+            Options.Create(new DelayedYouTubePublication { EvaluationThreshold = TimeSpan.FromDays(7) }),
+            NullLogger<PodcastEpisodeFilter>.Instance);
+        _mocker.GetMock<IPodcastEpisodeFilter>()
+            .Setup(x => x.GetMostRecentUntweetedCataloguePlayables(
+                It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
+            .Returns((Podcast podcast, IEnumerable<Episode> episodes, int days) =>
+                realFilter.GetMostRecentUntweetedCataloguePlayables(podcast, episodes, days));
+        _mocker.GetMock<IPodcastEpisodeFilter>()
+            .Setup(x => x.GetMostRecentBlueskyReadyCataloguePlayables(
+                It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
+            .Returns((Podcast podcast, IEnumerable<Episode> episodes, int days) =>
+                realFilter.GetMostRecentBlueskyReadyCataloguePlayables(podcast, episodes, days));
+        // No news show is active unless a test says so (the candidate read always asks the show repository).
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns(() => Array.Empty<NewsShow>().ToAsyncEnumerable());
     }
 
     // ---- fixtures -------------------------------------------------------------------------
@@ -131,6 +155,54 @@ public class CatalogueSocialPostRules
         return (organisation, CatalogueParentKindMapper.ToNewsReport(episode, organisation));
     }
 
+    /// <summary>A news report under a show of its organisation, the show with its own handles (distinct from the desk's).</summary>
+    private (NewsOrganisation Organisation, NewsShow Show, NewsReport Report) CreateShowNewsReport()
+    {
+        var (organisation, report) = CreateNewsReport();
+        var show = new NewsShow(_fixture.CreateTitleNotContainedIn(organisation.Name))
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            TwitterHandle = "@synthshow",
+            BlueskyHandle = "@synthshow.example",
+            Indexing = organisation.Indexing
+        };
+        report.SetNewsShowProperties(show);
+        return (organisation, show, report);
+    }
+
+    /// <summary>The organisation is read as recent only when asked; a show is active only when listed.</summary>
+    private void SetupShowReportCatalogue(
+        NewsOrganisation organisation,
+        NewsShow show,
+        NewsReport report,
+        bool organisationIsRecent,
+        bool showIsRecent)
+    {
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .Returns(() => Array.Empty<TvShow>().ToAsyncEnumerable());
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns(() => Array.Empty<Film>().ToAsyncEnumerable());
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
+            .Returns(() => (organisationIsRecent ? new[] { organisation } : []).ToAsyncEnumerable());
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetNewsOrganisation(organisation.Id))
+            .ReturnsAsync(() => organisation);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsShow, bool>>>()))
+            .Returns(() => (showIsRecent ? new[] { show } : []).ToAsyncEnumerable());
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(x => x.GetNewsShow(show.Id))
+            .ReturnsAsync(() => show);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetByNewsOrganisationId(organisation.Id, It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .Returns(() => new[] { report }.ToAsyncEnumerable());
+    }
+
     private Film CreateFilm(CatalogueRelease? release = null, TimeSpan? length = null)
     {
         var podcast = _fixture.CreatePodcast(p =>
@@ -153,6 +225,52 @@ public class CatalogueSocialPostRules
         }
 
         return film;
+    }
+
+    /// <summary>
+    /// YouTube-authority news report still inside (or not subject to) a publishing delay window.
+    /// Release is wall-clock relative to <see cref="DateTime.UtcNow"/> (not <c>UtcDaysAgo(0)</c>):
+    /// a midnight-based release of today−2h plus a 1-day delay expires at ~22:00 UTC and flakes
+    /// after that (CI failure at 23:02 UTC on run 42713443340). Matches PodcastExtensionsTests.
+    /// </summary>
+    private (NewsOrganisation Organisation, NewsReport Report) CreateYouTubeNewsReportWithPublishingOffset(
+        long youTubePublicationOffsetTicks)
+    {
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcast(
+            _fixture.CreateYouTubeChannelId(),
+            youTubePublicationOffsetTicks,
+            spotifyShowId: _fixture.CreateSpotifyId());
+        podcast.TwitterHandle = string.Empty;
+        podcast.BlueskyHandle = "@synthnews.example";
+        podcast.HashTag = null;
+        podcast.EnrichmentHashTags = null;
+        var organisation = CatalogueParentKindMapper.ToNewsOrganisation(podcast);
+        organisation.LatestReleased = DomainTestFixture.UtcDaysAgo(0);
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(
+            podcast,
+            release: DateTime.UtcNow.AddHours(-2),
+            length: TimeSpan.FromMinutes(30),
+            title: _fixture.CreateTitle());
+        episode.Subjects = [];
+        episode.Guests = null;
+        var report = CatalogueParentKindMapper.ToNewsReport(episode, organisation);
+        return (organisation, report);
+    }
+
+    private void SetupNewsReportOnlyCatalogue(NewsOrganisation organisation, NewsReport report)
+    {
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .Returns(() => Array.Empty<TvShow>().ToAsyncEnumerable());
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
+            .Returns(() => new[] { organisation }.ToAsyncEnumerable());
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetByNewsOrganisationId(organisation.Id, It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .Returns(() => new[] { report }.ToAsyncEnumerable());
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns(() => Array.Empty<Film>().ToAsyncEnumerable());
     }
 
     private static string[] Lines(string post) =>
@@ -180,6 +298,33 @@ public class CatalogueSocialPostRules
         item.Episode.PodcastId.Should().Be(show.Id);
         item.Episode.Title.Should().Be(tvEpisode.Title);
         item.Episode.Services.Should().NotBeNull().And.HaveCount(tvEpisode.Services!.Count);
+    }
+
+    [Fact(DisplayName =
+        "When a news report is projected for social posting, then the projection podcast carries YouTube publishing delay and release authority from the organisation's Indexing, because catalogue readiness must use the same delay as podcast episodes.")]
+    public void news_projection_carries_indexing_youtube_delay()
+    {
+        // Arrange
+        var delay = TimeSpan.FromDays(1);
+        var podcast = _fixture.CreateYouTubeReleaseAuthorityPodcast(
+            _fixture.CreateYouTubeChannelId(),
+            delay.Ticks,
+            spotifyShowId: _fixture.CreateSpotifyId());
+        var organisation = CatalogueParentKindMapper.ToNewsOrganisation(podcast);
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast,
+            release: DomainTestFixture.UtcDaysAgo(0).AddHours(2),
+            length: _fixture.CreateDuration());
+        var report = CatalogueParentKindMapper.ToNewsReport(episode, organisation);
+
+        // Act
+        var item = CatalogueParentKindMapper.ToPostProjection(report, organisation);
+
+        // Assert
+        item.ContentKind.Should().Be("NewsReport");
+        item.Podcast.YouTubePublicationOffset.Should().Be(delay.Ticks);
+        item.Podcast.ReleaseAuthority.Should().Be(Service.YouTube);
+        item.Podcast.SpotifyId.Should().Be(podcast.SpotifyId);
+        item.Podcast.YouTubeChannelId.Should().Be(podcast.YouTubeChannelId);
     }
 
     [Fact(DisplayName =
@@ -221,6 +366,102 @@ public class CatalogueSocialPostRules
         CatalogueShortId.TryDecode(tv.Segments[^1], out var tvId, out var tvKind).Should().BeTrue();
         tvId.Should().Be(tvEpisode.Id);
         tvKind.Should().Be("TvShowEpisode");
+    }
+
+    [Fact(DisplayName =
+        "When a news report sits under a show, then the site link is nested under its outlet, /news/{outlet}/{show}/{shortId}, because #1652 makes the organisation the first segment and the flat /news/{show}/{shortId} is never generated.")]
+    public void site_link_nests_show_reports_under_their_outlet()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        var showName = _fixture.CreateTitle();
+        var show = new NewsShow(showName) { Id = _fixture.CreateGuid() };
+        report.SetNewsShowProperties(show);
+
+        // Act
+        var link = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(report, show));
+
+        // Assert
+        link.AbsoluteUri.Should().Be("https://cultpodcasts.com" +
+                                    CatalogueShortId.NewsShowReportPath(organisation.Name, showName, report.Id));
+        link.AbsolutePath.Should().StartWith(
+            "/news/" + Uri.EscapeDataString(organisation.Name) + "/" + Uri.EscapeDataString(showName) + "/");
+        link.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(4);
+    }
+
+    [Fact(DisplayName =
+        "When a desk news report has no show, then the site link stays /news/{outlet}/{shortId}, because #1652 nests only reports under a show.")]
+    public void site_link_keeps_desk_reports_under_the_outlet_only()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+
+        // Act
+        var link = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(report, organisation));
+
+        // Assert
+        link.AbsoluteUri.Should().Be("https://cultpodcasts.com" +
+                                    CatalogueShortId.PlayablePath(organisation.Name, report.Id, "NewsReport"));
+        link.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(3);
+    }
+
+    [Fact(DisplayName =
+        "When the live organisation name is passed for a show report, then the nested link uses it rather than the report's denormalised name, because a rename may not have reached the report yet.")]
+    public void site_link_prefers_the_live_organisation_name_for_show_reports()
+    {
+        // Arrange
+        var (_, report) = CreateNewsReport();
+        var show = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        report.SetNewsShowProperties(show);
+        var liveOrganisationName = _fixture.CreateTitle();
+
+        // Act
+        var link = CataloguePlayableSiteLink.For(
+            CatalogueParentKindMapper.ToPostProjection(report, show, liveOrganisationName));
+
+        // Assert
+        link.AbsolutePath.Should().StartWith("/news/" + Uri.EscapeDataString(liveOrganisationName) + "/");
+    }
+
+    [Fact(DisplayName =
+        "When a show report has no organisation name anywhere, then building its site link throws, because the flat /news/{show}/{shortId} must never be emitted as a fallback.")]
+    public void site_link_refuses_a_show_report_with_no_outlet()
+    {
+        // Arrange
+        var (_, report) = CreateNewsReport();
+        var show = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        report.SetNewsShowProperties(show);
+        report.NewsOrganisationName = null;
+
+        // Act
+        var act = () => CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(report, show));
+
+        // Assert
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact(DisplayName =
+        "When a news report sits under a show, then its short id is still the news-prefixed one (kind NewsReport, " +
+        "not the unprefixed podcast id and not a new kind), because #1616 adds a parent level, not a content kind, " +
+        "and existing news short links must keep decoding.")]
+    public void show_report_short_id_keeps_the_news_prefix()
+    {
+        // Arrange
+        var (_, report) = CreateNewsReport();
+        var show = new NewsShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        report.SetNewsShowProperties(show);
+
+        // Act
+        var link = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(report, show));
+        var shortId = link.AbsolutePath.Split('/').Last();
+        var decoded = CatalogueShortId.TryDecode(shortId, out var decodedId, out var decodedKind);
+
+        // Assert
+        shortId.Should().Be(CatalogueShortId.Encode(report.Id, CatalogueShortId.NewsReport));
+        shortId.Should().NotBe(CatalogueShortId.Encode(report.Id, "Episode"));
+        decoded.Should().BeTrue();
+        decodedId.Should().Be(report.Id);
+        decodedKind.Should().Be(CatalogueShortId.NewsReport);
     }
 
     [Fact(DisplayName =
@@ -605,7 +846,7 @@ public class CatalogueSocialPostRules
         var (show, tvEpisode) = CreateTvEpisode();
         var item = CatalogueParentKindMapper.ToPostProjection(tvEpisode, show);
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([]);
         _mocker.GetMock<ICataloguePlayableSocialPosts>().Setup(x => x.GetUntweeted()).ReturnsAsync([item]);
@@ -615,7 +856,7 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>()
@@ -625,16 +866,21 @@ public class CatalogueSocialPostRules
     }
 
     [Fact(DisplayName =
-        "When a podcast episode is tweeted, then catalogue items are not looked up in that run, because the run still sends one tweet.")]
+        "When a podcast episode is newer than every catalogue item and the run sends one tweet, then the catalogue is still read but only the podcast episode is tweeted, because podcast episodes and catalogue playables are ranked together (D5, #1989).")]
     public async Task tweeter_prefers_podcast_episodes()
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        var podcastItem = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        var podcastItem = new PodcastEpisode(podcast,
+            _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = DomainTestFixture.UtcToday.AddHours(-1)));
+        var olderFilm = new PodcastEpisode(podcast,
+                _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = DomainTestFixture.UtcToday.AddHours(-5)))
+            { ContentKind = nameof(RedditPodcastPoster.Models.ContentKinds.ContentKind.Film) };
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([podcastItem]);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Setup(x => x.GetUntweeted()).ReturnsAsync([olderFilm]);
         _mocker.GetMock<IShortnerService>()
             .Setup(x => x.Write(podcastItem, It.IsAny<bool>()))
             .ReturnsAsync(new Cloudflare.Models.WriteResult(true, new Uri("https://s.cultpodcasts.com/abc")));
@@ -644,10 +890,12 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
+        _mocker.GetMock<ITweetPoster>()
+            .Verify(x => x.PostTweet(olderFilm, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -661,7 +909,7 @@ public class CatalogueSocialPostRules
         var newsItem = CatalogueParentKindMapper.ToPostProjection(report, organisation);
         var filmItem = CatalogueParentKindMapper.ToPostProjection(CreateFilm());
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetBlueskyReadyPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([podcastItem]);
         _mocker.GetMock<IShortnerService>()
@@ -676,7 +924,7 @@ public class CatalogueSocialPostRules
         var sut = _mocker.CreateInstance<BlueskyPostManager>();
 
         // Act
-        await sut.Post(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Post(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<IBlueskyPoster>().Verify(x => x.Post(podcastItem, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);
@@ -727,6 +975,101 @@ public class CatalogueSocialPostRules
         // Assert
         result.Select(x => x.Episode.Id).Should().Equal(newest.Id, report.Id, film.Id);
         result.Select(x => x.ContentKind).Should().Equal("TvShowEpisode", "NewsReport", "Film");
+    }
+
+    [Fact(DisplayName =
+        "When a YouTube-authority news report is inside its parent's positive YouTube publishing delay, then it is still tweet-ready, because a positive delay means the audio was released before YouTube and there is nothing to wait for (#1375).")]
+    public async Task positive_delay_youtube_authority_news_report_is_tweet_ready()
+    {
+        // Arrange
+        var delay = TimeSpan.FromDays(1);
+        var (organisation, report) = CreateYouTubeNewsReportWithPublishingOffset(delay.Ticks);
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetUntweeted();
+
+        // Assert
+        result.Should().ContainSingle();
+        result[0].Episode.Id.Should().Be(report.Id);
+    }
+
+    [Fact(DisplayName =
+        "When a YouTube news report has a zero YouTube publishing delay, then it is tweet-ready as a NewsReport, because with no delay there is nothing for IsDelayedYouTubePublishing to hold back and the URL, window and projection checks all pass.")]
+    public async Task zero_youtube_delay_news_report_is_tweet_ready()
+    {
+        // Arrange
+        var (organisation, report) = CreateYouTubeNewsReportWithPublishingOffset(0);
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetUntweeted();
+
+        // Assert
+        result.Should().ContainSingle();
+        result[0].Episode.Id.Should().Be(report.Id);
+        result[0].ContentKind.Should().Be("NewsReport");
+    }
+
+    [Fact(DisplayName =
+        "When a YouTube-authority news report is inside its parent's positive YouTube publishing delay, then it is still Bluesky-ready, because GetBlueskyReady shares FilterReady and IsDelayedYouTubePublishing with GetUntweeted (#1375).")]
+    public async Task positive_delay_youtube_authority_news_report_is_bluesky_ready()
+    {
+        // Arrange
+        var delay = TimeSpan.FromDays(1);
+        var (organisation, report) = CreateYouTubeNewsReportWithPublishingOffset(delay.Ticks);
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetBlueskyReady();
+
+        // Assert
+        result.Should().ContainSingle();
+        result[0].Episode.Id.Should().Be(report.Id);
+    }
+
+    [Fact(DisplayName =
+        "When a YouTube news report has a zero YouTube publishing delay, then it is Bluesky-ready as a NewsReport, because GetBlueskyReady wires the same delay filter as GetUntweeted.")]
+    public async Task zero_youtube_delay_news_report_is_bluesky_ready()
+    {
+        // Arrange
+        var (organisation, report) = CreateYouTubeNewsReportWithPublishingOffset(0);
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetBlueskyReady();
+
+        // Assert
+        result.Should().ContainSingle();
+        result[0].Episode.Id.Should().Be(report.Id);
+        result[0].ContentKind.Should().Be("NewsReport");
+    }
+
+    [Fact(DisplayName =
+        "When the podcast filter returns an episode id that was not among catalogue candidates, then GetUntweeted fails, because ContentKind cannot be restored and Update requires it.")]
+    public async Task filter_ready_throws_when_content_kind_cannot_be_restored()
+    {
+        // Arrange
+        var (organisation, report) = CreateYouTubeNewsReportWithPublishingOffset(0);
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var unknownEpisodeId = _fixture.CreateGuid();
+        _mocker.GetMock<IPodcastEpisodeFilter>()
+            .Setup(x => x.GetMostRecentUntweetedCataloguePlayables(
+                It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
+            .ReturnsAsync((Podcast podcast, IEnumerable<Episode> _, int _) =>
+                [new PodcastEpisode(podcast, new Episode { Id = unknownEpisodeId })]);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var act = async () => await sut.GetUntweeted();
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage($"*{unknownEpisodeId}*");
     }
 
     [Fact(DisplayName =
@@ -891,6 +1234,241 @@ public class CatalogueSocialPostRules
         _mocker.GetMock<IFilmRepository>().Verify(x => x.Save(It.IsAny<Film>()), Times.Never);
     }
 
+    // ---- news show reports (#1616 slice 4) -----------------------------------------------------
+
+    [Fact(DisplayName =
+        "When a show's report is a tweet candidate, then it is projected under the show once, with the show's handles and the nested /news/{outlet}/{show}/{id} link, because #1616 posts a show report as the show's and not as the desk organisation's, and #1652 nests it under its outlet even after the candidate filter rewraps the pair, even when both the organisation and the show were released recently.")]
+    public async Task show_report_candidate_is_projected_under_the_show_once()
+    {
+        // Arrange
+        var (organisation, show, report) = CreateShowNewsReport();
+        SetupShowReportCatalogue(organisation, show, report, organisationIsRecent: true, showIsRecent: true);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetUntweeted();
+
+        // Assert
+        var item = result.Should().ContainSingle().Subject;
+        item.ContentKind.Should().Be("NewsReport");
+        item.Podcast.Id.Should().Be(show.Id);
+        item.Podcast.Name.Should().Be(show.Name);
+        item.Podcast.TwitterHandle.Should().Be(show.TwitterHandle);
+        item.Podcast.BlueskyHandle.Should().Be(show.BlueskyHandle);
+        CataloguePlayableSiteLink.For(item).AbsolutePath
+            .Should().StartWith(
+                "/news/" + Uri.EscapeDataString(organisation.Name) + "/" + Uri.EscapeDataString(show.Name) + "/");
+    }
+
+    [Fact(DisplayName =
+        "When a show's report is a Bluesky candidate, then it is projected under the show, because the Bluesky run reads the same candidates as the tweet run.")]
+    public async Task show_report_candidate_is_projected_under_the_show_for_bluesky()
+    {
+        // Arrange
+        var (organisation, show, report) = CreateShowNewsReport();
+        SetupShowReportCatalogue(organisation, show, report, organisationIsRecent: true, showIsRecent: true);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetBlueskyReady();
+
+        // Assert
+        var item = result.Should().ContainSingle().Subject;
+        item.Podcast.Id.Should().Be(show.Id);
+        item.Podcast.BlueskyHandle.Should().Be(show.BlueskyHandle);
+    }
+
+    [Fact(DisplayName =
+        "When the show was released since the cut-off but its organisation's latest release is older, then the show's report is still a candidate under the show, because the show's index pass raises only the show's latestReleased.")]
+    public async Task show_released_more_recently_than_its_organisation_still_yields_the_report()
+    {
+        // Arrange
+        var (organisation, show, report) = CreateShowNewsReport();
+        SetupShowReportCatalogue(organisation, show, report, organisationIsRecent: false, showIsRecent: true);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetUntweeted();
+
+        // Assert
+        var item = result.Should().ContainSingle().Subject;
+        item.Episode.Id.Should().Be(report.Id);
+        item.Podcast.Id.Should().Be(show.Id);
+    }
+
+    [Fact(DisplayName =
+        "When only the organisation was released since the cut-off, then its show's report is projected under the show read by id and a desk report stays under the organisation, because each report is posted as its own parent.")]
+    public async Task organisation_reports_split_between_the_show_and_the_desk()
+    {
+        // Arrange
+        var (organisation, show, report) = CreateShowNewsReport();
+        var (_, deskReport) = CreateNewsReport();
+        deskReport.SetNewsOrganisationProperties(organisation);
+        SetupShowReportCatalogue(organisation, show, report, organisationIsRecent: true, showIsRecent: false);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetByNewsOrganisationId(organisation.Id, It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .Returns(() => new[] { report, deskReport }.ToAsyncEnumerable());
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetUntweeted();
+
+        // Assert
+        result.Should().HaveCount(2);
+        result.Single(x => x.Episode.Id == report.Id).Podcast.Id.Should().Be(show.Id);
+        result.Single(x => x.Episode.Id == deskReport.Id).Podcast.Id.Should().Be(organisation.Id);
+    }
+
+    [Fact(DisplayName =
+        "When a report's show is removed, then it is not a candidate while the organisation's desk report still is, because a removed show removes its reports and nothing else.")]
+    public async Task removed_show_report_is_not_a_candidate()
+    {
+        // Arrange
+        var (organisation, show, report) = CreateShowNewsReport();
+        var (_, deskReport) = CreateNewsReport();
+        deskReport.SetNewsOrganisationProperties(organisation);
+        show.Removed = true;
+        SetupShowReportCatalogue(organisation, show, report, organisationIsRecent: true, showIsRecent: false);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetByNewsOrganisationId(organisation.Id, It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .Returns(() => new[] { report, deskReport }.ToAsyncEnumerable());
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetUntweeted();
+
+        // Assert
+        result.Select(x => x.Episode.Id).Should().Equal(deskReport.Id);
+    }
+
+    [Fact(DisplayName =
+        "When a recently released show's organisation is removed, then none of its reports are candidates and the organisation's reports are not read, because a removed organisation removes its shows' reports.")]
+    public async Task removed_organisation_of_a_recent_show_yields_nothing()
+    {
+        // Arrange
+        var (organisation, show, report) = CreateShowNewsReport();
+        organisation.Removed = true;
+        SetupShowReportCatalogue(organisation, show, report, organisationIsRecent: false, showIsRecent: true);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var result = await sut.GetUntweeted();
+
+        // Assert
+        result.Should().BeEmpty();
+        _mocker.GetMock<INewsReportRepository>().Verify(
+            x => x.GetByNewsOrganisationId(organisation.Id, It.IsAny<Expression<Func<NewsReport, bool>>>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When a show's report is marked tweeted, then the report is found through the show's organisation and saved with the tweet id, because the projection's parent id is the show id and the report lives in its organisation's partition.")]
+    public async Task mark_tweeted_saves_a_show_report_through_the_shows_organisation()
+    {
+        // Arrange
+        var tweetId = _fixture.Create<string>();
+        var (organisation, show, report) = CreateShowNewsReport();
+        var item = CatalogueParentKindMapper.ToPostProjection(report, show);
+        NewsReport? saved = null;
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(x => x.GetNewsShow(show.Id))
+            .ReturnsAsync(show);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetNewsReport(organisation.Id, report.Id))
+            .ReturnsAsync(report);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.Save(It.IsAny<NewsReport>()))
+            .Callback<NewsReport>(x => saved = x)
+            .Returns(Task.CompletedTask);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        await sut.MarkTweeted(item, tweetId);
+
+        // Assert
+        saved.Should().BeSameAs(report);
+        saved!.TweetPost.Should().Be(tweetId);
+    }
+
+    [Fact(DisplayName =
+        "When a show's report is marked posted to Bluesky and the show row is gone, then the report is found by id and saved with the AT URI, because the post is already live and a miss would repost on the next run.")]
+    public async Task mark_bluesky_posted_saves_a_show_report_when_the_show_row_is_missing()
+    {
+        // Arrange
+        var atUri = "at://did:plc:" + _fixture.Create<string>();
+        var (_, show, report) = CreateShowNewsReport();
+        var item = CatalogueParentKindMapper.ToPostProjection(report, show);
+        NewsReport? saved = null;
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetBy(It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .ReturnsAsync(report);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.Save(It.IsAny<NewsReport>()))
+            .Callback<NewsReport>(x => saved = x)
+            .Returns(Task.CompletedTask);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        await sut.MarkBlueskyPosted(item, atUri);
+
+        // Assert
+        saved.Should().BeSameAs(report);
+        saved!.BlueskyPost.Should().Be(atUri);
+    }
+
+    [Fact(DisplayName =
+        "When ignored and removed are cleared on a show's report, then the report is found through the show and saved with both false, because curator publish unblocks a show report the same way as any other.")]
+    public async Task clear_ignored_and_removed_saves_a_show_report()
+    {
+        // Arrange
+        var (organisation, show, report) = CreateShowNewsReport();
+        report.Ignored = true;
+        report.Removed = true;
+        var item = CatalogueParentKindMapper.ToPostProjection(report, show);
+        NewsReport? saved = null;
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(x => x.GetNewsShow(show.Id))
+            .ReturnsAsync(show);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetNewsReport(organisation.Id, report.Id))
+            .ReturnsAsync(report);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.Save(It.IsAny<NewsReport>()))
+            .Callback<NewsReport>(x => saved = x)
+            .Returns(Task.CompletedTask);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        await sut.ClearIgnoredAndRemoved(item);
+
+        // Assert
+        saved.Should().BeSameAs(report);
+        saved!.Ignored.Should().BeFalse();
+        saved.Removed.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When a desk report is marked tweeted, then it is read from its organisation's partition and no show or id-only lookup is made, because the fallback is only for a projection whose parent is a show.")]
+    public async Task mark_tweeted_on_a_desk_report_does_not_look_up_a_show()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        var item = CatalogueParentKindMapper.ToPostProjection(report, organisation);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetNewsReport(organisation.Id, report.Id))
+            .ReturnsAsync(report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        await sut.MarkTweeted(item, null);
+
+        // Assert
+        report.Tweeted.Should().BeTrue();
+        _mocker.GetMock<INewsShowRepository>().Verify(x => x.GetNewsShow(It.IsAny<Guid>()), Times.Never);
+        _mocker.GetMock<INewsReportRepository>()
+            .Verify(x => x.GetBy(It.IsAny<Expression<Func<NewsReport, bool>>>()), Times.Never);
+    }
+
     private static Film CopyFilm(Film source)
     {
         var copy = new Film(source.Name) { Id = source.Id, OldTweeted = source.OldTweeted, TweetPost = source.TweetPost };
@@ -1013,5 +1591,273 @@ public class CatalogueSocialPostRules
         // Assert
         filmItem.Episode.TweetPost.Should().Be(film.TweetPost);
         tvItem.Episode.TweetPost.Should().Be(tvEpisode.TweetPost);
+    }
+
+    // ---- #1674: streaming-only TV episodes, news reports and films --------------------------
+
+    private static readonly Uri MaxUrl = new("https://play.max.com/show/synthetic-streaming-only");
+    private static readonly Uri DiscoveryPlusUrl = new("https://www.discoveryplus.com/show/synthetic-streaming-only");
+
+    /// <summary>Leaves only HBO Max and Discovery+ links: no YouTube, Spotify or Apple, the shape of a streaming-only release.</summary>
+    private static Dictionary<string, ServiceLink> StreamingOnlyServices() =>
+        new()
+        {
+            ["hboMax"] = new() { Url = MaxUrl },
+            ["discoveryPlus"] = new() { Url = DiscoveryPlusUrl }
+        };
+
+    private void SetupTvOnlyCatalogue(TvShow show, params TvShowEpisode[] episodes)
+    {
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .Returns(() => new[] { show }.ToAsyncEnumerable());
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(x => x.GetByTvShowId(show.Id, It.IsAny<Expression<Func<TvShowEpisode, bool>>>()))
+            .Returns(() => episodes.ToAsyncEnumerable());
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
+            .Returns(() => Array.Empty<NewsOrganisation>().ToAsyncEnumerable());
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns(() => Array.Empty<Film>().ToAsyncEnumerable());
+    }
+
+    private void SetupFilmOnlyCatalogue(Film film)
+    {
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .Returns(() => Array.Empty<TvShow>().ToAsyncEnumerable());
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
+            .Returns(() => Array.Empty<NewsOrganisation>().ToAsyncEnumerable());
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns(() => new[] { film }.ToAsyncEnumerable());
+    }
+
+    [Fact(DisplayName =
+        "When a recent unposted TV episode has only streaming URLs (Max and Discovery+, no YouTube or Spotify), then GetUntweeted and GetBlueskyReady both select it, because catalogue playables are postable with any watch/listen URL (#1674).")]
+    public async Task streaming_only_tv_episode_is_selected_for_tweet_and_bluesky()
+    {
+        // Arrange
+        var (show, tvEpisode) = CreateTvEpisode();
+        tvEpisode.Services = StreamingOnlyServices();
+        SetupTvOnlyCatalogue(show, tvEpisode);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(tvEpisode.Id);
+        tweet[0].ContentKind.Should().Be("TvShowEpisode");
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(tvEpisode.Id);
+        bluesky[0].ContentKind.Should().Be("TvShowEpisode");
+    }
+
+    [Fact(DisplayName =
+        "When a recent unposted news report has only streaming URLs (Max and Discovery+, no YouTube or Spotify), then GetUntweeted and GetBlueskyReady both select it, because catalogue playables are postable with any watch/listen URL (#1674).")]
+    public async Task streaming_only_news_report_is_selected_for_tweet_and_bluesky()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        report.Services = StreamingOnlyServices();
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(report.Id);
+        tweet[0].ContentKind.Should().Be("NewsReport");
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(report.Id);
+        bluesky[0].ContentKind.Should().Be("NewsReport");
+    }
+
+    [Fact(DisplayName =
+        "When a recent unposted film has only streaming URLs (Max and Discovery+, no YouTube or Spotify), then GetUntweeted and GetBlueskyReady both select it, because a film is a catalogue playable (#1674).")]
+    public async Task streaming_only_film_is_selected_for_tweet_and_bluesky()
+    {
+        // Arrange
+        var film = CreateFilm();
+        film.Services = StreamingOnlyServices();
+        SetupFilmOnlyCatalogue(film);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
+        tweet[0].ContentKind.Should().Be("Film");
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
+        bluesky[0].ContentKind.Should().Be("Film");
+    }
+
+    [Fact(DisplayName =
+        "When a streaming-only TV episode is removed, ignored, already tweeted, already posted to Bluesky or outside the days window, then it is not selected, because the existing holds still apply (#1674).")]
+    public async Task streaming_only_tv_episode_keeps_every_hold()
+    {
+        // Arrange
+        var (show, removed) = CreateTvEpisode();
+        removed.Removed = true;
+        var ignored = CreateTvEpisode().Episode;
+        ignored.Ignored = true;
+        var tweeted = CreateTvEpisode().Episode;
+        tweeted.TweetPost = "1850000000000000201";
+        var blueskyPosted = CreateTvEpisode().Episode;
+        blueskyPosted.BlueskyPost = "at://did:plc:synthetic/app.bsky.feed.post/streaming";
+        var stale = CreateTvEpisode().Episode;
+        stale.SetRelease(CatalogueRelease.FromDateTimeUtc(DomainTestFixture.UtcDaysAgo(20)));
+        var all = new[] { removed, ignored, tweeted, blueskyPosted, stale };
+        foreach (var episode in all)
+        {
+            episode.Services = StreamingOnlyServices();
+        }
+
+        SetupTvOnlyCatalogue(show, all);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Select(x => x.Episode.Id).Should().Equal(blueskyPosted.Id);
+        bluesky.Select(x => x.Episode.Id).Should().Equal(tweeted.Id);
+    }
+
+    [Fact(DisplayName =
+        "When a streaming-only TV episode is tweeted, then the post links the streaming service and ends with the /tv site link, because the preferred watch URL is not assumed to be YouTube or Spotify (#1674).")]
+    public async Task streaming_only_tv_tweet_links_the_streaming_url_and_the_site()
+    {
+        // Arrange
+        var (show, tvEpisode) = CreateTvEpisode();
+        tvEpisode.Services = StreamingOnlyServices();
+        var item = CatalogueParentKindMapper.ToPostProjection(tvEpisode, show);
+        var siteLink = CataloguePlayableSiteLink.For(item);
+        var sut = _mocker.CreateInstance<TweetBuilder>();
+
+        // Act
+        var tweet = await sut.BuildTweet(item, siteLink);
+
+        // Assert
+        var lines = Lines(tweet);
+        lines[0].Should().Be($"\"{tvEpisode.Title}\"");
+        tweet.Should().Contain(MaxUrl.ToString());
+        lines[^1].Should().Be(siteLink.AbsoluteUri);
+    }
+
+    [Fact(DisplayName =
+        "When a streaming-only news report is posted to Bluesky, then the card links the streaming service as Other and the text carries the /news site link, because the preferred watch URL is not assumed to be YouTube or Spotify (#1674).")]
+    public async Task streaming_only_news_bluesky_post_cards_the_streaming_url()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        report.Services = StreamingOnlyServices();
+        var item = CatalogueParentKindMapper.ToPostProjection(report, organisation);
+        var siteLink = CataloguePlayableSiteLink.For(item);
+        var sut = _mocker.CreateInstance<BlueskyEmbedCardPostFactory>();
+
+        // Act
+        var post = await sut.Create(item, siteLink);
+
+        // Assert
+        post.Url.Should().Be(MaxUrl);
+        post.UrlService.Should().Be(Service.Other);
+        Lines(post.Text).Should().Contain(siteLink.AbsoluteUri);
+    }
+
+    // ---- #1898: state carried by an attach keeps the hourly jobs off the target ------------------------
+
+    private Episode CreatePostedSourceEpisode()
+    {
+        var podcast = _fixture.CreatePodcast();
+        var source = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        source.Posted = true;
+        source.TweetPost = _fixture.CreateTitle();
+        source.BlueskyPost = _fixture.CreateTitle();
+        return source;
+    }
+
+    [Fact(DisplayName =
+        "When a TV episode takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task tv_episode_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var (show, tvEpisode) = CreateTvEpisode();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), tvEpisode);
+        SetupTvOnlyCatalogue(show, tvEpisode);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a news report takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task news_report_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var (organisation, report) = CreateNewsReport();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), report);
+        SetupNewsReportOnlyCatalogue(organisation, report);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a film takes the state of an already tweeted and Bluesky-posted episode (#1898), then neither GetUntweeted nor GetBlueskyReady selects it, because the carried state stops the hourly jobs posting the same video again.")]
+    public async Task film_with_carried_state_is_not_a_tweet_or_bluesky_candidate()
+    {
+        // Arrange
+        var film = CreateFilm();
+        PostStateCarry.Carry(CreatePostedSourceEpisode(), film);
+        SetupFilmOnlyCatalogue(film);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().BeEmpty();
+        bluesky.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When a film takes the state of an episode that was never posted (#1898), then it is still a tweet and Bluesky candidate inside the window, because nothing is carried when nothing was posted.")]
+    public async Task film_taking_an_unposted_episode_stays_a_candidate()
+    {
+        // Arrange
+        var film = CreateFilm();
+        var unposted = _fixture.CreateStoredEpisodeWithYouTubeOnly(_fixture.CreatePodcast());
+        PostStateCarry.Carry(unposted, film);
+        SetupFilmOnlyCatalogue(film);
+        var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
+
+        // Act
+        var tweet = await sut.GetUntweeted();
+        var bluesky = await sut.GetBlueskyReady();
+
+        // Assert
+        tweet.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
+        bluesky.Should().ContainSingle().Which.Episode.Id.Should().Be(film.Id);
     }
 }

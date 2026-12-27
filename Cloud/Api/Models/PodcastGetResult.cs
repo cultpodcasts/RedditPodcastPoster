@@ -13,4 +13,5 @@ public enum PodcastGetStatus
 public record PodcastGetResult(
     PodcastGetStatus Status,
     Podcast? Podcast = null,
-    IEnumerable<Guid>? AmbiguousPodcasts = null);
+    IEnumerable<Guid>? AmbiguousPodcasts = null,
+    bool HasBbcSoundsEpisode = false);

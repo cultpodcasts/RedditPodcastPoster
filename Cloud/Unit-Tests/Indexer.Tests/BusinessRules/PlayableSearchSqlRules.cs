@@ -121,6 +121,14 @@ public class PlayableSearchSqlRules
         sql.Should().Contain(" as spotifyId");
         sql.Should().Contain(" as appleId");
         sql.Should().Contain(" as podcastAppleId");
+        sql.Should().Contain("c.imdbId as imdbId");
+        sql.Should().Contain("c.tmdbId as tmdbId");
+        sql.Should().Contain("c.tvdbId as tvdbId");
+        sql.Should().Contain("c.seriesImdbId as seriesImdbId");
+        sql.Should().Contain("c.seriesTmdbId as seriesTmdbId");
+        sql.Should().Contain("c.seriesTvdbId as seriesTvdbId");
+        sql.Should().Contain(" as youTubeAlternates");
+        sql.Should().Contain("c.additionalYouTube");
         sql.Should().Contain("c.services.");
         sql.Should().Contain("?? \"\"");
         sql.Should().Contain("\u2026");
@@ -161,6 +169,58 @@ public class PlayableSearchSqlRules
             sql.Should().Contain("c.services.apple.url");
             sql.Should().NotContain("c.ids.");
         }
+    }
+
+    [Fact(DisplayName =
+        "Sibling search SQL projects newsShowId and newsShowName for news reports so the pull indexer writes the show " +
+        "hub filter, and omits both for TV episodes because only news reports can sit under a show (#1616 slice 4).")]
+    public void sibling_sql_projects_show_fields_for_news_only()
+    {
+        // Arrange
+        var keys = StreamingServiceCatalog.SearchEncodedKeys;
+        var images = StreamingServiceCatalog.ImageCoalesceOrder;
+
+        // Act
+        var news = PlayableSearchSql.SiblingQuery(
+            new PlayableSearchSql.SiblingProjection(
+                SearchContentKind.NewsReport, "c.title", "c.newsOrganisationName", IncludeSeries: true,
+                NewsShowIdExpression: "c.newsShowId", NewsShowNameExpression: "c.newsShowName"),
+            keys,
+            images);
+        var tv = PlayableSearchSql.SiblingQuery(
+            new PlayableSearchSql.SiblingProjection(
+                SearchContentKind.TvShowEpisode, "c.title", "c.tvShowName", IncludeSeries: true),
+            keys,
+            images);
+
+        // Assert
+        news.Should().Contain("c.newsShowId as newsShowId");
+        news.Should().Contain("c.newsShowName as newsShowName");
+        tv.Should().NotContain("newsShowId");
+        tv.Should().NotContain("newsShowName");
+    }
+
+    [Theory(DisplayName =
+        "Sibling search SQL throws when exactly one of the news-show id and name expressions is set, because " +
+        "projecting a half pair would silently drop both columns and remove the show filter from the pull index.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void sibling_sql_rejects_a_half_set_show_pair(bool onlyIdSet)
+    {
+        // Arrange
+        var projection = new PlayableSearchSql.SiblingProjection(
+            SearchContentKind.NewsReport, "c.title", "c.newsOrganisationName", IncludeSeries: true,
+            NewsShowIdExpression: onlyIdSet ? "c.newsShowId" : null,
+            NewsShowNameExpression: onlyIdSet ? null : "c.newsShowName");
+
+        // Act
+        var build = () => PlayableSearchSql.SiblingQuery(
+            projection,
+            StreamingServiceCatalog.SearchEncodedKeys,
+            StreamingServiceCatalog.ImageCoalesceOrder);
+
+        // Assert
+        build.Should().Throw<ArgumentException>().WithMessage("*NewsShowIdExpression*NewsShowNameExpression*");
     }
 
     [Fact(DisplayName =

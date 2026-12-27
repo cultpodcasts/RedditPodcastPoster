@@ -203,7 +203,8 @@ public class StreamingScraperUrlMembershipLookupRules
                          or StreamingScraperProvider.Ard
                          or StreamingScraperProvider.CanalPlus
                          or StreamingScraperProvider.AbcIview
-                         or StreamingScraperProvider.CbcGem))
+                         or StreamingScraperProvider.CbcGem
+                         or StreamingScraperProvider.AbcListen))
         {
             data.Add(canonical);
         }

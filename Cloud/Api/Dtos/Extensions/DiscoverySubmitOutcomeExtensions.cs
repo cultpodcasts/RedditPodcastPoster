@@ -12,6 +12,7 @@ public static class DiscoverySubmitOutcomeExtensions
         EpisodeId = item.EpisodeId,
         Message = item.Message,
         EpisodeName = item.EpisodeName,
-        ShowName = item.ShowName
+        ShowName = item.ShowName,
+        StagedSubmissionId = item.StagedSubmissionId
     };
 }

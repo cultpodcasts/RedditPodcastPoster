@@ -16,4 +16,11 @@ public interface IShortnerService
     /// episode became a film trailer). Writes the record even when one exists, keeping the episode's share metadata.
     /// </summary>
     Task<WriteResult> Redirect(PodcastEpisode podcastEpisode, string sitePath);
+
+    /// <summary>
+    /// Writes the episode's own short-link record (<c>{podcast}/{episodeId}</c>) unconditionally: overwrites a
+    /// <see cref="Redirect"/> left by an attach, and re-creates a record an attach deleted. Unlike
+    /// <see cref="Write(PodcastEpisode, bool)"/>, which leaves an existing record unchanged (#1876).
+    /// </summary>
+    Task<WriteResult> Restore(PodcastEpisode podcastEpisode);
 }

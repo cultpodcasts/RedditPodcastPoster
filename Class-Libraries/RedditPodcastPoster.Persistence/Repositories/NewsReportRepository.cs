@@ -6,6 +6,10 @@ using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Diagnostics;
+
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class NewsReportRepository(
@@ -30,6 +34,40 @@ public class NewsReportRepository(
     public Task<ETagged<NewsReport>?> GetNewsReportWithETag(Guid newsOrganisationId, Guid reportId) =>
         CataloguePlayableFieldPatchOperations.ReadWithETag<NewsReport>(
             container, reportId.ToString(), ToPartitionKey(newsOrganisationId));
+    public async Task<bool> TryReplace(NewsReport report, string etag)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(etag);
+        if (report.Id == Guid.Empty || report.NewsOrganisationId == Guid.Empty)
+        {
+            throw new ArgumentException("NewsReport Id and NewsOrganisationId must be set before replace.");
+        }
+
+        try
+        {
+            var stored = await StoredDocument.Read(container, report.Id.ToString(), ToPartitionKey(report.NewsOrganisationId));
+            if (StoredDocument.Matches(stored, report, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(report.Id);
+                return true;
+            }
+
+            var response = await container.ReplaceItemAsync(
+                report,
+                report.Id.ToString(),
+                ToPartitionKey(report.NewsOrganisationId),
+                new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.Record(report.Id, response?.RequestCharge ?? 0);
+            return true;
+        }
+        catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
+                                             or HttpStatusCode.NotFound)
+        {
+            logger.LogWarning(
+                "{method}: news report '{ReportId}' changed or was deleted since it was read ({status}).",
+                nameof(TryReplace), report.Id, ex.StatusCode);
+            return false;
+        }
+    }
 
     public Task<CataloguePlayablePatchOutcome> PatchFields(
         Guid newsOrganisationId,
@@ -65,6 +103,25 @@ public class NewsReportRepository(
                 "{method}: error counting news reports by org-id '{OrgId}'.",
                 nameof(Count),
                 newsOrganisationId));
+    }
+
+    public Task<int> CountByNewsShowId(Guid newsOrganisationId, Guid newsShowId)
+    {
+        var iterator = container.GetItemQueryIterator<int>(
+            new QueryDefinition(
+                    "SELECT VALUE COUNT(1) FROM c WHERE c.newsOrganisationId = @orgId AND c.newsShowId = @newsShowId")
+                .WithParameter("@orgId", newsOrganisationId.ToString())
+                .WithParameter("@newsShowId", newsShowId.ToString()),
+            requestOptions: new QueryRequestOptions { PartitionKey = ToPartitionKey(newsOrganisationId) });
+
+        return CatalogueFeed.Count(
+            iterator,
+            ex => logger.LogError(
+                ex,
+                "{method}: error counting news reports by org-id '{OrgId}' and news-show-id '{NewsShowId}'.",
+                nameof(CountByNewsShowId),
+                newsOrganisationId,
+                newsShowId));
     }
 
     public IAsyncEnumerable<NewsReport> GetByNewsOrganisationId(Guid newsOrganisationId)
@@ -108,7 +165,15 @@ public class NewsReportRepository(
             throw new ArgumentException("NewsReport Id and NewsOrganisationId must be set before save.");
         }
 
-        await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
+        var stored = await StoredDocument.Read(container, report.Id.ToString(), ToPartitionKey(report.NewsOrganisationId));
+        if (StoredDocument.Matches(stored, report))
+        {
+            PlayableWriteProbe.RecordSkipped(report.Id);
+            return;
+        }
+
+        var response = await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
+        PlayableWriteProbe.Record(report.Id, response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<NewsReport> reports)
@@ -121,7 +186,15 @@ public class NewsReportRepository(
 
     public async Task Delete(Guid newsOrganisationId, Guid reportId)
     {
-        await container.DeleteItemAsync<NewsReport>(reportId.ToString(), ToPartitionKey(newsOrganisationId));
+        try
+        {
+            await container.DeleteItemAsync<NewsReport>(reportId.ToString(), ToPartitionKey(newsOrganisationId));
+        }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            // Idempotent (as NewsOrganisationRepository.Delete): a row already gone, e.g. a throttled delete that
+            // landed before its retry, is the outcome the caller asked for.
+        }
     }
 
     public async Task<NewsReport?> GetBy(Expression<Func<NewsReport, bool>> selector)

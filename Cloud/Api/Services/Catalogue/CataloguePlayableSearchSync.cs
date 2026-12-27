@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer;
@@ -31,20 +32,22 @@ namespace Api.Services.Catalogue;
 /// </summary>
 public class CataloguePlayableSearchSync(
     IPlayableSearchDocumentSwap searchUpload,
+    ID1SearchSyncClient d1SearchSync,
     EpisodeSearchIndexCleanup searchIndexCleanup,
     IShortnerService shortnerService,
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ILogger<CataloguePlayableSearchSync> logger)
 {
     public async Task<EntitySearchIndexerResponse?> AfterSave(
         NewsReport report,
         PodcastEpisode shortLinkTarget,
         bool removedByChange,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool youTubeAlternatesCleared = false)
     {
         var organisation = await newsOrganisationRepository.GetNewsOrganisation(report.NewsOrganisationId);
-        bool excluded;
         if (organisation is null)
         {
             // Fail-open to denorm so orphans still push when ParentRemoved says eligible; warn so a
@@ -52,19 +55,38 @@ public class CataloguePlayableSearchSync(
             logger.LogWarning(
                 "CataloguePlayableSearchSyncParentMiss: GetNewsOrganisation returned null for {OrganisationId} on report {ReportId}; falling back to denormalised ParentRemoved eligibility.",
                 report.NewsOrganisationId, report.Id);
-            excluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(report);
         }
-        else
+
+        NewsShow? show = null;
+        if (report.NewsShowId is { } showId)
         {
-            excluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, report);
+            show = await newsShowRepository.GetNewsShow(showId);
+            if (show is null)
+            {
+                logger.LogWarning(
+                    "CataloguePlayableSearchSyncParentMiss: GetNewsShow returned null for {NewsShowId} on report {ReportId}; falling back to organisation and denormalised ParentRemoved eligibility.",
+                    showId, report.Id);
+            }
         }
+
+        var excluded = CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, show, report);
 
         return await AfterSave(
             report.Id,
             report.NewsOrganisationName ?? string.Empty,
             removedByChange,
             excluded,
-            () => CataloguePlayableSearchDocument.For(report),
+            () =>
+            {
+                var document = CataloguePlayableSearchDocument.For(report);
+                if (youTubeAlternatesCleared && document.YouTubeAlternates is null)
+                {
+                    document.YouTubeAlternates = [];
+                }
+
+                return document;
+            },
+            () => D1SearchDocuments.For(report),
             shortLinkTarget,
             cancellationToken);
     }
@@ -73,7 +95,8 @@ public class CataloguePlayableSearchSync(
         TvShowEpisode episode,
         PodcastEpisode shortLinkTarget,
         bool removedByChange,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool youTubeAlternatesCleared = false)
     {
         var show = await tvShowRepository.GetTvShow(episode.TvShowId);
         bool excluded;
@@ -94,7 +117,17 @@ public class CataloguePlayableSearchSync(
             episode.TvShowName ?? string.Empty,
             removedByChange,
             excluded,
-            () => CataloguePlayableSearchDocument.For(episode),
+            () =>
+            {
+                var document = CataloguePlayableSearchDocument.For(episode);
+                if (youTubeAlternatesCleared && document.YouTubeAlternates is null)
+                {
+                    document.YouTubeAlternates = [];
+                }
+
+                return document;
+            },
+            () => D1SearchDocuments.For(episode),
             shortLinkTarget,
             cancellationToken);
     }
@@ -104,12 +137,17 @@ public class CataloguePlayableSearchSync(
     /// keep pushing before the index has the field), and merge-or-upload ignores an omitted field, so this sends
     /// <c>[]</c> to clear the stale list.
     /// </param>
+    /// <param name="youTubeAlternatesCleared">
+    /// True when the edit removed the film's last additional YouTube upload. Same merge-or-upload rule as
+    /// <paramref name="trailersCleared"/>: send <c>[]</c> so the stale list is cleared (RPP #1411).
+    /// </param>
     public Task<EntitySearchIndexerResponse?> AfterSave(
         Film film,
         PodcastEpisode shortLinkTarget,
         bool removedByChange,
         CancellationToken cancellationToken,
-        bool trailersCleared = false) =>
+        bool trailersCleared = false,
+        bool youTubeAlternatesCleared = false) =>
         AfterSave(
             film.Id,
             film.Name,
@@ -123,8 +161,14 @@ public class CataloguePlayableSearchSync(
                     document.Trailers = [];
                 }
 
+                if (youTubeAlternatesCleared && document.YouTubeAlternates is null)
+                {
+                    document.YouTubeAlternates = [];
+                }
+
                 return document;
             },
+            () => D1SearchDocuments.For(film),
             shortLinkTarget,
             cancellationToken);
 
@@ -147,10 +191,22 @@ public class CataloguePlayableSearchSync(
 
         try
         {
-            var excluded = changed.Where(x => ShouldExcludeAfterIndex(parent, x))
+            NewsOrganisation? newsShowOrganisation = null;
+            if (parent is NewsShow newsShow)
+            {
+                newsShowOrganisation = await newsOrganisationRepository.GetNewsOrganisation(newsShow.NewsOrganisationId);
+                if (newsShowOrganisation is null)
+                {
+                    logger.LogWarning(
+                        "CataloguePlayableSearchSyncParentMiss: GetNewsOrganisation returned null for {OrganisationId} on news show {NewsShowId} after index.",
+                        newsShow.NewsOrganisationId, newsShow.Id);
+                }
+            }
+
+            var excluded = changed.Where(x => ShouldExcludeAfterIndex(parent, x, newsShowOrganisation))
                 .Select(x => x.Id)
                 .ToList();
-            var documents = changed.Where(x => !ShouldExcludeAfterIndex(parent, x))
+            var documents = changed.Where(x => !ShouldExcludeAfterIndex(parent, x, newsShowOrganisation))
                 .Select(ToSearchDocument)
                 .ToList();
             var succeeded = true;
@@ -169,6 +225,8 @@ public class CataloguePlayableSearchSync(
                 }
 
                 succeeded &= pushed;
+                await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(AfterIndex),
+                    changed.Where(x => !excluded.Contains(x.Id)).Select(ToD1Document).ToList());
             }
 
             return new EntitySearchIndexerResponse
@@ -183,15 +241,28 @@ public class CataloguePlayableSearchSync(
         }
     }
 
-    private static bool ShouldExcludeAfterIndex(Publisher parent, Playable playable) =>
+    private static bool ShouldExcludeAfterIndex(
+        Publisher parent,
+        Playable playable,
+        NewsOrganisation? newsShowOrganisation) =>
         (parent, playable) switch
         {
             (TvShow show, TvShowEpisode episode) =>
                 CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(show, episode),
             (NewsOrganisation organisation, NewsReport report) =>
                 CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(organisation, report),
+            (NewsShow show, NewsReport report) =>
+                CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(newsShowOrganisation, show, report),
             _ => CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(playable)
         };
+
+    private static D1SearchDocument ToD1Document(Playable playable) => playable switch
+    {
+        TvShowEpisode episode => D1SearchDocuments.For(episode),
+        NewsReport report => D1SearchDocuments.For(report),
+        _ => throw new ArgumentOutOfRangeException(nameof(playable), playable.GetType().Name,
+            "Only TV episodes and news reports are indexed on demand.")
+    };
 
     private static EpisodeSearchRecord ToSearchDocument(Playable playable) => playable switch
     {
@@ -201,6 +272,29 @@ public class CataloguePlayableSearchSync(
             "Only TV episodes and news reports are indexed on demand.")
     };
 
+    /// <summary>
+    /// After a hard delete from Cosmos: remove the search document and short-link record (same cleanup as
+    /// <c>removed=true</c> on edit). Failures are logged and swallowed so the Cosmos delete is not rolled back.
+    /// </summary>
+    public async Task AfterHardDelete(
+        Guid id,
+        string parentName,
+        PodcastEpisode shortLinkTarget,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await searchIndexCleanup.DeleteSearchEntry(parentName, id, cancellationToken);
+            await DeleteShortLink(id, shortLinkTarget);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "Cosmos delete succeeded for '{id}' of '{parentName}' but the search or short-link cleanup failed.",
+                id, parentName);
+        }
+    }
+
     /// <returns>The indexer state when a document was pushed; null when the step deleted (or failed before pushing).</returns>
     private async Task<EntitySearchIndexerResponse?> AfterSave(
         Guid id,
@@ -208,6 +302,7 @@ public class CataloguePlayableSearchSync(
         bool removedByChange,
         bool excluded,
         Func<EpisodeSearchRecord> document,
+        Func<D1SearchDocument> d1Document,
         PodcastEpisode shortLinkTarget,
         CancellationToken cancellationToken)
     {
@@ -228,6 +323,8 @@ public class CataloguePlayableSearchSync(
             }
 
             var pushed = await searchUpload.UploadAsync([document()], cancellationToken);
+            // D1 is pushed whatever Azure answered: Cosmos is the source of truth (#2132).
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(AfterSave), [d1Document()]);
             if (!pushed)
             {
                 logger.LogError("Failed to push search document '{id}' of '{parentName}' after a catalogue edit.", id,

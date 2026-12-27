@@ -21,7 +21,7 @@ public class GetPodcastHandler(
         return result.Status switch
         {
             PodcastGetStatus.Found =>
-                await ctx.Ok(result.Podcast!.ToDto(), c),
+                await ctx.Ok(result.Podcast!.ToDto(result.HasBbcSoundsEpisode), c),
             PodcastGetStatus.NotFound =>
                 await ctx.NotFound(ApiErrorResponse.Failure("Unable to retrieve podcast"), c),
             PodcastGetStatus.Conflict when result.AmbiguousPodcasts != null =>

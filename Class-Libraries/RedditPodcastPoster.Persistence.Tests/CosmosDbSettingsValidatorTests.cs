@@ -156,6 +156,21 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("NewsOrganisationsContainer");
     }
 
+    [Fact(DisplayName = "Fails when NewsShowsContainer is blank")]
+    public void Fails_when_NewsShowsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.NewsShowsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("NewsShowsContainer");
+    }
+
     [Fact(DisplayName = "Fails when NewsReportsContainer is blank")]
     public void Fails_when_NewsReportsContainer_is_blank()
     {
@@ -259,6 +274,8 @@ public class CosmosDbSettingsValidatorTests
         // Assert
         result.Failed.Should().BeTrue();
         result.FailureMessage.Should().Contain("LookUpsContainer");
+        result.FailureMessage.Should().Contain("dotnet user-secrets");
+        result.FailureMessage.Should().Contain("secrets.json");
     }
 
     [Fact(DisplayName = "Fails when FileKeyClaimsContainer is blank")]
@@ -306,6 +323,177 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("PushSubscriptionsContainer");
     }
 
+    [Fact(DisplayName = "Fails when EpisodeLookupMissesContainer is blank")]
+    public void Fails_when_EpisodeLookupMissesContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.EpisodeLookupMissesContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("EpisodeLookupMissesContainer");
+    }
+
+    [Fact(DisplayName = "Fails when ParentKindTransferJobsContainer is blank")]
+    public void Fails_when_ParentKindTransferJobsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.ParentKindTransferJobsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("ParentKindTransferJobsContainer");
+        result.FailureMessage.Should().Contain("cosmosdb__ParentKindTransferJobsContainer");
+    }
+
+    [Fact(DisplayName =
+        "Succeeds when StagedSubmissionsContainer is not configured and defaults to StagedSubmissions, because the " +
+        "staged-submission code ships before the app setting exists (#1678).")]
+    public void Succeeds_when_StagedSubmissionsContainer_is_not_configured()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.StagedSubmissionsContainer.Should().Be("StagedSubmissions");
+    }
+
+    [Fact(DisplayName = "Fails when StagedSubmissionsContainer is set to blank")]
+    public void Fails_when_StagedSubmissionsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.StagedSubmissionsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("StagedSubmissionsContainer");
+        result.FailureMessage.Should().Contain("cosmosdb__StagedSubmissionsContainer");
+    }
+
+    [Fact(DisplayName =
+        "Succeeds when StagedSubmissionClaimsContainer is not configured and defaults to StagedSubmissionClaims, " +
+        "because the claim code ships before the app setting exists (#1698).")]
+    public void Succeeds_when_StagedSubmissionClaimsContainer_is_not_configured()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.StagedSubmissionClaimsContainer.Should().Be("StagedSubmissionClaims");
+    }
+
+    [Fact(DisplayName = "Fails when StagedSubmissionClaimsContainer is set to blank")]
+    public void Fails_when_StagedSubmissionClaimsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.StagedSubmissionClaimsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("cosmosdb__StagedSubmissionClaimsContainer");
+    }
+
+    [Fact(DisplayName =
+        "Succeeds when BacklogConfirmJobsContainer is not configured and defaults to BacklogConfirmJobs, because the " +
+        "backlog-confirm job code ships before the app setting exists (#1668).")]
+    public void Succeeds_when_BacklogConfirmJobsContainer_is_not_configured()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.BacklogConfirmJobsContainer.Should().Be("BacklogConfirmJobs");
+    }
+
+    [Fact(DisplayName = "Fails when BacklogConfirmJobsContainer is set to blank")]
+    public void Fails_when_BacklogConfirmJobsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.BacklogConfirmJobsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("cosmosdb__BacklogConfirmJobsContainer");
+    }
+
+    [Fact(DisplayName =
+        "Succeeds when DiscoveryIdentityHoldsContainer is not configured and defaults to DiscoveryIdentityHolds, because the " +
+        "discovery identity hold code ships before the app setting exists (#1703).")]
+    public void Succeeds_when_DiscoveryIdentityHoldsContainer_is_not_configured()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.DiscoveryIdentityHoldsContainer.Should().Be("DiscoveryIdentityHolds");
+    }
+
+    [Fact(DisplayName = "Fails when DiscoveryIdentityHoldsContainer is set to blank")]
+    public void Fails_when_DiscoveryIdentityHoldsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.DiscoveryIdentityHoldsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("cosmosdb__DiscoveryIdentityHoldsContainer");
+    }
+
+    [Fact(DisplayName = "Fails when IndexPreviewHandoffsContainer is blank")]
+    public void Fails_when_IndexPreviewHandoffsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.IndexPreviewHandoffsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("IndexPreviewHandoffsContainer");
+    }
+
     private static CosmosDbSettings ValidOptions() => new()
     {
         Endpoint = "https://example.documents.azure.com:443/",
@@ -317,6 +505,7 @@ public class CosmosDbSettingsValidatorTests
         TvShowEpisodesContainer = "tvshowepisodes",
         FilmsContainer = "films",
         NewsOrganisationsContainer = "newsorganisations",
+        NewsShowsContainer = "newsshows",
         NewsReportsContainer = "newsreports",
         SubjectsContainer = "subjects",
         PeopleContainer = "people",
@@ -326,6 +515,9 @@ public class CosmosDbSettingsValidatorTests
         LookUpsContainer = "lookups",
         FileKeyClaimsContainer = "filekeyclaims",
         TitleCasingRulesContainer = "titlecasingrules",
-        PushSubscriptionsContainer = "push"
+        PushSubscriptionsContainer = "push",
+        EpisodeLookupMissesContainer = "episodelookupmisses",
+        ParentKindTransferJobsContainer = "parentkindtransferjobs",
+        IndexPreviewHandoffsContainer = "indexpreviewhandoffs"
     };
 }

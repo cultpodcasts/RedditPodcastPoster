@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.Logging;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -17,6 +18,7 @@ namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 public class UrlSubmissionHeroAutoPromoteRules
 {
     private readonly DomainTestFixture _fixture = new();
+    private readonly AutoMocker _mocker = new();
 
     [Fact(DisplayName =
         "URL submit creates an in-week episode on an always-promote podcast and persists it: promoter receives that episode id, because curated URL adds must notify hero DO the same as indexing.")]
@@ -38,7 +40,7 @@ public class UrlSubmissionHeroAutoPromoteRules
         newEpisode.Ignored = false;
         newEpisode.Removed = false;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -47,7 +49,7 @@ public class UrlSubmissionHeroAutoPromoteRules
                 Episode: newEpisode,
                 Podcast: podcast));
 
-        var heroEpisodePromoter = new Mock<IHeroEpisodePromoter>();
+        var heroEpisodePromoter = _mocker.GetMock<IHeroEpisodePromoter>();
         IReadOnlyList<Guid>? promotedIds = null;
         heroEpisodePromoter
             .Setup(x => x.PromoteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()))
@@ -99,7 +101,7 @@ public class UrlSubmissionHeroAutoPromoteRules
         newEpisode.Ignored = false;
         newEpisode.Removed = false;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -108,7 +110,7 @@ public class UrlSubmissionHeroAutoPromoteRules
                 Episode: newEpisode,
                 Podcast: podcast));
 
-        var heroEpisodePromoter = new Mock<IHeroEpisodePromoter>();
+        var heroEpisodePromoter = _mocker.GetMock<IHeroEpisodePromoter>();
         IReadOnlyList<Guid>? promotedIds = null;
         heroEpisodePromoter
             .Setup(x => x.PromoteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()))
@@ -162,7 +164,7 @@ public class UrlSubmissionHeroAutoPromoteRules
         newEpisode.Ignored = false;
         newEpisode.Removed = false;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -171,7 +173,7 @@ public class UrlSubmissionHeroAutoPromoteRules
                 Episode: newEpisode,
                 Podcast: podcast));
 
-        var heroEpisodePromoter = new Mock<IHeroEpisodePromoter>();
+        var heroEpisodePromoter = _mocker.GetMock<IHeroEpisodePromoter>();
         var logger = new CapturingLogger();
         var processor = CreateProcessor(
             podcastProcessor.Object,
@@ -223,7 +225,7 @@ public class UrlSubmissionHeroAutoPromoteRules
         newEpisode.Ignored = false;
         newEpisode.Removed = false;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -232,7 +234,7 @@ public class UrlSubmissionHeroAutoPromoteRules
                 Episode: newEpisode,
                 Podcast: podcast));
 
-        var heroEpisodePromoter = new Mock<IHeroEpisodePromoter>();
+        var heroEpisodePromoter = _mocker.GetMock<IHeroEpisodePromoter>();
         var processor = CreateProcessor(
             podcastProcessor.Object,
             podcastRepository,
@@ -278,7 +280,7 @@ public class UrlSubmissionHeroAutoPromoteRules
         enrichedEpisode.Ignored = false;
         enrichedEpisode.Removed = false;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -287,7 +289,7 @@ public class UrlSubmissionHeroAutoPromoteRules
                 Episode: enrichedEpisode,
                 Podcast: podcast));
 
-        var heroEpisodePromoter = new Mock<IHeroEpisodePromoter>();
+        var heroEpisodePromoter = _mocker.GetMock<IHeroEpisodePromoter>();
         var logger = new CapturingLogger();
         var processor = CreateProcessor(
             podcastProcessor.Object,
@@ -318,6 +320,7 @@ public class UrlSubmissionHeroAutoPromoteRules
         logger.Informations.Should().Contain(m =>
             m.StartsWith(HeroAutoPromoteLogger.MessagePrefix) &&
             m.Contains("NotCreated") &&
+            m.Contains("source=" + EpisodeCreationSource.SubmitUrl) &&
             m.Contains(enrichedEpisode.Id.ToString()) &&
             m.Contains(podcast.Id.ToString()));
     }
@@ -340,7 +343,7 @@ public class UrlSubmissionHeroAutoPromoteRules
         newEpisode.Ignored = false;
         newEpisode.Removed = false;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -349,7 +352,7 @@ public class UrlSubmissionHeroAutoPromoteRules
                 Episode: newEpisode,
                 Podcast: podcast));
 
-        var heroEpisodePromoter = new Mock<IHeroEpisodePromoter>();
+        var heroEpisodePromoter = _mocker.GetMock<IHeroEpisodePromoter>();
         var logger = new CapturingLogger();
         var processor = CreateProcessor(
             podcastProcessor.Object,
@@ -384,26 +387,27 @@ public class UrlSubmissionHeroAutoPromoteRules
             m.Contains("cutoff="));
     }
 
-    private static CategorisedItemProcessor CreateProcessor(
+    private CategorisedItemProcessor CreateProcessor(
         IPodcastProcessor podcastProcessor,
         InMemoryPodcastRepository podcastRepository,
         InMemoryEpisodeRepository episodeRepository,
         IPodcastAndEpisodeFactory? factory = null,
         IHeroEpisodePromoter? heroEpisodePromoter = null,
-        ILogger<CategorisedItem>? logger = null)
+        ILogger<HeroAutoPromote>? logger = null)
     {
-        factory ??= new Mock<IPodcastAndEpisodeFactory>().Object;
-        heroEpisodePromoter ??= new Mock<IHeroEpisodePromoter>().Object;
+        factory ??= _mocker.GetMock<IPodcastAndEpisodeFactory>().Object;
+        heroEpisodePromoter ??= _mocker.GetMock<IHeroEpisodePromoter>().Object;
         return new CategorisedItemProcessor(
             podcastProcessor,
             podcastRepository,
             episodeRepository,
             factory,
             heroEpisodePromoter,
-            logger ?? NullLogger<CategorisedItem>.Instance);
+            NullLogger<CategorisedItem>.Instance,
+            logger ?? NullLogger<HeroAutoPromote>.Instance);
     }
 
-    private sealed class CapturingLogger : ILogger<CategorisedItem>
+    private sealed class CapturingLogger : ILogger<HeroAutoPromote>
     {
         public List<string> Informations { get; } = [];
 

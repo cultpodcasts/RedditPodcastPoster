@@ -4,6 +4,7 @@ using RedditPodcastPoster.ContentPublisher.Publishers;
 using RedditPodcastPoster.Discovery.Services;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Services.Discovery;
@@ -13,6 +14,7 @@ public class DiscoveryResultsService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
+    INewsShowRepository newsShowRepository,
     ITvShowRepository tvShowRepository,
     INewsReportRepository newsReportRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
@@ -25,8 +27,11 @@ public class DiscoveryResultsService(
         logger.LogInformation("{Method} initiated. IncludeHidden={IncludeHidden}.", nameof(Get), includeHidden);
         var documents = await discoveryResultsRepository.GetAllUnprocessed().ToListAsync(c);
         logger.LogInformation("{Method} obtained unprocessed documents.", nameof(Get));
+        // #1892/#1910: a YouTube-sourced 📱 mobile-version title is never offered to the curator, hidden or not (filtered before the
+        // deduplicator so a plain-titled twin of the same release is the one that survives).
         var allResults = discoveryResultDeduplicator.Deduplicate(
-            documents.SelectMany(x => x.DiscoveryResults));
+            documents.SelectMany(x => x.DiscoveryResults)
+                .Where(x => !MobileVersionTitle.AppliesTo(x)));
         var hiddenCount = allResults.Count(x => x.AutoHidden);
         var visibleResults = includeHidden
             ? allResults
@@ -52,11 +57,12 @@ public class DiscoveryResultsService(
     {
         var podcastIds = results.SelectMany(x => x.MatchingPodcastIds).Distinct().ToArray();
 
-        IReadOnlyList<(Guid id, string name, bool isVisible)> referencedPodcasts = podcastIds.Length == 0
+        IReadOnlyList<(Guid id, string name, bool isVisible, string? descriptionRegex)> referencedPodcasts = podcastIds.Length == 0
             ? []
             : await podcastRepository
                 .GetAllBy(x => Enumerable.Contains(podcastIds, x.Id))
-                .Select(podcast => (podcast.Id, podcast.Name, podcast.Removed != true))
+                .Select(podcast => (podcast.Id, podcast.Name, podcast.Removed != true,
+                    (string?)podcast.DescriptionRegex))
                 .ToListAsync(c);
 
         var visibleEpisodeCounts = new Dictionary<Guid, int>();
@@ -80,7 +86,8 @@ public class DiscoveryResultsService(
                 pd => new DiscoveryPodcastInfo(
                     pd.name,
                     pd.isVisible,
-                    visibleEpisodeCounts.TryGetValue(pd.id, out var count) ? count : 0));
+                    visibleEpisodeCounts.TryGetValue(pd.id, out var count) ? count : 0,
+                    DescriptionRegex: pd.descriptionRegex));
         var parentIds = podcastIds.Where(id => !info.ContainsKey(id)).ToArray();
         if (parentIds.Length > 0)
         {
@@ -91,19 +98,56 @@ public class DiscoveryResultsService(
     }
 
     /// <summary>
-    /// Matched ids that are not podcasts: news organisations / TV shows (a migrated podcast keeps its id). Visible
-    /// items are the parent's reports / episodes that are not removed.
+    /// Matched ids that are not podcasts: news organisations, news shows, and TV shows (a migrated podcast keeps its id).
+    /// Visible items are the parent's reports / episodes that are not removed.
     /// </summary>
     private async Task AddCatalogueParentInfo(Guid[] ids, Dictionary<Guid, DiscoveryPodcastInfo> info,
         CancellationToken c)
     {
+        var orgRemovedById = new Dictionary<Guid, bool>();
         await foreach (var organisation in newsOrganisationRepository
                            .GetAllBy(x => Enumerable.Contains(ids, x.Id)).WithCancellation(c))
         {
+            var removed = organisation.IsRemoved();
+            orgRemovedById[organisation.Id] = removed;
             var reports = await newsReportRepository.GetByNewsOrganisationId(organisation.Id)
                 .CountAsync(x => !x.Removed, c);
-            info[organisation.Id] = new DiscoveryPodcastInfo(organisation.Name, !organisation.IsRemoved(), reports,
+            info[organisation.Id] = new DiscoveryPodcastInfo(organisation.Name, !removed, reports,
                 nameof(CatalogueParentKind.NewsOrganisation));
+        }
+
+        var newsShowStream = newsShowRepository.GetAllBy(x => Enumerable.Contains(ids, x.Id));
+        if (newsShowStream is not null)
+        {
+            var matchedShows = await newsShowStream.ToListAsync(c);
+            var missingOrgIds = matchedShows
+                .Select(s => s.NewsOrganisationId)
+                .Where(orgId => !orgRemovedById.ContainsKey(orgId))
+                .Distinct()
+                .ToArray();
+            if (missingOrgIds.Length > 0)
+            {
+                var orgStream = newsOrganisationRepository.GetAllBy(x => Enumerable.Contains(missingOrgIds, x.Id));
+                if (orgStream is not null)
+                {
+                    await foreach (var org in orgStream.WithCancellation(c))
+                    {
+                        orgRemovedById[org.Id] = org.IsRemoved();
+                    }
+                }
+            }
+
+            foreach (var show in matchedShows)
+            {
+                var reportsStream = newsReportRepository.GetByNewsOrganisationId(
+                    show.NewsOrganisationId,
+                    report => report.NewsShowId == show.Id);
+                var reports = reportsStream is null ? 0 : await reportsStream.CountAsync(x => !x.Removed, c);
+                var orgRemoved = orgRemovedById.GetValueOrDefault(show.NewsOrganisationId);
+                var isVisible = !show.IsRemoved() && !orgRemoved;
+                info[show.Id] = new DiscoveryPodcastInfo(show.Name, isVisible, reports,
+                    nameof(CatalogueParentKind.NewsShow));
+            }
         }
 
         await foreach (var show in tvShowRepository
@@ -114,7 +158,8 @@ public class DiscoveryResultsService(
                 nameof(CatalogueParentKind.TvShow));
         }
 
-        logger.LogInformation("{Method} obtained matching news organisations / TV shows.", nameof(GetPodcastInfo));
+        logger.LogInformation("{Method} obtained matching news organisations / news shows / TV shows.",
+            nameof(GetPodcastInfo));
     }
 
     public async Task<IReadOnlyList<DiscoveryResultsDocument>> GetDocuments(IEnumerable<Guid> documentIds)
@@ -226,7 +271,8 @@ public class DiscoveryResultsService(
         {
             DiscoveryResultState.Accepted => new DiscoverySubmitOutcomeItem(result.Id,
                 DiscoverySubmitOutcomeState.Accepted,
-                result.AcceptedPodcastId, result.AcceptedEpisodeId, null, result.EpisodeName, result.ShowName),
+                result.AcceptedPodcastId, result.AcceptedEpisodeId, null, result.EpisodeName, result.ShowName,
+                result.AcceptedStagedSubmissionId),
             DiscoveryResultState.AcceptError => new DiscoverySubmitOutcomeItem(result.Id,
                 DiscoverySubmitOutcomeState.AcceptError,
                 result.AcceptedPodcastId, result.AcceptedEpisodeId, result.AcceptError, result.EpisodeName,
@@ -259,6 +305,7 @@ public class DiscoveryResultsService(
         result.AcceptError = null;
         result.AcceptedPodcastId = outcome.PodcastId;
         result.AcceptedEpisodeId = outcome.EpisodeId;
+        result.AcceptedStagedSubmissionId = outcome.StagedSubmissionId;
     }
 
     private static void StampAcceptError(DiscoveryResult result, DiscoverySubmitItemOutcome? outcome)
@@ -266,6 +313,7 @@ public class DiscoveryResultsService(
         result.State = DiscoveryResultState.AcceptError;
         result.AcceptedPodcastId = outcome?.PodcastId;
         result.AcceptedEpisodeId = outcome?.EpisodeId;
+        result.AcceptedStagedSubmissionId = null;
         result.AcceptError = outcome?.Error ?? outcome?.Message;
     }
 
@@ -274,6 +322,7 @@ public class DiscoveryResultsService(
         result.State = DiscoveryResultState.Rejected;
         result.AcceptedPodcastId = null;
         result.AcceptedEpisodeId = null;
+        result.AcceptedStagedSubmissionId = null;
         result.AcceptError = null;
     }
 

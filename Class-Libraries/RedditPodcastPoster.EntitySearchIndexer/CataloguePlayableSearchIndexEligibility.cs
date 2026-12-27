@@ -27,5 +27,11 @@ public static class CataloguePlayableSearchIndexEligibility
     public static bool ShouldExcludeFromSearch(NewsOrganisation organisation, NewsReport report) =>
         report.IsRemoved() || report.ParentRemoved == true || organisation.IsRemoved();
 
+    public static bool ShouldExcludeFromSearch(NewsOrganisation? organisation, NewsShow? show, NewsReport report) =>
+        report.IsRemoved() ||
+        report.ParentRemoved == true ||
+        (organisation?.IsRemoved() ?? false) ||
+        (show?.IsRemoved() ?? false);
+
     public static bool ShouldExcludeFromSearch(Film film) => film.IsRemoved();
 }

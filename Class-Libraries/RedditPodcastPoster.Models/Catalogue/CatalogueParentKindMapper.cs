@@ -21,7 +21,7 @@ public static class CatalogueParentKindMapper
     public static TvShow ToTvShow(Podcast podcast)
     {
         ArgumentNullException.ThrowIfNull(podcast);
-        var showName = CatalogueTvShowCanonicalNames.ShowNameFor(podcast.Name);
+        var showName = ParentName(podcast);
         var show = new TvShow(showName)
         {
             Id = podcast.Id
@@ -37,7 +37,7 @@ public static class CatalogueParentKindMapper
     public static NewsOrganisation ToNewsOrganisation(Podcast podcast)
     {
         ArgumentNullException.ThrowIfNull(podcast);
-        var organisationName = CatalogueNewsOrganisationChannelAliases.OrganisationNameFor(podcast.Name);
+        var organisationName = ParentName(podcast);
         var organisation = new NewsOrganisation(organisationName)
         {
             Id = podcast.Id
@@ -51,6 +51,16 @@ public static class CatalogueParentKindMapper
         organisation.Indexing = CatalogueIndexingSource.ApplyNewsOrganisationCreationDefaults(
             CatalogueIndexingSource.FromPodcast(podcast));
         return organisation;
+    }
+
+    /// <summary>
+    /// A TV show or news organisation keeps the podcast's own name (trimmed). No curator rename map
+    /// applies: the migration-era name lists were retired (#1359).
+    /// </summary>
+    public static string ParentName(Podcast podcast)
+    {
+        ArgumentNullException.ThrowIfNull(podcast);
+        return podcast.Name?.Trim() ?? string.Empty;
     }
 
     public static TvShowEpisode ToTvShowEpisode(Episode episode, TvShow tvShow)
@@ -69,6 +79,24 @@ public static class CatalogueParentKindMapper
     }
 
     /// <summary>
+    /// A news report moved to a TV show (#1368): same id, playable fields copied as for an episode, the show's
+    /// denormalised fields set. A news report has Services only, so its compact YouTube id is copied as is.
+    /// </summary>
+    public static TvShowEpisode ToTvShowEpisode(NewsReport report, TvShow tvShow)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(tvShow);
+        var playable = new TvShowEpisode(report.Title)
+        {
+            Id = report.Id
+        };
+        CopyPlayable(report, playable);
+        playable.SetTvShowProperties(tvShow);
+        playable.ModelType = ModelType.TvShowEpisode;
+        return playable;
+    }
+
+    /// <summary>
     /// One-off film: keep the episode id (playable identity). Name and description
     /// come from the episode; publisher social fields come from the podcast.
     /// </summary>
@@ -76,34 +104,55 @@ public static class CatalogueParentKindMapper
     {
         ArgumentNullException.ThrowIfNull(podcast);
         ArgumentNullException.ThrowIfNull(episode);
-        var film = new Film(episode.Title)
+        return ToFilm(podcast, episode, EpisodeServicePresence.CatalogueYouTubeIdForCreate(episode));
+    }
+
+    /// <summary>
+    /// A news report moved to a film (#1368), the same way as <see cref="ToFilm(Podcast, Episode)"/>: keep the report
+    /// id; name and description come from the report; publisher social fields come from the news organisation. A news
+    /// report has Services only, so its compact YouTube id is copied as is.
+    /// </summary>
+    public static Film ToFilm(NewsOrganisation organisation, NewsReport report)
+    {
+        ArgumentNullException.ThrowIfNull(organisation);
+        ArgumentNullException.ThrowIfNull(report);
+        return ToFilm(organisation, report, report.YouTubeId);
+    }
+
+    private static Film ToFilm(Publisher publisher, Playable playable, string? youTubeId)
+    {
+        var film = new Film(playable.Title)
         {
-            Id = episode.Id
+            Id = playable.Id
         };
-        CopyPublisher(podcast, film);
-        film.Name = episode.Title;
-        film.Description = episode.Description;
-        film.Language = episode.Language;
-        film.SearchTerms = episode.SearchTerms;
-        film.HashTag = episode.HashTag ?? podcast.HashTag;
-        film.FileKey = FileKeyFactory.GetFilmFileKey(episode.Title, episode.Id);
+        CopyPublisher(publisher, film);
+        film.Name = playable.Title;
+        film.Description = playable.Description;
+        film.Language = playable.Language;
+        film.SearchTerms = playable.SearchTerms;
+        film.HashTag = playable.HashTag ?? publisher.HashTag;
+        film.FileKey = FileKeyFactory.GetFilmFileKey(playable.Title, playable.Id);
         film.ModelType = ModelType.Film;
-        film.SetRelease(episode.Release);
-        film.Length = episode.Length;
-        film.Explicit = episode.Explicit;
-        film.Posted = episode.Posted;
-        film.OldTweeted = episode.OldTweeted;
-        film.TweetPost = episode.TweetPost;
-        film.TweetSkipReason = episode.TweetSkipReason;
-        film.OldBlueskyPosted = episode.OldBlueskyPosted;
-        film.BlueskyPost = episode.BlueskyPost;
-        film.Ignored = episode.Ignored;
-        film.Subjects = [.. episode.Subjects];
-        film.RemovedSubjects = [.. episode.RemovedSubjects];
-        film.Matches = episode.Matches.Select(CloneMatch).ToList();
-        film.Services = CloneServices(episode.Services);
-        film.YouTubeId = EpisodeServicePresence.CatalogueYouTubeIdForCreate(episode);
-        film.Guests = CloneArray(episode.Guests);
+        film.SetRelease(playable.Release);
+        film.Length = playable.Length;
+        film.Explicit = playable.Explicit;
+        film.Posted = playable.Posted;
+        film.OldTweeted = playable.OldTweeted;
+        film.TweetPost = playable.TweetPost;
+        film.TweetSkipReason = playable.TweetSkipReason;
+        film.OldBlueskyPosted = playable.OldBlueskyPosted;
+        film.BlueskyPost = playable.BlueskyPost;
+        film.Ignored = playable.Ignored;
+        film.Subjects = [.. playable.Subjects];
+        film.RemovedSubjects = [.. playable.RemovedSubjects];
+        film.Matches = playable.Matches.Select(CloneMatch).ToList();
+        film.Services = CloneServices(playable.Services);
+        film.YouTubeId = string.IsNullOrWhiteSpace(youTubeId) ? null : youTubeId;
+        film.Guests = CloneArray(playable.Guests);
+        film.Created = playable.Created;
+        // The source item's _ts: a move pushes this object to D1 before it is read back, and D1 drops an upsert
+        // older than the row it replaces (#2132). Cosmos sets its own _ts on save.
+        film.Timestamp = playable.Timestamp;
         return film;
     }
 
@@ -123,15 +172,78 @@ public static class CatalogueParentKindMapper
     }
 
     /// <summary>
+    /// A report created under a news show (#1616): same playable copy as for an organisation, then the show's
+    /// denormalised pair. The owning organisation comes from <paramref name="show"/> so a report always has
+    /// both <c>newsOrganisationId</c> (from the show) and <c>newsShowId</c>. <paramref name="organisationName"/> is the
+    /// live organisation's name when the caller holds it; it wins over the show's denormalised copy, which a
+    /// rename may not have reached (#1650).
+    /// </summary>
+    public static NewsReport ToNewsReport(
+        Episode episode, NewsShow show, bool? organisationRemoved = null, string? organisationName = null)
+    {
+        ArgumentNullException.ThrowIfNull(episode);
+        ArgumentNullException.ThrowIfNull(show);
+        var playable = new NewsReport(episode.Title)
+        {
+            Id = episode.Id
+        };
+        CopyPlayable(episode, playable);
+        playable.YouTubeId = EpisodeServicePresence.CatalogueYouTubeIdForCreate(episode);
+        playable.NewsOrganisationId = show.NewsOrganisationId;
+        var outlet = new[] { organisationName, show.NewsOrganisationName }
+            .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+        playable.NewsOrganisationName = (outlet ?? string.Empty).Trim();
+        playable.SetNewsShowProperties(show, organisationRemoved);
+        playable.ModelType = ModelType.NewsReport;
+        return playable;
+    }
+
+    /// <summary>
+    /// A TV episode migrated into a news show (#1616, Panorama path): same id, playable fields copied as for an
+    /// episode, the owning organisation (from the show) and the show's denormalised fields set. A TV episode
+    /// has Services only, so its compact YouTube id is copied as is.
+    /// </summary>
+    public static NewsReport ToNewsReport(TvShowEpisode episode, NewsShow show, bool? organisationRemoved = null)
+    {
+        ArgumentNullException.ThrowIfNull(episode);
+        ArgumentNullException.ThrowIfNull(show);
+        var playable = new NewsReport(episode.Title)
+        {
+            Id = episode.Id
+        };
+        CopyPlayable(episode, playable);
+        playable.YouTubeId = episode.YouTubeId;
+        playable.NewsOrganisationId = show.NewsOrganisationId;
+        playable.NewsOrganisationName = (show.NewsOrganisationName ?? string.Empty).Trim();
+        playable.SetNewsShowProperties(show, organisationRemoved);
+        playable.ModelType = ModelType.NewsReport;
+        return playable;
+    }
+
+    /// <summary>
     /// Read-only social-post projection of a TV episode: the show stands in for the podcast.
     /// Never save the projection; posted state is written back to the TV episode.
     /// </summary>
     public static PodcastEpisode ToPostProjection(TvShowEpisode playable, TvShow tvShow) =>
-        ToPostProjection(playable, tvShow, nameof(ContentKinds.ContentKind.TvShowEpisode));
+        ProjectParent(playable, tvShow, nameof(ContentKinds.ContentKind.TvShowEpisode));
 
     /// <summary>Read-only social-post projection of a news report: the organisation stands in for the podcast.</summary>
     public static PodcastEpisode ToPostProjection(NewsReport playable, NewsOrganisation organisation) =>
-        ToPostProjection(playable, organisation, nameof(ContentKinds.ContentKind.NewsReport));
+        ProjectParent(playable, organisation, nameof(ContentKinds.ContentKind.NewsReport));
+
+    /// <summary>
+    /// Read-only social-post projection of a news report under a show: the show stands in for the podcast, and
+    /// <see cref="PodcastEpisode.NewsOrganisationName"/> carries the owning outlet for the nested site path
+    /// <c>/news/{outlet}/{show}/{id}</c> (RPP #1652). <paramref name="organisationName"/> is the live organisation's
+    /// name when the caller has loaded it; otherwise the report's, then the show's, denormalised outlet name.
+    /// </summary>
+    public static PodcastEpisode ToPostProjection(NewsReport playable, NewsShow show, string? organisationName = null)
+    {
+        var projection = ProjectParent(playable, show, nameof(ContentKinds.ContentKind.NewsReport));
+        var outlet = new[] { organisationName, playable.NewsOrganisationName, show.NewsOrganisationName }
+            .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
+        return projection with { NewsOrganisationName = outlet?.Trim() ?? string.Empty };
+    }
 
     /// <summary>
     /// Read-only social-post projection of a film. A film has no parent, so the film's own
@@ -164,23 +276,41 @@ public static class CatalogueParentKindMapper
             SearchTerms = film.SearchTerms,
             HashTag = film.HashTag,
             Services = CloneServices(film.Services),
-            Guests = CloneArray(film.Guests)
+            Guests = CloneArray(film.Guests),
+            Created = film.Created
         };
         episode.SetRelease(film.Release);
         episode.SetPodcastProperties(podcast);
         return new PodcastEpisode(podcast, episode) { ContentKind = nameof(ContentKinds.ContentKind.Film) };
     }
 
-    private static PodcastEpisode ToPostProjection(Playable playable, Publisher parent, string contentKind)
+    private static PodcastEpisode ProjectParent(Playable playable, Publisher parent, string contentKind)
     {
         ArgumentNullException.ThrowIfNull(playable);
         ArgumentNullException.ThrowIfNull(parent);
-        var podcast = new Podcast { Id = parent.Id };
-        CopyPublisher(parent, podcast);
+        // Indexing carries YouTube delay, release authority and audio/YouTube ids so social readiness
+        // matches podcast episodes (IPodcastEpisodeFilter / IsDelayedYouTubePublishing).
+        var podcast = ToProjectionPodcast(parent);
         var episode = new Episode { Id = playable.Id };
         CopyPlayable(playable, episode);
         episode.SetPodcastProperties(podcast);
         return new PodcastEpisode(podcast, episode) { ContentKind = contentKind };
+    }
+
+    /// <summary>
+    /// Unsaved podcast for social-post templates and readiness: publisher fields plus the parent's
+    /// <see cref="CatalogueIndexingSource"/> via <see cref="CatalogueIndexingSource.ToTransientPodcast"/>.
+    /// </summary>
+    private static Podcast ToProjectionPodcast(Publisher parent)
+    {
+        var indexing = parent switch
+        {
+            TvShow show => show.Indexing,
+            NewsOrganisation organisation => organisation.Indexing,
+            NewsShow show => show.Indexing,
+            _ => null
+        } ?? new CatalogueIndexingSource();
+        return indexing.ToTransientPodcast(parent);
     }
 
     private static void CopyPublisher(Publisher source, Publisher target)
@@ -191,6 +321,7 @@ public static class CatalogueParentKindMapper
         target.Language = source.Language;
         target.LastIndexed = source.LastIndexed;
         target.Removed = source.Removed;
+        target.IndexRemoved = source.IndexRemoved;
         target.PublisherName = source.PublisherName;
         target.TwitterHandle = source.TwitterHandle;
         target.BlueskyHandle = source.BlueskyHandle;
@@ -205,6 +336,9 @@ public static class CatalogueParentKindMapper
 
     private static void CopyPlayable(Playable source, Playable target)
     {
+        // See ToFilm: a moved item keeps the source _ts until Cosmos sets its own.
+        target.Timestamp = source.Timestamp;
+        target.Created = source.Created;
         target.Title = source.Title;
         target.Description = source.Description;
         target.SetRelease(source.Release);
@@ -248,20 +382,6 @@ public static class CatalogueParentKindMapper
 
     private static PlayableSubjectMatch CloneMatch(PlayableSubjectMatch match) => match.Clone();
 
-    private static Dictionary<string, ServiceLink>? CloneServices(Dictionary<string, ServiceLink>? services)
-    {
-        if (services is null)
-        {
-            return null;
-        }
-
-        return services.ToDictionary(
-            pair => pair.Key,
-            pair => new ServiceLink
-            {
-                Url = pair.Value.Url,
-                Image = pair.Value.Image,
-                Language = pair.Value.Language
-            });
-    }
+    private static Dictionary<string, ServiceLink>? CloneServices(Dictionary<string, ServiceLink>? services) =>
+        ServiceLinkMap.CloneWithoutNulls(services);
 }

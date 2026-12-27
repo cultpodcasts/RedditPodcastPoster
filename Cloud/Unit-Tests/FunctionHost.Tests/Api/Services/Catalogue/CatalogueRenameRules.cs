@@ -22,6 +22,7 @@ using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Search.Models;
+using RedditPodcastPoster.UrlShortening.Extensions;
 using Xunit;
 using SearchDocument = Azure.Search.Documents.Models.SearchDocument;
 
@@ -43,6 +44,10 @@ public class CatalogueRenameRules
 
     private readonly List<NewsOrganisation> _organisations = [];
     private readonly List<NewsReport> _reports = [];
+    private readonly List<NewsShow> _newsShows = [];
+    private readonly List<(Guid Id, string Name)> _newsShowNamePatches = [];
+    private readonly List<(Guid Id, string Name, string FileKey)> _newsShowRenamePatches = [];
+    private readonly HashSet<Guid> _deletedNewsShowIds = [];
     private readonly List<TvShow> _shows = [];
     private readonly List<TvShowEpisode> _episodes = [];
     private readonly List<Film> _films = [];
@@ -85,6 +90,7 @@ public class CatalogueRenameRules
         Filterable<INewsOrganisationRepository, NewsOrganisation>(_organisations);
         Filterable<ITvShowRepository, TvShow>(_shows);
         Filterable<IFilmRepository, Film>(_films);
+        Filterable<INewsShowRepository, NewsShow>(_newsShows);
         _mocker.Use<IFileKeyClaimStore>(new InMemoryFileKeyClaimStore());
         _mocker.Use<IFileKeyAllocator>(_mocker.CreateInstance<FileKeyAllocator>());
 
@@ -100,11 +106,50 @@ public class CatalogueRenameRules
             .Callback<IEnumerable<NewsReport>>(batch => _saveOrder.Add($"children:{batch.Count()}"))
             .Returns(Task.CompletedTask);
 
+        var newsShows = _mocker.GetMock<INewsShowRepository>();
+        newsShows.Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
+            .Returns((Guid id) => _newsShows.Where(x => x.NewsOrganisationId == id).ToAsyncEnumerable());
+        newsShows.Setup(r => r.PatchNewsOrganisationName(It.IsAny<Guid>(), It.IsAny<string>()))
+            .ReturnsAsync((Guid id, string name) =>
+            {
+                if (_deletedNewsShowIds.Contains(id))
+                {
+                    return false;
+                }
+
+                _newsShowNamePatches.Add((id, name));
+                _newsShows.Single(x => x.Id == id).NewsOrganisationName = name;
+                return true;
+            });
+
+        newsShows.Setup(r => r.GetNewsShow(It.IsAny<Guid>()))
+            .ReturnsAsync((Guid id) => _newsShows.SingleOrDefault(x => x.Id == id));
+        newsShows.Setup(r => r.PatchRename(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>()))
+            .ReturnsAsync((Guid id, string name, string fileKey) =>
+            {
+                var stored = _newsShows.Single(x => x.Id == id);
+                stored.Name = name;
+                stored.FileKey = fileKey;
+                _newsShowRenamePatches.Add((id, name, fileKey));
+                _saveOrder.Add("parent");
+                return true;
+            });
+        reports.Setup(r => r.GetByNewsOrganisationId(
+                It.IsAny<Guid>(), It.IsAny<Expression<Func<NewsReport, bool>>>()))
+            .Returns((Guid id, Expression<Func<NewsReport, bool>> selector) =>
+                _reports.Where(x => x.NewsOrganisationId == id).Where(selector.Compile()).ToAsyncEnumerable());
+
         var shows = _mocker.GetMock<ITvShowRepository>();
         shows.Setup(r => r.GetTvShow(It.IsAny<Guid>()))
             .ReturnsAsync((Guid id) => _shows.SingleOrDefault(x => x.Id == id));
-        shows.Setup(r => r.Save(It.IsAny<TvShow>()))
-            .Callback<TvShow>(_ => _saveOrder.Add("parent")).Returns(Task.CompletedTask);
+        shows.Setup(r => r.Update(It.IsAny<Guid>(), It.IsAny<Func<TvShow, bool>>()))
+            .Returns<Guid, Func<TvShow, bool>>((id, mutate) =>
+            {
+                var show = _shows.Single(x => x.Id == id);
+                mutate(show);
+                _saveOrder.Add("parent");
+                return Task.FromResult<TvShow?>(show);
+            });
         var episodes = _mocker.GetMock<ITvShowEpisodeRepository>();
         episodes.Setup(r => r.GetByTvShowId(It.IsAny<Guid>()))
             .Returns((Guid id) => _episodes.Where(x => x.TvShowId == id).ToAsyncEnumerable());
@@ -214,6 +259,207 @@ public class CatalogueRenameRules
     }
 
     [Fact(DisplayName =
+        "Renaming a news organisation re-projects its show reports too: the new organisation name is copied onto the " +
+        "show report and the report is saved in the same cascade batch (children before parent, the write that bumps " +
+        "_ts for the D1 pull), while the report keeps its show pair and the show's own search terms and language, " +
+        "because a show report's parent projection belongs to the show (#1616 slice 4).")]
+    public async Task news_organisation_rename_reprojects_and_saves_show_reports()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            SearchTerms = _fixture.CreateTitle(),
+            Language = _fixture.CreateTitle()
+        };
+        _newsShows.Add(show);
+        var showReport = AddReport(organisation);
+        showReport.SetNewsShowProperties(show, organisation.Removed);
+        var deskReport = AddReport(organisation);
+
+        // Act
+        var result = await Service.RenameNewsOrganisation(
+            new CatalogueRenameCommand(organisation.Id.ToString(), NewName), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        showReport.NewsOrganisationName.Should().Be(NewName);
+        deskReport.NewsOrganisationName.Should().Be(NewName);
+        showReport.NewsShowId.Should().Be(show.Id);
+        showReport.NewsShowName.Should().Be(show.Name);
+        showReport.PublisherSearchTerms.Should().Be(show.SearchTerms);
+        showReport.PublisherLanguage.Should().Be(show.Language);
+        _saveOrder.Should().Equal("children:2", "redirect", "parent");
+        _merges.Single().Keys.Should().BeEquivalentTo([showReport.Id.ToString(), deskReport.Id.ToString()]);
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news organisation moves its show reports' nested site link to the new outlet, /news/{newOutlet}/{show}/{id}, and patches seriesName (the outlet segment of the search card path) on the show report's search document, keeping the show segment, because #1652 nests a show under its outlet and the outlet name is the organisation's.")]
+    public async Task news_organisation_rename_moves_show_report_links_to_the_new_outlet()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        _newsShows.Add(show);
+        var showReport = AddReport(organisation);
+        showReport.SetNewsShowProperties(show, organisation.Removed);
+        var linkBefore = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(showReport, show));
+
+        // Act
+        var result = await Service.RenameNewsOrganisation(
+            new CatalogueRenameCommand(organisation.Id.ToString(), NewName), CancellationToken.None);
+        var linkAfter = CataloguePlayableSiteLink.For(CatalogueParentKindMapper.ToPostProjection(showReport, show));
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        linkBefore.AbsolutePath.Should().StartWith("/news/" + Uri.EscapeDataString(OldName) + "/");
+        linkAfter.AbsolutePath.Should().Be(
+            CatalogueShortId.NewsShowReportPath(NewName, show.Name, showReport.Id));
+        _merges.Single().Field.Should().Be("seriesName");
+        _merges.Single().Value.Should().Be(NewName);
+        _merges.Single().Keys.Should().Equal(showReport.Id.ToString());
+    }
+
+    private NewsShow AddNewsShow(NewsOrganisation organisation, string? organisationName = null)
+    {
+        var show = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisationName ?? organisation.Name
+        };
+        _newsShows.Add(show);
+        return show;
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news organisation copies the new name onto the denormalised newsOrganisationName of each of its news " +
+        "shows (and the show reports see it), leaving another organisation's shows alone, because a show's published " +
+        "name, API view and new reports all read that copy (#1650).")]
+    public async Task news_organisation_rename_syncs_its_news_shows()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var first = AddNewsShow(organisation);
+        var second = AddNewsShow(organisation);
+        var showReport = AddReport(organisation);
+        showReport.SetNewsShowProperties(first, organisation.Removed);
+        var otherOrganisation = AddOrganisation(_fixture.CreateTitleNotContainedIn(OldName));
+        var otherShow = AddNewsShow(otherOrganisation);
+        var otherName = otherShow.NewsOrganisationName;
+
+        // Act
+        var result = await Service.RenameNewsOrganisation(
+            new CatalogueRenameCommand(organisation.Id.ToString(), NewName), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        _newsShowNamePatches.Should().BeEquivalentTo([(first.Id, NewName), (second.Id, NewName)]);
+        first.NewsOrganisationName.Should().Be(NewName);
+        second.NewsOrganisationName.Should().Be(NewName);
+        showReport.NewsOrganisationName.Should().Be(NewName);
+        otherShow.NewsOrganisationName.Should().Be(otherName);
+    }
+
+    [Fact(DisplayName =
+        "Retrying a news organisation rename that already took effect on the organisation patches only the news shows " +
+        "still holding the old name and records no new redirect, and a further retry patches nothing, because a rename " +
+        "that stopped part-way must finish on retry and a finished one must stay a no-op (#1650).")]
+    public async Task news_organisation_rename_retry_patches_only_stale_news_shows()
+    {
+        // Arrange
+        var organisation = AddOrganisation(NewName);
+        var stale = AddNewsShow(organisation, OldName);
+        var inSync = AddNewsShow(organisation);
+        var command = new CatalogueRenameCommand(organisation.Id.ToString(), NewName);
+
+        // Act
+        var retry = await Service.RenameNewsOrganisation(command, CancellationToken.None);
+        var patchesAfterRetry = _newsShowNamePatches.ToList();
+        var furtherRetry = await Service.RenameNewsOrganisation(command, CancellationToken.None);
+
+        // Assert
+        retry.Status.Should().Be(CatalogueRenameStatus.Ok);
+        furtherRetry.Status.Should().Be(CatalogueRenameStatus.Ok);
+        patchesAfterRetry.Should().Equal([(stale.Id, NewName)]);
+        _newsShowNamePatches.Should().Equal(patchesAfterRetry);
+        stale.NewsOrganisationName.Should().Be(NewName);
+        inSync.NewsOrganisationName.Should().Be(NewName);
+        _redirects.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news organisation writes each news show only through the single-field name patch, so the " +
+        "indexer's lastIndexed and latestReleased written after the rename read the show are still stored afterwards, " +
+        "and no full-document save of the show is made, because a save of the stale read would clobber them (#1650).")]
+    public async Task news_organisation_rename_does_not_clobber_concurrent_indexer_fields()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var stored = AddNewsShow(organisation);
+        stored.LastIndexed = DomainTestFixture.UtcDaysAgo(3);
+        stored.LatestReleased = DomainTestFixture.UtcDaysAgo(4);
+        var indexedLater = DomainTestFixture.UtcDaysAgo(0);
+        var releasedLater = DomainTestFixture.UtcDaysAgo(1);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
+            .Returns((Guid _) =>
+            {
+                var staleRead = new NewsShow(stored.Name)
+                {
+                    Id = stored.Id,
+                    NewsOrganisationId = stored.NewsOrganisationId,
+                    NewsOrganisationName = stored.NewsOrganisationName,
+                    LastIndexed = stored.LastIndexed,
+                    LatestReleased = stored.LatestReleased
+                };
+                stored.LastIndexed = indexedLater;
+                stored.LatestReleased = releasedLater;
+                return new[] { staleRead }.ToAsyncEnumerable();
+            });
+
+        // Act
+        var result = await Service.RenameNewsOrganisation(
+            new CatalogueRenameCommand(organisation.Id.ToString(), NewName), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        stored.NewsOrganisationName.Should().Be(NewName);
+        stored.LastIndexed.Should().Be(indexedLater);
+        stored.LatestReleased.Should().Be(releasedLater);
+        _mocker.GetMock<INewsShowRepository>().Verify(r => r.Save(It.IsAny<NewsShow>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news organisation still completes when one of its news shows was deleted after the shows were " +
+        "read, and still syncs the others, because a show that is gone needs no name copy (#1650).")]
+    public async Task news_organisation_rename_skips_a_news_show_deleted_mid_rename()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var gone = AddNewsShow(organisation);
+        var kept = AddNewsShow(organisation);
+        _deletedNewsShowIds.Add(gone.Id);
+
+        // Act
+        var result = await Service.RenameNewsOrganisation(
+            new CatalogueRenameCommand(organisation.Id.ToString(), NewName), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        _newsShowNamePatches.Should().Equal([(kept.Id, NewName)]);
+        organisation.Name.Should().Be(NewName);
+    }
+
+    [Fact(DisplayName =
         "Renaming a TV show by its percent-encoded route name (any case) records tv/{old} -> {new}, copies the name onto every episode's " +
         "tvShowName and patches seriesName in search.")]
     public async Task tv_show_rename_by_name()
@@ -311,6 +557,81 @@ public class CatalogueRenameRules
         saved!.Name.Should().Be(newName);
         saved.Trailers.Should().ContainSingle().Which.Id.Should().Be(trailer.Id);
         _mocker.GetMock<IFilmRepository>().Verify(r => r.Save(It.IsAny<Film>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Renaming a TV show keeps a trailer attached while the rename is in flight, because the show is re-read and replaced with its ETag and the episode row for that trailer is already deleted.")]
+    public async Task tv_show_rename_keeps_a_trailer_attached_concurrently()
+    {
+        // Arrange
+        var show = AddShow("Synthetic Drama");
+        AddEpisode(show);
+        var trailer = new TvShowTrailer
+        {
+            Id = _fixture.CreateGuid(),
+            Title = _fixture.CreateTitle(),
+            Url = new Uri($"https://www.youtube.com/watch?v={_fixture.CreateYouTubeId()}"),
+            Length = _fixture.CreateDuration()
+        };
+        var newName = "Synthetic Drama Restored";
+        var stored = CopyShow(show);
+        var etag = "first";
+        TvShow? saved = null;
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.Update(show.Id, It.IsAny<Func<TvShow, bool>>()))
+            .Returns<Guid, Func<TvShow, bool>>((id, mutate) => TvShowDocumentUpdate.Apply(
+                id,
+                mutate,
+                _ => Task.FromResult<TvShowVersion?>(new TvShowVersion(CopyShow(stored), etag)),
+                (candidate, match) =>
+                {
+                    if (match != etag)
+                    {
+                        return Task.FromResult(false);
+                    }
+
+                    if (stored.Trailers is not { Count: > 0 })
+                    {
+                        stored = CopyShow(stored);
+                        stored.Trailers = [trailer];
+                        etag = "attached";
+                        return Task.FromResult(false);
+                    }
+
+                    stored = candidate;
+                    saved = candidate;
+                    etag = "saved";
+                    _saveOrder.Add("parent");
+                    return Task.FromResult(true);
+                }));
+
+        // Act
+        var result = await Service.RenameTvShow(
+            new CatalogueRenameCommand(show.Id.ToString(), newName), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        saved.Should().NotBeNull();
+        saved!.Name.Should().Be(newName);
+        saved.Trailers.Should().ContainSingle().Which.Id.Should().Be(trailer.Id);
+        _mocker.GetMock<ITvShowRepository>().Verify(r => r.Save(It.IsAny<TvShow>()), Times.Never);
+    }
+
+    private static TvShow CopyShow(TvShow source)
+    {
+        var copy = new TvShow(source.Name) { Id = source.Id };
+        if (source.Trailers is not null)
+        {
+            copy.Trailers = source.Trailers.Select(trailer => new TvShowTrailer
+            {
+                Id = trailer.Id,
+                Title = trailer.Title,
+                Url = trailer.Url,
+                Length = trailer.Length
+            }).ToList();
+        }
+
+        return copy;
     }
 
     private static Film CopyFilm(Film source)
@@ -626,5 +947,190 @@ public class CatalogueRenameRules
         // Assert
         result.Status.Should().Be(CatalogueRenameStatus.Ok);
         show.FileKey.Should().Be(FileKeyFactory.TvShowPrefix + "x");
+    }
+
+    private NewsShow AddShowWithReport(NewsOrganisation organisation, string name, out NewsReport report)
+    {
+        var show = new NewsShow(name)
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name
+        };
+        _newsShows.Add(show);
+        report = AddReport(organisation);
+        report.SetNewsShowProperties(show, organisation.Removed);
+        return show;
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news show writes the redirect newsshow/{old} -> {new} (the bare new name, independent of the organisation), " +
+        "renames newsShowName on that show's reports only and patches newsShowName (never seriesName, which is the organisation name) on exactly those reports' search documents, " +
+        "saving the reports before the show.")]
+    public async Task news_show_rename_redirects_and_cascades_to_its_reports()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = AddShowWithReport(organisation, "Synthetic Panorama", out var showReport);
+        var otherShow = AddShowWithReport(organisation, "Synthetic Other Show", out var otherShowReport);
+        var deskReport = AddReport(organisation);
+        var otherOrganisation = AddOrganisation("Synthetic Other Desk");
+        var foreignReport = AddReport(otherOrganisation);
+
+        // Act
+        var result = await Service.RenameNewsShow(
+            new CatalogueRenameCommand(show.Id.ToString(), $"  {NewName} "), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        _redirects.Should().ContainSingle();
+        _redirects[0].Key.Should().Be("newsshow/Synthetic Panorama");
+        _redirects[0].NewName.Should().Be(NewName);
+        show.Name.Should().Be(NewName);
+        showReport.NewsShowName.Should().Be(NewName);
+        showReport.NewsShowId.Should().Be(show.Id);
+        otherShowReport.NewsShowName.Should().Be(otherShow.Name);
+        deskReport.NewsShowName.Should().BeNull();
+        foreignReport.NewsShowName.Should().BeNull();
+        _saveOrder.Should().Equal("children:1", "redirect", "parent");
+        _merges.Should().ContainSingle();
+        _merges[0].Field.Should().Be("newsShowName");
+        _merges[0].Value.Should().Be(NewName);
+        _merges[0].Keys.Should().Equal(showReport.Id.ToString());
+        _merges.Should().NotContain(m => m.Field == "seriesName");
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news show writes only its name and file key (one PatchRename), never a full Save, because a Save would " +
+        "overwrite the indexer's latestReleased / lastIndexed / indexing written since the rename read the show.")]
+    public async Task news_show_rename_patches_only_name_and_file_key()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = AddShowWithReport(organisation, "Synthetic Panorama", out _);
+        var originalFileKey = show.FileKey;
+
+        // Act
+        var result = await Service.RenameNewsShow(
+            new CatalogueRenameCommand(show.Id.ToString(), NewName), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Ok);
+        _newsShowRenamePatches.Should().ContainSingle()
+            .Which.Should().Be((show.Id, NewName, originalFileKey));
+        _mocker.GetMock<INewsShowRepository>().Verify(r => r.Save(It.IsAny<NewsShow>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news show to a name another news show has, in any case, is a 409 with no redirect, no save and no search patch, " +
+        "because news show names are unique across organisations.")]
+    public async Task news_show_rename_to_existing_name_is_conflict()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = AddShowWithReport(organisation, "Synthetic Panorama", out var report);
+        var otherOrganisation = AddOrganisation("Synthetic Other Desk");
+        AddShowWithReport(otherOrganisation, NewName.ToUpperInvariant(), out _);
+
+        // Act
+        var result = await Service.RenameNewsShow(
+            new CatalogueRenameCommand(show.Id.ToString(), NewName), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.Conflict);
+        _redirects.Should().BeEmpty();
+        _saveOrder.Should().BeEmpty();
+        _merges.Should().BeEmpty();
+        show.Name.Should().Be("Synthetic Panorama");
+        report.NewsShowName.Should().Be("Synthetic Panorama");
+    }
+
+    [Fact(DisplayName =
+        "Renaming an unknown news show is a 404 with nothing written.")]
+    public async Task news_show_rename_unknown_is_not_found()
+    {
+        // Arrange
+        // Act
+        var byId = await Service.RenameNewsShow(
+            new CatalogueRenameCommand(_fixture.CreateGuid().ToString(), NewName), CancellationToken.None);
+        var byName = await Service.RenameNewsShow(
+            new CatalogueRenameCommand("Synthetic%20Missing", NewName), CancellationToken.None);
+
+        // Assert
+        byId.Status.Should().Be(CatalogueRenameStatus.NotFound);
+        byName.Status.Should().Be(CatalogueRenameStatus.NotFound);
+        _redirects.Should().BeEmpty();
+        _saveOrder.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A news show name containing '/' is refused (InvalidName) and nothing is written, because the redirect key newsshow/{old} " +
+        "and the site path /news/{org}/{show} treat '/' as a separator.")]
+    public async Task news_show_rename_with_slash_is_refused()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = AddShowWithReport(organisation, "Synthetic Panorama", out _);
+
+        // Act
+        var result = await Service.RenameNewsShow(
+            new CatalogueRenameCommand(show.Id.ToString(), "Synthetic/Night"), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(CatalogueRenameStatus.InvalidName);
+        _redirects.Should().BeEmpty();
+        _saveOrder.Should().BeEmpty();
+        show.Name.Should().Be("Synthetic Panorama");
+    }
+
+    [Fact(DisplayName =
+        "Renaming a news show back to a name that is already a newsshow redirect source is refused (BadRequest) and changes nothing, " +
+        "the same loop guard as every other kind: the stale newsshow/{name} key must be removed first.")]
+    public async Task news_show_rename_back_is_refused_by_the_loop_guard()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = AddShowWithReport(organisation, "Synthetic Panorama", out var report);
+        _mocker.GetMock<IRedirectService>()
+            .Setup(r => r.IsCatalogueRedirectSafe(It.IsAny<CatalogueRedirect>()))
+            .ReturnsAsync((CatalogueRedirect redirect) => !_redirects.Any(existing =>
+                string.Equals(existing.Key, redirect.NewKey, StringComparison.OrdinalIgnoreCase)));
+        var forward = await Service.RenameNewsShow(
+            new CatalogueRenameCommand(show.Id.ToString(), NewName), CancellationToken.None);
+        _saveOrder.Clear();
+
+        // Act
+        var back = await Service.RenameNewsShow(
+            new CatalogueRenameCommand(show.Id.ToString(), "Synthetic Panorama"), CancellationToken.None);
+
+        // Assert
+        forward.Status.Should().Be(CatalogueRenameStatus.Ok);
+        back.Status.Should().Be(CatalogueRenameStatus.BadRequest);
+        _redirects.Should().ContainSingle().Which.Key.Should().Be("newsshow/Synthetic Panorama");
+        _saveOrder.Should().BeEmpty();
+        show.Name.Should().Be(NewName);
+        report.NewsShowName.Should().Be(NewName);
+    }
+
+    [Fact(DisplayName =
+        "A retry of a news show rename after the show was saved writes no second redirect and no second patch of the show, " +
+        "and still re-runs the search update, because the new name is already in place.")]
+    public async Task news_show_rename_retry_is_idempotent()
+    {
+        // Arrange
+        var organisation = AddOrganisation();
+        var show = AddShowWithReport(organisation, "Synthetic Panorama", out var report);
+        var command = new CatalogueRenameCommand(show.Id.ToString(), NewName);
+        await Service.RenameNewsShow(command, CancellationToken.None);
+
+        // Act
+        var retry = await Service.RenameNewsShow(command, CancellationToken.None);
+
+        // Assert
+        retry.Status.Should().Be(CatalogueRenameStatus.Ok);
+        _redirects.Should().ContainSingle();
+        _newsShowRenamePatches.Should().ContainSingle();
+        report.NewsShowName.Should().Be(NewName);
+        _merges.Should().HaveCount(2);
     }
 }

@@ -5,7 +5,7 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Services.Podcasts;
 
-/// <summary>Maps a finished <see cref="IPodcastKindTransferService"/> outcome onto the LookUps job document.</summary>
+/// <summary>Maps a finished <see cref="IPodcastKindTransferService"/> outcome onto the ParentKindTransferJobs job document.</summary>
 public interface IPodcastKindTransferJobUpdater
 {
     Task MarkRunningAsync(Guid podcastId, CatalogueParentKind targetKind, DateTime enqueuedUtc);
@@ -42,6 +42,8 @@ public class PodcastKindTransferJobUpdater(
             return;
         }
 
+        // The job may be absent (expired by its Cosmos TTL before a slow or late worker finished): the result is
+        // then written as a fresh job (Save upserts), taking its enqueue time from the queue message.
         var existing = await jobStore.Get(podcastId);
 
         // A late/duplicate worker that lost the lock must not clobber a terminal job into eternal Running,
@@ -80,7 +82,10 @@ public class PodcastKindTransferJobUpdater(
             {
                 PodcastKindTransferStatus.Accepted or PodcastKindTransferStatus.Incomplete => null,
                 PodcastKindTransferStatus.NotFound => "Podcast not found.",
-                PodcastKindTransferStatus.Conflict => "Transfer conflict.",
+                // A redirect refusal (#1787) carries its curator-facing message; the sibling-parent conflict does not.
+                PodcastKindTransferStatus.Conflict => result.Error ?? "Transfer conflict.",
+                PodcastKindTransferStatus.ServiceUnavailable or PodcastKindTransferStatus.BadRequest =>
+                    result.Error ?? "Unexpected transfer status.",
                 PodcastKindTransferStatus.InvalidTarget => "Invalid target kind.",
                 PodcastKindTransferStatus.Failed => "Transfer failed.",
                 _ => "Unexpected transfer status."

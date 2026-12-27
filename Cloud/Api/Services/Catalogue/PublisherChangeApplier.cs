@@ -1,6 +1,8 @@
 using Api.Models;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Social;
+using RedditPodcastPoster.Text.HashTags;
 
 namespace Api.Services.Catalogue;
 
@@ -28,6 +30,11 @@ public static class PublisherChangeApplier
             publisher.Removed = change.Removed.Value;
         }
 
+        if (change.IndexRemoved != null)
+        {
+            publisher.IndexRemoved = change.IndexRemoved.Value ? true : null;
+        }
+
         if (change.Language != null)
         {
             publisher.Language = EpisodeChangeApplier.NormaliseEpisodeLanguage(change.Language);
@@ -35,14 +42,13 @@ public static class PublisherChangeApplier
 
         if (change.TwitterHandle != null)
         {
-            publisher.TwitterHandle = change.TwitterHandle.Trim();
+            publisher.TwitterHandle = SocialHandle.Normalise(change.TwitterHandle, SocialNetwork.Twitter) ?? string.Empty;
         }
 
         if (change.BlueskyHandle != null)
         {
-            publisher.BlueskyHandle = string.IsNullOrWhiteSpace(change.BlueskyHandle)
-                ? null
-                : change.BlueskyHandle.Trim();
+            var bluesky = SocialHandle.Normalise(change.BlueskyHandle, SocialNetwork.Bluesky);
+            publisher.BlueskyHandle = string.IsNullOrEmpty(bluesky) ? null : bluesky;
         }
 
         if (change.HashTag != null)
@@ -54,7 +60,7 @@ public static class PublisherChangeApplier
         {
             publisher.EnrichmentHashTags = change.EnrichmentHashTags.Length == 0
                 ? null
-                : change.EnrichmentHashTags.Select(x => x.Trim()).ToArray();
+                : HashtagText.FilterPermittedEnrichmentHashTags(change.EnrichmentHashTags);
         }
 
         if (change.SearchTerms != null)

@@ -42,6 +42,25 @@ public class FranceTvUrlMatcherRules
     }
 
     [Fact(DisplayName =
+        "A France TV channel-scoped episode URL /{channel}/{digits}-{slug}.html is a submit URL, " +
+        "because some catalogue pages omit the show-slug segment (#1627).")]
+    public void channel_scoped_episode_html_is_submit_url()
+    {
+        // Arrange
+        var url = new Uri(
+            $"https://www.france.tv/{_fixture.CreateYouTubeId()}/" +
+            $"{_fixture.CreateAppleId()}-{_fixture.CreateYouTubeId()}.html");
+
+        // Act
+        var matches = FranceTvUrlMatcher.IsSubmitUrl(url);
+
+        // Assert
+        matches.Should().BeTrue();
+        FranceTvUrlMatcher.IsEpisodeUrl(url).Should().BeTrue();
+        FranceTvUrlMatcher.IsSeriesUrl(url).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
         "A France TV host URL with only one path segment is not a submit URL, because it is not a catalogue hub or episode.")]
     public void single_segment_is_not_submit_url()
     {

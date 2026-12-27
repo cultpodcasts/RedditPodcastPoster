@@ -10,10 +10,10 @@ using RedditPodcastPoster.Models.Podcasts;
 namespace RedditPodcastPoster.EpisodeLookup.BusinessRules.Tests.BusinessRules;
 
 /// <summary>
-/// Small-show full reads outside Index are time-budgeted (EpisodeLookupOptions.FullShowReadBudget), from the real case:
-/// submission 4a7d8838 (apply 13 Oct 22:57 BST). The Compendium (Spotify 185 episodes / 4 pages, Apple 159 / 16 pages
-/// of 10) cost ~45 s per platform per item, mostly per-candidate subject classification for YouTube-discovered
-/// episodes, and two items from that show pushed the synchronous apply past the client's patience.
+/// Small-show full reads are time-budgeted (EpisodeLookupOptions.FullShowReadBudget) in every flow, from:
+/// submission 4a7d8838 (apply 13 Oct 22:57 BST) — The Compendium (Spotify 185 / Apple 159) ~45 s per platform; and
+/// Indexer Nov 2026 — Divorcing Religion / Creative Alchemy Index enrich misses walking ~135–179 episode shows
+/// until the 60 s podcast backstop (Apple up to 18 pages during abandon grace).
 /// </summary>
 public class CatalogueFullShowReadBudgetRules
 {
@@ -23,18 +23,10 @@ public class CatalogueFullShowReadBudgetRules
 
     public sealed record Item(string Id, string Title, DateTime Release);
 
-    /// <summary>Clock the fakes advance, so the budget is deterministic.</summary>
-    private sealed class ManualClock(DateTime start) : TimeProvider
-    {
-        private DateTimeOffset _now = new(DateTime.SpecifyKind(start, DateTimeKind.Utc), TimeSpan.Zero);
-        public void Advance(TimeSpan by) => _now += by;
-        public override DateTimeOffset GetUtcNow() => _now;
-    }
-
     /// <summary>Apple-like show: newest first, pages of 10; each page costs <paramref name="perPage"/>.</summary>
     private sealed class PagedSource(
         IReadOnlyList<Item> newestFirst,
-        ManualClock clock,
+        ManualTimeProvider clock,
         TimeSpan perPage,
         IReadOnlyList<Item>? searchHits = null,
         TimeSpan? length = null) : ICatalogueCandidateSource<Item>
@@ -70,7 +62,7 @@ public class CatalogueFullShowReadBudgetRules
     }
 
     /// <summary>Classifier whose cost is per candidate (the real one runs every subject's terms over each).</summary>
-    private sealed class PerCandidateCostClassifier(ManualClock clock, TimeSpan perCandidate) : ICatalogueSubjectClassifier
+    private sealed class PerCandidateCostClassifier(ManualTimeProvider clock, TimeSpan perCandidate) : ICatalogueSubjectClassifier
     {
         public int Classified { get; private set; }
 
@@ -86,7 +78,7 @@ public class CatalogueFullShowReadBudgetRules
     private static List<Item> Show(int count, int? targetIndex = null) =>
         Enumerable.Range(0, count)
             .Select(i => new Item($"id{i}", i == targetIndex ? Title : $"Unrelated Story {i} About Tidal Clocks",
-                Now.Date.AddDays(-7 * i)))
+                Now.Date.AddHours(-i)))
             .ToList();
 
     private static CatalogueLookup Lookup(EpisodeLookupFlow flow, DateTime released) =>
@@ -97,7 +89,7 @@ public class CatalogueFullShowReadBudgetRules
             ShowEpisodeCount = 159
         };
 
-    private static CatalogueLookupExecutor Sut(ManualClock clock, ICatalogueSubjectClassifier classifier,
+    private static CatalogueLookupExecutor Sut(ManualTimeProvider clock, ICatalogueSubjectClassifier classifier,
         ILogger<CatalogueLookupExecutor>? logger = null, TimeSpan? budget = null) =>
         CatalogueTestServices.CreateExecutor(
             subjectClassifier: classifier,
@@ -106,15 +98,17 @@ public class CatalogueFullShowReadBudgetRules
             logger: logger);
 
     [Theory(DisplayName =
-        "INVARIANT (submission 4a7d8838): Outside Index, a full read of a 159-episode Apple show that would take ~45 s " +
-        "stops when the 20 s budget is spent and falls back to a title search, which can still match.")]
+        "INVARIANT (submission 4a7d8838 + Indexer Divorcing Religion / Creative Alchemy): a full read of a 159-episode " +
+        "Apple show that would take ~45 s stops when the 20 s budget is spent and falls back to a title search, " +
+        "including Index enrich so the hourly podcast 60 s backstop is not the first stop.")]
     [InlineData(EpisodeLookupFlow.Submit)]
     [InlineData(EpisodeLookupFlow.Discovery)]
     [InlineData(EpisodeLookupFlow.Enrich)]
+    [InlineData(EpisodeLookupFlow.Index)]
     public async Task Budget_hit_falls_back_to_title_search(EpisodeLookupFlow flow)
     {
         // Arrange
-        var clock = new ManualClock(Now);
+        var clock = new ManualTimeProvider(Now);
         var show = Show(159, targetIndex: 150);
         var source = new PagedSource(show, clock, TimeSpan.FromMilliseconds(500), searchHits: [show[150]]);
         var classifier = new PerCandidateCostClassifier(clock, TimeSpan.FromMilliseconds(250));
@@ -140,12 +134,12 @@ public class CatalogueFullShowReadBudgetRules
     public async Task Budget_hit_then_search_miss_is_clean_miss()
     {
         // Arrange
-        var clock = new ManualClock(Now);
+        var clock = new ManualTimeProvider(Now);
         var source = new PagedSource(Show(159, targetIndex: 150), clock, TimeSpan.FromMilliseconds(500));
         var classifier = new PerCandidateCostClassifier(clock, TimeSpan.FromMilliseconds(250));
 
         // Act
-        var result = await Sut(clock, classifier).FindMatch(Lookup(EpisodeLookupFlow.Submit, Now.AddDays(-400)), source);
+        var result = await Sut(clock, classifier).FindMatch(Lookup(EpisodeLookupFlow.Submit, Now.Date.AddHours(-150)), source);
 
         // Assert
         result.Match.Should().BeNull();
@@ -158,7 +152,7 @@ public class CatalogueFullShowReadBudgetRules
     public async Task Completed_full_read_skips_search()
     {
         // Arrange
-        var clock = new ManualClock(Now);
+        var clock = new ManualTimeProvider(Now);
         var show = Show(38, targetIndex: 30);
         var hit = new PagedSource(show, clock, TimeSpan.FromMilliseconds(100));
         // Same release day and disjoint titles. Near-exact length would still match (#1133);
@@ -181,22 +175,27 @@ public class CatalogueFullShowReadBudgetRules
     }
 
     [Fact(DisplayName =
-        "INVARIANT: The Index flow's full read is not budgeted (it runs in the background) and never title-searches.")]
-    public async Task Index_full_read_is_unbudgeted()
+        "A budgeted full read that classifies several pages reports on the lookup line the sum of candidates, " +
+        "classified and classify-ms over every page it read, not just the last, so step 2 is judged on the whole cost.")]
+    public async Task Budgeted_full_read_sums_candidates_classified_and_classify_ms_over_pages()
     {
         // Arrange
-        var clock = new ManualClock(Now);
+        var clock = new ManualTimeProvider(Now);
         var show = Show(159, targetIndex: 150);
-        var source = new PagedSource(show, clock, TimeSpan.FromSeconds(5), searchHits: [show[150]]);
-        var classifier = new PerCandidateCostClassifier(clock, TimeSpan.FromMilliseconds(250));
+        var source = new PagedSource(show, clock, TimeSpan.FromMilliseconds(500));
+        var perCandidate = TimeSpan.FromMilliseconds(250);
+        var classifier = new PerCandidateCostClassifier(clock, perCandidate);
+        var logger = new RecordingLogger<CatalogueLookupExecutor>();
 
         // Act
-        var result = await Sut(clock, classifier).FindMatch(Lookup(EpisodeLookupFlow.Index, show[150].Release), source);
+        await Sut(clock, classifier, logger).FindMatch(Lookup(EpisodeLookupFlow.Index, Now.Date.AddHours(-150)), source);
 
         // Assert
-        result.Match.Should().Be(show[150]);
-        result.Stage.Should().Be("full-show-read");
-        source.PageCalls.Should().Be(16);
-        source.SearchCalls.Should().Be(0);
+        classifier.Classified.Should().BeGreaterThan(ApplePageSize, "the budget let more than one page be classified");
+        var classifyMs = (long)(perCandidate * classifier.Classified).TotalMilliseconds;
+        logger.Entries.Should().ContainSingle(x =>
+            x.Message.StartsWith(CatalogueLookupExecutor.LogMessagePrefix) &&
+            x.Message.EndsWith(
+                $"candidates={classifier.Classified} classified={classifier.Classified} classify-ms={classifyMs}."));
     }
 }

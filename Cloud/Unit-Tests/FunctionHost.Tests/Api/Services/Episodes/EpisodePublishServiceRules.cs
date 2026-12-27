@@ -1,6 +1,7 @@
 using Api.Models;
 using Api.Resolvers;
 using Api.Services.Episodes;
+using EpisodePublishResponse = Api.Dtos.EpisodePublishResponse;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -42,10 +43,14 @@ public class EpisodePublishServiceRules
     private PodcastEpisode? _blueskyPosted;
     private Uri? _blueskyPostedUrl;
     private PodcastEpisode? _clearedCatalogue;
+    private PodcastEpisode? _markTweetedItem;
+    private string? _markTweetedPost;
+    private int _markTweetedCalls;
     private bool _episodeSaveCalled;
     private bool _shortnerWriteCalled;
     private int _threeWayCatalogueResolveCalls;
     private int _kindCatalogueResolveCalls;
+    private Exception? _markTweetedFailure;
 
     public EpisodePublishServiceRules()
     {
@@ -93,6 +98,19 @@ public class EpisodePublishServiceRules
             .Setup(p => p.ClearIgnoredAndRemoved(It.IsAny<PodcastEpisode>()))
             .Callback<PodcastEpisode>(pe => _clearedCatalogue = pe)
             .Returns(Task.CompletedTask);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>()
+            .Setup(p => p.MarkTweeted(It.IsAny<PodcastEpisode>(), It.IsAny<string?>()))
+            .Callback<PodcastEpisode, string?>((pe, tweetPost) =>
+            {
+                _markTweetedCalls++;
+                _markTweetedItem = pe;
+                _markTweetedPost = tweetPost;
+                if (_markTweetedFailure != null)
+                {
+                    throw _markTweetedFailure;
+                }
+            })
+            .Returns(Task.CompletedTask);
     }
 
     public static TheoryData<ContentKind> CataloguePublishKinds() =>
@@ -131,6 +149,210 @@ public class EpisodePublishServiceRules
     }
 
     [Fact(DisplayName =
+        "When a curator publishes with the Tweet flag, then the tweet is sent through ITweetPoster without reserving or recording any daily X spend, because manual publish is deliberately uncounted (D6, #1992).")]
+    public async Task manual_publish_tweet_does_not_record_daily_spend()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcastResolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
+        var spend = _mocker.GetMock<IXDailyPostSpendStore>();
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Outcome!.Tweeted.Should().BeTrue();
+        _tweeted.Should().NotBeNull();
+        spend.Verify(s => s.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        spend.Verify(s => s.ReleaseAsync(It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "When X holds the content already (duplicate refused) or accepted it but the save failed, then the publish outcome reports Tweeted=true without a failed-tweet payload, because the content is on X and Tweeted=false would invite a double post (#1205).")]
+    [InlineData(TweetSendStatus.DuplicateForbidden)]
+    [InlineData(TweetSendStatus.SentNotSaved)]
+    public async Task content_already_on_x_reports_tweeted(TweetSendStatus status)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcastResolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
+        var tweetId = _fixture.Create<string>();
+        _mocker.GetMock<ITweetPoster>()
+            .Setup(p => p.PostTweet(It.IsAny<PodcastEpisode>(), It.IsAny<Uri?>(), It.IsAny<bool>()))
+            .ReturnsAsync(new PostTweetResponse(status, _fixture.Create<string>(), tweetId));
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(EpisodePublishStatus.Ok);
+        result.Outcome!.Tweeted.Should().BeTrue();
+        result.Outcome.FailedTweetContent.Should().BeNull();
+        result.Outcome.Message.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "When a film tweet is accepted by X but the poster could not MarkTweeted, then publish retries MarkTweeted with the tweet id and reports Tweeted=true with no Message, because catalogue kinds have no trailing episode Save recovery (#1205).")]
+    public async Task catalogue_sent_not_saved_retries_mark_tweeted()
+    {
+        // Arrange
+        var film = CreateFilm();
+        var projection = CatalogueParentKindMapper.ToPostProjection(film);
+        _catalogueResolved = new CataloguePlayableResolution(
+            ContentKind.Film, projection, null, null, film.Name.Trim(), Removed: false);
+        var tweetId = _fixture.Create<string>();
+        _mocker.GetMock<ITweetPoster>()
+            .Setup(p => p.PostTweet(It.IsAny<PodcastEpisode>(), It.IsAny<Uri?>(), It.IsAny<bool>()))
+            .Callback<PodcastEpisode, Uri?, bool>((pe, url, _) =>
+            {
+                _tweeted = pe;
+                _tweetedUrl = url;
+            })
+            .ReturnsAsync(new PostTweetResponse(TweetSendStatus.SentNotSaved, _fixture.Create<string>(), tweetId));
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(null, film.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(EpisodePublishStatus.Ok);
+        result.Outcome!.Tweeted.Should().BeTrue();
+        result.Outcome.Message.Should().BeNull();
+        _markTweetedCalls.Should().Be(1);
+        _markTweetedItem.Should().NotBeNull();
+        _markTweetedItem!.Episode.Id.Should().Be(film.Id);
+        _markTweetedPost.Should().Be(tweetId);
+        _episodeSaveCalled.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When a film tweet is accepted by X and publish-path MarkTweeted recovery also fails, then Tweeted stays true and Message tells ops to set TweetPost before the next hourly run, because Cosmos remaining untweeted would double-post (#1205).")]
+    public async Task catalogue_sent_not_saved_recovery_failure_sets_message()
+    {
+        // Arrange
+        var film = CreateFilm();
+        var projection = CatalogueParentKindMapper.ToPostProjection(film);
+        _catalogueResolved = new CataloguePlayableResolution(
+            ContentKind.Film, projection, null, null, film.Name.Trim(), Removed: false);
+        _markTweetedFailure = new InvalidOperationException(_fixture.Create<string>());
+        var tweetId = _fixture.Create<string>();
+        _mocker.GetMock<ITweetPoster>()
+            .Setup(p => p.PostTweet(It.IsAny<PodcastEpisode>(), It.IsAny<Uri?>(), It.IsAny<bool>()))
+            .ReturnsAsync(new PostTweetResponse(TweetSendStatus.SentNotSaved, _fixture.Create<string>(), tweetId));
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(null, film.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(EpisodePublishStatus.Ok);
+        result.Outcome!.Tweeted.Should().BeTrue();
+        result.Outcome.Message.Should().Be(EpisodePublishService.SentNotSavedMessage);
+        _markTweetedCalls.Should().Be(1);
+        _episodeSaveCalled.Should().BeFalse();
+    }
+
+    [Theory(DisplayName =
+        "When X does not take the post (failed, rate-limited, credentials, 5xx or timeout), then the publish outcome reports Tweeted=false with the failed tweet content and no usage-capped reason, because those failures are not an X credits problem.")]
+    [InlineData(TweetSendStatus.Failed)]
+    [InlineData(TweetSendStatus.TooManyRequests)]
+    [InlineData(TweetSendStatus.AuthenticationFailed)]
+    [InlineData(TweetSendStatus.ServerError)]
+    [InlineData(TweetSendStatus.Timeout)]
+    public async Task post_not_taken_by_x_reports_not_tweeted(TweetSendStatus status)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcastResolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
+        var tweetContent = _fixture.Create<string>();
+        _mocker.GetMock<ITweetPoster>()
+            .Setup(p => p.PostTweet(It.IsAny<PodcastEpisode>(), It.IsAny<Uri?>(), It.IsAny<bool>()))
+            .ReturnsAsync(new PostTweetResponse(status, tweetContent));
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Outcome!.Tweeted.Should().BeFalse();
+        result.Outcome.FailedTweetContent.Should().Be(tweetContent);
+        result.Outcome.TweetFailureReason.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "When X returns PaymentRequired (credits depleted), then the publish outcome reports Tweeted=false with the failed tweet content and tweetFailureReason usage-capped, because the Manual Tweet dialog must show the X console link (website#744).")]
+    public async Task payment_required_reports_usage_capped_reason()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcastResolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
+        var tweetContent = _fixture.Create<string>();
+        _mocker.GetMock<ITweetPoster>()
+            .Setup(p => p.PostTweet(It.IsAny<PodcastEpisode>(), It.IsAny<Uri?>(), It.IsAny<bool>()))
+            .ReturnsAsync(new PostTweetResponse(TweetSendStatus.PaymentRequired, tweetContent));
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Outcome!.Tweeted.Should().BeFalse();
+        result.Outcome.FailedTweetContent.Should().Be(tweetContent);
+        result.Outcome.TweetFailureReason.Should().Be(EpisodePublishResponse.TweetFailureUsageCapped);
+    }
+
+    [Theory(DisplayName =
+        "When a curator publishes an episode held for approval (awaiting approval or rejected), then it is refused as a bad request with an approve-it-first message: nothing is posted, no short link is made and it stays removed and unsaved (#1484).")]
+    [InlineData(ApprovalStatus.AwaitingApproval)]
+    [InlineData(ApprovalStatus.Rejected)]
+    public async Task held_episode_is_not_published(ApprovalStatus status)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        episode.ApprovalStatus = status;
+        episode.Removed = true;
+        _podcastResolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id,
+                new EpisodePublishRequest { Post = true, Tweet = true, BlueskyPost = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(EpisodePublishStatus.BadRequest);
+        result.Outcome!.Message.Should().Contain("approve it first");
+        result.Outcome.Updated().Should().BeFalse();
+        _shortnerWriteCalled.Should().BeFalse();
+        _tweeted.Should().BeNull();
+        _blueskyPosted.Should().BeNull();
+        _episodeSaveCalled.Should().BeFalse();
+        episode.Removed.Should().BeTrue();
+        episode.ApprovalStatus.Should().Be(status);
+    }
+
+    [Fact(DisplayName =
         "When publishing a film tweet succeeds, then call the tweet poster with the catalogue site link and never save via the episode repository or shortener, because posters persist catalogue documents and film URLs are /film routes.")]
     public async Task film_tweet_success_does_not_save_episode()
     {
@@ -139,7 +361,7 @@ public class EpisodePublishServiceRules
         var projection = CatalogueParentKindMapper.ToPostProjection(film);
         var expectedUrl = CataloguePlayableSiteLink.For(projection);
         _catalogueResolved = new CataloguePlayableResolution(
-            nameof(ContentKind.Film), projection, null, null, film.Name.Trim(), Removed: false);
+            ContentKind.Film, projection, null, null, film.Name.Trim(), Removed: false);
         var sut = _mocker.CreateInstance<EpisodePublishService>();
 
         // Act
@@ -169,7 +391,7 @@ public class EpisodePublishServiceRules
         var projection = CatalogueParentKindMapper.ToPostProjection(report, organisation);
         var expectedUrl = CataloguePlayableSiteLink.For(projection);
         _catalogueResolved = new CataloguePlayableResolution(
-            nameof(ContentKind.NewsReport), projection, organisation.Id, organisation.Name, organisation.Name,
+            ContentKind.NewsReport, projection, organisation.Id, organisation.Name, organisation.Name,
             Removed: false);
         var sut = _mocker.CreateInstance<EpisodePublishService>();
 
@@ -198,7 +420,7 @@ public class EpisodePublishServiceRules
         var projection = CatalogueParentKindMapper.ToPostProjection(tvEpisode, show);
         var expectedUrl = CataloguePlayableSiteLink.For(projection);
         _catalogueResolved = new CataloguePlayableResolution(
-            nameof(ContentKind.TvShowEpisode), projection, show.Id, show.Name, show.Name, Removed: false);
+            ContentKind.TvShowEpisode, projection, show.Id, show.Name, show.Name, Removed: false);
         var sut = _mocker.CreateInstance<EpisodePublishService>();
 
         // Act
@@ -226,7 +448,7 @@ public class EpisodePublishServiceRules
         var projection = CatalogueParentKindMapper.ToPostProjection(film);
         projection.Episode.Ignored.Should().BeTrue();
         _catalogueResolved = new CataloguePlayableResolution(
-            nameof(ContentKind.Film), projection, null, null, film.Name.Trim(), Removed: false);
+            ContentKind.Film, projection, null, null, film.Name.Trim(), Removed: false);
         var sut = _mocker.CreateInstance<EpisodePublishService>();
 
         // Act
@@ -254,7 +476,7 @@ public class EpisodePublishServiceRules
         projection.Episode.IsRemoved().Should().BeTrue();
         var expectedUrl = CataloguePlayableSiteLink.For(projection);
         _catalogueResolved = new CataloguePlayableResolution(
-            nameof(ContentKind.Film), projection, null, null, film.Name.Trim(),
+            ContentKind.Film, projection, null, null, film.Name.Trim(),
             Removed: true, ParentRemoved: false);
         var sut = _mocker.CreateInstance<EpisodePublishService>();
 
@@ -282,7 +504,7 @@ public class EpisodePublishServiceRules
         organisation.Removed = true;
         var projection = CatalogueParentKindMapper.ToPostProjection(report, organisation);
         _catalogueResolved = new CataloguePlayableResolution(
-            nameof(ContentKind.NewsReport), projection, organisation.Id, organisation.Name, organisation.Name,
+            ContentKind.NewsReport, projection, organisation.Id, organisation.Name, organisation.Name,
             Removed: true, ParentRemoved: true);
         var sut = _mocker.CreateInstance<EpisodePublishService>();
 
@@ -308,7 +530,7 @@ public class EpisodePublishServiceRules
         show.Removed = true;
         var projection = CatalogueParentKindMapper.ToPostProjection(tvEpisode, show);
         _catalogueResolved = new CataloguePlayableResolution(
-            nameof(ContentKind.TvShowEpisode), projection, show.Id, show.Name, show.Name,
+            ContentKind.TvShowEpisode, projection, show.Id, show.Name, show.Name,
             Removed: true, ParentRemoved: true);
         var sut = _mocker.CreateInstance<EpisodePublishService>();
 
@@ -438,7 +660,7 @@ public class EpisodePublishServiceRules
                 var film = CreateFilm();
                 var projection = CatalogueParentKindMapper.ToPostProjection(film);
                 var resolution = new CataloguePlayableResolution(
-                    nameof(ContentKind.Film), projection, null, null, film.Name.Trim(), Removed: false);
+                    ContentKind.Film, projection, null, null, film.Name.Trim(), Removed: false);
                 return (film.Id, resolution, CataloguePlayableSiteLink.For(projection));
             }
             case ContentKind.NewsReport:
@@ -446,7 +668,7 @@ public class EpisodePublishServiceRules
                 var (organisation, report) = CreateNewsReport();
                 var projection = CatalogueParentKindMapper.ToPostProjection(report, organisation);
                 var resolution = new CataloguePlayableResolution(
-                    nameof(ContentKind.NewsReport), projection, organisation.Id, organisation.Name,
+                    ContentKind.NewsReport, projection, organisation.Id, organisation.Name,
                     organisation.Name, Removed: false);
                 return (report.Id, resolution, CataloguePlayableSiteLink.For(projection));
             }
@@ -455,7 +677,7 @@ public class EpisodePublishServiceRules
                 var (show, tvEpisode) = CreateTvEpisode();
                 var projection = CatalogueParentKindMapper.ToPostProjection(tvEpisode, show);
                 var resolution = new CataloguePlayableResolution(
-                    nameof(ContentKind.TvShowEpisode), projection, show.Id, show.Name, show.Name, Removed: false);
+                    ContentKind.TvShowEpisode, projection, show.Id, show.Name, show.Name, Removed: false);
                 return (tvEpisode.Id, resolution, CataloguePlayableSiteLink.For(projection));
             }
             default:

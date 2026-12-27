@@ -162,7 +162,7 @@ Wrong product shape: RAG/file/metadata limits (5 custom metadata fields, 20k que
 2. **Bulk load** once from Cosmos or Azure Search export into D1 (offline script / wrangler).
 3. **Implement** `POST /search` in Worker: parse existing Angular body (`search`, `filter`, `orderby`, `facets`, `skip`, `top`, `count`) → SQL/FTS; return compatible JSON.
 4. **Dual-write:** extend indexing to upsert/delete D1 via authenticated Worker route (or Azure → queue → Worker). Keep Azure Search until parity.
-5. **Cut over** `apihost` / Worker to D1-only; retire Azure Search when stable.
+5. **Cut over** by flipping the production api Worker `searchPrimaryEngine` azure -> d1; retire Azure Search when stable.
 6. **Angular:** prefer zero change if Worker preserves contract; otherwise replace OData filter strings with a small structured query DTO (cleaner long-term).
 
 **Effort:** roughly 1–2 focused weeks for an engineer who knows the Worker + indexing paths; facets and filter parser are the hard parts.

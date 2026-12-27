@@ -63,6 +63,15 @@ public sealed class DiscoverySubmission : CosmosSelector
     [JsonPropertyOrder(100)]
     public DiscoverySubmissionItemComment[]? ItemComments { get; set; }
 
+    /// <summary>
+    /// Advisory subject suggestions from the submitting agent, per result id (#1995). <c>null</c> when none were sent or
+    /// all were removed. Never applied to subjects or the subject matcher.
+    /// </summary>
+    [JsonPropertyName("subjectSuggestions")]
+    [JsonPropertyOrder(105)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DiscoverySubjectSuggestion[]? SubjectSuggestions { get; set; }
+
     [JsonPropertyName("supervisorSubject")]
     [JsonPropertyOrder(110)]
     public string? SupervisorSubject { get; set; }
@@ -128,6 +137,14 @@ public sealed class DiscoverySubmission : CosmosSelector
     [JsonPropertyName("inProgressResultIds")]
     [JsonPropertyOrder(230)]
     public Guid[]? InProgressResultIds { get; set; }
+
+    /// <summary>
+    /// When the queued apply / retry worker started ingesting this claim (#1415). <c>null</c> while the claim is still
+    /// queued. A redelivered message that finds it set knows an earlier run may have created episodes.
+    /// </summary>
+    [JsonPropertyName("inProgressWorkerStartedAt")]
+    [JsonPropertyOrder(235)]
+    public DateTime? InProgressWorkerStartedAt { get; set; }
 
     /// <summary>Status before the in-progress claim (restored when an apply is refused before any ingest).</summary>
     [JsonPropertyName("statusBeforeInProgress")]

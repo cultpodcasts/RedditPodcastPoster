@@ -4,7 +4,7 @@
   "logging": {
     "logLevel": {
       "default": "None",
-      "Host.Startup": "Information",
+      "Host.Startup": "Warning",
       "Host.Results": "Warning",
       "Function": "Warning",
       "Azure": "Warning",
@@ -12,6 +12,8 @@
       "RedditPodcastPoster.EpisodeLookup": "Information",
       "RedditPodcastPoster.PodcastServices.Merging": "Information",
       "RedditPodcastPoster.PodcastServices.YouTube.CandidatePreference": "Information",
+      "RedditPodcastPoster.PodcastServices.Abstractions.Heroes": "Information",
+      "RedditPodcastPoster.EdgeApi.Heroes": "Information",
       "Api": "Information"
     }
   },

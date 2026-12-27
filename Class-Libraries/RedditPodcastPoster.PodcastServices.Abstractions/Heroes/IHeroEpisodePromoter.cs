@@ -86,6 +86,13 @@ public static class HeroAutoPromoteSelector
 /// Prefix <c>Hero auto-promote</c> is the App Insights filter key.
 /// Cloudflare bot-challenge failures are logged separately at Error with an Exception in <c>ApiClient.AppendHeroEpisodes</c>.
 /// </summary>
+/// <summary>
+/// Logger category for every hero auto-promote diagnostic (skip and attempt lines), so one host.json override
+/// (<c>RedditPodcastPoster.PodcastServices.Abstractions.Heroes</c>) opens them without opening the callers'
+/// high-volume Information lines (#1923). Inject <c>ILogger&lt;HeroAutoPromote&gt;</c> for these lines.
+/// </summary>
+public sealed class HeroAutoPromote;
+
 public static class HeroAutoPromoteLogger
 {
     public const string MessagePrefix = "Hero auto-promote:";
@@ -106,6 +113,7 @@ public static class HeroAutoPromoteLogger
     public static void LogSkipped(
         ILogger logger,
         HeroAutoPromoteSkipReason reason,
+        EpisodeCreationSource creationSource,
         Guid episodeId,
         Guid podcastId,
         bool? alwaysPromoteAsHero,
@@ -114,8 +122,9 @@ public static class HeroAutoPromoteLogger
         string? episodeResult = null)
     {
         logger.LogInformation(
-            "Hero auto-promote: skipped reason={SkipReason}, episodeId={EpisodeId}, podcastId={PodcastId}, episodeResult={EpisodeResult}, alwaysPromoteAsHero={AlwaysPromoteAsHero}, release={Release}, cutoff={Cutoff}.",
+            "Hero auto-promote: skipped reason={SkipReason}, source={CreationSource}, episodeId={EpisodeId}, podcastId={PodcastId}, episodeResult={EpisodeResult}, alwaysPromoteAsHero={AlwaysPromoteAsHero}, release={Release}, cutoff={Cutoff}.",
             reason,
+            creationSource,
             episodeId,
             podcastId,
             episodeResult,

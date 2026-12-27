@@ -2,9 +2,14 @@ using System.Linq.Expressions;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Azure.Cosmos.Linq;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+
+using RedditPodcastPoster.Persistence.Diagnostics;
+
+using RedditPodcastPoster.Persistence.Writes;
 
 namespace RedditPodcastPoster.Persistence.Repositories;
 
@@ -32,7 +37,17 @@ public class FilmRepository(
     {
         // Create, or a full document that was not read-modify-written here. An existing film a caller has read
         // and changed goes through Update, so this upsert cannot drop a trailer attached since that read.
-        await filmsContainer.UpsertItemAsync(film, new PartitionKey(film.Id.ToString()));
+        var partitionKey = new PartitionKey(film.Id.ToString());
+        if (StoredDocument.Matches(await StoredDocument.Read(filmsContainer, film.Id.ToString(), partitionKey), film))
+        {
+            PlayableWriteProbe.RecordSkipped(film.Id);
+        }
+        else
+        {
+            var response = await filmsContainer.UpsertItemAsync(film, partitionKey);
+            PlayableWriteProbe.Record(film.Id, response?.RequestCharge ?? 0);
+        }
+
         await fileKeyClaims.Acknowledge(film.FileKey);
     }
 
@@ -59,11 +74,21 @@ public class FilmRepository(
         ArgumentException.ThrowIfNullOrWhiteSpace(etag);
         try
         {
-            await filmsContainer.ReplaceItemAsync(
+            var stored = await StoredDocument.Read(
+                filmsContainer, film.Id.ToString(), new PartitionKey(film.Id.ToString()));
+            if (StoredDocument.Matches(stored, film, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(film.Id);
+                await fileKeyClaims.Acknowledge(film.FileKey);
+                return true;
+            }
+
+            var response = await filmsContainer.ReplaceItemAsync(
                 film,
                 film.Id.ToString(),
                 new PartitionKey(film.Id.ToString()),
                 new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.Record(film.Id, response?.RequestCharge ?? 0);
             await fileKeyClaims.Acknowledge(film.FileKey);
             return true;
         }
@@ -75,6 +100,22 @@ public class FilmRepository(
                 nameof(TryReplace), film.Id, ex.StatusCode);
             return false;
         }
+    }
+
+    public async Task<bool> TryCreate(Film film)
+    {
+        try
+        {
+            await filmsContainer.CreateItemAsync(film, new PartitionKey(film.Id.ToString()));
+        }
+        catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            logger.LogInformation("{method}: film '{filmId}' already exists.", nameof(TryCreate), film.Id);
+            return false;
+        }
+
+        await fileKeyClaims.Acknowledge(film.FileKey);
+        return true;
     }
 
     public async Task<IReadOnlyList<Guid>> GetFilmIdsByTrailerId(Guid trailerId)
@@ -128,6 +169,16 @@ public class FilmRepository(
         return CatalogueFeed.Count(
             iterator,
             ex => logger.LogError(ex, "{method}: error counting films.", nameof(Count)));
+    }
+
+    public Task<int> CountSearchable()
+    {
+        var iterator = filmsContainer.GetItemQueryIterator<int>(
+            new QueryDefinition($"SELECT VALUE COUNT(1) FROM c WHERE {Playable.CosmosNotRemovedSqlFor("c")}"));
+
+        return CatalogueFeed.Count(
+            iterator,
+            ex => logger.LogError(ex, "{method}: error counting searchable films.", nameof(CountSearchable)));
     }
 
     public IAsyncEnumerable<Film> GetAll()

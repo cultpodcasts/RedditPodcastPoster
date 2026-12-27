@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
@@ -44,9 +45,9 @@ public interface IEpisodeUrlRouter
     /// <summary>
     /// The news organisation / TV show that owns the URL's channel / show, resolving the owner ids when
     /// <paramref name="owner"/> is null. A lookup failure fails closed (<see cref="InvalidOperationException"/>):
-    /// with the owner unknown, going on would create a podcast for a channel a parent may own. When no parent's
-    /// <c>indexing</c> holds the YouTube channel id, a single parent named like the channel title that claims no
-    /// channel gets it (logged as a Warning, so the curator can set its youTubeChannelId).
+    /// with the owner unknown, going on would create a podcast for a channel a parent may own. Ownership is
+    /// channel-id only (main <c>indexing</c> or <c>additionalYouTubeChannels</c>); there is no title-unclaimed
+    /// fallback (#1609: US namesake risk when desk data regresses).
     /// </summary>
     Task<CatalogueParentMatch?> FindOwningParent(Uri url, EpisodeUrlOwner? owner, IndexingContext indexingContext);
 }
@@ -102,20 +103,24 @@ public class EpisodeUrlRouter(
         Uri url,
         IndexingContext indexingContext)
     {
-        if (string.IsNullOrWhiteSpace(ids.YouTubeChannelId) ||
-            string.IsNullOrWhiteSpace(podcast.YouTubePlaylistId) ||
-            podcast.YouTubeChannelId != ids.YouTubeChannelId)
+        var channelId = ids.YouTubeChannelId;
+        var playlistId = CatalogueParentYouTubeChannels.Of(podcast).PlaylistIdOn(channelId);
+        // Playlist-scoped on this channel only (main or additional #1615); channel-wide podcasts keep the video.
+        if (string.IsNullOrWhiteSpace(channelId) || string.IsNullOrWhiteSpace(playlistId))
         {
             return (podcast, null);
         }
 
-        var channelOwner = await catalogueParentLookup.FindByOwner(ids);
+        // Channel ownership only (main or additionalYouTubeChannels). No FindUnclaimedByYouTubeChannelTitle:
+        // that filed AU A Current Affair clips under US Twentieth Television (#1609 rejected). Desk must hold
+        // the channel id (e.g. 9 News Australia) or a NewsShow holding it (#1616).
+        var channelOwner = await catalogueParentLookup.FindByOwner(ids, url, indexingContext);
         if (channelOwner == null)
         {
             return (podcast, null);
         }
 
-        var inPlaylist = await podcastService.IsVideoInPodcastPlaylist(podcast, url, indexingContext);
+        var inPlaylist = await podcastService.IsVideoInPodcastPlaylist(podcast, url, indexingContext, channelId);
         if (inPlaylist == true)
         {
             return (podcast, null);
@@ -129,7 +134,7 @@ public class EpisodeUrlRouter(
 
         logger.LogInformation(
             "Video '{Url}' is not in playlist '{PlaylistId}' of podcast '{PodcastName}' ({PodcastId}); routing to channel owner {Kind} '{ParentName}' ({ParentId}).",
-            url, podcast.YouTubePlaylistId, podcast.Name, podcast.Id, channelOwner.Kind, channelOwner.Parent.Name,
+            url, playlistId, podcast.Name, podcast.Id, channelOwner.Kind, channelOwner.Parent.Name,
             channelOwner.Parent.Id);
         return (null, channelOwner);
     }
@@ -150,24 +155,10 @@ public class EpisodeUrlRouter(
             return owner.Parent;
         }
 
-        var parent = await catalogueParentLookup.FindByOwner(owner.Ids);
-        if (parent != null || string.IsNullOrWhiteSpace(owner.Ids.YouTubeChannelId) ||
-            string.IsNullOrWhiteSpace(owner.Ids.YouTubeChannelTitle))
-        {
-            return parent;
-        }
-
-        // A parent moved before its indexing ids were kept (e.g. a news organisation transferred before #1050)
-        // has no youTubeChannelId, so the owner lookup misses it. Match it by the channel title instead.
-        parent = await catalogueParentLookup.FindUnclaimedByYouTubeChannelTitle(owner.Ids.YouTubeChannelTitle);
-        if (parent != null)
-        {
-            logger.LogWarning(
-                "'{Url}' routed by channel title; set youTubeChannelId on {Kind} '{ParentName}' ({ParentId}) to '{ChannelId}'.",
-                url, parent.Kind, parent.Parent.Name, parent.Parent.Id, owner.Ids.YouTubeChannelId);
-        }
-
-        return parent;
+        // Channel-id ownership only (main or additionalYouTubeChannels). No FindUnclaimedByYouTubeChannelTitle:
+        // that filed AU A Current Affair clips under US Twentieth Television when desk indexing lagged (#1609).
+        // Persist the channel id on the desk or on the NewsShow (#1616); title match is not safe for namesakes.
+        return await catalogueParentLookup.FindByOwner(owner.Ids, url, indexingContext);
     }
 
     private async Task<EpisodeUrlOwner?> TryGetEpisodeUrlOwner(Uri url, IndexingContext indexingContext)

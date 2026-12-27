@@ -1,10 +1,10 @@
 using System.Net;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Subjects;
 using RedditPodcastPoster.Persistence.Abstractions.Providers;
 using RedditPodcastPoster.Subjects.Extensions;
+using RedditPodcastPoster.Subjects.Matching;
 using RedditPodcastPoster.Subjects.Models;
 using RedditPodcastPoster.Text;
 using RedditPodcastPoster.Text.Sanitisers;
@@ -247,9 +247,6 @@ public class SubjectService(
         sentence = sentence
             .Replace("’", "'")
             .Replace("´", "'");
-        var pattern = @"\b" + Regex.Escape(term) + @"\b";
-        var re = new Regex(pattern, RegexOptions.IgnoreCase);
-
-        return re.Matches(sentence).Count;
+        return SubjectTermCounter.Count(term, sentence);
     }
 }

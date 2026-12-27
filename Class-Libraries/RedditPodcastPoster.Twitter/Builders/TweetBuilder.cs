@@ -28,12 +28,32 @@ public class TweetBuilder(
     IPostModelFactory postModelFactory,
     IPersonGuestHandleResolver personGuestHandleResolver,
     IOptions<TwitterOptions> twitterOptions,
-#pragma warning disable CS9113 // Parameter is unread.
     ILogger<TweetBuilder> logger)
-#pragma warning restore CS9113 // Parameter is unread.
     : ITweetBuilder
 {
     private const int MinTitleLength = 10;
+
+    /// <summary>X's published tweet character limit.</summary>
+    public const int XTweetCharacterLimit = 280;
+
+    /// <summary>X counts each http(s) URL as this many characters (t.co wrapping).</summary>
+    public const int TcoUrlCharacterWeight = 23;
+
+    /// <summary>
+    /// Soft character budget for the tweet body before the primary platform URL is appended.
+    /// Each http(s) link is counted as a <see cref="TcoUrlCharacterWeight"/>-character t.co URL, so
+    /// <see cref="XTweetCharacterLimit"/> − that weight leaves room for one link. When a second
+    /// (short) site URL will also be appended, reserve another <see cref="SecondUrlReserve"/> characters.
+    /// </summary>
+    public const int CharacterBudgetBeforePrimaryUrl = XTweetCharacterLimit - TcoUrlCharacterWeight;
+
+    /// <summary>
+    /// Extra reserve when a short URL will follow the primary link: one t.co
+    /// (<see cref="TcoUrlCharacterWeight"/>) plus a small separator allowance for the newline
+    /// before the short URL (kept at 26 to match the long-standing title-trim budget).
+    /// </summary>
+    public const int SecondUrlReserve = TcoUrlCharacterWeight + 3;
+
     public const string LengthFormat = @"\[h\:mm\:ss\]";
     public const string? ReleaseFormat = "d MMM yyyy";
     private readonly TwitterOptions _twitterOptions = twitterOptions.Value;
@@ -59,14 +79,15 @@ public class TweetBuilder(
         {
             if (!hashtagsAdded.Select(x => x.ToLowerInvariant()).Contains(hashtag.Tag.ToLowerInvariant()))
             {
-                // Decide from the stored tag. MatchingText can already be a shortened
-                // form (Some-Tag → #SomeTag). The text written after '#' must be that stored body.
-                if (!HashtagText.IsReproducedAsIs(hashtag.Tag))
+                // Multi-word enrichment tags: MatchingText holds the compacted permitted form
+                // ("Alpha Beta" → "#AlphaBeta"). Invalid tags (&, +, -) are filtered at accept
+                // (ToHashTags / FromEnrichmentHashTagsToHashTags) and must not be rewritten here.
+                var tagText = HashtagText.GetTitleEnrichmentTagText(hashtag.Tag, hashtag.MatchingText);
+                if (tagText is null)
                 {
                     continue;
                 }
 
-                var tagText = HashtagText.ToTagText(hashtag.Tag)!;
                 (episodeTitle, var addedHashTag) =
                     hashTagEnricher.AddHashTag(
                         episodeTitle,
@@ -114,27 +135,33 @@ public class TweetBuilder(
 
         tweetBuilder.AppendLine(SocialPostKindTemplate.ReleaseLine(podcastEpisode));
 
-        var endHashTags = string.Join(" ",
-            episodeHashtags
-                .Where(x => x.MatchingText == null)
-                .Select(x => x.Tag)
-                .Distinct()
-                .Where(x => !hashtagsAdded.Contains(x))
-                .Where(HashtagText.IsReproducedAsIs)
-                .Select(x => $"#{x.TrimStart('#')}"));
+        // Tags already linked in the enriched title stay off the end line (same rule as Bluesky
+        // SelectEndHashTags). Relying only on hashtagsAdded misses: (1) a title that already had
+        // #tag so AddHashTag returned false, and (2) enrichment that wrote #TagBody under a
+        // different HashTag.Tag than the podcast/episode end-tag token (#1633 duplicate regression).
+        var endHashTags = SelectEndHashTags(episodeTitle, episodeHashtags);
         if (!string.IsNullOrWhiteSpace(endHashTags))
         {
             tweetBuilder.AppendLine(endHashTags);
         }
 
-        // 257 already budgets one t.co URL. Extra 26 only when a second (short) URL will also be appended.
-        // Share-image short-URL-only posts need no second-URL reserve (gated by ShortUrlOnlyWhenShareImage).
-        var shortUrlOnly = hasShareImage && _twitterOptions.ShortUrlOnlyWhenShareImage;
+        // CharacterBudgetBeforePrimaryUrl already budgets one t.co URL. SecondUrlReserve only when a
+        // second (short) URL will also be appended. Share-image short-URL-only posts need no second-URL
+        // reserve (gated by ShortUrlOnlyWhenShareImage).
+        // #1500: a curator removed the episode's image, so link only the site short URL. X builds its card from the
+        // linked page, and a YouTube / Spotify link would bring the removed art back.
+        // #1503: when that short link was not created, link the full site episode URL instead of the platform URL.
+        var imageRemoved = podcastEpisode.Episode.IsImageRemoved();
+        var imageRemovedWithoutShortUrl = imageRemoved && shortUrl == null;
+        var shortUrlOnly = (hasShareImage && _twitterOptions.ShortUrlOnlyWhenShareImage) ||
+                           (imageRemoved && shortUrl != null);
         var reserveSecondUrl = !shortUrlOnly
+            && !imageRemovedWithoutShortUrl
             && _twitterOptions.WithEpisodeUrl
             && (SocialPostKindTemplate.AlwaysLinksSite(podcastEpisode) ||
                 podcastEpisode.HasMultipleServices() || podcastEpisode.Episode.Subjects.Any());
-        var permittedTitleLength = 257 - (tweetBuilder.Length + (reserveSecondUrl ? 26 : 0));
+        var permittedTitleLength = CharacterBudgetBeforePrimaryUrl -
+                                   (tweetBuilder.Length + (reserveSecondUrl ? SecondUrlReserve : 0));
 
         if (episodeTitle.Length > permittedTitleLength)
         {
@@ -157,6 +184,15 @@ public class TweetBuilder(
             return tweetBuilder.ToString();
         }
 
+        if (imageRemovedWithoutShortUrl)
+        {
+            logger.LogWarning(
+                "Short link missing for image-removed episode '{EpisodeId}'; linking the site episode URL so X does not card the removed platform art.",
+                podcastEpisode.Episode.Id);
+            tweetBuilder.Append(podcastEpisode.ToEpisodeUrl());
+            return tweetBuilder.ToString();
+        }
+
         if (!EpisodeServicePresence.TryGetPreferredSocialPostUrl(
                 podcastEpisode.Episode,
                 StreamingServiceCatalog.ImageCoalesceOrder,
@@ -176,5 +212,25 @@ public class TweetBuilder(
         }
 
         return tweetBuilder.ToString();
+    }
+
+    /// <summary>
+    /// Tags already linked in <paramref name="title"/> stay off the end line. X treats tags as
+    /// case-insensitive, and a tag that cannot be written unchanged is left out.
+    /// </summary>
+    private static string SelectEndHashTags(string title, IEnumerable<HashTag> episodeHashtags)
+    {
+        var linkedTags = new HashSet<string>(
+            HashtagText.FindTagBodies(title), StringComparer.OrdinalIgnoreCase);
+        return string.Join(" ",
+            episodeHashtags
+                .Where(x => x.MatchingText == null)
+                .Select(x => x.Tag)
+                .Distinct()
+                .Where(HashtagText.IsReproducedAsIs)
+                .Select(HashtagText.ToTagText)
+                .OfType<string>()
+                .Where(linkedTags.Add)
+                .Select(x => $"#{x}"));
     }
 }

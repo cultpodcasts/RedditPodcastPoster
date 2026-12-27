@@ -20,6 +20,8 @@ public static class FilmExtension
             Subjects = [.. film.Subjects],
             Guests = film.Guests,
             Services = film.Services.ToDtos(),
+            Image = film.Image,
+            AlternativeTitles = film.AlternativeTitles is { } titles ? [.. titles] : null,
             Trailers = film.Trailers is { Count: > 0 } trailers
                 ? trailers.Select(trailer => new FilmTrailerDto
                 {
@@ -28,8 +30,11 @@ public static class FilmExtension
                     Url = trailer.Url,
                     Image = trailer.Image,
                     Release = trailer.Release,
-                    Duration = CatalogueDtoMapping.FormatDuration(trailer.Length)
+                    Duration = CatalogueDtoMapping.FormatDuration(trailer.Length),
+                    Tweeted = trailer.PostState?.HasTweet() ?? false,
+                    BlueskyPosted = trailer.PostState?.HasBlueskyPost() ?? false
                 }).ToArray()
-                : null
+                : null,
+            AdditionalYouTube = YouTubeAlternateDtoMapping.ToDtos(film.AdditionalYouTube)
         }.WithPublisherFields(film);
 }

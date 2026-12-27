@@ -1,8 +1,12 @@
 using System.Globalization;
 using Api.Models;
+using Api.Services;
 using Api.Services.Episodes;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.TvShows;
+using RedditPodcastPoster.Text.HashTags;
 
 namespace Api.Services.Catalogue;
 
@@ -12,6 +16,26 @@ namespace Api.Services.Catalogue;
 /// </summary>
 public static class PlayableChangeApplier
 {
+    public static bool TryValidate(Playable playable, PlayableFieldsChange change, out string? error)
+    {
+        if (!TryParseRelease(change.Release, AllowsYearOnly(playable), out _, out error) ||
+            !TryParseDuration(change.Duration, out _, out error) ||
+            (change.Services is not null && !PlayableServicesChangeApplier.TryValidate(change.Services, out error)) ||
+            !YouTubeAlternateChangeApplier.TryValidate(
+                playable,
+                change.AdditionalYouTube,
+                change.PromoteYouTubeId,
+                YouTubeAlternateChangeApplier.ResultingPrimaryYouTubeId(playable, change.Services),
+                YouTubeItemLabel(playable),
+                rejectId: null,
+                out error))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
     public static bool TryApply(
         Playable playable,
         PlayableFieldsChange change,
@@ -19,14 +43,15 @@ public static class PlayableChangeApplier
         out string? error)
     {
         postStatus = PostStatusChange.None;
-        if (!TryParseRelease(change.Release, allowYear: false, out var release, out error) ||
-            !TryParseDuration(change.Duration, out var length, out error) ||
-            (change.Services is not null && !PlayableServicesChangeApplier.TryValidate(change.Services, out error)))
+        if (!TryValidate(playable, change, out error) ||
+            !TryParseRelease(change.Release, AllowsYearOnly(playable), out var release, out error) ||
+            !TryParseDuration(change.Duration, out var length, out error))
         {
             return false;
         }
 
-        postStatus = PostStatusApplier.Apply(playable, change.Posted, change.Tweeted, change.UnBluesky);
+        postStatus = PostStatusApplier.Apply(
+            playable, change.Posted, change.Tweeted, change.BlueskyPosted, change.UnBluesky, change.MarkUnTweeted);
 
         if (!string.IsNullOrWhiteSpace(change.Title))
         {
@@ -97,11 +122,22 @@ public static class PlayableChangeApplier
             }
         }
 
+        YouTubeAlternateChangeApplier.Apply(playable, change.AdditionalYouTube, change.PromoteYouTubeId);
+
         return true;
     }
 
     /// <summary>
-    /// <c>yyyy-MM-dd</c> → a date release. With <paramref name="allowYear"/> (films), <c>yyyy</c> → a year release.
+    /// Only a news report may be dated by its year alone (#2024): old broadcasts often have no known day. TV episodes
+    /// keep a full date; films have their own route.
+    /// </summary>
+    private static bool AllowsYearOnly(Playable playable) => playable is NewsReport;
+
+    private static string YouTubeItemLabel(Playable playable) =>
+        playable is TvShowEpisode ? "TV episode" : "news report";
+
+    /// <summary>
+    /// <c>yyyy-MM-dd</c> → a date release. With <paramref name="allowYear"/> (films and news reports), <c>yyyy</c> → a year release.
     /// Null → no change.
     /// </summary>
     public static bool TryParseRelease(string? value, bool allowYear, out CatalogueRelease? release, out string? error)
@@ -159,11 +195,11 @@ public static class PlayableChangeApplier
             ? guests.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToArray()
             : null;
 
-    /// <summary>"" clears.</summary>
+    /// <summary>"" clears; non-blank values are trimmed (matches <c>Episode.SetPodcastProperties</c>).</summary>
     public static string? NormaliseSearchTerms(string searchTerms) =>
-        string.IsNullOrWhiteSpace(searchTerms) ? null : searchTerms;
+        string.IsNullOrWhiteSpace(searchTerms) ? null : searchTerms.Trim();
 
-    /// <summary>"" clears; trimmed.</summary>
+    /// <summary>"" clears; keeps only tokens permitted on both X and Bluesky.</summary>
     public static string? NormaliseHashTag(string hashTag) =>
-        string.IsNullOrWhiteSpace(hashTag) ? null : hashTag.Trim();
+        HashtagText.FilterPermittedStoredHashTagField(hashTag);
 }

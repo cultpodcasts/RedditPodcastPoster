@@ -497,6 +497,40 @@ public class IndexingOrchestrationRules
     }
 
     [Fact(DisplayName =
+        "Plain English rule: when a Removed podcast has IndexRemoved and Index discovers a new episode, then the " +
+        "saved episode is Removed by default, because IndexRemoved only keeps Cosmos fresh while playables stay " +
+        "publicly excluded like the parent (#1606).")]
+    public async Task index_removed_parent_marks_added_episodes_removed()
+    {
+        // Arrange
+        var harness = new PodcastUpdaterTestHarness();
+        var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
+        podcast.Removed = true;
+        podcast.IndexRemoved = true;
+        harness.PodcastRepository.Seed(podcast);
+
+        var discovered = _fixture.CreateSpotifyCatalogueEpisode(b => b
+            .WithRelease(EpisodeRelease)
+            .WithDuration(_fixture.CreateDuration()));
+        harness.EpisodeProvider
+            .Setup(x => x.GetEpisodes(
+                podcast,
+                It.IsAny<IEnumerable<Episode>>(),
+                It.IsAny<IndexingContext>()))
+            .ReturnsAsync([discovered]);
+
+        // Act
+        await harness.Updater.Update(
+            podcast,
+            enrichOnly: false,
+            PodcastUpdaterTestHarness.DefaultIndexingContext(ReleasedSince));
+
+        // Assert
+        harness.EpisodeRepository.SavedEpisodes.Should().ContainSingle();
+        harness.EpisodeRepository.SavedEpisodes.Single().Removed.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
         "When YouTube channel search becomes forbidden during indexing, the flag is persisted on the podcast.")]
     public async Task youtube_channel_search_forbidden_flag_is_persisted()
     {

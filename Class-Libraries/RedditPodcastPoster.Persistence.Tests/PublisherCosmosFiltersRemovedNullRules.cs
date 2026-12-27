@@ -4,6 +4,7 @@ using Microsoft.Azure.Cosmos.Linq;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Providers;
@@ -11,9 +12,9 @@ using RedditPodcastPoster.Persistence.Providers;
 namespace RedditPodcastPoster.Persistence.Tests;
 
 /// <summary>
-/// #1102: the shared recently-active publisher filter (used for podcasts by HomepagePublisher and
-/// RecentEpisodeCandidatesProvider, and for TV shows / news organisations) must select a stored
-/// <c>"removed": null</c>, because every C# reader treats null as not removed.
+/// #1102: shared recently-active publisher filters. Podcasts, TV and news use
+/// <see cref="PublisherCosmosFilters.ReleasedOnOrAfter{TPublisher}"/>. All must select a stored
+/// <c>"removed": null</c>.
 /// </summary>
 public class PublisherCosmosFiltersRemovedNullRules : IDisposable
 {

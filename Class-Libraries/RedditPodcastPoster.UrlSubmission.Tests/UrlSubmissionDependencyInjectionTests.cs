@@ -75,6 +75,38 @@ public class UrlSubmissionDependencyInjectionTests
     }
 
     [Fact(DisplayName =
+        "AddUrlSubmission registers the no-op redirect-name guard by default, and a guard a host registers after it (the Api's) replaces it, " +
+        "so the hosts that call AddUrlSubmission without the redirect store (the SubmitUrl and EnrichExistingEpisodes console apps) run unchanged and never block a create (#1792).")]
+    public async Task default_name_guard_is_a_no_op_and_a_host_registration_wins()
+    {
+        // Arrange
+        var defaults = new ServiceCollection();
+        defaults.AddUrlSubmission();
+        var overridden = new ServiceCollection();
+        overridden.AddUrlSubmission();
+        overridden.AddScoped<ICatalogueParentNameGuard, BlockingGuard>();
+        using var defaultProvider = defaults.BuildServiceProvider();
+        using var overriddenProvider = overridden.BuildServiceProvider();
+
+        // Act
+        var defaultCheck = await defaultProvider.GetRequiredService<ICatalogueParentNameGuard>()
+            .Check(CatalogueCreationKind.TvShow, "any name");
+        var overriddenGuard = overriddenProvider.GetRequiredService<ICatalogueParentNameGuard>();
+
+        // Assert
+        defaultProvider.GetRequiredService<ICatalogueParentNameGuard>().Should().BeOfType<NoOpCatalogueParentNameGuard>();
+        defaultCheck.IsClear.Should().BeTrue();
+        overriddenGuard.Should().BeOfType<BlockingGuard>();
+    }
+
+    private sealed class BlockingGuard : ICatalogueParentNameGuard
+    {
+        public Task<CatalogueParentNameCheck> Check(
+            CatalogueCreationKind kind, string name, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked));
+    }
+
+    [Fact(DisplayName =
         "AddUrlSubmission resolves the catalogue submitter without a caller options registration, " +
         "and the flag stays off when the submit content-type section is absent.")]
     public void catalogue_submitter_resolves_without_caller_options_and_flag_stays_off()
@@ -97,6 +129,8 @@ public class UrlSubmissionDependencyInjectionTests
         services.AddSingleton(Mock.Of<RedditPodcastPoster.Subjects.Factories.ISubjectEnrichmentOptionsFactory>());
         // Catalogue identity comes from AddCatalogueServices at the composition root, not AddUrlSubmission.
         services.AddSingleton(Mock.Of<ICatalogueIdentityEnricher>());
+        // #1430: identity metadata (TMDB) also comes from AddCatalogueServices.
+        services.AddSingleton(Mock.Of<RedditPodcastPoster.Catalogue.Identity.IIdentityMetadataEnricher>());
         services.AddUrlSubmission();
         // AddUrlSubmission registers the real guest enricher (people repository); the composition under test only needs it resolvable.
         services.AddSingleton(Mock.Of<RedditPodcastPoster.People.Enrichers.IEpisodeGuestEnricher>());

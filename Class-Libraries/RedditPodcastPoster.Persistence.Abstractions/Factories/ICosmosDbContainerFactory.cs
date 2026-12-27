@@ -10,6 +10,7 @@ public interface ICosmosDbContainerFactory
     Container CreateTvShowEpisodesContainer();
     Container CreateFilmsContainer();
     Container CreateNewsOrganisationsContainer();
+    Container CreateNewsShowsContainer();
     Container CreateNewsReportsContainer();
     Container CreateSubjectsContainer();
     Container CreatePeopleContainer();
@@ -20,4 +21,11 @@ public interface ICosmosDbContainerFactory
     Container CreateFileKeyClaimsContainer();
     Container CreateTitleCasingRulesContainer();
     Container CreatePushSubscriptionsContainer();
+    Container CreateEpisodeLookupMissesContainer();
+    Container CreateParentKindTransferJobsContainer();
+    Container CreateIndexPreviewHandoffsContainer();
+    Container CreateStagedSubmissionsContainer();
+    Container CreateStagedSubmissionClaimsContainer();
+    Container CreateBacklogConfirmJobsContainer();
+    Container CreateDiscoveryIdentityHoldsContainer();
 }

@@ -89,13 +89,15 @@ public class CatalogueMatchingRules
     public void equals_or_contains_uses_ordinal_substring_containment()
     {
         // Arrange
-        var core = _fixture.CreateShortTitle();
+        // Fixed titles (#1847): a random title from the small word list could be contained in `core`.
+        const string core = "Glacier pottery kiln schedule review notes";
+        const string unrelatedTitle = "Volcanic origami workshop goes wrong";
         var longer = $"{core} extended suffix words";
 
         // Act
         var coreInLonger = EpisodeTitleMatch.EqualsOrContains(core, longer);
         var longerContainsCore = EpisodeTitleMatch.EqualsOrContains(longer, core);
-        var unrelated = EpisodeTitleMatch.EqualsOrContains(core, _fixture.CreateTitle());
+        var unrelated = EpisodeTitleMatch.EqualsOrContains(core, unrelatedTitle);
 
         // Assert
         coreInLonger.Should().BeTrue();
@@ -1126,15 +1128,16 @@ public class CatalogueMatchingRules
     public void zero_length_probe_without_title_overlap_returns_null()
     {
         // Arrange
+        // Fixed, disjoint titles (#1847): random titles could overlap or fuzzy-match and legitimately match.
         var probe = _fixture.CreateEpisode(e =>
         {
-            e.Title = _fixture.CreateTitle();
+            e.Title = "Guest Answers Live Questions About A Political Figure And An Identity Foundation";
             e.Length = TimeSpan.Zero;
             e.ReleaseUtc = DomainTestFixture.UtcDateDaysAgo(2);
         });
         var candidate = _fixture.CreateEpisode(e =>
         {
-            e.Title = _fixture.CreateTitle();
+            e.Title = "A Decade Inside An Arranged Marriage And The Exit That Followed";
             e.Length = _fixture.CreateDuration();
             e.ReleaseUtc = DomainTestFixture.UtcDateDaysAgo(2);
             e.SpotifyId = _fixture.CreateSpotifyId();

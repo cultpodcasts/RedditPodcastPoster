@@ -15,6 +15,15 @@ public interface ILookupRepository
     Task<SupportedLanguagesConfig?> GetSupportedLanguagesConfig();
     Task<TKnownTerms?> GetKnownTerms<TKnownTerms>() where TKnownTerms : CosmosSelector;
     Task SaveEliminationTerms(EliminationTerms eliminationTerms);
+
+    /// <summary>Reads the elimination-terms document with its ETag (null terms and null ETag when it does not exist yet).</summary>
+    Task<(EliminationTerms? Terms, string? ETag)> GetEliminationTermsWithETag();
+
+    /// <summary>
+    /// Optimistic-concurrency write: creates the document when <paramref name="etag"/> is null, otherwise replaces it
+    /// only if the ETag still matches. Returns false when another writer won.
+    /// </summary>
+    Task<bool> TrySaveEliminationTerms(EliminationTerms eliminationTerms, string? etag);
     Task SaveDiscoveryScheduleConfig(DiscoveryScheduleConfig config);
     Task SaveSupportedLanguagesConfig(SupportedLanguagesConfig config);
     Task SaveKnownTerms<TKnownTerms>(TKnownTerms knownTerms) where TKnownTerms : CosmosSelector;

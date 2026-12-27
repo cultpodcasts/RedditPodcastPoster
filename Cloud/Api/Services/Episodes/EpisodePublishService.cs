@@ -1,3 +1,4 @@
+using Api.Dtos;
 using Api.Extensions;
 using Api.Models;
 using Api.Resolvers;
@@ -25,6 +26,17 @@ public class EpisodePublishService(
     IShortnerService shortnerService,
     ILogger<EpisodePublishService> logger) : IEpisodePublishService
 {
+    /// <summary>#1484: why a held episode is not published.</summary>
+    internal const string HeldForApprovalMessage =
+        "This episode is awaiting approval or rejected: approve it first, then post it.";
+
+    /// <summary>
+    /// #1205: X accepted the post but Cosmos could not be marked tweeted. Curator/ops must set
+    /// <c>TweetPost</c> before the next Indexer run or the same item can be double-posted.
+    /// </summary>
+    internal const string SentNotSavedMessage =
+        "Tweet was posted to X but could not be saved as tweeted; set TweetPost on the document before the next hourly run.";
+
     public async Task<EpisodePublishResult> PublishAsync(
         EpisodePublishRequestWrapper publishRequest,
         CancellationToken cancellationToken)
@@ -39,6 +51,17 @@ public class EpisodePublishService(
 
             var podcastEpisode = resolveOutcome.Value!.Value.PodcastEpisode;
             var outcome = new EpisodePublishOutcome(resolveOutcome.Value.Value.OutcomePodcastId);
+
+            // #1484: an episode held for curator approval (a split-off awaiting approval or rejected) is never posted,
+            // shortened or un-removed from here; it must be approved first (episode edit, approvalDecision: Approve).
+            if (podcastEpisode.Episode.IsHeldForApproval())
+            {
+                logger.LogWarning(
+                    "Refusing to publish episode '{EpisodeId}': approval status is '{ApprovalStatus}'.",
+                    podcastEpisode.Episode.Id, podcastEpisode.Episode.ApprovalStatus);
+                outcome.Message = HeldForApprovalMessage;
+                return new EpisodePublishResult(EpisodePublishStatus.BadRequest, outcome);
+            }
 
             if (publishRequest.EpisodePublishRequest.Post)
             {
@@ -82,15 +105,37 @@ public class EpisodePublishService(
                                 podcastEpisode.Episode.Id);
                         }
 
-                        if (result.TweetSendStatus != TweetSendStatus.Sent)
+                        // X accepted the post (Sent), already holds identical content (DuplicateForbidden: the poster
+                        // persisted it as tweeted), or accepted it but the save failed (SentNotSaved, #1205). In
+                        // every case the content is on X, so reporting Tweeted=false would invite a double post.
+                        if (result.TweetSendStatus is TweetSendStatus.Sent or TweetSendStatus.DuplicateForbidden
+                            or TweetSendStatus.SentNotSaved)
+                        {
+                            if (result.TweetSendStatus == TweetSendStatus.SentNotSaved)
+                            {
+                                // Poster already retried; recover here so catalogue kinds (no trailing episode Save)
+                                // get MarkTweeted before the next Indexer run can double-post (#1205).
+                                if (!await TryPersistTweetedState(podcastEpisode, result.TweetId))
+                                {
+                                    logger.LogError(
+                                        "Tweet for {ContentKind} id '{EpisodeId}' was posted to X but could not be saved as tweeted after publish-path recovery: '{PostTweetResponse}'.",
+                                        podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id, result);
+                                    outcome.Message = SentNotSavedMessage;
+                                }
+                            }
+
+                            outcome.Tweeted = true;
+                        }
+                        else
                         {
                             logger.LogError("Tweet result: '{PostTweetResponse}'.", result);
                             outcome.FailedTweetContent = result.candidateTweet;
                             outcome.Tweeted = false;
-                        }
-                        else
-                        {
-                            outcome.Tweeted = true;
+                            // Curator Manual Tweet dialog shows the X console link when credits are gone (website#744).
+                            if (result.TweetSendStatus == TweetSendStatus.PaymentRequired)
+                            {
+                                outcome.TweetFailureReason = EpisodePublishResponse.TweetFailureUsageCapped;
+                            }
                         }
                     }
                     catch (Exception e)
@@ -167,6 +212,39 @@ public class EpisodePublishService(
     }
 
     /// <summary>
+    /// Persists tweeted state after a <see cref="TweetSendStatus.SentNotSaved"/> recovery. Ensures the in-memory
+    /// <c>TweetPost</c> is set from the X id when the poster left it only on the response.
+    /// </summary>
+    private async Task<bool> TryPersistTweetedState(PodcastEpisode podcastEpisode, string? tweetId)
+    {
+        if (string.IsNullOrWhiteSpace(podcastEpisode.Episode.TweetPost) && !string.IsNullOrWhiteSpace(tweetId))
+        {
+            podcastEpisode.Episode.TweetPost = tweetId;
+        }
+
+        try
+        {
+            if (podcastEpisode.IsCataloguePlayable)
+            {
+                await cataloguePlayableSocialPosts.MarkTweeted(podcastEpisode, podcastEpisode.Episode.TweetPost);
+            }
+            else
+            {
+                await episodeRepository.Save(podcastEpisode.Episode);
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "Publish-path recovery failed to persist tweeted state for {ContentKind} id '{EpisodeId}' (parent '{PodcastId}').",
+                podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id, podcastEpisode.Podcast.Id);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Kind publish routes resolve catalogue only (single-container when <see cref="EpisodePublishRequestWrapper.ExpectedKind"/>
     /// is set); guid-only is podcast episode first then three-way catalogue (same fallback as GET /episode/{id}).
     /// Client resolve failures return <see cref="EpisodePublishStatus.NotFound"/> — not throw → Failed/500.
@@ -219,8 +297,7 @@ public class EpisodePublishService(
         }
 
         // Defensive: kind-scoped resolve should only return the expected container; still reject mismatch as 404.
-        if (expectedKind is { } expected &&
-            !string.Equals(catalogue.ContentKind, expected.ToString(), StringComparison.Ordinal))
+        if (expectedKind is { } expected && catalogue.ContentKind != expected)
         {
             return PlayableResolveOutcome.NotFound();
         }

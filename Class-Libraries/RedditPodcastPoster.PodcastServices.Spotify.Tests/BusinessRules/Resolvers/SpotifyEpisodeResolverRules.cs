@@ -285,6 +285,82 @@ public class SpotifyEpisodeResolverRules
     }
 
     [Fact(DisplayName =
+        "When a catalogue match hydrates to IsPlayable=false with restrictions.reason=market (an age-restricted episode seen without a user token), " +
+        "FindEpisode returns the episode and logs a Warning that it was kept despite the market restriction, " +
+        "because the show lists it and a market restriction on an episode matched by title and date is not a reason to drop it (#1795).")]
+    public async Task Catalogue_match_keeps_market_restricted_full_episode_with_warning()
+    {
+        // Arrange
+        var title = "Lantern Harbour Night Stories With A Guest From The Archive";
+        var released = DomainTestFixture.UtcDateDaysAgo(1);
+        var match = Simple(_fixture.CreateSpotifyId(), title, released);
+        StubShowPage([match]);
+        var restricted = new FullEpisodeWithRestrictions
+        {
+            Id = match.Id,
+            Name = title,
+            IsPlayable = false,
+            Restrictions = new Dictionary<string, string>
+            {
+                ["reason"] = SpotifyNonPlayableSkipLogger.MarketRestrictionReason
+            }
+        };
+        StubFullEpisode(restricted);
+        var logger = _mocker.GetMock<ILogger<SpotifyEpisodeResolver>>();
+        var sut = _mocker.CreateInstance<SpotifyEpisodeResolver>();
+
+        // Act
+        var result = await sut.FindEpisode(Request(title, released, market: Market.CountryCode), new IndexingContext());
+
+        // Assert
+        result.FullEpisode.Should().BeSameAs(restricted);
+        logger.Verify(
+            x => x.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((v, _) =>
+                    v!.ToString()!.Contains(SpotifyNonPlayableSkipLogger.ReturnedDespiteMarketMessagePrefix) &&
+                    v!.ToString()!.Contains(match.Id)),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+        logger.Verify(
+            x => x.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When a catalogue match hydrates to IsPlayable=false with restrictions.reason=payment_required, FindEpisode still returns no episode, " +
+        "because only the market restriction is kept; paid or subscriber-only episodes must keep being dropped (#1795).")]
+    public async Task Catalogue_match_drops_payment_required_full_episode()
+    {
+        // Arrange
+        var title = "Lantern Harbour Night Stories With A Guest From The Archive";
+        var released = DomainTestFixture.UtcDateDaysAgo(1);
+        var match = Simple(_fixture.CreateSpotifyId(), title, released);
+        StubShowPage([match]);
+        StubFullEpisode(new FullEpisodeWithRestrictions
+        {
+            Id = match.Id,
+            Name = title,
+            IsPlayable = false,
+            Restrictions = new Dictionary<string, string> { ["reason"] = "payment_required" }
+        });
+        var sut = _mocker.CreateInstance<SpotifyEpisodeResolver>();
+
+        // Act
+        var result = await sut.FindEpisode(Request(title, released, market: Market.CountryCode), new IndexingContext());
+
+        // Assert
+        result.FullEpisode.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
         "When EpisodeSpotifyId is set and GetFullEpisode is unplayable with restrictions.reason=market, FindEpisode returns that episode " +
         "and logs that it was returned despite the GB market, because a known episode id is not a catalogue skip.")]
     public async Task Direct_episode_id_keeps_market_restricted_full_episode()

@@ -157,4 +157,41 @@ public class PodcastGetRouteResolverTests
         resolution.HandlerRequest.PodcastId.Should().BeNull();
         resolution.EpisodeRouteEpisodeId.Should().BeNull();
     }
+
+    [Theory(DisplayName =
+        "PodcastGetSlash catch-all for index/{name}/backlog/preview continues as IndexBacklogPreview with the podcast name, " +
+        "because prod steals the typed backlog-preview GET and must not look up a podcast named index/…/backlog/preview (#1629).")]
+    [InlineData("index/Nightly Desk/backlog/preview", "Nightly Desk")]
+    [InlineData("index/Nightly%20Desk/backlog/preview", "Nightly Desk")]
+    [InlineData("index/News+Weather/backlog/preview", "News+Weather")]
+    [InlineData("INDEX/Nightly Desk/BACKLOG/PREVIEW", "Nightly Desk")]
+    [InlineData("index/Cult? Show w/ Nested Slash/backlog/preview", "Cult? Show w/ Nested Slash")]
+    public void catch_all_index_backlog_preview_continues_as_preview(string catchAllPath, string expectedName)
+    {
+        // Arrange / Act
+        var resolution = PodcastGetRouteResolver.ForCatchAll(catchAllPath);
+
+        // Assert
+        resolution.InvokedFunction.Should().Be(PodcastGetFunction.PodcastGetSlash);
+        resolution.ContinuesAs.Should().Be(PodcastGetContinuation.IndexBacklogPreview);
+        resolution.HandlerRequest.PodcastName.Should().Be(expectedName);
+        resolution.HandlerRequest.PodcastId.Should().BeNull();
+        resolution.EpisodeRouteEpisodeId.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "PodcastGetSlash catch-all does not treat index/… paths that are not backlog/preview as IndexBacklogPreview, " +
+        "because only the typed preview GET is stolen on GET.")]
+    [InlineData("index/Nightly Desk")]
+    [InlineData("index/Nightly Desk/backlog")]
+    [InlineData("index//backlog/preview")]
+    [InlineData("index/backlog/preview")]
+    public void catch_all_non_preview_index_paths_are_not_index_backlog_preview(string catchAllPath)
+    {
+        // Arrange / Act
+        var resolution = PodcastGetRouteResolver.ForCatchAll(catchAllPath);
+
+        // Assert
+        resolution.ContinuesAs.Should().NotBe(PodcastGetContinuation.IndexBacklogPreview);
+    }
 }

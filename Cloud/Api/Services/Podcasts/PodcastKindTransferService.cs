@@ -4,8 +4,13 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Api.Models;
+using Api.Services.Catalogue;
+using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.EntitySearchIndexer;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Models.Catalogue;
@@ -51,7 +56,7 @@ namespace Api.Services.Podcasts;
 /// count is not touched: it counts the destination playables too, so a transfer changes it by nothing.
 /// </para>
 /// </summary>
-public class PodcastKindTransferService(
+public partial class PodcastKindTransferService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     ITvShowRepository tvShowRepository,
@@ -59,12 +64,18 @@ public class PodcastKindTransferService(
     INewsOrganisationRepository newsOrganisationRepository,
     INewsReportRepository newsReportRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IFileKeyAllocator fileKeyAllocator,
     IParentKindTransferLockStore lockStore,
+    IParentKindTransferJobStore jobStore,
     IYouTubePlaylistGuard youTubePlaylistGuard,
+    ICatalogueNameRedirectGuard nameRedirectGuard,
+    IOptions<PostingCriteria> postingCriteria,
     TimeProvider timeProvider,
     ILogger<PodcastKindTransferService> logger) : IPodcastKindTransferService
 {
+    private readonly PostingCriteria _postingCriteria = postingCriteria.Value;
+
     /// <summary>A marker with no heartbeat for this long belongs to a transfer that died.</summary>
     public static readonly TimeSpan LockStaleAfter = TimeSpan.FromMinutes(10);
 
@@ -179,6 +190,63 @@ public class PodcastKindTransferService(
             return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
         }
 
+        if (await CheckBeforeWriting(podcastId, targetKind, previousTargetKind, snapshot, cancellationToken) is
+            { } refusal)
+        {
+            return refusal;
+        }
+
+        var podcast = snapshot.Podcast!;
+
+        // From here on the transfer writes; the caller's token is no longer honoured, and any exception (including
+        // a client-side Cosmos or HTTP timeout surfacing as OperationCanceledException) is a real failure.
+        try
+        {
+            return targetKind switch
+            {
+                CatalogueParentKind.TvShow => await TransferParent(
+                    podcast, snapshot.Episodes, resuming: snapshot.ExistingTvShow is not null, TvShowTarget(), lease),
+                CatalogueParentKind.NewsOrganisation => await TransferParent(
+                    podcast, snapshot.Episodes, resuming: snapshot.ExistingNewsOrganisation is not null,
+                    NewsOrganisationTarget(podcast), lease),
+                _ => new PodcastKindTransferResult(PodcastKindTransferStatus.InvalidTarget)
+            };
+        }
+        catch (TransferLeaseLostException ex) when (ex.TakenOver)
+        {
+            logger.LogError(
+                ex,
+                "{method}: Another request took over the kind transfer of podcast '{podcastId}'; this attempt stopped.",
+                nameof(TransferAsync), podcastId);
+            return new PodcastKindTransferResult(PodcastKindTransferStatus.AlreadyRunning, podcastId, targetKind);
+        }
+        catch (TransferLeaseLostException ex)
+        {
+            logger.LogError(
+                ex,
+                "{method}: The kind transfer of podcast '{podcastId}' could not keep its marker renewed, so it stopped " +
+                "writing without compensating; re-run the transfer to finish.",
+                nameof(TransferAsync), podcastId);
+            return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{method}: Failed to transfer podcast '{podcastId}'.", nameof(TransferAsync), podcastId);
+            return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
+        }
+    }
+
+    /// <summary>
+    /// The checks a transfer makes before its first write: the refusal, or null when it may start. Writes nothing, so
+    /// the preview (#2167) runs it too.
+    /// </summary>
+    private async Task<PodcastKindTransferResult?> CheckBeforeWriting(
+        Guid podcastId,
+        CatalogueParentKind targetKind,
+        CatalogueParentKind? previousTargetKind,
+        Snapshot snapshot,
+        CancellationToken cancellationToken)
+    {
         if (snapshot.Podcast is not { } podcast)
         {
             return snapshot.ExistingTvShow is not null || snapshot.ExistingNewsOrganisation is not null
@@ -238,42 +306,51 @@ public class PodcastKindTransferService(
                 Code: refused.Code);
         }
 
-        // From here on the transfer writes; the caller's token is no longer honoured, and any exception (including
-        // a client-side Cosmos or HTTP timeout surfacing as OperationCanceledException) is a real failure.
-        try
+        // A transfer creates a parent (news organisation or TV show) named after the podcast. A name that is a live
+        // news/{name} or tv/{name} redirect source (an earlier rename) would send the new parent's URLs elsewhere
+        // (#1787, #1790), so refuse before any write. A resumed transfer already has its destination parent, so there is
+        // nothing to create or check.
+        var redirectKind = targetKind switch
         {
-            return targetKind switch
+            CatalogueParentKind.NewsOrganisation when snapshot.ExistingNewsOrganisation is null =>
+                CatalogueRedirectKind.NewsOrganisation,
+            CatalogueParentKind.TvShow when snapshot.ExistingTvShow is null => CatalogueRedirectKind.TvShow,
+            _ => (CatalogueRedirectKind?)null
+        };
+        if (redirectKind is { } creatingKind)
+        {
+            CatalogueNameRedirectCheck redirectCheck;
+            try
             {
-                CatalogueParentKind.TvShow => await TransferParent(
-                    podcast, snapshot.Episodes, resuming: snapshot.ExistingTvShow is not null, TvShowTarget(), lease),
-                CatalogueParentKind.NewsOrganisation => await TransferParent(
-                    podcast, snapshot.Episodes, resuming: snapshot.ExistingNewsOrganisation is not null,
-                    NewsOrganisationTarget(), lease),
-                _ => new PodcastKindTransferResult(PodcastKindTransferStatus.InvalidTarget)
-            };
+                redirectCheck = await nameRedirectGuard.Check(
+                    creatingKind, CatalogueParentKindMapper.ParentName(podcast));
+            }
+            catch (OperationCanceledException)
+            {
+                // The guard takes no token, so this is a timeout in the redirect client: like the playlist guard
+                // above, stop before any write.
+                logger.LogWarning(
+                    "{method}: Kind transfer of podcast '{podcastId}' stopped before any write: the redirect check was cancelled.",
+                    nameof(TransferAsync), podcastId);
+                return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
+            }
+
+            if (!redirectCheck.IsClear)
+            {
+                var unavailable = redirectCheck.Outcome == CatalogueNameRedirectOutcome.Unavailable;
+                logger.LogWarning(
+                    "{method}: Kind transfer of podcast '{podcastId}' refused ({outcome}). {message}",
+                    nameof(TransferAsync), podcastId, redirectCheck.Outcome, redirectCheck.Message);
+                return new PodcastKindTransferResult(
+                    unavailable ? PodcastKindTransferStatus.ServiceUnavailable : PodcastKindTransferStatus.Conflict,
+                    podcastId,
+                    targetKind,
+                    Error: redirectCheck.Message,
+                    Code: unavailable ? "redirect-check-unavailable" : "redirect-conflict");
+            }
         }
-        catch (TransferLeaseLostException ex) when (ex.TakenOver)
-        {
-            logger.LogError(
-                ex,
-                "{method}: Another request took over the kind transfer of podcast '{podcastId}'; this attempt stopped.",
-                nameof(TransferAsync), podcastId);
-            return new PodcastKindTransferResult(PodcastKindTransferStatus.AlreadyRunning, podcastId, targetKind);
-        }
-        catch (TransferLeaseLostException ex)
-        {
-            logger.LogError(
-                ex,
-                "{method}: The kind transfer of podcast '{podcastId}' could not keep its marker renewed, so it stopped " +
-                "writing without compensating; re-run the transfer to finish.",
-                nameof(TransferAsync), podcastId);
-            return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "{method}: Failed to transfer podcast '{podcastId}'.", nameof(TransferAsync), podcastId);
-            return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
-        }
+
+        return null;
     }
 
     private async Task<Snapshot> ReadSnapshot(Guid podcastId, CancellationToken cancellationToken)
@@ -316,23 +393,69 @@ public class PodcastKindTransferService(
             SearchContentKind.TvShowEpisode,
             CatalogueParentKindMapper.ToTvShow,
             CatalogueParentKindMapper.ToTvShowEpisode,
-            tvShowRepository.Save,
+            SaveTransferredTvShow,
             tvShowEpisodeRepository.Save,
             tvShowEpisodeRepository.Delete,
             tvShowRepository.Delete);
 
-    private TransferTarget<NewsOrganisation, NewsReport> NewsOrganisationTarget() =>
+    /// <summary>
+    /// Writes the mapped TV show. When none is stored it is created. On a resumed transfer the stored show is replaced
+    /// while keeping its <see cref="TvShow.Trailers"/> and watch links (<see cref="TvShow.Services"/>, RPP #1895):
+    /// a podcast has neither, so the mapped show would drop them. The replace is ETag-guarded and retried on 412, so
+    /// one attached since the stored show was read is not dropped by a full-document upsert (RPP #1412).
+    /// </summary>
+    private async Task SaveTransferredTvShow(TvShow mapped)
+    {
+        for (var attempt = 1; attempt <= TvShowDocumentUpdate.MaxAttempts; attempt++)
+        {
+            var stored = await tvShowRepository.GetTvShowForUpdate(mapped.Id);
+            if (stored is null)
+            {
+                await tvShowRepository.Save(mapped);
+                return;
+            }
+
+            mapped.Trailers = stored.TvShow.Trailers;
+            mapped.Services = stored.TvShow.Services;
+            if (await tvShowRepository.TryReplace(mapped, stored.ETag))
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException($"TV show '{mapped.Id}' kept changing; not saved.");
+    }
+
+    private TransferTarget<NewsOrganisation, NewsReport> NewsOrganisationTarget(Podcast podcast) =>
         new(
             CatalogueParentKind.NewsOrganisation,
             FileKeyKind.NewsOrganisation,
             SearchContentKind.NewsReport,
             CatalogueParentKindMapper.ToNewsOrganisation,
-            CatalogueParentKindMapper.ToNewsReport,
+            (episode, organisation) => MapNewsReportClearingLengthDerivedIgnored(episode, organisation, podcast),
             newsOrganisationRepository.Save,
             newsReportRepository.Save,
             newsReportRepository.Delete,
             newsOrganisationRepository.Delete);
 
+    /// <summary>
+    /// News parents force <c>bypassShortEpisodeChecking</c>, so new short reports are not length-ignored. Clear
+    /// <see cref="Playable.Ignored"/> on episodes ignored only under the podcast's short-episode rules
+    /// (<see cref="CatalogueShortEpisodeIgnore.IsLengthDerivedIgnored"/>, shared with Move to news).
+    /// </summary>
+    private NewsReport MapNewsReportClearingLengthDerivedIgnored(
+        Episode episode,
+        NewsOrganisation organisation,
+        Podcast podcast)
+    {
+        var report = CatalogueParentKindMapper.ToNewsReport(episode, organisation);
+        if (CatalogueShortEpisodeIgnore.IsLengthDerivedIgnored(podcast, episode, _postingCriteria.MinimumDuration))
+        {
+            report.Ignored = false;
+        }
+
+        return report;
+    }
     /// <summary>Per-transfer counters for the one summary log line.</summary>
     private sealed class TransferStats
     {
@@ -689,6 +812,54 @@ public class PodcastKindTransferService(
 
     private readonly record struct SearchSwapResult(bool Indexed, bool DeleteSourceRows);
 
+    /// <summary>
+    /// The D1 mirror of the Azure swap (#1707), run only after the Azure upload succeeded (see <see cref="SwapSearch"/>).
+    /// It uses <see cref="CancellationToken.None"/> like the Azure swap; the client bounds each batch send itself. It
+    /// never throws: a failed upsert or delete is logged here at Error with its failure count, the client's failure
+    /// records are returned to the caller's result (persisting and retrying them is #1709), and the transfer outcome is
+    /// unchanged. Azure stays the live index until SP-5.1.
+    /// </summary>
+    private async Task SyncD1(
+        IReadOnlyList<Episode> episodes,
+        IReadOnlyList<EpisodeSearchRecord> documents,
+        IReadOnlyList<Guid> excluded)
+    {
+        try
+        {
+            var excludedIds = excluded.Select(id => id.ToString()).ToArray();
+            var excludedSet = excludedIds.ToHashSet(StringComparer.Ordinal);
+            var byId = episodes.ToDictionary(e => e.Id.ToString(), StringComparer.Ordinal);
+            var upserts = documents
+                .Where(d => !excludedSet.Contains(d.Id) && byId.ContainsKey(d.Id))
+                .Select(d =>
+                {
+                    var episode = byId[d.Id];
+                    return D1SearchDocuments.From(d, episode.Description, episode.Guests, episode.Timestamp);
+                })
+                .ToArray();
+            var upsertResult = await d1SearchSync.UpsertDocuments(upserts, CancellationToken.None);
+            if (!upsertResult.Succeeded)
+            {
+                logger.LogError(
+                    "{method}: D1 search upsert failed for {failures} document(s) of podcast kind transfer; the transfer is unaffected. Retry is tracked in #1709.",
+                    nameof(SyncD1), upsertResult.Failures.Count);
+            }
+
+            var deleteResult = await d1SearchSync.DeleteDocuments(excludedIds, CancellationToken.None);
+            if (!deleteResult.Succeeded)
+            {
+                logger.LogError(
+                    "{method}: D1 search delete failed for {failures} removed episode(s) of podcast kind transfer; the transfer is unaffected. Retry is tracked in #1709.",
+                    nameof(SyncD1), deleteResult.Failures.Count);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{method}: D1 search sync failed for podcast kind transfer; the transfer is unaffected.",
+                nameof(SyncD1));
+        }
+    }
+
     private async Task<SearchSwapResult> SwapSearch(
         Podcast podcast,
         IReadOnlyList<Episode> episodes,
@@ -698,8 +869,13 @@ public class PodcastKindTransferService(
             .Where(episode => EpisodeSearchIndexEligibility.ShouldExcludeFromSearch(podcast, episode))
             .Select(episode => episode.Id)
             .ToList();
-        var documents = CatalogueMigrateSearchDocuments.FromPodcastEpisodes(podcast, episodes, contentKind);
+        var documents = CatalogueSearchDocuments.FromPodcastEpisodes(podcast, episodes, contentKind);
         var uploaded = await searchSwap.UploadAsync(documents, CancellationToken.None);
+        if (uploaded)
+        {
+            await SyncD1(episodes, documents, excluded);
+        }
+
         if (excluded.Count == 0)
         {
             return new SearchSwapResult(uploaded, DeleteSourceRows: true);

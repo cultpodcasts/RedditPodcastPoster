@@ -21,6 +21,9 @@ public class PlayableSearchRename(SearchClient searchClient, ILogger<PlayableSea
     internal const string SeriesNameField = "seriesName";
     internal const string TitleField = "title";
 
+    /// <summary>A news report's show name. Its <c>seriesName</c> is the organisation name, so a show rename must not touch that.</summary>
+    internal const string NewsShowNameField = "newsShowName";
+
     /// <summary>Azure Search accepts at most 1000 actions per batch.</summary>
     internal const int MergeBatchSize = 1000;
 

@@ -7,6 +7,7 @@ using RedditPodcastPoster.Catalogue.Podcasts;
 using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.DependencyInjection;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Subjects;
@@ -110,11 +111,7 @@ public class EnrichYouTubePodcastProcessor(
             return;
         }
 
-        Regex? episodeMatchRegex = null;
-        if (!string.IsNullOrWhiteSpace(podcast.EpisodeMatchRegex))
-        {
-            episodeMatchRegex = new Regex(podcast.EpisodeMatchRegex, Podcast.EpisodeMatchFlags);
-        }
+        var episodeMatchRegex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
 
 
         string playlistId;
@@ -197,6 +194,7 @@ public class EnrichYouTubePodcastProcessor(
                     episode.Length >= (podcast.MinimumDuration ?? _postingCriteria.MinimumDuration))
                 {
                     episode.Id = Guid.NewGuid();
+                    CatalogueCreated.Stamp(episode);
                     if (podcast.HasIgnoreAllEpisodes())
                     {
                         episode.Ignored = true;

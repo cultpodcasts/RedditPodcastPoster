@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using RedditPodcastPoster.EpisodeLookup;
 using RedditPodcastPoster.Episodes.Adapters;
 using RedditPodcastPoster.Episodes.TestSupport;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -174,6 +175,7 @@ public class AppleEpisodeEnricherTests
             EpisodeDomainTestServices.CreatePlatformMatcher(),
             new AppleEpisodeAdapter(),
             EpisodeDomainTestServices.CreateEnrichmentApplicator(),
+            new CatalogueLookupMisses(),
             NullLogger<AppleEpisodeEnricher>.Instance);
 
     private sealed class StubApplePodcastEnricher : IApplePodcastEnricher

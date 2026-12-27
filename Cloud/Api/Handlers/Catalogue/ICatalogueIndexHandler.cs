@@ -7,4 +7,6 @@ public interface ICatalogueIndexHandler
     Task<HttpResponseData> HandleTvShow(IHandlerContext ctx, string identifier, CancellationToken c);
 
     Task<HttpResponseData> HandleNewsOrganisation(IHandlerContext ctx, string identifier, CancellationToken c);
+
+    Task<HttpResponseData> HandleNewsShow(IHandlerContext ctx, string identifier, CancellationToken c);
 }

@@ -1,5 +1,6 @@
 using PersonEntity = RedditPodcastPoster.Models.People.Person;
 using PersonChangeRequest = Api.Models.PersonChangeRequest;
+using RedditPodcastPoster.Models.Social;
 using RedditPodcastPoster.People.Factories;
 using RedditPodcastPoster.People.Resolvers;
 
@@ -56,14 +57,14 @@ public static class PersonChangeApplier
         {
             entity.TwitterHandle = string.IsNullOrWhiteSpace(change.TwitterHandle)
                 ? null
-                : PersonFactory.NormalizeHandle(change.TwitterHandle);
+                : PersonFactory.NormalizeHandle(change.TwitterHandle, SocialNetwork.Twitter);
         }
 
         if (change.BlueskyHandle != null)
         {
             entity.BlueskyHandle = string.IsNullOrWhiteSpace(change.BlueskyHandle)
                 ? null
-                : PersonFactory.NormalizeHandle(change.BlueskyHandle);
+                : PersonFactory.NormalizeHandle(change.BlueskyHandle, SocialNetwork.Bluesky);
         }
     }
 }

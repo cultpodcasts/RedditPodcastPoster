@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
@@ -34,9 +35,8 @@ public class PodcastEpisodeProviderRemovedSkipRules
                 It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<bool>(),
-                It.IsAny<bool>(),
                 It.IsAny<int>()))
-            .ReturnsAsync((Podcast podcast, IEnumerable<Episode> episodes, bool _, bool __, int ___) =>
+            .ReturnsAsync((Podcast podcast, IEnumerable<Episode> episodes, bool _, int __) =>
             {
                 _readyFilterInvoked = true;
                 return episodes.Select(e => new PodcastEpisode(podcast, e));
@@ -62,7 +62,6 @@ public class PodcastEpisodeProviderRemovedSkipRules
         // Act
         var ready = (await sut.GetUntweetedPodcastEpisodes(
             youTubeRefreshed: true,
-            spotifyRefreshed: true,
             preloadedRecentCandidates: candidates)).ToArray();
 
         // Assert
@@ -73,7 +72,6 @@ public class PodcastEpisodeProviderRemovedSkipRules
                 It.Is<Podcast>(p => p.Id == removed.Id),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<bool>(),
-                It.IsAny<bool>(),
                 It.IsAny<int>()),
             Times.Never);
         _mocker.GetMock<IPodcastEpisodeFilter>().Verify(
@@ -81,9 +79,19 @@ public class PodcastEpisodeProviderRemovedSkipRules
                 It.Is<Podcast>(p => p.Id == active.Id),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<bool>(),
-                It.IsAny<bool>(),
                 It.IsAny<int>()),
             Times.Once);
         _readyFilterInvoked.Should().BeTrue();
+        _mocker.GetMock<ILogger<PodcastEpisodeProvider>>().Verify(
+            x => x.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => LogStateContains(state, "candidate summary")),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
     }
+
+    private static bool LogStateContains(object? state, string fragment) =>
+        state != null && (state.ToString() ?? string.Empty).Contains(fragment, StringComparison.Ordinal);
 }

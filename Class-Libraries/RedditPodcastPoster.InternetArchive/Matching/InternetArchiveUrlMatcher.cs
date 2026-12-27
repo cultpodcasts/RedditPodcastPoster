@@ -6,7 +6,7 @@ namespace RedditPodcastPoster.InternetArchive.Matching;
 public static class InternetArchiveUrlMatcher
 {
     public static bool IsInternetArchiveUrl(Uri url) =>
-        url.Host.Contains("archive.org", StringComparison.OrdinalIgnoreCase);
+        ServiceCatalog.IsHost(ServiceCatalog.CanonicalHost(url), "archive.org");
 
     public static bool IsDetailsUrl(Uri url) =>
         IsInternetArchiveUrl(url) &&

@@ -95,5 +95,47 @@ public enum ModelType
     ParentKindTransferJob = 30,
 
     [JsonPropertyName(nameof(FileKeyClaim))]
-    FileKeyClaim = 31
+    FileKeyClaim = 31,
+
+    [JsonPropertyName(nameof(XApiRateLimitState))]
+    XApiRateLimitState = 32,
+
+    [JsonPropertyName(nameof(FilmTrailerClaim))]
+    FilmTrailerClaim = 33,
+
+    [JsonPropertyName(nameof(D1SearchReconcileWatermark))]
+    D1SearchReconcileWatermark = 34,
+
+    [JsonPropertyName(nameof(TvShowTrailerClaim))]
+    TvShowTrailerClaim = 35,
+
+    [JsonPropertyName(nameof(EpisodeLookupMisses))]
+    EpisodeLookupMisses = 36,
+
+    [JsonPropertyName(nameof(NewsShow))]
+    NewsShow = 37,
+
+    [JsonPropertyName(nameof(IndexPreviewHandoff))]
+    IndexPreviewHandoff = 38,
+
+    [JsonPropertyName(nameof(IndexPreviewHandoffChunk))]
+    IndexPreviewHandoffChunk = 39,
+
+    [JsonPropertyName(nameof(StagedSubmission))]
+    StagedSubmission = 40,
+
+    [JsonPropertyName(nameof(D1SearchPushRetry))]
+    D1SearchPushRetry = 41,
+
+    [JsonPropertyName(nameof(BacklogConfirmJob))]
+    BacklogConfirmJob = 42,
+
+    [JsonPropertyName(nameof(DiscoveryIdentityHold))]
+    DiscoveryIdentityHold = 43,
+
+    [JsonPropertyName(nameof(XDailyPostSpend))]
+    XDailyPostSpend = 44,
+
+    [JsonPropertyName(nameof(XPostCuratorOrder))]
+    XPostCuratorOrder = 45
 }

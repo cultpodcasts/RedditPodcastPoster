@@ -1,8 +1,11 @@
 using Microsoft.Extensions.Logging;
 using DomainPodcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Episodes;
 using RedditPodcastPoster.PodcastServices.YouTube.Playlist;
+using RedditPodcastPoster.Models.Social;
+using RedditPodcastPoster.Text.HashTags;
 
 namespace Api.Services.Podcasts;
 
@@ -13,6 +16,11 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
         if (podcastChangeRequest.Removed != null)
         {
             podcast.Removed = podcastChangeRequest.Removed;
+        }
+
+        if (podcastChangeRequest.SearchTerms != null)
+        {
+            podcast.SearchTerms = PlayableChangeApplier.NormaliseSearchTerms(podcastChangeRequest.SearchTerms);
         }
 
         if (podcastChangeRequest.IndexAllEpisodes != null)
@@ -34,6 +42,22 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
         if (podcastChangeRequest.AlwaysPromoteAsHero != null)
         {
             podcast.AlwaysPromoteAsHero = podcastChangeRequest.AlwaysPromoteAsHero.Value;
+        }
+
+        if (podcastChangeRequest.CarriesFilms != null)
+        {
+            podcast.CarriesFilms = podcastChangeRequest.CarriesFilms.Value ? true : null;
+        }
+
+        if (podcastChangeRequest.DeclinedFilmIds != null)
+        {
+            var declined = podcastChangeRequest.DeclinedFilmIds.Distinct().ToList();
+            podcast.DeclinedFilmIds = declined.Count == 0 ? null : declined;
+        }
+
+        if (podcastChangeRequest.IndexRemoved != null)
+        {
+            podcast.IndexRemoved = podcastChangeRequest.IndexRemoved.Value ? true : null;
         }
 
         if (podcastChangeRequest.MinimumDuration != null)
@@ -99,6 +123,13 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
             }
         }
 
+        if (podcastChangeRequest.BbcSoundsBrandPid != null)
+        {
+            podcast.BbcSoundsBrandPid = string.IsNullOrWhiteSpace(podcastChangeRequest.BbcSoundsBrandPid)
+                ? null
+                : podcastChangeRequest.BbcSoundsBrandPid.Trim();
+        }
+
         if (podcastChangeRequest.YouTubePublishingDelayTimeSpan != null)
         {
             if (podcastChangeRequest.YouTubePublishingDelayTimeSpan == string.Empty)
@@ -125,6 +156,8 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
             YouTubePlaylistIdChange.Apply(podcast, podcastChangeRequest.YouTubePlaylistId, logger);
         }
 
+        PodcastAdditionalYouTubeChannels.Apply(podcast, podcastChangeRequest);
+
         if (podcastChangeRequest.ClearYouTubeIndexingHints == true)
         {
             podcast.YouTubeIndexingHints = null;
@@ -137,26 +170,27 @@ public class PodcastChangeApplier(ILogger<PodcastChangeApplier> logger)
 
         if (podcastChangeRequest.TwitterHandle != null)
         {
-            podcast.TwitterHandle = podcastChangeRequest.TwitterHandle;
+            podcast.TwitterHandle = SocialHandle.Normalise(podcastChangeRequest.TwitterHandle, SocialNetwork.Twitter) ?? string.Empty;
         }
 
         if (podcastChangeRequest.BlueskyHandle != null)
         {
-            podcast.BlueskyHandle = string.IsNullOrWhiteSpace(podcastChangeRequest.BlueskyHandle)
-                ? null
-                : podcastChangeRequest.BlueskyHandle;
+            var bluesky = SocialHandle.Normalise(podcastChangeRequest.BlueskyHandle, SocialNetwork.Bluesky);
+            podcast.BlueskyHandle = string.IsNullOrEmpty(bluesky) ? null : bluesky;
         }
 
         if (podcastChangeRequest.EnrichmentHashTags != null)
         {
             podcast.EnrichmentHashTags = !podcastChangeRequest.EnrichmentHashTags.Any()
                 ? null
-                : podcastChangeRequest.EnrichmentHashTags.Select(x => x.Trim()).ToArray();
+                : HashtagText.FilterPermittedEnrichmentHashTags(podcastChangeRequest.EnrichmentHashTags);
         }
 
         if (podcastChangeRequest.HashTag != null)
         {
-            podcast.HashTag = podcastChangeRequest.HashTag == string.Empty ? null : podcastChangeRequest.HashTag.Trim();
+            podcast.HashTag = podcastChangeRequest.HashTag == string.Empty
+                ? null
+                : HashtagText.FilterPermittedStoredHashTagField(podcastChangeRequest.HashTag);
         }
 
         if (podcastChangeRequest.TitleRegex != null)

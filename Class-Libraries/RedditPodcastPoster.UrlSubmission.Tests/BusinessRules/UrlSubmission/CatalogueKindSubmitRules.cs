@@ -26,9 +26,12 @@ using RedditPodcastPoster.PodcastServices.Handlers;
 using RedditPodcastPoster.Tubi.Matching;
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
+using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Tests.Support;
 using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Planning;
 using RedditPodcastPoster.UrlSubmission.Processors;
+using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.People.Enrichers;
 using RedditPodcastPoster.People.Models;
 using RedditPodcastPoster.Subjects.Enrichers;
@@ -63,7 +66,7 @@ public class CatalogueKindSubmitRules
                 It.IsAny<int?>(),
                 It.IsAny<CatalogueIdentityChoice>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
             .ReturnsAsync(CatalogueIdentityAdmission.Proceed());
         _mocker.GetMock<ICatalogueIdentityEnricher>()
             .Setup(x => x.ResolveTvShowEpisodeAsync(
@@ -76,11 +79,24 @@ public class CatalogueKindSubmitRules
         _mocker.GetMock<IFilmRepository>()
             .Setup(x => x.GetBy(It.IsAny<Expression<Func<Film, bool>>>()))
             .ReturnsAsync((Expression<Func<Film, bool>> predicate) =>
-                _films.FirstOrDefault(predicate.Compile()));
+                FirstOrDefaultIgnoringMissingServiceKey(_films, predicate));
         _mocker.GetMock<IFilmRepository>()
             .Setup(x => x.Save(It.IsAny<Film>()))
             .Callback<Film>(_films.Add)
             .Returns(Task.CompletedTask);
+        _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.Update(It.IsAny<Guid>(), It.IsAny<Func<Film, bool>>()))
+            .ReturnsAsync((Guid id, Func<Film, bool> mutate) =>
+            {
+                var film = _films.FirstOrDefault(item => item.Id == id);
+                if (film is null)
+                {
+                    return null;
+                }
+
+                mutate(film);
+                return film;
+            });
         _mocker.GetMock<ITvShowRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
             .Returns(Empty<TvShow>());
@@ -91,11 +107,22 @@ public class CatalogueKindSubmitRules
         _mocker.GetMock<ITvShowEpisodeRepository>()
             .Setup(x => x.GetBy(It.IsAny<Expression<Func<TvShowEpisode, bool>>>()))
             .ReturnsAsync((Expression<Func<TvShowEpisode, bool>> predicate) =>
-                _episodes.FirstOrDefault(predicate.Compile()));
+                FirstOrDefaultIgnoringMissingServiceKey(_episodes, predicate));
         _mocker.GetMock<ITvShowEpisodeRepository>()
             .Setup(x => x.Save(It.IsAny<TvShowEpisode>()))
             .Callback<TvShowEpisode>(_episodes.Add)
             .Returns(Task.CompletedTask);
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(x => x.GetTvShowEpisodeWithETag(It.IsAny<Guid>(), It.IsAny<Guid>()))
+            .ReturnsAsync((Guid showId, Guid episodeId) =>
+            {
+                var episode = _episodes.FirstOrDefault(item =>
+                    item.TvShowId == showId && item.Id == episodeId);
+                return episode is null ? null : new ETagged<TvShowEpisode>(episode, "etag-1");
+            });
+        _mocker.GetMock<ITvShowEpisodeRepository>()
+            .Setup(x => x.TryReplace(It.IsAny<TvShowEpisode>(), It.IsAny<string>()))
+            .ReturnsAsync(true);
         _mocker.GetMock<INewsOrganisationRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
             .Returns(Empty<NewsOrganisation>());
@@ -106,12 +133,26 @@ public class CatalogueKindSubmitRules
         _mocker.GetMock<INewsReportRepository>()
             .Setup(x => x.GetBy(It.IsAny<Expression<Func<NewsReport, bool>>>()))
             .ReturnsAsync((Expression<Func<NewsReport, bool>> predicate) =>
-                _reports.FirstOrDefault(predicate.Compile()));
+                FirstOrDefaultIgnoringMissingServiceKey(_reports, predicate));
         _mocker.GetMock<INewsReportRepository>()
             .Setup(x => x.Save(It.IsAny<NewsReport>()))
             .Callback<NewsReport>(_reports.Add)
             .Returns(Task.CompletedTask);
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.GetNewsReportWithETag(It.IsAny<Guid>(), It.IsAny<Guid>()))
+            .ReturnsAsync((Guid organisationId, Guid reportId) =>
+            {
+                var report = _reports.FirstOrDefault(item =>
+                    item.NewsOrganisationId == organisationId && item.Id == reportId);
+                return report is null ? null : new ETagged<NewsReport>(report, "etag-1");
+            });
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(x => x.TryReplace(It.IsAny<NewsReport>(), It.IsAny<string>()))
+            .ReturnsAsync(true);
         TakenFileKeys<IFilmRepository, Film>(_films);
+        StoredServiceUrls<IFilmRepository, Film>(_films);
+        StoredServiceUrls<ITvShowEpisodeRepository, TvShowEpisode>(_episodes);
+        StoredServiceUrls<INewsReportRepository, NewsReport>(_reports);
         TakenFileKeys<ITvShowRepository, TvShow>(_shows);
         TakenFileKeys<INewsOrganisationRepository, NewsOrganisation>(_organisations);
         _mocker.Use<IFileKeyClaimStore>(new InMemoryFileKeyClaimStore());
@@ -214,6 +255,31 @@ public class CatalogueKindSubmitRules
 
     private ResolvedNonPodcastServiceItem KindSource(string description) =>
         Source(showName: _fixture.CreateTitle()) with { Description = description };
+
+    [Theory(DisplayName =
+        "When a film, TV episode or news report is created by a submit, it is stamped once with a UTC Created taken at creation, " +
+        "because an Apple-URL post of a catalogue playable is allowed only for an item that has Created (#1929).")]
+    [MemberData(nameof(Kinds))]
+    public async Task created_is_stamped_on_every_catalogue_kind_create(string kind)
+    {
+        // Arrange
+        var before = DateTime.UtcNow;
+        var source = KindSource("A description");
+
+        // Act
+        var (_, _, saved) = await SubmitKind(kind, source);
+
+        // Assert
+        var created = saved switch
+        {
+            Film film => film.Created,
+            Playable playable => playable.Created,
+            _ => throw new InvalidOperationException()
+        };
+        created.Should().NotBeNull();
+        created!.Value.Kind.Should().Be(DateTimeKind.Utc);
+        created.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+    }
 
     [Theory(DisplayName =
         "When a film, TV episode or news report is submitted and its description names a subject and a guest, " +
@@ -483,6 +549,50 @@ public class CatalogueKindSubmitRules
         result!.EpisodeResult.Should().Be(SubmitResultState.Created);
         var film = _films.Should().ContainSingle().Subject;
         film.FileKey.Should().Be(FileKeyFactory.FilmPrefix + FileKeyFactory.GetIdSlug(film.Id));
+    }
+
+    private void StoredServiceUrls<TRepository, TEntity>(List<TEntity> store)
+        where TRepository : class, IFilterableRepository<TEntity> =>
+        _mocker.GetMock<TRepository>()
+            .Setup(x => x.GetAllBy(
+                It.IsAny<Expression<Func<TEntity, bool>>>(),
+                It.IsAny<Expression<Func<TEntity, Uri?>>>()))
+            .Returns((Expression<Func<TEntity, bool>> selector, Expression<Func<TEntity, Uri?>> projection) =>
+            {
+                var project = projection.Compile();
+                return Yield(WhereIgnoringMissingServiceKey(store, selector).Select(project));
+            });
+
+    /// <summary>
+    /// Cosmos treats a missing <c>services[key]</c> as non-matching; in-memory Dictionary indexers throw.
+    /// </summary>
+    private static TEntity? FirstOrDefaultIgnoringMissingServiceKey<TEntity>(
+        IEnumerable<TEntity> store,
+        Expression<Func<TEntity, bool>> predicate) =>
+        WhereIgnoringMissingServiceKey(store, predicate).FirstOrDefault();
+
+    private static IEnumerable<TEntity> WhereIgnoringMissingServiceKey<TEntity>(
+        IEnumerable<TEntity> store,
+        Expression<Func<TEntity, bool>> predicate)
+    {
+        var compiled = predicate.Compile();
+        foreach (var item in store)
+        {
+            bool matches;
+            try
+            {
+                matches = compiled(item);
+            }
+            catch (KeyNotFoundException)
+            {
+                matches = false;
+            }
+
+            if (matches)
+            {
+                yield return item;
+            }
+        }
     }
 
     private void TakenFileKeys<TRepository, TEntity>(List<TEntity> store)
@@ -821,6 +931,101 @@ public class CatalogueKindSubmitRules
     }
 
     [Fact(DisplayName =
+        "When the same Netflix film is submitted as us, gb and country-less /title/ URLs, submit stores one Film " +
+        "under the canonical title URL and returns it for the later pastes (#1517).")]
+    public async Task netflix_country_title_urls_do_not_insert_another_film()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var id = _fixture.CreateAppleId();
+        var us = new Uri($"https://www.netflix.com/us/title/{id}");
+        var gb = new Uri($"https://www.netflix.com/gb/title/{id}");
+        var bare = new Uri($"https://www.netflix.com/title/{id}");
+        var title = _fixture.CreateTitle();
+        ResolvedNonPodcastServiceItem NetflixFilm(Uri url) =>
+            Source() with { Url = url, Title = title, MadeAsFilm = true, ShowName = null };
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var first = await sut.TrySubmit(Categorised(NetflixFilm(us)), FilmOptions(us));
+        var second = await sut.TrySubmit(Categorised(NetflixFilm(gb)), FilmOptions(gb));
+        var third = await sut.TrySubmit(Categorised(NetflixFilm(bare)), FilmOptions(bare));
+
+        // Assert
+        first!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _films.Should().ContainSingle();
+        _films[0].Services![StreamingServiceWire.ToKey(StreamingService.Netflix)].Url.Should().Be(bare);
+        second!.EpisodeResult.Should().Be(SubmitResultState.EpisodeAlreadyExists);
+        second.PlayableId.Should().Be(_films[0].Id);
+        third!.EpisodeResult.Should().Be(SubmitResultState.EpisodeAlreadyExists);
+        third.PlayableId.Should().Be(_films[0].Id);
+        _films.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName =
+        "When a Netflix film is already stored under a legacy country-prefixed /title/ URL, a later us or bare paste " +
+        "of the same title id returns that film and does not insert another (#1517).")]
+    [InlineData("us")]
+    [InlineData("")]
+    public async Task netflix_legacy_country_stored_film_is_found(string pastedCountry)
+    {
+        // Arrange
+        UseEnabledFlag();
+        var id = _fixture.CreateAppleId();
+        var legacy = new Uri($"https://www.netflix.com/gb/title/{id}");
+        var existing = new Film(_fixture.CreateTitle())
+        {
+            Services = new Dictionary<string, ServiceLink>
+            {
+                [StreamingServiceWire.ToKey(StreamingService.Netflix)] = new() { Url = legacy }
+            }
+        };
+        _films.Add(existing);
+        var pasted = new Uri(pastedCountry.Length == 0
+            ? $"https://www.netflix.com/title/{id}"
+            : $"https://www.netflix.com/{pastedCountry}/title/{id}");
+        var source = Source() with { Url = pasted, MadeAsFilm = true, ShowName = null };
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), FilmOptions(pasted));
+
+        // Assert
+        result!.EpisodeResult.Should().Be(SubmitResultState.EpisodeAlreadyExists);
+        result.ContentKind.Should().Be(SubmitClassification.Film);
+        result.PlayableId.Should().Be(existing.Id);
+        _films.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName =
+        "A stored Netflix film with a different title id is not matched by the legacy country lookup, " +
+        "so a new Netflix title still creates its own Film (#1517).")]
+    public async Task netflix_legacy_lookup_ignores_other_title_ids()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var other = new Film(_fixture.CreateTitle())
+        {
+            Services = new Dictionary<string, ServiceLink>
+            {
+                [StreamingServiceWire.ToKey(StreamingService.Netflix)] =
+                    new() { Url = new Uri($"https://www.netflix.com/gb/title/{_fixture.CreateAppleId()}") }
+            }
+        };
+        _films.Add(other);
+        var pasted = new Uri($"https://www.netflix.com/us/title/{_fixture.CreateAppleId()}");
+        var source = Source() with { Url = pasted, MadeAsFilm = true, ShowName = null };
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), FilmOptions(pasted));
+
+        // Assert
+        result!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _films.Should().HaveCount(2);
+    }
+
+    [Fact(DisplayName =
         "When the same TvShow episode URL is submitted again, submit returns that episode " +
         "and does not insert another TvShow episode.")]
     public async Task second_tv_episode_url_does_not_insert_another_episode()
@@ -890,6 +1095,266 @@ public class CatalogueKindSubmitRules
         _episodes.Should().ContainSingle();
         _episodes[0].TvShowId.Should().Be(existing.Id);
         _episodes[0].TvShowName.Should().Be(existing.Name);
+    }
+
+    [Fact(DisplayName =
+        "When submit fills missing identity ids on an existing TvShow, it writes them onto the freshly read show with an ETag-guarded update and never upserts the show it read earlier, so a trailer attached since that read is kept (RPP #1412).")]
+    public async Task existing_tv_show_identity_enrich_keeps_a_trailer_attached_since_the_read()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var series = _fixture.CreateTitle();
+        var tmdbId = (int)(_fixture.CreateAppleId() % 1_000_000_000L) + 1;
+        var existing = new TvShow(series);
+        UseStoredShows(existing);
+        var trailer = new TvShowTrailer
+        {
+            Id = _fixture.CreateGuid(),
+            Title = _fixture.CreateTitle(),
+            Url = new Uri($"https://www.youtube.com/watch?v={_fixture.CreateYouTubeId()}"),
+            Length = _fixture.CreateDuration()
+        };
+        var freshlyRead = new TvShow(series) { Id = existing.Id, Trailers = [trailer] };
+        _mocker.GetMock<ICatalogueIdentityEnricher>()
+            .Setup(x => x.ResolveTvShowEpisodeAsync(
+                It.IsAny<TvShow>(),
+                It.IsAny<string>(),
+                It.IsAny<CatalogueIdentityChoice>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CatalogueIdentityAdmission.Proceed(
+                null, new CatalogueAuthorityIds(null, tmdbId, null)));
+        _mocker.GetMock<ICatalogueIdentityEnricher>()
+            .Setup(x => x.ApplyMissing(It.IsAny<ITvCanonical>(), It.IsAny<CatalogueAuthorityIds?>()))
+            .Returns((ITvCanonical document, CatalogueAuthorityIds? ids) => ids?.FillMissing(document) ?? false);
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.Update(existing.Id, It.IsAny<Func<TvShow, bool>>()))
+            .Returns<Guid, Func<TvShow, bool>>((_, mutate) =>
+            {
+                mutate(freshlyRead);
+                return Task.FromResult<TvShow?>(freshlyRead);
+            });
+        var source = SeriesSource(TubiMovieUrl(), series);
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), TvOptions(source.Url!));
+
+        // Assert
+        result!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        freshlyRead.TmdbId.Should().Be(tmdbId);
+        freshlyRead.Trailers.Should().ContainSingle().Which.Id.Should().Be(trailer.Id);
+        _mocker.GetMock<ITvShowRepository>().Verify(x => x.Save(It.IsAny<TvShow>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A Discovery+ episode whose OG show name differs from an existing sibling still attaches to that TvShow " +
+        "when the Discovery+ show UUID matches a stored episode service URL, so siblings do not mint duplicate series (#1587).")]
+    public async Task discoveryplus_episode_attaches_by_show_uuid_when_names_differ()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var showId = _fixture.CreateGuid();
+        var storedEpisodeId = _fixture.CreateGuid();
+        var newEpisodeId = _fixture.CreateGuid();
+        var existing = new TvShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var storedUrl = new Uri(
+            $"https://www.discoveryplus.com/show/{showId}/s1/e1-slug/{storedEpisodeId}");
+        var newUrl = new Uri(
+            $"https://www.discoveryplus.com/show/{showId}/s1/e2-slug/{newEpisodeId}");
+        var serviceKey = StreamingServiceWire.ToKey(StreamingService.DiscoveryPlus);
+        _episodes.Add(new TvShowEpisode(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            TvShowId = existing.Id,
+            TvShowName = existing.Name,
+            Services = new Dictionary<string, ServiceLink>
+            {
+                [serviceKey] = new() { Url = storedUrl }
+            }
+        });
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .ReturnsAsync((Expression<Func<TvShow, bool>> predicate) =>
+                new[] { existing }.FirstOrDefault(predicate.Compile()));
+        // Different submitted name would create a second series without UUID attach.
+        var source = new ResolvedNonPodcastServiceItem(
+            StreamingService.DiscoveryPlus,
+            Url: newUrl,
+            Title: _fixture.CreateTitle(),
+            Description: _fixture.Create<string>(),
+            ShowName: _fixture.CreateTitle());
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), TvOptions(newUrl));
+
+        // Assert
+        result!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        result.PodcastResult.Should().Be(SubmitResultState.None);
+        _shows.Should().BeEmpty();
+        _episodes.Should().HaveCount(2);
+        _episodes[1].TvShowId.Should().Be(existing.Id);
+        _episodes[1].TvShowName.Should().Be(existing.Name);
+        _episodes[1].Services![serviceKey].Url.Should().Be(newUrl);
+    }
+
+    [Fact(DisplayName =
+        "When two TvShows already hold Discovery+ episodes for the same show UUID, submit refuses UUID attach " +
+        "and does not write a TvShow episode, because the parent is ambiguous (#1587).")]
+    public async Task discoveryplus_show_uuid_with_two_tvshows_is_ambiguous()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var showId = _fixture.CreateGuid();
+        var first = new TvShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var second = new TvShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var serviceKey = StreamingServiceWire.ToKey(StreamingService.DiscoveryPlus);
+        _episodes.Add(new TvShowEpisode(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            TvShowId = first.Id,
+            TvShowName = first.Name,
+            Services = new Dictionary<string, ServiceLink>
+            {
+                [serviceKey] = new()
+                {
+                    Url = new Uri(
+                        $"https://www.discoveryplus.com/show/{showId}/s1/e1-slug/{_fixture.CreateGuid()}")
+                }
+            }
+        });
+        _episodes.Add(new TvShowEpisode(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            TvShowId = second.Id,
+            TvShowName = second.Name,
+            Services = new Dictionary<string, ServiceLink>
+            {
+                [serviceKey] = new()
+                {
+                    Url = new Uri(
+                        $"https://www.discoveryplus.com/show/{showId}/s1/e2-slug/{_fixture.CreateGuid()}")
+                }
+            }
+        });
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .ReturnsAsync((Expression<Func<TvShow, bool>> predicate) =>
+                new[] { first, second }.FirstOrDefault(predicate.Compile()));
+        var submittedName = _fixture.CreateTitle();
+        var newUrl = new Uri(
+            $"https://www.discoveryplus.com/show/{showId}/s1/e3-slug/{_fixture.CreateGuid()}");
+        var source = new ResolvedNonPodcastServiceItem(
+            StreamingService.DiscoveryPlus,
+            Url: newUrl,
+            Title: _fixture.CreateTitle(),
+            Description: _fixture.Create<string>(),
+            ShowName: submittedName);
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        var episodeCountBefore = _episodes.Count;
+
+        // Act
+        var act = () => sut.TrySubmit(Categorised(source), TvOptions(newUrl));
+
+        // Assert
+        var ex = await act.Should().ThrowAsync<AmbiguousParentNameException>();
+        ex.Which.ContentKind.Should().Be(SubmitClassification.TvShowEpisode);
+        ex.Which.ParentName.Should().Be(submittedName);
+        ex.Which.ParentIds.Should().BeEquivalentTo([first.Id, second.Id]);
+        _episodes.Should().HaveCount(episodeCountBefore);
+        _shows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Submitting a Discovery+ episode UUID URL stores the Max sibling URL as well, " +
+        "with the scraped image only on discoveryPlus, because the hosts share WBD catalogue GUIDs.")]
+    public async Task discoveryplus_create_stores_max_sibling_url_without_image()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var showId = _fixture.CreateGuid();
+        var episodeId = _fixture.CreateGuid();
+        var slug = _fixture.CreateYouTubeId();
+        var url = new Uri($"https://www.discoveryplus.com/show/{showId}/s1/e1-{slug}/{episodeId}");
+        var poster = new Uri($"https://example.com/{_fixture.CreateYouTubeId()}.jpg");
+        var series = _fixture.CreateTitle();
+        var source = new ResolvedNonPodcastServiceItem(
+            StreamingService.DiscoveryPlus,
+            Url: url,
+            Title: _fixture.CreateTitle(),
+            Description: _fixture.Create<string>(),
+            ShowName: series,
+            Image: poster);
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), TvOptions(url));
+
+        // Assert
+        result!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _episodes.Should().ContainSingle();
+        var services = _episodes[0].Services!;
+        services.Should().ContainKey("discoveryPlus");
+        services.Should().ContainKey("hboMax");
+        services["discoveryPlus"].Url.Should().Be(url);
+        services["discoveryPlus"].Image.Should().Be(poster);
+        services["hboMax"].Url.Should().Be(
+            new Uri($"https://www.max.com/show/{showId}/s1/e1-{slug}/{episodeId}"));
+        services["hboMax"].Image.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "Submitting a Max episode URL for a TV episode that already holds only the Discovery+ sibling " +
+        "enriches hboMax on that episode, returns CatalogueSearchSource for immediate indexing, " +
+        "and does not create a second playable.")]
+    public async Task max_submit_enriches_existing_discoveryplus_sibling()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var showId = _fixture.CreateGuid();
+        var episodeId = _fixture.CreateGuid();
+        var slug = _fixture.CreateYouTubeId();
+        var discoveryUrl = new Uri(
+            $"https://www.discoveryplus.com/show/{showId}/s1/e1-{slug}/{episodeId}");
+        var maxUrl = new Uri($"https://www.max.com/show/{showId}/s1/e1-{slug}/{episodeId}");
+        var existingShow = new TvShow(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        var existingEpisode = new TvShowEpisode(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            TvShowId = existingShow.Id,
+            TvShowName = existingShow.Name,
+            Services = new Dictionary<string, ServiceLink>
+            {
+                [StreamingServiceWire.ToKey(StreamingService.DiscoveryPlus)] =
+                    new() { Url = discoveryUrl }
+            }
+        };
+        _episodes.Add(existingEpisode);
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetTvShow(existingShow.Id))
+            .ReturnsAsync(existingShow);
+        var source = new ResolvedNonPodcastServiceItem(
+            StreamingService.HboMax,
+            Url: maxUrl,
+            Title: _fixture.CreateTitle(),
+            Description: _fixture.Create<string>(),
+            ShowName: existingShow.Name,
+            Image: new Uri($"https://example.com/{_fixture.CreateYouTubeId()}.jpg"));
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), TvOptions(maxUrl));
+
+        // Assert
+        result!.EpisodeResult.Should().Be(SubmitResultState.Enriched);
+        result.PlayableId.Should().Be(existingEpisode.Id);
+        result.CatalogueSearchSource.Should().NotBeNull();
+        _episodes.Should().ContainSingle();
+        existingEpisode.Services.Should().ContainKey("hboMax");
+        existingEpisode.Services!["hboMax"].Url.Should().Be(maxUrl);
+        existingEpisode.Services["hboMax"].Image.Should().Be(source.Image);
+        existingEpisode.Services["discoveryPlus"].Url.Should().Be(discoveryUrl);
     }
 
     [Fact(DisplayName =
@@ -1013,8 +1478,8 @@ public class CatalogueKindSubmitRules
     }
 
     [Fact(DisplayName =
-        "When the submit content-type flag is on, a Netflix catalogue /title/ URL is a reject " +
-        "and writes neither a Film nor a TvShow episode.")]
+        "When the submit content-type flag is on, a Netflix catalogue /title/ URL is rejected as a TvShow episode " +
+        "with a series-page message and writes neither a Film nor a TvShow episode.")]
     public async Task netflix_title_hub_is_a_reject_and_writes_nothing()
     {
         // Arrange
@@ -1033,11 +1498,41 @@ public class CatalogueKindSubmitRules
         result.Should().NotBeNull();
         result!.Rejected.Should().BeTrue();
         result.RequiresCurator.Should().BeFalse();
-        result.ContentKind.Should().Be(SubmitClassification.Episode);
+        result.ContentKind.Should().Be(SubmitClassification.TvShowEpisode);
+        result.RejectionMessage.Should().Be(NetflixSeriesHubSubmitRejection.Message);
         result.PlayableId.Should().BeNull();
         _films.Should().BeEmpty();
         _episodes.Should().BeEmpty();
         _reports.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When the submit content-type flag is on, a Netflix /title/ URL scraped as a Movie writes a Film " +
+        "and is not rejected, because a film's title page is the film itself (#1517).")]
+    public async Task netflix_title_film_writes_a_film()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var url = new Uri($"https://www.netflix.com/us/title/{_fixture.CreateAppleId()}");
+        var source = Source() with { Url = url, MadeAsFilm = true, ShowName = null };
+        var item = Categorised(source);
+        var signals = SubmitContentClassifier.FromSubmission(url, item);
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(
+            item,
+            new SubmitOptions(null, MatchOtherServices: false, PersistToDatabase: true, ClassificationSignals: signals));
+
+        // Assert
+        result.Should().NotBeNull();
+        result!.Rejected.Should().BeFalse();
+        result.ContentKind.Should().Be(SubmitClassification.Film);
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _films.Should().ContainSingle();
+        result.PlayableId.Should().Be(_films[0].Id);
+        _films[0].Services.Should().ContainKey("netflix");
+        _episodes.Should().BeEmpty();
     }
 
     [Fact(DisplayName =
@@ -1468,6 +1963,271 @@ public class CatalogueKindSubmitRules
         return (categorised, options);
     }
 
+    public static TheoryData<string, bool> KindsAndPlanOnly
+    {
+        get
+        {
+            var data = new TheoryData<string, bool>();
+            foreach (var kind in new[] { "film", "tv", "news" })
+            {
+                data.Add(kind, false);
+                data.Add(kind, true);
+            }
+
+            return data;
+        }
+    }
+
+    private static CatalogueCreationKind CreationKind(string kind) => kind switch
+    {
+        "film" => CatalogueCreationKind.Film,
+        "tv" => CatalogueCreationKind.TvShow,
+        _ => CatalogueCreationKind.NewsOrganisation
+    };
+
+    private Mock<ICatalogueParentNameGuard> NameGuard(CatalogueParentNameCheck check)
+    {
+        var guard = _mocker.GetMock<ICatalogueParentNameGuard>();
+        guard.Setup(x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(check);
+        return guard;
+    }
+
+    private void NothingWasWritten()
+    {
+        _films.Should().BeEmpty();
+        _shows.Should().BeEmpty();
+        _episodes.Should().BeEmpty();
+        _organisations.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "When the name a film, TV show or news organisation submit would create is a live redirect source, the submit " +
+        "is refused (Rejected, with a Blocked refusal naming the redirect key and target) and nothing is saved, " +
+        "immediate or plan-only, because the new item's URLs would be redirected to another item (#1792).")]
+    [MemberData(nameof(KindsAndPlanOnly))]
+    public async Task create_is_refused_and_writes_nothing_when_the_name_is_a_live_redirect_source(
+        string kind, bool planOnly)
+    {
+        // Arrange
+        UseEnabledFlag();
+        var name = _fixture.CreateTitle();
+        var target = _fixture.CreateTitle();
+        var guard = NameGuard(new CatalogueParentNameCheck(
+            CatalogueParentNameOutcome.Blocked, "blocked by a rename", $"x/{name}", target));
+        var source = NamedSource(kind, name);
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!) with { PlanOnly = planOnly });
+
+        // Assert
+        result.Should().NotBeNull();
+        result!.Rejected.Should().BeTrue();
+        result.RejectionMessage.Should().Be("blocked by a rename");
+        result.NameRedirectRefusal.Should().NotBeNull();
+        result.NameRedirectRefusal!.Outcome.Should().Be(CatalogueParentNameOutcome.Blocked);
+        result.NameRedirectRefusal.IsRetryable.Should().BeFalse();
+        result.NameRedirectRefusal.RedirectKey.Should().Be($"x/{name}");
+        result.NameRedirectRefusal.RedirectTarget.Should().Be(target);
+        result.Plan.Should().BeNull();
+        result.PlayableId.Should().BeNull();
+        guard.Verify(x => x.Check(CreationKind(kind), name, It.IsAny<CancellationToken>()), Times.Once);
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
+        "When the redirect store cannot be read, a film, TV show or news organisation create is refused as a retryable " +
+        "Unavailable refusal and nothing is saved, as a rename fails and changes nothing when the same read fails (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task create_is_refused_as_retryable_when_the_redirect_store_cannot_be_read(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Unavailable, "store unreadable, retry"));
+        var source = NamedSource(kind, _fixture.CreateTitle());
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeTrue();
+        result.NameRedirectRefusal!.Outcome.Should().Be(CatalogueParentNameOutcome.Unavailable);
+        result.NameRedirectRefusal.IsRetryable.Should().BeTrue();
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
+        "When the name is not a live redirect source, a film, TV show or news organisation is created as before, and the " +
+        "guard is asked once about the kind and the exact name being created (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task create_proceeds_when_the_name_is_clear(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        var name = _fixture.CreateTitle();
+        var guard = NameGuard(new CatalogueParentNameCheck());
+        var source = NamedSource(kind, name);
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        result.NameRedirectRefusal.Should().BeNull();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        guard.Verify(x => x.Check(CreationKind(kind), name, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A TV episode submitted under an existing show is stored without asking the redirect guard, even when the guard " +
+        "would block the name, because only a show this submit creates is checked and an existing show never reads the store (#1792).")]
+    public async Task tv_episode_under_an_existing_show_never_consults_the_guard()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var series = _fixture.CreateTitle();
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<TvShow, bool>>>()))
+            .Returns(Yield([new TvShow(series)]));
+        var guard = NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var source = NamedSource("tv", series);
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), TvOptions(source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _episodes.Should().ContainSingle();
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A news report submitted under an existing organisation is stored without asking the redirect guard, even when " +
+        "the guard would block the name, because an existing organisation never reads the redirect store (#1792).")]
+    public async Task news_report_under_an_existing_organisation_never_consults_the_guard()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var outlet = _fixture.CreateTitle();
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<NewsOrganisation, bool>>>()))
+            .Returns(Yield([new NewsOrganisation(outlet)]));
+        var guard = NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var source = NamedSource("news", outlet);
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), NewsOptions(source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+        _reports.Should().ContainSingle();
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A film already stored for the submitted URL is enriched without asking the redirect guard, even when the guard " +
+        "would block the title, because a resubmit of an existing film never reads the redirect store (#1792).")]
+    public async Task resubmitting_an_existing_film_never_consults_the_guard()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var source = NamedSource("film", _fixture.CreateTitle());
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        await sut.TrySubmit(Categorised(source), FilmOptions(source.Url!));
+        _films.Should().ContainSingle();
+        var guard = NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        guard.Invocations.Clear(); // only calls after the first create count
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), FilmOptions(source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        _films.Should().ContainSingle();
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Theory(DisplayName =
+        "A film, TV show or news organisation whose name is a live redirect source is refused before the language gate is evaluated, so a curator is never prompted for a language and only then refused (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task blocked_name_never_reaches_the_language_gate(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        NameGuard(new CatalogueParentNameCheck(CatalogueParentNameOutcome.Blocked, "blocked"));
+        var gate = _mocker.GetMock<ICatalogueLanguageGate>();
+        var source = NamedSource(kind, _fixture.CreateTitle());
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!) with { EnforceLanguageGate = true });
+
+        // Assert
+        result!.NameRedirectRefusal.Should().NotBeNull();
+        result.LanguageHold.Should().BeNull();
+        gate.Invocations.Should().BeEmpty();
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
+        "When the redirect check is cancelled, the submit throws OperationCanceledException (the Api reports Failed) and " +
+        "nothing is saved, because the guard runs before any write (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task cancelled_redirect_check_writes_nothing(string kind)
+    {
+        // Arrange
+        // TrySubmit takes no CancellationToken, so the cancellation here comes from the (mocked) guard; the token-driven
+        // path is pinned on the creator, which does take one.
+        UseEnabledFlag();
+        _mocker.GetMock<ICatalogueParentNameGuard>()
+            .Setup(x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var source = NamedSource(kind, _fixture.CreateTitle());
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var act = () => sut.TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        NothingWasWritten();
+    }
+
+    [Theory(DisplayName =
+        "With the default no-op guard (a host without the redirect store, such as the SubmitUrl and EnrichExistingEpisodes console apps) a film, TV " +
+        "show or news organisation create is never blocked, so those hosts run unchanged (#1792).")]
+    [MemberData(nameof(Kinds))]
+    public async Task default_guard_never_blocks_a_create(string kind)
+    {
+        // Arrange
+        UseEnabledFlag();
+        _mocker.Use<ICatalogueParentNameGuard>(new NoOpCatalogueParentNameGuard());
+        var source = NamedSource(kind, _fixture.CreateTitle());
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        result!.Rejected.Should().BeFalse();
+        result.NameRedirectRefusal.Should().BeNull();
+        result.EpisodeResult.Should().Be(SubmitResultState.Created);
+    }
+
     private void VerifyHeroPromoted(Guid playableId, bool expectPromoted) =>
         _mocker.GetMock<IHeroEpisodePromoter>().Verify(
             x => x.PromoteAsync(
@@ -1594,5 +2354,370 @@ public class CatalogueKindSubmitRules
         }
 
         await Task.CompletedTask;
+    }
+
+    // --- Plan and commit (#1211 S4 / #1681): flag-off regression and plan-only ---
+
+    [Theory(DisplayName =
+        "With today's options (plan-only off), a film, TV episode or news report submit still writes the new parent " +
+        "before its item and returns no plan, because splitting submit into plan and commit must not change writes.")]
+    [MemberData(nameof(Kinds))]
+    public async Task immediate_submit_writes_parent_then_item_and_returns_no_plan(string kind)
+    {
+        // Arrange
+        var order = RecordWriteOrder();
+        var source = KindSource(_fixture.Create<string>());
+
+        // Act
+        var (result, parent, saved) = await SubmitKind(kind, source);
+
+        // Assert
+        result.Plan.Should().BeNull();
+        var savedId = ((CosmosSelector)saved).Id;
+        order.Should().Equal(parent is null ? [savedId] : [parent.Id, savedId]);
+    }
+
+    [Theory(DisplayName =
+        "With plan-only on, a film, TV episode or news report submit writes nothing, claims no file key and " +
+        "promotes no hero, and returns the writes a commit would make in order, so a staged submit can preview them.")]
+    [MemberData(nameof(Kinds))]
+    public async Task plan_only_writes_nothing_and_returns_the_plan(string kind)
+    {
+        // Arrange
+        var allocator = new AutoMocker().GetMock<IFileKeyAllocator>();
+        _mocker.Use(allocator.Object);
+        var source = KindSource(_fixture.Create<string>());
+        UseEnabledFlag();
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), PlanOnly(kind, source.Url!));
+
+        // Assert
+        _films.Should().BeEmpty();
+        _shows.Should().BeEmpty();
+        _episodes.Should().BeEmpty();
+        _organisations.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+        allocator.VerifyNoOtherCalls();
+        _mocker.GetMock<IHeroEpisodePromoter>().VerifyNoOtherCalls();
+        result!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        var writes = result.Plan!.Writes;
+        switch (kind)
+        {
+            case "film":
+                writes.Should().ContainSingle().Which.Should().BeOfType<SubmitPlanCreatePublisher>()
+                    .Which.FileKeyKind.Should().Be(FileKeyKind.Film);
+                break;
+            case "tv":
+                var show = writes[0].Should().BeOfType<SubmitPlanCreatePublisher>().Subject;
+                show.FileKeyKind.Should().Be(FileKeyKind.TvShow);
+                writes[1].Should().BeOfType<SubmitPlanSavePlayable>()
+                    .Which.Playable.Should().BeOfType<TvShowEpisode>()
+                    .Which.TvShowId.Should().Be(show.Publisher.Id);
+                writes.Should().HaveCount(2);
+                break;
+            default:
+                var organisation = writes[0].Should().BeOfType<SubmitPlanCreatePublisher>().Subject;
+                organisation.FileKeyKind.Should().Be(FileKeyKind.NewsOrganisation);
+                writes[1].Should().BeOfType<SubmitPlanSavePlayable>()
+                    .Which.Playable.Should().BeOfType<NewsReport>()
+                    .Which.NewsOrganisationId.Should().Be(organisation.Publisher.Id);
+                writes.Should().HaveCount(2);
+                break;
+        }
+    }
+
+    [Theory(DisplayName =
+        "Committing a plan-only submit's plan writes the parent then the item, and committing it again upserts " +
+        "the same ids without a new key, so a retry cannot duplicate.")]
+    [MemberData(nameof(Kinds))]
+    public async Task committing_the_plan_matches_the_immediate_writes(string kind)
+    {
+        // Arrange
+        var order = RecordWriteOrder();
+        var source = KindSource(_fixture.Create<string>());
+        UseEnabledFlag();
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        var planned = await sut.TrySubmit(Categorised(source), PlanOnly(kind, source.Url!));
+        var committer = _mocker.CreateInstance<SubmitPlanCommitter>();
+        var ids = planned!.Plan!.Writes.Select(PlannedId).ToArray();
+
+        // Act
+        await committer.Commit(planned.Plan);
+        var keyAfterFirst = ParentKey(kind);
+        await committer.Commit(planned.Plan);
+
+        // Assert
+        order.Should().Equal([.. ids, .. ids]);
+        ParentKey(kind).Should().Be(keyAfterFirst);
+        var parentId = ids[0];
+        var expectedPrefix = kind switch
+        {
+            "film" => FileKeyFactory.FilmPrefix,
+            "tv" => FileKeyFactory.PrefixFor(FileKeyKind.TvShow),
+            _ => FileKeyFactory.PrefixFor(FileKeyKind.NewsOrganisation)
+        };
+        keyAfterFirst.Should().StartWith(expectedPrefix);
+        ParentIdOf(kind).Should().Be(parentId);
+    }
+
+    [Fact(DisplayName =
+        "With plan-only on, resubmitting a stored film's URL does not update the stored film and returns no plan, " +
+        "because enriching an existing item is an ETag-guarded update that a staged submit only previews.")]
+    public async Task plan_only_enrich_of_existing_film_writes_nothing()
+    {
+        // Arrange
+        var url = TubiMovieUrl();
+        UseEnabledFlag();
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        await sut.TrySubmit(Categorised(FilmSource(url)), FilmOptions(url));
+        var stored = _films.Should().ContainSingle().Subject;
+        var source = FilmSource(url, stored.Name) with { Description = _fixture.Create<string>() };
+
+        // Act
+        var result = await sut.TrySubmit(Categorised(source), FilmOptions(url) with { PlanOnly = true });
+
+        // Assert
+        result!.Plan.Should().BeNull();
+        _films.Should().ContainSingle();
+        _mocker.GetMock<IFilmRepository>()
+            .Verify(x => x.Update(It.IsAny<Guid>(), It.IsAny<Func<Film, bool>>()), Times.Never);
+    }
+
+    private SubmitOptions PlanOnly(string kind, Uri url) => kind switch
+    {
+        "film" => FilmOptions(url),
+        "tv" => TvOptions(url),
+        _ => NewsOptions(url)
+    } with { PlanOnly = true };
+
+    private static Guid PlannedId(SubmitPlanWrite write) => write switch
+    {
+        SubmitPlanCreatePublisher create => create.Publisher.Id,
+        SubmitPlanSavePlayable save => save.Playable.Id,
+        _ => throw new InvalidOperationException()
+    };
+
+    private string ParentKey(string kind) => kind switch
+    {
+        "film" => _films.Last().FileKey,
+        "tv" => _shows.Last().FileKey,
+        _ => _organisations.Last().FileKey
+    };
+
+    private Guid ParentIdOf(string kind) => kind switch
+    {
+        "film" => _films.Last().Id,
+        "tv" => _shows.Last().Id,
+        _ => _organisations.Last().Id
+    };
+
+    [Theory(DisplayName =
+        "A new film, TV show or news organisation whose name is Latin is stored under the prefixed name-slug key, " +
+        "and committing a plan-only submit of that name on its own instance yields the same key the immediate path " +
+        "stores on its own instance, because allocation moved to commit but still uses the name captured at plan time.")]
+    [MemberData(nameof(Kinds))]
+    public async Task latin_name_key_matches_immediate_path_on_its_own_instance(string kind)
+    {
+        // Arrange
+        var name = LatinName();
+        var expected = PrefixedNameSlug(kind, name);
+        var immediate = new CatalogueKindSubmitRules();
+        var planned = new CatalogueKindSubmitRules();
+
+        // Act
+        var immediateKey = await immediate.SubmitImmediateParentKey(kind, name);
+        var plannedKey = await planned.SubmitPlanThenCommitParentKey(kind, name);
+
+        // Assert
+        immediateKey.Should().Be(expected);
+        plannedKey.Should().Be(immediateKey);
+    }
+
+    [Theory(DisplayName =
+        "When a stored item already holds the Latin name-slug key, a new film, TV show or news organisation gets " +
+        "the _2 suffix, and committing a plan-only submit on its own instance (with the same key already taken) " +
+        "gets that same _2 key, because uniqueness is still decided by the allocator at commit.")]
+    [MemberData(nameof(Kinds))]
+    public async Task taken_latin_name_key_gets_suffix_on_both_paths(string kind)
+    {
+        // Arrange
+        var name = LatinName();
+        var taken = PrefixedNameSlug(kind, name);
+        var immediate = new CatalogueKindSubmitRules();
+        immediate.SeedTakenKey(kind, taken);
+        var planned = new CatalogueKindSubmitRules();
+        planned.SeedTakenKey(kind, taken);
+
+        // Act
+        var immediateKey = await immediate.SubmitImmediateParentKey(kind, name);
+        var plannedKey = await planned.SubmitPlanThenCommitParentKey(kind, name);
+
+        // Assert
+        immediateKey.Should().Be($"{taken}_2");
+        plannedKey.Should().Be(immediateKey);
+    }
+
+    [Theory(DisplayName =
+        "When enrichment throws for a new film, TV show or news organisation, the file-key allocator is never " +
+        "called and nothing is saved, because the key is claimed only at commit, after enrichment.")]
+    [MemberData(nameof(Kinds))]
+    public async Task enrichment_throw_claims_nothing(string kind)
+    {
+        // Arrange
+        var recording = WrapAllocator();
+        var enrichment = new AutoMocker().GetMock<ICatalogueSubmitEnrichment>();
+        var failure = new InvalidOperationException(_fixture.Create<string>());
+        enrichment
+            .Setup(x => x.Enrich(It.IsAny<Film>(), It.IsAny<CategorisedItem>()))
+            .ThrowsAsync(failure);
+        enrichment
+            .Setup(x => x.Enrich(
+                It.IsAny<Playable>(),
+                It.IsAny<Publisher>(),
+                It.IsAny<CatalogueIndexingSource?>(),
+                It.IsAny<CategorisedItem>()))
+            .ThrowsAsync(failure);
+        _mocker.Use(enrichment.Object);
+        UseEnabledFlag();
+        var source = NamedSource(kind, LatinName());
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        var act = () => sut.TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+
+        // Assert
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        recording.AllocateCalls.Should().Be(0);
+        _films.Should().BeEmpty();
+        _shows.Should().BeEmpty();
+        _episodes.Should().BeEmpty();
+        _organisations.Should().BeEmpty();
+        _reports.Should().BeEmpty();
+    }
+
+    private async Task<string> SubmitImmediateParentKey(string kind, string name)
+    {
+        UseEnabledFlag();
+        var source = NamedSource(kind, name);
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        var result = await sut.TrySubmit(Categorised(source), ImmediateOptions(kind, source.Url!));
+        result!.EpisodeResult.Should().Be(SubmitResultState.Created);
+        return ParentKey(kind);
+    }
+
+    private async Task<string> SubmitPlanThenCommitParentKey(string kind, string name)
+    {
+        UseEnabledFlag();
+        var source = NamedSource(kind, name);
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+        var planned = await sut.TrySubmit(Categorised(source), PlanOnly(kind, source.Url!));
+        planned!.Plan.Should().NotBeNull();
+        await _mocker.CreateInstance<SubmitPlanCommitter>().Commit(planned.Plan);
+        return ParentKey(kind);
+    }
+
+    private ResolvedNonPodcastServiceItem NamedSource(string kind, string name)
+    {
+        var description = _fixture.Create<string>();
+        return kind == "film"
+            ? Source() with { Title = name, Description = description }
+            : KindSource(description) with { ShowName = name };
+    }
+
+    private SubmitOptions ImmediateOptions(string kind, Uri url) => kind switch
+    {
+        "film" => FilmOptions(url),
+        "tv" => TvOptions(url),
+        _ => NewsOptions(url)
+    };
+
+    private static string PrefixedNameSlug(string kind, string name) =>
+        FileKeyFactory.PrefixFor(ParentFileKeyKind(kind)) + FileKeyFactory.GetFileKey(name);
+
+    private static FileKeyKind ParentFileKeyKind(string kind) => kind switch
+    {
+        "film" => FileKeyKind.Film,
+        "tv" => FileKeyKind.TvShow,
+        _ => FileKeyKind.NewsOrganisation
+    };
+
+    private string LatinName()
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            var name = _fixture.CreateTitle();
+            if (FileKeyFactory.IsUsableSlug(FileKeyFactory.GetFileKey(name)))
+            {
+                return name;
+            }
+        }
+
+        throw new InvalidOperationException("Could not create a Latin name with a usable file-key slug.");
+    }
+
+    private void SeedTakenKey(string kind, string takenKey)
+    {
+        switch (kind)
+        {
+            case "film":
+                _films.Add(new Film(_fixture.CreateTitle()) { FileKey = takenKey });
+                break;
+            case "tv":
+                _shows.Add(new TvShow(_fixture.CreateTitle()) { FileKey = takenKey });
+                break;
+            default:
+                _organisations.Add(new NewsOrganisation(_fixture.CreateTitle()) { FileKey = takenKey });
+                break;
+        }
+    }
+
+    private RecordingFileKeyAllocator WrapAllocator()
+    {
+        var recording = new RecordingFileKeyAllocator(_mocker.Get<IFileKeyAllocator>());
+        _mocker.Use<IFileKeyAllocator>(recording);
+        return recording;
+    }
+
+    private sealed class RecordingFileKeyAllocator(IFileKeyAllocator inner) : IFileKeyAllocator
+    {
+        public int AllocateCalls { get; private set; }
+
+        public Task<string> Allocate(FileKeyKind kind, string name, Guid id, string? fallbackSlug = null)
+        {
+            AllocateCalls++;
+            return inner.Allocate(kind, name, id, fallbackSlug);
+        }
+
+        public Task<string> AllocateForRename(FileKeyKind kind, string name, Guid id, string? currentKey) =>
+            inner.AllocateForRename(kind, name, id, currentKey);
+
+        public Task<string> RepairIfUnusable(FileKeyKind kind, string name, Guid id, string? currentKey) =>
+            inner.RepairIfUnusable(kind, name, id, currentKey);
+
+        public Task Release(string fileKey, Guid ownerId) => inner.Release(fileKey, ownerId);
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    /// <summary>Records every catalogue Save, across containers, in call order (still stored in the lists).</summary>
+    private List<Guid> RecordWriteOrder()
+    {
+        var order = new List<Guid>();
+        _mocker.GetMock<IFilmRepository>().Setup(x => x.Save(It.IsAny<Film>()))
+            .Callback<Film>(film => { order.Add(film.Id); _films.Add(film); }).Returns(Task.CompletedTask);
+        _mocker.GetMock<ITvShowRepository>().Setup(x => x.Save(It.IsAny<TvShow>()))
+            .Callback<TvShow>(show => { order.Add(show.Id); _shows.Add(show); }).Returns(Task.CompletedTask);
+        _mocker.GetMock<ITvShowEpisodeRepository>().Setup(x => x.Save(It.IsAny<TvShowEpisode>()))
+            .Callback<TvShowEpisode>(episode => { order.Add(episode.Id); _episodes.Add(episode); })
+            .Returns(Task.CompletedTask);
+        _mocker.GetMock<INewsOrganisationRepository>().Setup(x => x.Save(It.IsAny<NewsOrganisation>()))
+            .Callback<NewsOrganisation>(organisation => { order.Add(organisation.Id); _organisations.Add(organisation); })
+            .Returns(Task.CompletedTask);
+        _mocker.GetMock<INewsReportRepository>().Setup(x => x.Save(It.IsAny<NewsReport>()))
+            .Callback<NewsReport>(report => { order.Add(report.Id); _reports.Add(report); })
+            .Returns(Task.CompletedTask);
+        return order;
     }
 }

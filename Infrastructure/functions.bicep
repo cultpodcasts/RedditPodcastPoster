@@ -17,6 +17,21 @@ param apiEndpoint string
 @secure()
 param blueskyPassword string
 @secure()
+@description('Auth0 search-index-writer M2M client id, prod tenant (RPP #1460). Key Vault SearchIndex-Writer-ClientId.')
+param searchIndexWriterClientId string
+@secure()
+@description('Auth0 search-index-writer M2M client secret, prod tenant (RPP #1460). Key Vault SearchIndex-Writer-ClientSecret.')
+param searchIndexWriterClientSecret string
+@description('D1 search sync (SP-2.1) to the production search index (api Worker POST /search/admin/docs). Off until Jon switches it on.')
+param d1SearchProductionEnabled bool = false
+@description('Send the parent podcast ids on D1 episode documents (RPP #1706). Needs Api migration 0007 (Api PR #384) applied and its Worker live: the Worker rejects unknown keys. Production passes true in functions.bicepparam; off writes NULL over stored ids as documents are re-sent.')
+param d1SearchSendPodcastIds bool = false
+@secure()
+@description('Entra scope (api://{appId}/.default) of the api Worker app registration, for the api and indexer managed identity (RPP #1918). Key Vault secret Entra-ApiScope. A value not starting with api:// (for example off) keeps the D1 search writer and hero curation on Auth0.')
+param entraApiScope string
+@description('Disables discover and indexer timer functions so a host start cannot run schedules. Production passes false.')
+param disableScheduledFunctions bool = false
+@secure()
 param cloudflareAccountId string
 @secure()
 param cloudflareKVApiToken string
@@ -68,14 +83,19 @@ param thetvdbApiKey string
 param textanalyticsApiKey string
 @secure()
 param textanalyticsEndPoint string
+@description('X OAuth 1.0a access token. Deploy-time Key Vault secret Twitter-AccessToken via functions.bicepparam az.getSecret (literal app setting at runtime — same pattern as other secrets).')
 @secure()
 param twitterAccessToken string
+@description('X OAuth 1.0a access token secret. Key Vault secret Twitter-AccessTokenSecret.')
 @secure()
 param twitterAccessTokenSecret string
+@description('X OAuth 1.0a API key (consumer key). Key Vault secret Twitter-ConsumerKey.')
 @secure()
 param twitterConsumerKey string
+@description('X OAuth 1.0a API key secret (consumer secret). Key Vault secret Twitter-ConsumerSecret.')
 @secure()
 param twitterConsumerSecret string
+@description('X user id for timeline reads. Key Vault secret Twitter-TwitterId.')
 @secure()
 param twitterTwitterId string
 @description('X auth. functions.bicepparam sets OAuth2. The default OAuth1 remains if that param is omitted. Set OAuth2 only after XOAuth2Authorize --execute has saved a token pair (issue #1201).')
@@ -117,8 +137,6 @@ param youTubeApiKey11 string
 @secure()
 param youTubeApiKey12 string
 @secure()
-param youTubeApiKey13 string
-@secure()
 param youTubeApiKey14 string
 @secure()
 param youTubeApiKey15 string
@@ -133,6 +151,64 @@ param alertEmailAddress string = ''
 
 resource storage 'Microsoft.Storage/storageAccounts@2022-05-01' existing = {
   name: storageName
+}
+
+resource storageQueueService 'Microsoft.Storage/storageAccounts/queueServices@2022-05-01' existing = {
+  parent: storage
+  name: 'default'
+}
+
+// The scale controller queries this poison queue on every host start. The apply
+// function only created the primary queue, so GetProperties returned 404.
+// Name is DiscoverySubmissionApplyQueueMessage.PoisonQueueName
+// ("discovery-submission-apply" + "-poison"). Do not drift from that constant.
+resource discoverySubmissionApplyPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'discovery-submission-apply-poison'
+}
+
+// #1854: every [QueueTrigger] queue must exist before the host starts. The scale
+// controller calls GetProperties on each trigger queue on every host start, and the
+// producers only CreateIfNotExists on first enqueue, so a missing queue logs
+// "Error querying for queue scale status" (404). Names mirror
+// DiscoverySubmissionApplyQueueMessage.QueueName, PodcastBacklogConfirmQueueMessage.QueueName,
+// PodcastKindTransferQueueMessage.QueueName
+// and EliminationTermSweepQueueMessage.QueueName; a FunctionHost.Tests business rule
+// (QueueTriggerDeclarationRules) fails when a trigger queue is not declared here.
+// The -poison queues are declared too so the host never meets a 404 on them.
+resource discoverySubmissionApplyQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'discovery-submission-apply'
+}
+
+resource podcastBacklogConfirmQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-backlog-confirm'
+}
+
+resource podcastBacklogConfirmPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-backlog-confirm-poison'
+}
+
+resource podcastKindTransferQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-kind-transfer'
+}
+
+resource podcastKindTransferPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-kind-transfer-poison'
+}
+
+resource eliminationTermSweepQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'elimination-term-sweep'
+}
+
+resource eliminationTermSweepPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'elimination-term-sweep-poison'
 }
 
 resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing = {
@@ -178,6 +254,12 @@ var memoryProbe = {
     memoryProbe__Enabled: 'false'
 }
 
+// RPP #1949: the probe is on for the api app only while its memory use is collected. It logs two Warning records per
+// HTTP request against the workspace's daily cap, so remove this override once there is enough data.
+var apiMemoryProbe = {
+    memoryProbe__Enabled: 'true'
+}
+
 var api= {
     api__Endpoint: apiEndpoint
 }
@@ -199,6 +281,19 @@ var auth0Client= {
     auth0client__ClientId: auth0ClientId
     auth0client__ClientSecret: auth0ClientSecret
     auth0client__Domain: auth0Domain
+}
+
+// D1 search sync (epic #1312 SP-2.1 / SP-2.5): the Functions mirror search writes to the production D1 index
+// through the api Worker's POST /search/admin/docs with the prod-tenant Auth0 search-index-writer M2M token.
+// The host, Auth0 domain and audience are the existing api__Endpoint (the Bot Fight bypass host, Key Vault
+// Api-Endpoint), auth0client__Domain and auth0client__Audience. There are only production Functions, so there
+// is no preview target. Off until Jon switches d1SearchProductionEnabled on. The client id/secret come from
+// Key Vault (SearchIndex-Writer-ClientId / -ClientSecret) like the other Auth0 secrets.
+var d1Search= {
+    d1Search__Enabled: string(d1SearchProductionEnabled)
+    d1Search__SendPodcastIds: string(d1SearchSendPodcastIds)
+    d1Search__ClientId: searchIndexWriterClientId
+    d1Search__ClientSecret: searchIndexWriterClientSecret
 }
 
 var bluesky= {
@@ -229,6 +324,8 @@ var content= {
     content__SubjectsKey: 'subjects'
     content__PeopleKey: 'people'
     content__SearchSuggestionsKey: 'search-suggestions'
+    content__SitemapKeyPrefix: 'sitemap'
+    content__SitemapSiteOrigin: 'https://cultpodcasts.com'
 }
 
 // Shared Cosmos settings for ALL function apps (api / discover / indexer) via coreSettings.
@@ -245,6 +342,7 @@ var cosmosdb= {
     cosmosdb__TvShowEpisodesContainer: 'TvShowEpisodes'
     cosmosdb__FilmsContainer: 'Films'
     cosmosdb__NewsOrganisationsContainer: 'NewsOrganisations'
+    cosmosdb__NewsShowsContainer: 'NewsShows'
     cosmosdb__NewsReportsContainer: 'NewsReports'
     cosmosdb__SubjectsContainer: 'Subjects'
     cosmosdb__PeopleContainer: 'People'
@@ -255,6 +353,13 @@ var cosmosdb= {
     cosmosdb__FileKeyClaimsContainer: 'FileKeyClaims'
     cosmosdb__TitleCasingRulesContainer: 'TitleCasingRules'
     cosmosdb__PushSubscriptionsContainer: 'PushSubscriptions'
+    cosmosdb__EpisodeLookupMissesContainer: 'EpisodeLookupMisses'
+    cosmosdb__ParentKindTransferJobsContainer: 'ParentKindTransferJobs'
+    cosmosdb__IndexPreviewHandoffsContainer: 'IndexPreviewHandoffs'
+    cosmosdb__BacklogConfirmJobsContainer: 'BacklogConfirmJobs'
+    cosmosdb__DiscoveryIdentityHoldsContainer: 'DiscoveryIdentityHolds'
+    cosmosdb__StagedSubmissionsContainer: 'StagedSubmissions'
+    cosmosdb__StagedSubmissionClaimsContainer: 'StagedSubmissionClaims'
     cosmosdb__UseGateway: 'false'
 }
 
@@ -337,6 +442,13 @@ var pushSubscriptions= {
     pushSubscriptions__PrivateKey: pushSubscriptionsPrivateKey
     pushSubscriptions__PublicKey: pushSubscriptionsPublicKey
     pushSubscriptions__Subject: 'mailto:vapid@cultpodcasts.com'
+}
+
+// Push to admin subscribers when a new AI discovery review arrives (#1777). ON in production (#1783). The Api host reads Enabled; the Discovery host reads OverdueEnabled. To turn off set 'false' (code default is off).
+var discoveryReviewNotifications= {
+    discoveryReviewNotifications__Enabled: 'true'
+    // Overdue-review sweep (#1782, Discovery host) has its OWN switch: Enabled above never turns it on. ON in production (#1777).
+    discoveryReviewNotifications__OverdueEnabled: 'true'
 }
 
 var reddit= {
@@ -423,6 +535,9 @@ var twitter= {
     twitter__AuthMode: twitterAuthMode
     twitter__OAuth2ClientId: twitterOAuth2ClientId
     twitter__OAuth2ClientSecret: twitterOAuth2ClientSecret
+    twitter__MaxPosts: 2
+    twitter__DailyBudgetDollars: '1.00'
+    twitter__MaxFailures: 5
 }
 
 var youtube= {
@@ -512,6 +627,7 @@ var coreSettings= union(
     cosmosdb, // required cosmosdb__* containers for every app — do not omit
     delayedPublication,
     pushSubscriptions, 
+    discoveryReviewNotifications,
     reddit, 
     redditAdmin, 
     redirect, 
@@ -527,9 +643,19 @@ var coreSettings= union(
     youTubeKeyUsage
 )
 
+// RPP #1918: with an api:// scope, the api and indexer apps call the api Worker's search-admin and hero-curation routes
+// with their user-assigned identity's Entra token instead of an Auth0 M2M token. Any other value (off) = Auth0.
+var entra= {
+    entra__Scope: entraApiScope
+    entra__ManagedIdentityClientId: userAssignedIdentity.properties.clientId
+}
+
 var apiSettings= union(
     coreSettings,
+    apiMemoryProbe,
     auth0,
+    d1Search,
+    entra,
     indexer,
     postingCriteria,
     youtubeChannel
@@ -544,6 +670,8 @@ var discoverySettings= union(
 
 var indexerSettings= union(
     coreSettings,
+    d1Search,
+    entra,
     indexer,
     poster,
     postingCriteria,
@@ -813,10 +941,66 @@ resource indexerHourlyAppRequestsMissAlert 'Microsoft.Insights/scheduledQueryRul
   }
 }
 
+// The daily cap stops billable ingestion until the workspace's reset hour. The over-quota record is still written, so
+// this rule can see it (#2125). One email per stop: the record leaves the window after an hour, the mute covers repeats,
+// and there is no "resolved" message, because the rule going quiet does not mean logging has resumed.
+resource dailyCapReachedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts) {
+  name: 'functions-daily-cap-alert-${suffix}'
+  location: location
+  properties: {
+    displayName: 'Logging stopped: daily cap reached'
+    description: 'The Log Analytics workspace reached its daily cap. No logs are collected until the workspace reset hour, and the other log alerts cannot fire until then.'
+    enabled: true
+    scopes: [
+      logAnalyticsWorkspace.id
+    ]
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT1H'
+    severity: 2
+    autoMitigate: false
+    muteActionsDuration: 'PT6H'
+    criteria: {
+      allOf: [
+        {
+          query: '_LogOperation | where Category =~ "Ingestion" | where Detail contains "OverQuota"'
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        monitoringActionGroup.id
+      ]
+      customProperties: {
+        category: 'DailyCapReached'
+      }
+    }
+  }
+}
+
 var storageAccountName = storage.name
 var applicationInsightsConnectionString = applicationInsights.properties.ConnectionString
 var userAssignedIdentityId = userAssignedIdentity.id
 var userAssignedIdentityClientId = userAssignedIdentity.properties.clientId
+
+var discoverScheduleDisabled = disableScheduledFunctions ? {
+  'AzureWebJobs.DiscoveryTrigger.Disabled': '1'
+  'AzureWebJobs.DiscoveryReviewOverdue.Disabled': '1'
+} : {}
+var indexerScheduleDisabled = disableScheduledFunctions ? {
+  'AzureWebJobs.Hourly.Disabled': '1'
+  'AzureWebJobs.HourlyCatchUp.Disabled': '1'
+  'AzureWebJobs.HalfHourly.Disabled': '1'
+  'AzureWebJobs.D1SearchReconcile.Disabled': '1'
+  'AzureWebJobs.SearchSuggestionsPublish.Disabled': '1'
+  'AzureWebJobs.YouTubeQuotaReport.Disabled': '1'
+} : {}
 
 var discoverScorer = {
     discover__scorer__Enabled: 'true'
@@ -835,7 +1019,7 @@ module apiFunction 'function.bicep' = {
     storageAccountName: storageAccountName
     storageUrl: '${storage.properties.primaryEndpoints.blob}api-deployment'
     runtime: runtime
-    runtimeVersion: '10.0'
+    runtimeVersion: '11.0'
     suffix: suffix
     publicNetworkAccess: true
     instanceMemoryMB: 2048
@@ -858,14 +1042,14 @@ module discoveryFunction 'function.bicep' = {
     storageAccountName: storageAccountName
     storageUrl: '${storage.properties.primaryEndpoints.blob}discovery-deployment'
     runtime: runtime
-    runtimeVersion: '10.0'
+    runtimeVersion: '11.0'
     suffix: suffix
     publicNetworkAccess: false
     instanceMemoryMB: 2048
     appSettings: union({
         Logging__LogLevel__Discovery: 'Information'
         cosmosdb__TitleCasingRulesContainer: 'TitleCasingRules'
-    }, discoverySettings, discoverScorer)
+    }, discoverySettings, discoverScorer, discoverScheduleDisabled)
     userAssignedIdentityId: userAssignedIdentityId
     userAssignedIdentityClientId: userAssignedIdentityClientId
   }
@@ -880,14 +1064,14 @@ module indexerFunction 'function.bicep' = {
     storageAccountName: storageAccountName
     storageUrl: '${storage.properties.primaryEndpoints.blob}indexer-deployment'
     runtime: runtime
-    runtimeVersion: '10.0'
+    runtimeVersion: '11.0'
     suffix: suffix
     publicNetworkAccess: false
     instanceMemoryMB: 2048
     appSettings: union({
         Logging__LogLevel__Indexer: 'Information'
         cosmosdb__TitleCasingRulesContainer: 'TitleCasingRules'
-    }, indexerSettings)
+    }, indexerSettings, indexerScheduleDisabled)
     userAssignedIdentityId: userAssignedIdentityId
     userAssignedIdentityClientId: userAssignedIdentityClientId
   }  

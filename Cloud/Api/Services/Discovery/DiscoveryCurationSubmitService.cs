@@ -2,18 +2,26 @@ using Api.Models;
 using Api.Services.SubmitUrl;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.Languages;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Episodes.Logging;
 using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.UrlSubmission.Adaptors;
+using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Services;
 using RedditPodcastPoster.UrlSubmission.Submitters;
+using Microsoft.Extensions.Options;
+using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.UrlSubmission.Staging;
 using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 
 namespace Api.Services.Discovery;
@@ -23,21 +31,66 @@ public class DiscoveryCurationSubmitService(
     IDiscoveryUrlSubmitter discoveryUrlSubmitter,
     IEpisodeSearchIndexerService searchIndexerService,
     IPlayableSearchDocumentSwap playableSearch,
+    ICatalogueSubmitD1Push d1Push,
     IPodcastRepository podcastRepository,
     IPodcastService podcastService,
     ILookupRepository lookupRepository,
+    IDiscoveryKindSuggester discoveryKindSuggester,
+    IStagedSubmissionService stagedSubmissionService,
+    ISubmitResultAdaptor submitResultAdaptor,
+    IOptions<SubmitStagingOptions> submitStagingOptions,
+    IDiscoveryIdentityHoldRecorder identityHoldRecorder,
     ILogger<DiscoveryCurationSubmitService> logger) : IDiscoveryCurationSubmitService
 {
-    public Task<DiscoveryCurationSubmitResult> SubmitAsync(
+    public async Task<DiscoveryCurationSubmitResult> SubmitAsync(
         DiscoverySubmitRequest request,
         CancellationToken cancellationToken) =>
-        IngestAsync(request, held: false, cancellationToken);
+        await PreflightAsync(request, cancellationToken) ??
+        await IngestAsync(request, held: false, cancellationToken);
+
+    public async Task<DiscoveryCurationSubmitResult?> PreflightAsync(
+        DiscoverySubmitRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (submitStagingOptions.Value.Enabled)
+        {
+            // Flag on: language, identity and kind are decided on the staged document in the Add dialog (S9, #1686),
+            // so discovery asks nothing up front. A cancelled item is still dropped by the ingest.
+            return null;
+        }
+
+        var hadResultIds = request.ResultIds.Length > 0;
+        request = WithoutCancelled(request);
+        if (hadResultIds && request.ResultIds.Length == 0)
+        {
+            return AllCancelled();
+        }
+
+        try
+        {
+            return await PreflightLanguages(request, await SupportedLanguageCodes());
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Language probe failed before discovery reports were claimed.");
+            return Failed([]);
+        }
+    }
 
     public Task<DiscoveryCurationSubmitResult> ApplyHeldAsync(
         DiscoverySubmitRequest request,
         CancellationToken cancellationToken) =>
         IngestAsync(request, held: true, cancellationToken);
 
+    private static DiscoveryCurationSubmitResult AllCancelled() =>
+        new(DiscoveryCurationSubmitStatus.Ok,
+            new DiscoverySubmitOutcome("Success", false, [],
+                new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+
+    /// <summary>
+    /// Claims the reports and ingests. Never probes: the caller ran <see cref="PreflightAsync"/> first (on the apply
+    /// request), so the queued ingest does not repeat the language / kind / identity lookups (#1415).
+    /// </summary>
     private async Task<DiscoveryCurationSubmitResult> IngestAsync(
         DiscoverySubmitRequest request,
         bool held,
@@ -47,27 +100,10 @@ public class DiscoveryCurationSubmitService(
         request = WithoutCancelled(request);
         if (hadResultIds && request.ResultIds.Length == 0)
         {
-            return new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Ok,
-                new DiscoverySubmitOutcome("Success", false, [], new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+            return AllCancelled();
         }
 
         var supported = await SupportedLanguageCodes();
-        DiscoveryCurationSubmitResult? preflight;
-        try
-        {
-            preflight = await PreflightLanguages(request, supported);
-        }
-        catch (Exception e)
-        {
-            logger.LogError(e, "Language probe failed before discovery reports were claimed.");
-            return Failed([]);
-        }
-
-        if (preflight != null)
-        {
-            return preflight;
-        }
-
         var claimed = false;
         var submitResults = new List<DiscoverySubmitItemOutcome>();
         try
@@ -150,17 +186,11 @@ public class DiscoveryCurationSubmitService(
             request = WithoutCancelled(request);
             if (hadResultIds && request.ResultIds.Length == 0)
             {
-                return new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Ok,
-                    new DiscoverySubmitOutcome("Success", false, [],
-                        new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+                return AllCancelled();
             }
 
+            // No probe here: the retry request already ran PreflightAsync before it was queued (#1415).
             var supported = await SupportedLanguageCodes();
-            var preflight = await PreflightLanguages(request, supported);
-            if (preflight != null)
-            {
-                return preflight;
-            }
 
             // Ingest has started: the client can no longer cancel it or the bookkeeping that follows.
             var terminal = CancellationToken.None;
@@ -222,7 +252,15 @@ public class DiscoveryCurationSubmitService(
                 discoveryResult.Id, indexingContext);
             try
             {
-                var submitOptions = CreateOptions(request, discoveryResult.Id, supportedLanguageCodes, probe: false);
+                var submitOptions = CreateOptions(request, discoveryResult, supportedLanguageCodes, probe: false);
+                if (submitStagingOptions.Value.Enabled)
+                {
+                    // Flag on: staged documents only, never a catalogue write from this path.
+                    submitResults.Add(await StageResult(discoveryResult, request.StagingSubmitter, indexingContext,
+                        submitOptions, erroredResults));
+                    continue;
+                }
+
                 var result = await discoveryUrlSubmitter.Submit(discoveryResult, indexingContext, submitOptions);
                 if (result.LanguageHold is { Code: { Length: > 0 } })
                 {
@@ -240,24 +278,39 @@ public class DiscoveryCurationSubmitService(
                     continue;
                 }
 
+                if (request.SelectedPodcastIds?.ContainsKey(discoveryResult.Id) == true &&
+                    result.State is DiscoverySubmitResultState.NoUrls or DiscoverySubmitResultState.DifferentPodcasts)
+                {
+                    // A hold resolve (#1703) that ingested nothing must not stamp the result accepted.
+                    erroredResults.Add(discoveryResult.Id);
+                    submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                        DiscoverySubmitItemOutcomeMessages.Error,
+                        $"The chosen podcast could not take the result: {result.State}."));
+                    continue;
+                }
+
+                if (NothingAdded(result.State) is { } notAdded)
+                {
+                    // Reported as an error so no page or submission record shows the result as created (#2126).
+                    erroredResults.Add(discoveryResult.Id);
+                    submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                        DiscoverySubmitItemOutcomeMessages.Error, notAdded));
+                    continue;
+                }
+
                 submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id,
                     result.Episode?.Id ?? result.PlayableId,
                     result.Episode?.PodcastId ?? result.ParentId,
                     result.State.ToString(),
                     ContentKind: result.ContentKind));
-                if (result.CatalogueSearchSource is { } searchSource)
-                {
-                    // A news report / TV episode is not in the episodes container: index its document directly.
-                    await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, searchSource, logger,
-                        CancellationToken.None);
-                }
-
-                if (result.FilmSearchSource is { } film)
-                {
-                    // A film is not in the episodes container either: index its document directly.
-                    await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger,
-                        CancellationToken.None);
-                }
+                await IndexDirectly(result.CatalogueSearchSource, result.FilmSearchSource);
+            }
+            catch (AmbiguousPodcastNameException ex)
+            {
+                // A shared channel no playlist settles: hold the video for the curator's choice instead of failing
+                // (#1703). Stamped AcceptError like the identity decision hold, never accepted.
+                erroredResults.Add(discoveryResult.Id);
+                submitResults.Add(await HoldAmbiguity(discoveryResult, request, ex));
             }
             catch (Exception ex)
             {
@@ -272,9 +325,165 @@ public class DiscoveryCurationSubmitService(
         return erroredResults.ToArray();
     }
 
+    private static string? NothingAdded(DiscoverySubmitResultState state) => state switch
+    {
+        DiscoverySubmitResultState.NoUrls =>
+            "Not added: the result has no Spotify, Apple or YouTube link.",
+        DiscoverySubmitResultState.DifferentPodcasts =>
+            "Not added: the result's links belong to different podcasts, news organisations or TV shows.",
+        _ => null
+    };
+
     /// <summary>
-    /// Reads each item and detects language without persisting. Any unsupported language holds the whole submit
-    /// before reports are claimed.
+    /// Records the identity hold for an ambiguous result. If the hold cannot be recorded (for example the container is
+    /// not provisioned yet) the item falls back to the plain <c>Error</c> outcome it had before holds existed.
+    /// </summary>
+    private async Task<DiscoverySubmitItemOutcome> HoldAmbiguity(
+        DiscoveryResult discoveryResult, DiscoverySubmitRequest request, AmbiguousPodcastNameException ambiguity)
+    {
+        try
+        {
+            await identityHoldRecorder.RecordAsync(
+                request.DiscoveryResultsDocumentIds, discoveryResult, ambiguity, CancellationToken.None);
+            return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.IdentityHoldOpen);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "{method} Failure recording the identity hold for discovery-result '{discoveryResultId}'.",
+                nameof(IngestResults), discoveryResult.Id);
+            return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.Error, Describe(ambiguity));
+        }
+    }
+
+    /// <summary>
+    /// A news report / TV episode or a film is not in the episodes container: index its document directly. Shared by the
+    /// flag-off ingest and the staging Immediate branch so both index the same way.
+    /// </summary>
+    private async Task IndexDirectly(CatalogueSearchSource? searchSource, Film? film)
+    {
+        if (searchSource != null)
+        {
+            await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, searchSource, logger,
+                CancellationToken.None);
+            await d1Push.PlayableAsync(searchSource);
+        }
+
+        if (film != null)
+        {
+            await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger,
+                CancellationToken.None);
+            await d1Push.FilmAsync(film);
+        }
+    }
+
+    /// <summary>
+    /// Stages one discovery result: every Spotify / Apple / YouTube URL on one staged document, the discovery result id
+    /// kept. The item outcome is <c>Staged</c> with the staged id, so the discovery UI can link to Resume. A result
+    /// whose URLs an active staged item already holds links to that item instead of staging a second one.
+    /// </summary>
+    private async Task<DiscoverySubmitItemOutcome> StageResult(
+        DiscoveryResult discoveryResult,
+        StagedSubmissionSubmitter? submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        List<Guid> erroredResults)
+    {
+        if (submitter == null)
+        {
+            // Flag on but nobody to attribute the staged document to: an error, never an immediate ingest.
+            erroredResults.Add(discoveryResult.Id);
+            return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.Error, "Staging needs the submitting curator's subject.");
+        }
+
+        Uri[] urls =
+        [
+            .. new Uri?[] { discoveryResult.Urls.Spotify, discoveryResult.Urls.Apple, discoveryResult.Urls.YouTube }
+                .Where(url => url != null)
+                .Select(url => url!)
+        ];
+        if (urls.Length == 0)
+        {
+            erroredResults.Add(discoveryResult.Id);
+            return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.Error, "The discovery result has no URLs to stage.");
+        }
+
+        var staged = await stagedSubmissionService.StageDiscovery(
+            discoveryResult.Id, urls, submitter, indexingContext, submitOptions with
+            {
+                CreationSource = EpisodeCreationSource.Discovery
+            });
+        switch (staged.Kind)
+        {
+            case StageOutcomeKind.Staged or StageOutcomeKind.AlreadyStaged or StageOutcomeKind.StagedByOther:
+                return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                    DiscoverySubmitItemOutcomeMessages.Staged, StagedSubmissionId: staged.StagedSubmissionId);
+            case StageOutcomeKind.Immediate when staged.ImmediateResult is { } immediate:
+                // Enrich, already-exists or removed: no plan to stage, so the submit ran as it does today. Record the
+                // parent and index a news report / TV episode / film directly, exactly as the flag-off ingest does (#1803).
+                if (ImmediateRefusal(discoveryResult, immediate) is { } refusal)
+                {
+                    erroredResults.Add(discoveryResult.Id);
+                    return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                        DiscoverySubmitItemOutcomeMessages.Error, refusal);
+                }
+
+                // The same state names as the flag-off ingest (#1821). A state the adaptor cannot name (for example a
+                // removed podcast) throws, which the ingest loop records as an Error outcome, as it does flag-off.
+                var state = submitResultAdaptor.ToDiscoverySubmitResultState(immediate);
+                await IndexDirectly(immediate.CatalogueSearchSource, immediate.FilmSearchSource);
+                return new DiscoverySubmitItemOutcome(discoveryResult.Id,
+                    immediate.Episode?.Id ?? immediate.PlayableId,
+                    immediate.Episode?.PodcastId ?? immediate.CatalogueSearchSource?.Parent.Id,
+                    state.ToString(),
+                    ContentKind: immediate.ContentKind);
+            default:
+                erroredResults.Add(discoveryResult.Id);
+                return new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                    DiscoverySubmitItemOutcomeMessages.Error,
+                    staged.RejectionMessage ?? $"The discovery result could not be staged ({staged.Kind}).");
+        }
+    }
+
+    /// <summary>
+    /// Why a persisting submit on the Immediate branch wrote nothing, or null when it did not refuse. The flag-off
+    /// ingest throws for these (<c>DiscoveryUrlSubmitter</c>), which becomes an Error outcome; the staging Immediate
+    /// branch gets them as flags on the result, so it reports the same Error instead of a success (#1821). A service-link
+    /// conflict hold cannot come from discovery (it never asks for one) and is guarded all the same.
+    /// </summary>
+    private static string? ImmediateRefusal(DiscoveryResult discoveryResult, SubmitResult immediate)
+    {
+        if (immediate.NameRedirectRefusal is { } redirectRefusal)
+        {
+            return redirectRefusal.IsRetryable
+                ? $"Discovery-result '{discoveryResult.Id}' could not be created (retryable, retry shortly): {redirectRefusal.Message}"
+                : $"Discovery-result '{discoveryResult.Id}' could not be created (not retryable until the name or the stale redirect is changed): {redirectRefusal.Message}";
+        }
+
+        if (immediate.Rejected)
+        {
+            return immediate.RejectionMessage ??
+                   $"Discovery-result '{discoveryResult.Id}': the URL is not accepted for submit.";
+        }
+
+        if (immediate.RequiresCurator)
+        {
+            return $"Discovery-result '{discoveryResult.Id}' needs a curator to confirm it.";
+        }
+
+        return immediate.ServiceLinkConflict != null
+            ? $"Discovery-result '{discoveryResult.Id}' holds on a service-link conflict with episode '{immediate.ServiceLinkConflict.EpisodeId}'; nothing was written."
+            : null;
+    }
+
+    /// <summary>
+    /// Reads each item and detects language, kind suggestions, and identity without persisting.
+    /// Language is asked first, then a suggest-only kind hint (#1200), then identity.
+    /// Nothing is claimed or created while a gate is outstanding.
     /// </summary>
     private async Task<DiscoveryCurationSubmitResult?> PreflightLanguages(
         DiscoverySubmitRequest request,
@@ -283,7 +492,9 @@ public class DiscoveryCurationSubmitService(
         var pendingResults = discoveryResultsService.GetDiscoveryResult(request);
         var discoveryResults = pendingResults is null ? [] : await pendingResults ?? [];
         var holds = new List<CatalogueLanguageHold>();
-        var identityHolds = new List<CatalogueIdentityHold>();
+        // One probe per item: it reports the language hold and the identity hold together (the probe continues past
+        // the language gate), so the identity pass below reuses it instead of repeating the catalogue lookups (#1415).
+        var probes = new Dictionary<Guid, DiscoverySubmitResult?>();
         // Language / identity probe only — skip expensive Spotify/YouTube walks so preflight does not
         // double the wall-clock of the real ingest (and blow edge timeouts before the 200 is sent).
         var indexingContext = new IndexingContext
@@ -304,18 +515,16 @@ public class DiscoveryCurationSubmitService(
                 var probed = await discoveryUrlSubmitter.Submit(
                     discoveryResult,
                     indexingContext,
-                    CreateOptions(request, discoveryResult.Id, supportedLanguageCodes, probe: true));
+                    CreateOptions(request, discoveryResult, supportedLanguageCodes, probe: true));
+                probes[discoveryResult.Id] = probed;
                 if (probed?.LanguageHold is { Code: { Length: > 0 } } hold)
                 {
                     holds.Add(hold with { DiscoveryItemId = discoveryResult.Id });
                 }
-                else if (probed?.IdentityHold is { Candidates.Count: > 0 } identityHold)
-                {
-                    identityHolds.Add(identityHold with { DiscoveryItemId = discoveryResult.Id });
-                }
             }
             catch (Exception ex)
             {
+                probes[discoveryResult.Id] = null;
                 logger.LogWarning(ex,
                     "Language probe failed for discovery-result '{DiscoveryResultId}'; the create call records the error.",
                     discoveryResult.Id);
@@ -334,6 +543,117 @@ public class DiscoveryCurationSubmitService(
                     holds));
         }
 
+        var invalidKindSelects = new List<Guid>();
+        // #1909: a select that attaches to an existing film holding a different Spotify / Apple link is refused here, with
+        // the conflicting link, before anything is claimed (Move to film, #1522, answers 409 the same way).
+        var filmLinkConflicts = discoveryResults
+            .Select(result => (result.Id, Conflict: probes.GetValueOrDefault(result.Id)?.FilmServiceLinkConflict))
+            .Where(x => x.Conflict != null)
+            .ToArray();
+        if (filmLinkConflicts.Length > 0)
+        {
+            return new DiscoveryCurationSubmitResult(
+                DiscoveryCurationSubmitStatus.KindTargetConflict,
+                new DiscoverySubmitOutcome(
+                    "KindTargetConflict: the film already holds a different link; nothing was attached.",
+                    true,
+                    filmLinkConflicts.Select(x => new DiscoverySubmitItemOutcome(
+                        x.Id,
+                        null,
+                        null,
+                        "KindTargetConflict",
+                        x.Conflict?.Message)).ToArray(),
+                    new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse(),
+                    Conflict: DiscoverySubmitConflicts.KindTargetConflict));
+        }
+
+        var kindHolds = new List<DiscoveryKindHold>();
+        var keptAsPodcast = new List<DiscoveryResult>();
+        foreach (var discoveryResult in discoveryResults)
+        {
+            if (await IsStoredAgainstRemovedPodcast(discoveryResult))
+            {
+                continue;
+            }
+
+            if (KindChoiceFor(request, discoveryResult.Id) is DiscoveryKindChoice.Select)
+            {
+                var url = discoveryResult.Urls.Spotify ?? discoveryResult.Urls.Apple ?? discoveryResult.Urls.YouTube;
+                string? selectedKindKey = null;
+                if (request.SelectedKindKeys != null &&
+                    request.SelectedKindKeys.TryGetValue(discoveryResult.Id, out var kindKey))
+                {
+                    selectedKindKey = kindKey;
+                }
+
+                if (url == null || SubmitContentClassifier.FromDiscovery(url, selectedKindKey) == null)
+                {
+                    invalidKindSelects.Add(discoveryResult.Id);
+                }
+
+                continue;
+            }
+
+            if (KindChoiceFor(request, discoveryResult.Id) is DiscoveryKindChoice.Continue)
+            {
+                keptAsPodcast.Add(discoveryResult);
+                continue;
+            }
+
+            try
+            {
+                var suggestion = await discoveryKindSuggester.SuggestAsync(discoveryResult);
+                if (suggestion is { Candidates.Count: > 0 })
+                {
+                    kindHolds.Add(suggestion with { DiscoveryItemId = discoveryResult.Id });
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Kind suggestion failed for discovery-result '{DiscoveryResultId}'; continuing without a hint.",
+                    discoveryResult.Id);
+            }
+        }
+
+        if (invalidKindSelects.Count > 0)
+        {
+            return new DiscoveryCurationSubmitResult(
+                DiscoveryCurationSubmitStatus.InvalidKindDecision,
+                new DiscoverySubmitOutcome(
+                    "InvalidKindDecision: select requires a recognised selectedKindKeys entry; the item was not created as a podcast.",
+                    true,
+                    invalidKindSelects.Select(id => new DiscoverySubmitItemOutcome(
+                        id,
+                        null,
+                        null,
+                        "select requires a recognised selectedKindKeys entry.")).ToArray(),
+                    new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+        }
+
+        if (kindHolds.Count > 0)
+        {
+            return new DiscoveryCurationSubmitResult(
+                DiscoveryCurationSubmitStatus.KindDecisionRequired,
+                new DiscoverySubmitOutcome(
+                    "KindDecisionRequired",
+                    false,
+                    [],
+                    new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse(),
+                    KindDecisionsRequired: kindHolds));
+        }
+
+        var identityHolds = new List<CatalogueIdentityHold>();
+        foreach (var discoveryResult in discoveryResults)
+        {
+            // The language pass already probed this item with the same options; a failed probe is not repeated
+            // (the create call records the error), and an item stored against a removed podcast was never probed.
+            if (probes.GetValueOrDefault(discoveryResult.Id)?.IdentityHold is { Candidates.Count: > 0 } identityHold)
+            {
+                identityHolds.Add(identityHold with { DiscoveryItemId = discoveryResult.Id });
+            }
+        }
+
         if (identityHolds.Count > 0)
         {
             return new DiscoveryCurationSubmitResult(
@@ -346,7 +666,33 @@ public class DiscoveryCurationSubmitService(
                     IdentityDecisionsRequired: identityHolds));
         }
 
+        // #1938: only once nothing holds the submit, so a "Keep as podcast" that goes nowhere is not remembered.
+        foreach (var discoveryResult in keptAsPodcast)
+        {
+            try
+            {
+                await discoveryKindSuggester.RememberKeptAsPodcastAsync(discoveryResult);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Could not remember 'Keep as podcast' for discovery-result '{DiscoveryResultId}'; continuing.",
+                    discoveryResult.Id);
+            }
+        }
+
         return null;
+    }
+
+    private static DiscoveryKindChoice KindChoiceFor(DiscoverySubmitRequest request, Guid resultId)
+    {
+        if (request.KindDecisions != null &&
+            request.KindDecisions.TryGetValue(resultId, out var raw))
+        {
+            return DiscoveryKindChoices.Parse(raw);
+        }
+
+        return DiscoveryKindChoice.Unset;
     }
 
     private static DiscoverySubmitRequest WithoutCancelled(DiscoverySubmitRequest request)
@@ -370,6 +716,15 @@ public class DiscoveryCurationSubmitService(
             }
         }
 
+        if (request.KindDecisions is { Count: > 0 })
+        {
+            foreach (var pair in request.KindDecisions
+                         .Where(x => DiscoveryKindChoices.Parse(x.Value) == DiscoveryKindChoice.Cancel))
+            {
+                cancelled.Add(pair.Key);
+            }
+        }
+
         if (cancelled.Count == 0)
         {
             return request;
@@ -381,16 +736,21 @@ public class DiscoveryCurationSubmitService(
             ResultIds = request.ResultIds.Where(id => !cancelled.Contains(id)).ToArray(),
             LanguageDecisions = request.LanguageDecisions,
             IdentityDecisions = request.IdentityDecisions,
-            SelectedIdentityKeys = request.SelectedIdentityKeys
+            SelectedIdentityKeys = request.SelectedIdentityKeys,
+            KindDecisions = request.KindDecisions,
+            SelectedKindKeys = request.SelectedKindKeys,
+            SelectedPodcastIds = request.SelectedPodcastIds,
+            StagingSubmitter = request.StagingSubmitter
         };
     }
 
     private static SubmitOptions CreateOptions(
         DiscoverySubmitRequest request,
-        Guid resultId,
+        DiscoveryResult discoveryResult,
         IReadOnlyCollection<string> supportedLanguageCodes,
         bool probe)
     {
+        var resultId = discoveryResult.Id;
         var choice = CatalogueLanguageChoice.Unset;
         if (request.LanguageDecisions != null &&
             request.LanguageDecisions.TryGetValue(resultId, out var raw))
@@ -412,26 +772,65 @@ public class DiscoveryCurationSubmitService(
             selectedKey = key;
         }
 
+        var kindChoice = KindChoiceFor(request, resultId);
+        string? selectedKindKey = null;
+        if (request.SelectedKindKeys != null &&
+            request.SelectedKindKeys.TryGetValue(resultId, out var kindKey))
+        {
+            selectedKindKey = kindKey;
+        }
+
+        DiscoveryKindApplication? kindApplication = null;
+        if (kindChoice == DiscoveryKindChoice.Select)
+        {
+            var url = discoveryResult.Urls.Spotify ?? discoveryResult.Urls.Apple ?? discoveryResult.Urls.YouTube;
+            if (url != null)
+            {
+                kindApplication = SubmitContentClassifier.FromDiscovery(url, selectedKindKey);
+            }
+
+            if (!probe && kindApplication == null)
+            {
+                throw new InvalidOperationException(
+                    $"select for discovery-result '{resultId}' requires a recognised selectedKindKeys entry.");
+            }
+        }
+
+        if (kindApplication?.SelectedIdentityKey is { Length: > 0 } kindIdentityKey &&
+            identityChoice == CatalogueIdentityChoice.Unset)
+        {
+            identityChoice = kindApplication.IdentityChoice;
+            selectedKey = kindIdentityKey;
+        }
+
+        // The curator's answer to a discovery identity hold: it only settles an ambiguous shared channel (#1703).
+        Guid? chosenPodcastId = request.SelectedPodcastIds != null &&
+                                request.SelectedPodcastIds.TryGetValue(resultId, out var chosen)
+            ? chosen
+            : null;
+
         return new SubmitOptions(
-            null,
+            chosenPodcastId,
             true,
             PersistToDatabase: !probe,
             CreationSource: EpisodeCreationSource.Discovery,
+            ClassificationSignals: kindApplication?.Signals,
+            Parent: kindApplication?.Parent,
             EnforceLanguageGate: true,
             SupportedLanguageCodes: supportedLanguageCodes,
             LanguageChoice: choice,
             LanguageProbe: probe,
             IdentityChoice: identityChoice,
-            SelectedIdentityKey: selectedKey);
+            SelectedIdentityKey: selectedKey,
+            KindChoice: kindChoice,
+            SelectedKindKey: selectedKindKey,
+            TargetFilmId: kindApplication?.TargetFilmId,
+            TargetNewsOrganisationId: kindApplication?.TargetNewsOrganisationId,
+            TargetNewsReportId: kindApplication?.TargetNewsReportId);
     }
 
-    private async Task<IReadOnlyCollection<string>> SupportedLanguageCodes()
-    {
-        var pending = lookupRepository.GetSupportedLanguagesConfig();
-        var config = pending == null ? null : await pending;
-        config ??= SupportedLanguagesConfig.CreateDefault();
-        return config.Languages.Select(x => x.Code).ToArray();
-    }
+    private Task<IReadOnlyCollection<string>> SupportedLanguageCodes() =>
+        SupportedLanguageCodeSource.Load(lookupRepository);
 
     /// <summary>
     /// True when the podcast that owns this stored result is removed. A live playlist-scoped show counts only when
@@ -449,7 +848,8 @@ public class DiscoveryCurationSubmitService(
         var channel = result.YouTubeChannelId;
         if (!string.IsNullOrWhiteSpace(channel))
         {
-            candidates.AddRange(await podcastRepository.GetAllBy(x => x.YouTubeChannelId == channel).ToListAsync());
+            candidates.AddRange(await podcastRepository
+                .GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channel)).ToListAsync());
         }
 
         var spotify = result.SpotifyId;
@@ -466,8 +866,12 @@ public class DiscoveryCurationSubmitService(
         var owners = new List<Podcast>();
         foreach (var podcast in candidates.DistinctBy(x => x.Id))
         {
-            if (string.IsNullOrEmpty(podcast.YouTubePlaylistId) || podcast.IsRemoved() ||
-                await VideoIsInPlaylist(result, podcast))
+            // Playlist that scopes *this* channel (#1615): never the main playlist for an additional channel.
+            var playlistId = !string.IsNullOrWhiteSpace(channel)
+                ? CatalogueParentYouTubeChannels.Of(podcast).PlaylistIdOn(channel)
+                : podcast.YouTubePlaylistId;
+            if (string.IsNullOrEmpty(playlistId) || podcast.IsRemoved() ||
+                await VideoIsInPlaylist(result, podcast, channel))
             {
                 owners.Add(podcast);
             }
@@ -476,14 +880,15 @@ public class DiscoveryCurationSubmitService(
         return PodcastShowOwnership.RemovedShowSuppresses(owners);
     }
 
-    private async Task<bool> VideoIsInPlaylist(DiscoveryResult result, Podcast podcast)
+    private async Task<bool> VideoIsInPlaylist(DiscoveryResult result, Podcast podcast, string? youTubeChannelId)
     {
         if (result.Urls.YouTube is not { } url)
         {
             return false;
         }
 
-        return await podcastService.IsVideoInPodcastPlaylist(podcast, url, new IndexingContext()) == true;
+        return await podcastService.IsVideoInPodcastPlaylist(
+            podcast, url, new IndexingContext(), youTubeChannelId) == true;
     }
 
     private static string Describe(Exception ex)

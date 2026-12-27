@@ -63,7 +63,9 @@ public static class DiscoverySubmissionExtensions
         AbandonResultIds = dto.AbandonResultIds,
         LanguageDecisions = dto.LanguageDecisions,
         IdentityDecisions = dto.IdentityDecisions,
-        SelectedIdentityKeys = dto.SelectedIdentityKeys
+        SelectedIdentityKeys = dto.SelectedIdentityKeys,
+        KindDecisions = dto.KindDecisions,
+        SelectedKindKeys = dto.SelectedKindKeys
     };
 
     public static DiscoverySubmissionDetailResponse ToDto(this DiscoverySubmissionDetail detail)
@@ -107,7 +109,18 @@ public static class DiscoverySubmissionExtensions
                 Id = r.Id,
                 DiscoveryBegan = r.DiscoveryBegan,
                 State = r.State.ToString(),
-                Results = r.DiscoveryResults.Select(x => x.ToDiscoveryResponseItem(podcasts)).ToArray()
+                Results = r.DiscoveryResults.Select(x =>
+                {
+                    var item = x.ToDiscoveryResponseItem(podcasts, detail.Podcasts);
+                    var suggestions = (s.SubjectSuggestions ?? []).Where(y => y.ResultId == x.Id).ToArray();
+                    item.SubjectSuggestions = suggestions.Length == 0
+                        ? null
+                        : suggestions.Select(y => new DiscoverySubjectSuggestionDto
+                        {
+                            Id = y.Id, Subject = y.Subject, Reason = y.Reason, MatchedTerms = y.MatchedTerms
+                        }).ToArray();
+                    return item;
+                }).ToArray()
             }).ToArray(),
             History = s.History.Select(h => new DiscoverySubmissionHistoryDto
             {
@@ -136,7 +149,9 @@ public static class DiscoverySubmissionExtensions
         AcceptedResultIds = dto.AcceptedResultIds,
         LanguageDecisions = dto.LanguageDecisions,
         IdentityDecisions = dto.IdentityDecisions,
-        SelectedIdentityKeys = dto.SelectedIdentityKeys
+        SelectedIdentityKeys = dto.SelectedIdentityKeys,
+        KindDecisions = dto.KindDecisions,
+        SelectedKindKeys = dto.SelectedKindKeys
     };
 
     public static DiscoverySubmissionCommandResponse ToDto(this DiscoverySubmissionCommandResult result,

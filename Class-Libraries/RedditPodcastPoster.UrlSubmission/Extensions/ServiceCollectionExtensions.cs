@@ -14,6 +14,7 @@ using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.UrlSubmission.Matching;
 using RedditPodcastPoster.UrlSubmission.Processors;
 using RedditPodcastPoster.UrlSubmission.Services;
+using RedditPodcastPoster.UrlSubmission.Staging;
 using RedditPodcastPoster.UrlSubmission.Submitters;
 
 namespace RedditPodcastPoster.UrlSubmission.Extensions;
@@ -40,12 +41,18 @@ public static class ServiceCollectionExtensions
     {
         services
             .AddSubmitContentTypes()
+            .AddSubmitStaging()
             .AddPeopleServices()
             .AddScoped<IUrlCategoriser, UrlCategoriser>()
             .AddScoped<IAppleUrlCategoriser, AppleUrlCategoriser>()
             .AddScoped<ISpotifyUrlCategoriser, SpotifyUrlCategoriser>()
             .AddScoped<IYouTubeUrlCategoriser, YouTubeUrlCategoriser>()
             .AddScoped<IUrlSubmitter, UrlSubmitter>()
+            .AddScoped<IStagedSubmissionService, StagedSubmissionService>()
+            .AddScoped<IStagedSubmissionCommitWriter, StagedSubmissionCommitWriter>()
+            .AddScoped<IStagedSubmissionPostCommit, StagedSubmissionPostCommit>()
+            .AddScoped<IStagedSubmissionCommitter, StagedSubmissionCommitter>()
+            .AddScoped<IStagedSubmissionBulkCommitter, StagedSubmissionBulkCommitter>()
             .AddUrlMembershipLookup()
             .AddScoped<IPodcastService, PodcastService>()
             .AddSingleton<IDescriptionHelper, DescriptionHelper>()
@@ -64,6 +71,9 @@ public static class ServiceCollectionExtensions
 
         // The catalogue submitters measure the hero week window with this clock.
         services.TryAddSingleton(TimeProvider.System);
+        // #1792: the redirect store is Api-only configuration, so a host without one never blocks a create. The Api
+        // registers its redirect-backed guard after this, which replaces the default.
+        services.TryAddScoped<ICatalogueParentNameGuard, NoOpCatalogueParentNameGuard>();
         return services
             .AddSingleton<ICatalogueLanguageDetector, CatalogueLanguageDetector>()
             .AddScoped<ISupportedLanguageRegistrar, UnconfiguredSupportedLanguageRegistrar>()
@@ -73,14 +83,17 @@ public static class ServiceCollectionExtensions
             .AddScoped<ICatalogueSubmitEnrichment, CatalogueSubmitEnrichment>()
             .AddScoped<ICatalogueKindSubmitter, CatalogueKindSubmitter>()
             .AddScoped<ICatalogueParentLookup, CatalogueParentLookup>()
+            .AddScoped<ICatalogueParentFromOwnerCreator, CatalogueParentFromOwnerCreator>()
             .AddScoped<IEpisodeUrlRouter, EpisodeUrlRouter>()
             .AddScoped<ICatalogueParentSubmitter, CatalogueParentSubmitter>()
+            .AddSingleton<IServiceLinkConflictGate, ServiceLinkConflictGate>()
             .AddScoped<ICategorisedItemProcessor, CategorisedItemProcessor>()
             .AddScoped<ICatalogueOwnershipGuard, CatalogueOwnershipGuard>()
             .AddScoped<DiscoveryUrlSubmitter>()
             // Discovery submits pass the catalogue ownership guard first (#1089).
             .AddScoped<IDiscoveryUrlSubmitter>(sp => ActivatorUtilities.CreateInstance<CatalogueOwnedDiscoveryUrlSubmitter>(
                 sp, sp.GetRequiredService<DiscoveryUrlSubmitter>()))
+            .AddScoped<IDiscoveryKindSuggester, DiscoveryKindSuggester>()
             .AddScoped<IDiscoveryResultProcessor, DiscoveryResultProcessor>()
             .AddSingleton<ISubmitResultAdaptor, SubmitResultAdaptor>();
     }
@@ -108,5 +121,16 @@ public static class ServiceCollectionExtensions
         }
 
         return services.BindConfiguration<SubmitContentTypesOptions>(SubmitContentTypesOptions.SectionName);
+    }
+
+    /// <summary>Binds <c>submitStaging</c> (off by default, #1211 / S6).</summary>
+    private static IServiceCollection AddSubmitStaging(this IServiceCollection services)
+    {
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(IConfigureOptions<SubmitStagingOptions>)))
+        {
+            return services;
+        }
+
+        return services.BindConfiguration<SubmitStagingOptions>(SubmitStagingOptions.SectionName);
     }
 }

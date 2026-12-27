@@ -97,8 +97,21 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             Id = podcast.Id,
             Name = podcast.Name,
             FileKey = podcast.FileKey,
+            Description = podcast.Description,
+            Language = podcast.Language,
+            PublisherName = podcast.PublisherName,
+            TwitterHandle = podcast.TwitterHandle,
+            BlueskyHandle = podcast.BlueskyHandle,
+            HashTag = podcast.HashTag,
+            EnrichmentHashTags = podcast.EnrichmentHashTags?.ToArray(),
+            IgnoredAssociatedSubjects = podcast.IgnoredAssociatedSubjects?.ToArray(),
+            IgnoredSubjects = podcast.IgnoredSubjects?.ToArray(),
+            DefaultSubject = podcast.DefaultSubject,
+            SearchTerms = podcast.SearchTerms,
+            KnownTerms = podcast.KnownTerms?.ToArray(),
             SpotifyId = podcast.SpotifyId,
             AppleId = podcast.AppleId,
+            BbcSoundsBrandPid = podcast.BbcSoundsBrandPid,
             YouTubeChannelId = podcast.YouTubeChannelId,
             YouTubePlaylistId = podcast.YouTubePlaylistId,
             YouTubePlaylistIdHistory = podcast.YouTubePlaylistIdHistory?
@@ -111,6 +124,8 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             IndexAllEpisodes = podcast.IndexAllEpisodes,
             BypassShortEpisodeChecking = podcast.BypassShortEpisodeChecking,
             AlwaysPromoteAsHero = podcast.AlwaysPromoteAsHero,
+            CarriesFilms = podcast.CarriesFilms,
+            DeclinedFilmIds = podcast.DeclinedFilmIds is null ? null : [.. podcast.DeclinedFilmIds],
             EpisodeIncludeTitleRegex = podcast.EpisodeIncludeTitleRegex,
             EpisodeMatchRegex = podcast.EpisodeMatchRegex,
             TitleRegex = podcast.TitleRegex,
@@ -128,6 +143,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             YouTubeChannelSearchForbidden = podcast.YouTubeChannelSearchForbidden,
             LastIndexed = podcast.LastIndexed,
             LatestReleased = podcast.LatestReleased,
-            Removed = podcast.Removed
+            Removed = podcast.Removed,
+            IndexRemoved = podcast.IndexRemoved
         };
 }

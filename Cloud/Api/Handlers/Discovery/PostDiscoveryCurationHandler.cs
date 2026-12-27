@@ -4,6 +4,7 @@ using Api.Dtos;
 using Api.Dtos.Extensions;
 using Api.Models;
 using Api.Services.Discovery;
+using RedditPodcastPoster.Models.StagedSubmissions;
 
 namespace Api.Handlers.Discovery;
 
@@ -22,6 +23,11 @@ public class PostDiscoveryCurationHandler(
             return await Hold(ctx, model, c);
         }
 
+        // With submitStaging on, the staged documents are attributed to the curating caller (S9, #1686).
+        model.StagingSubmitter = string.IsNullOrWhiteSpace(ctx.Subject)
+            ? null
+            : new StagedSubmissionSubmitter { Subject = ctx.Subject, Permission = DiscoveryPermissions.Curate };
+
         var result = await discoveryCurationSubmitService.SubmitAsync(model, c);
 
         return result.Status switch
@@ -30,6 +36,12 @@ public class PostDiscoveryCurationHandler(
                 await ctx.Ok(result.Outcome!.ToDto(), c),
             DiscoveryCurationSubmitStatus.LanguageDecisionRequired =>
                 await ctx.Ok(result.Outcome!.ToDto(), c),
+            DiscoveryCurationSubmitStatus.KindDecisionRequired =>
+                await ctx.Ok(result.Outcome!.ToDto(), c),
+            DiscoveryCurationSubmitStatus.InvalidKindDecision =>
+                await ctx.BadRequest(result.Outcome!.ToDto(), c),
+            DiscoveryCurationSubmitStatus.KindTargetConflict =>
+                await ctx.Conflict(result.Outcome!.ToDto(), c),
             DiscoveryCurationSubmitStatus.IdentityDecisionRequired =>
                 await ctx.Ok(result.Outcome!.ToDto(), c),
             DiscoveryCurationSubmitStatus.Conflict =>
@@ -76,6 +88,11 @@ public class PostDiscoveryCurationHandler(
                 {
                     Message = "Result ids are not in the submitted reports.",
                     ResultIds = (held.UnknownResultIds ?? []).ToArray()
+                }, c),
+            DiscoverySubmissionHoldStatus.InvalidSubjectSuggestions => await ctx.BadRequest(
+                new DiscoveryErrorResponse
+                {
+                    Message = "Invalid subject suggestions: " + string.Join(" ", held.SubjectSuggestionErrors ?? [])
                 }, c),
             _ => await ctx.InternalError(new DiscoveryErrorResponse { Message = "Failure" }, c)
         };

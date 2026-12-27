@@ -4,11 +4,16 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
 using Api.Models;
+using Api.Services.Catalogue;
 using Api.Services.Podcasts;
 using Api.Services.YouTube;
+using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.Configuration.Options;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -17,6 +22,7 @@ using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
@@ -52,9 +58,20 @@ public class PodcastKindTransferServiceRules
     private DateTime _now;
     private TimeSpan _clockStep = TimeSpan.Zero;
 
+    /// <summary>Global short-episode floor used when the podcast has no <see cref="Podcast.MinimumDuration"/>.</summary>
+    private static readonly TimeSpan PostingMinimumDuration = TimeSpan.FromMinutes(10);
+
     public PodcastKindTransferServiceRules()
     {
         _now = _fixture.Create<DateTime>().ToUniversalTime();
+        _mocker.Use(Options.Create(new PostingCriteria
+        {
+            MinimumDuration = PostingMinimumDuration,
+            TweetDays = 2,
+            RedditDays = 2,
+            BlueSkyDays = 2,
+            CategoriserDays = 2
+        }));
         _mocker.Use<IParentKindTransferLockStore>(_locks);
         _mocker.GetMock<TimeProvider>()
             .Setup(t => t.GetUtcNow())
@@ -222,6 +239,245 @@ public class PodcastKindTransferServiceRules
         result.Status.Should().Be(expectedStatus);
         result.Code.Should().Be(code);
         _savedShow.Should().BeNull();
+    }
+
+    private void GuardSays(CatalogueNameRedirectCheck check) =>
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ReturnsAsync(check);
+
+    [Theory(DisplayName =
+        "Kind transfer to news refuses when the podcast's name is a live news/ redirect source (a Conflict, code redirect-conflict) or the redirect store cannot be read (ServiceUnavailable, code redirect-check-unavailable), and writes nothing: no organisation, no report, and the podcast row and episodes stay (#1787).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked, PodcastKindTransferStatus.Conflict, "redirect-conflict")]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable, PodcastKindTransferStatus.ServiceUnavailable,
+        "redirect-check-unavailable")]
+    public async Task transfer_to_news_is_refused_by_the_redirect_guard_and_writes_nothing(
+        CatalogueNameRedirectOutcome outcome,
+        PodcastKindTransferStatus expectedStatus,
+        string expectedCode)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var message = _fixture.Create<string>();
+        GuardSays(new CatalogueNameRedirectCheck(outcome, message));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(expectedStatus);
+        result.Code.Should().Be(expectedCode);
+        result.Error.Should().Be(message);
+        _savedOrganisation.Should().BeNull();
+        _savedReports.Should().BeEmpty();
+        (await _podcasts.GetPodcast(podcast.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>().Verify(
+            g => g.Check(CatalogueRedirectKind.NewsOrganisation, CatalogueParentKindMapper.ParentName(podcast)),
+            Times.Once);
+    }
+
+    [Theory(DisplayName =
+        "Kind transfer to a TV show refuses when the podcast's name is a live tv/ redirect source (a Conflict, code redirect-conflict) or the redirect store cannot be read (ServiceUnavailable, code redirect-check-unavailable), and writes nothing: no TV show, no TV episode, and the podcast row and episodes stay (#1790).")]
+    [InlineData(CatalogueNameRedirectOutcome.Blocked, PodcastKindTransferStatus.Conflict, "redirect-conflict")]
+    [InlineData(CatalogueNameRedirectOutcome.Unavailable, PodcastKindTransferStatus.ServiceUnavailable,
+        "redirect-check-unavailable")]
+    public async Task transfer_to_tv_show_is_refused_by_the_redirect_guard_and_writes_nothing(
+        CatalogueNameRedirectOutcome outcome,
+        PodcastKindTransferStatus expectedStatus,
+        string expectedCode)
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var message = _fixture.Create<string>();
+        GuardSays(new CatalogueNameRedirectCheck(outcome, message));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(expectedStatus);
+        result.Code.Should().Be(expectedCode);
+        result.Error.Should().Be(message);
+        _savedShow.Should().BeNull();
+        (await _podcasts.GetPodcast(podcast.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+        _mocker.GetMock<ICatalogueNameRedirectGuard>().Verify(
+            g => g.Check(CatalogueRedirectKind.TvShow, CatalogueParentKindMapper.ParentName(podcast)),
+            Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A kind transfer to a TV show checks only the tv/ redirect kind, so a news/ redirect source of the same name does not block it (#1790).")]
+    public async Task transfer_to_tv_show_is_not_blocked_by_a_news_redirect_source()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(CatalogueRedirectKind.NewsOrganisation, It.IsAny<string>()))
+            .ReturnsAsync(new CatalogueNameRedirectCheck(
+                CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.NewsOrganisation, It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A kind transfer to news checks only the news/ redirect kind, so a tv/ redirect source of the same name does not block it (#1790).")]
+    public async Task transfer_to_news_is_not_blocked_by_a_tv_redirect_source()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(CatalogueRedirectKind.TvShow, It.IsAny<string>()))
+            .ReturnsAsync(new CatalogueNameRedirectCheck(
+                CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(CatalogueRedirectKind.TvShow, It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled (a timeout in the redirect client) the kind transfer to a TV show stops with Failed before any write, leaving the podcast and its episodes in place (#1790).")]
+    public async Task cancelled_redirect_check_fails_the_tv_transfer_before_any_write()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Failed);
+        _savedShow.Should().BeNull();
+        (await _podcasts.GetPodcast(podcast.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "A resumed kind transfer to a TV show (the destination show already exists under the podcast id) never consults the redirect guard, because nothing is created and the resume must not be blocked (#1790).")]
+    public async Task resumed_transfer_to_tv_show_does_not_consult_the_redirect_guard()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShow(podcast.Id))
+            .ReturnsAsync(new TvShow(podcast.Name) { Id = podcast.Id });
+        GuardSays(new CatalogueNameRedirectCheck(CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the redirect check is cancelled (a timeout in the redirect client) the kind transfer to news stops with Failed before any write, like the playlist guard, leaving the podcast and its episodes in place.")]
+    public async Task cancelled_redirect_check_fails_the_transfer_before_any_write()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Setup(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Failed);
+        _savedOrganisation.Should().BeNull();
+        _savedReports.Should().BeEmpty();
+        (await _podcasts.GetPodcast(podcast.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(podcast.Id, episode.Id)).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "A resumed kind transfer to news (the destination organisation already exists under the podcast id) never consults the redirect guard, because nothing is created and the resume must not be blocked.")]
+    public async Task resumed_transfer_to_news_does_not_consult_the_redirect_guard()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        _mocker.GetMock<INewsOrganisationRepository>()
+            .Setup(r => r.GetNewsOrganisation(podcast.Id))
+            .ReturnsAsync(new NewsOrganisation(podcast.Name) { Id = podcast.Id });
+        GuardSays(new CatalogueNameRedirectCheck(CatalogueNameRedirectOutcome.Blocked, _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _mocker.GetMock<ICatalogueNameRedirectGuard>()
+            .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -403,6 +659,147 @@ public class PodcastKindTransferServiceRules
         // Assert
         _savedShow!.Indexing!.BypassShortEpisodeChecking.Should().BeFalse();
         _savedShow.Indexing.AlwaysPromoteAsHero.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "Podcast→News transfer: a short Ignored episode (length under the podcast short-episode threshold used by " +
+        "indexing/submit) becomes a NewsReport with Ignored false, because news parents bypass short-episode " +
+        "checking and discovery/submit create paths that length-ignored under podcast rules share this transfer.")]
+    public async Task transfer_to_news_clears_length_derived_ignored_on_short_episode()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.BypassShortEpisodeChecking = false);
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        episode.Length = PostingMinimumDuration - TimeSpan.FromSeconds(1);
+        episode.Ignored = true;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _savedReport.Should().NotBeNull();
+        _savedReport!.Id.Should().Be(episode.Id);
+        _savedReport.Ignored.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "Podcast→News transfer: an Ignored episode at or above the short-episode threshold stays Ignored, because " +
+        "that ignore cannot be explained by podcast length checking alone (manual, ignore-all, or other).")]
+    public async Task transfer_to_news_keeps_ignored_when_length_at_or_above_threshold()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.BypassShortEpisodeChecking = false);
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        episode.Length = PostingMinimumDuration;
+        episode.Ignored = true;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _savedReport!.Ignored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Podcast→News transfer: when the podcast already bypassed short-episode checking and had no MinimumDuration, " +
+        "a short Ignored episode stays Ignored, because length checking was not enforced so Ignored was not " +
+        "length-derived.")]
+    public async Task transfer_to_news_keeps_ignored_when_short_checking_was_bypassed()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p =>
+        {
+            p.BypassShortEpisodeChecking = true;
+            p.MinimumDuration = null;
+        });
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        episode.Length = PostingMinimumDuration - TimeSpan.FromSeconds(1);
+        episode.Ignored = true;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _savedReport!.Ignored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Podcast→TV transfer leaves a short Ignored episode Ignored, because TV does not get news short-episode " +
+        "bypass defaults and must not blindly un-ignore.")]
+    public async Task transfer_to_tv_keeps_length_ignored_on_short_episode()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast(p => p.BypassShortEpisodeChecking = false);
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        episode.Length = PostingMinimumDuration - TimeSpan.FromSeconds(1);
+        episode.Ignored = true;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.TvShow },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        _savedTvEpisode.Should().NotBeNull();
+        _savedTvEpisode!.Ignored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Podcast→News transfer uses the podcast's own MinimumDuration as the short-episode threshold when set, so a " +
+        "report shorter than that floor is un-ignored even when above the global posting minimum.")]
+    public async Task transfer_to_news_uses_podcast_minimum_duration_threshold()
+    {
+        // Arrange
+        var podcastMinimum = PostingMinimumDuration + TimeSpan.FromMinutes(5);
+        var podcast = _fixture.CreatePodcast(p =>
+        {
+            p.BypassShortEpisodeChecking = true;
+            p.MinimumDuration = podcastMinimum;
+        });
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        episode.Length = PostingMinimumDuration + TimeSpan.FromMinutes(1);
+        episode.Ignored = true;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var sut = _mocker.CreateInstance<PodcastKindTransferService>();
+
+        // Act
+        var result = await sut.TransferAsync(
+            podcast.Id,
+            new PodcastKindTransferRequest { TargetKind = CatalogueParentKind.NewsOrganisation },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        episode.Length.Should().BeLessThan(podcastMinimum);
+        episode.Length.Should().BeGreaterThan(PostingMinimumDuration);
+        _savedReport!.Ignored.Should().BeFalse();
     }
 
     [Fact(DisplayName =
@@ -669,6 +1066,101 @@ public class PodcastKindTransferServiceRules
         _savedReports.Should().Contain(report => report.Id == kept.Id && !report.Removed);
         _uploadedSearchDocuments.Should().ContainSingle().Which.Id.Should().Be(kept.Id.ToString());
         _deletedSearchIds.Should().ContainSingle().Which.Should().Be(removed.Id);
+    }
+
+    [Fact(DisplayName =
+        "When the Azure upload fails during a podcast transfer, the transfer does not push to D1 and still reports FailureIndexingPlayables (#1707).")]
+    public async Task transfer_does_not_push_to_d1_when_azure_upload_fails()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _searchUploadSucceeds = false;
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.FailureIndexingPlayables.Should().BeTrue();
+        d1.Verify(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "A podcast transfer pushes each kept episode to the D1 search index after the Azure write and deletes the removed " +
+        "episode there too, so D1 follows the transfer without waiting for the drip or a reconcile (#1707).")]
+    public async Task transfer_pushes_kept_episodes_to_d1_and_deletes_removed_ones()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var kept = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        var removed = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        removed.Removed = true;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(kept, removed);
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+        IReadOnlyCollection<D1SearchDocument>? pushed = null;
+        IReadOnlyCollection<string>? pushedDeletes = null;
+        d1.Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<D1SearchDocument>, CancellationToken>((documents, _) => pushed = documents)
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+        d1.Setup(c => c.DeleteDocuments(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyCollection<string>, CancellationToken>((ids, _) => pushedDeletes = ids)
+            .ReturnsAsync(D1SearchSyncResult.Empty);
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        pushed.Should().ContainSingle().Which.Id.Should().Be(kept.Id.ToString());
+        pushedDeletes.Should().ContainSingle().Which.Should().Be(removed.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "When the D1 sync throws during a podcast transfer, the transfer is still Accepted and not FailureIndexingPlayables, because D1 is a shadow write after the Azure upload (#1707).")]
+    public async Task d1_exception_does_not_change_transfer_outcome()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        var d1 = _mocker.GetMock<ID1SearchSyncClient>();
+        d1.Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("d1 unavailable"));
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        result.FailureIndexingPlayables.Should().BeFalse();
+        d1.Verify(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "When the D1 sync returns failures during a podcast transfer, the transfer is still Accepted, because the Azure upload already succeeded and D1 failures are logged and retried later (#1707).")]
+    public async Task d1_failure_result_does_not_change_transfer_outcome()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+        _mocker.GetMock<ID1SearchSyncClient>()
+            .Setup(c => c.UpsertDocuments(It.IsAny<IReadOnlyCollection<D1SearchDocument>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new D1SearchSyncResult(0, 0,
+                [new D1SearchSyncFailure(episode.Id.ToString(), D1SearchSyncOperation.Upsert, 1, "HTTP 503", DateTime.UtcNow)]));
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        result.FailureIndexingPlayables.Should().BeFalse();
     }
 
     [Fact(DisplayName =
@@ -957,6 +1449,104 @@ public class PodcastKindTransferServiceRules
         _deletedTvShowIds.Should().BeEmpty();
         _mocker.GetMock<INewsOrganisationRepository>().Verify(r => r.Delete(It.IsAny<Guid>()), Times.Never);
     }
+
+    [Fact(DisplayName =
+        "A resumed transfer to a TV show replaces the stored show with its ETag and keeps every trailer on it, " +
+        "including one attached after the first read, because a full-document upsert would drop a trailer whose " +
+        "source episode row is already deleted.")]
+    public async Task resumed_tv_show_transfer_keeps_trailers_attached_since_the_read()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        var firstTrailer = CreateTrailer();
+        var laterTrailer = CreateTrailer();
+        var stored = new TvShow(podcast.Name) { Id = podcast.Id, Trailers = [firstTrailer] };
+        var etag = "first";
+        TvShow? replaced = null;
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShow(podcast.Id))
+            .ReturnsAsync(() => stored);
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShowForUpdate(podcast.Id))
+            .ReturnsAsync(() => new TvShowVersion(
+                new TvShow(stored.Name) { Id = stored.Id, Trailers = [.. stored.Trailers!] }, etag));
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.TryReplace(It.IsAny<TvShow>(), It.IsAny<string>()))
+            .ReturnsAsync((TvShow candidate, string match) =>
+            {
+                if (match == "first")
+                {
+                    stored = new TvShow(stored.Name) { Id = stored.Id, Trailers = [firstTrailer, laterTrailer] };
+                    etag = "second";
+                    return false;
+                }
+
+                replaced = candidate;
+                return true;
+            });
+        _locks.SeedMarker(
+            podcast.Id,
+            _now - PodcastKindTransferService.LockStaleAfter - TimeSpan.FromMinutes(1),
+            CatalogueParentKind.TvShow);
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.TvShow);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        replaced.Should().NotBeNull();
+        replaced!.Trailers.Should().NotBeNull();
+        replaced.Trailers!.Select(trailer => trailer.Id).Should().Equal(firstTrailer.Id, laterTrailer.Id);
+        _mocker.GetMock<ITvShowRepository>().Verify(r => r.Save(It.IsAny<TvShow>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Resuming a transfer to a TV show keeps the watch links the stored show was given since the failed run, because a podcast has none to map from (RPP #1895).")]
+    public async Task resumed_transfer_keeps_watch_links()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        _podcasts.Seed(podcast);
+        _episodes.Seed(_fixture.CreateStoredEpisodeWithYouTubeOnly(podcast));
+        var link = new Uri("https://www.netflix.com/title/81000001");
+        var stored = new TvShow(podcast.Name)
+        {
+            Id = podcast.Id,
+            Services = new Dictionary<string, ServiceLink> { ["netflix"] = new() { Url = link } }
+        };
+        TvShow? replaced = null;
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShow(podcast.Id))
+            .ReturnsAsync(() => stored);
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.GetTvShowForUpdate(podcast.Id))
+            .ReturnsAsync(() => new TvShowVersion(stored, "etag"));
+        _mocker.GetMock<ITvShowRepository>()
+            .Setup(r => r.TryReplace(It.IsAny<TvShow>(), It.IsAny<string>()))
+            .Callback<TvShow, string>((candidate, _) => replaced = candidate)
+            .ReturnsAsync(true);
+        _locks.SeedMarker(
+            podcast.Id,
+            _now - PodcastKindTransferService.LockStaleAfter - TimeSpan.FromMinutes(1),
+            CatalogueParentKind.TvShow);
+
+        // Act
+        var result = await Transfer(podcast.Id, CatalogueParentKind.TvShow);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferStatus.Accepted);
+        replaced!.Services!["netflix"].Url.Should().Be(link);
+    }
+
+    private TvShowTrailer CreateTrailer() => new()
+    {
+        Id = _fixture.CreateGuid(),
+        Title = _fixture.CreateTitle(),
+        Url = new Uri($"https://www.youtube.com/watch?v={_fixture.CreateYouTubeId()}"),
+        Length = _fixture.CreateDuration()
+    };
 
     [Theory(DisplayName =
         "When deleting the source episodes fails part way, the podcast row stays and the marker is released, so " +

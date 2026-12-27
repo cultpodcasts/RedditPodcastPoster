@@ -1,10 +1,10 @@
 using System.Text;
+using RedditPodcastPoster.Models.Social;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Bluesky.Client;
 using RedditPodcastPoster.Bluesky.Configuration;
 using RedditPodcastPoster.Bluesky.Models;
-using RedditPodcastPoster.Bluesky.RichText;
 using RedditPodcastPoster.SocialPosting.Factories;
 using RedditPodcastPoster.SocialPosting.Templates;
 using RedditPodcastPoster.Models.Episodes;
@@ -63,14 +63,15 @@ public class BlueskyEmbedCardPostFactory(
         {
             if (!hashtagsAdded.Select(x => x.ToLowerInvariant()).Contains(hashtag.Tag.ToLowerInvariant()))
             {
-                // Decide from the stored tag. MatchingText can already be a shortened
-                // form (Some-Tag → #SomeTag). The text written after '#' must be that stored body.
-                if (!HashtagText.IsReproducedAsIs(hashtag.Tag))
+                // Multi-word enrichment tags: MatchingText holds the compacted permitted form
+                // ("Alpha Beta" → "#AlphaBeta"). Invalid tags (&, +, -) are filtered at accept
+                // (ToHashTags / FromEnrichmentHashTagsToHashTags) and must not be rewritten here.
+                var tagText = HashtagText.GetTitleEnrichmentTagText(hashtag.Tag, hashtag.MatchingText);
+                if (tagText is null)
                 {
                     continue;
                 }
 
-                var tagText = HashtagText.ToTagText(hashtag.Tag)!;
                 (episodeTitle, var addedHashTag) =
                     hashTagEnricher.AddHashTag(
                         episodeTitle,
@@ -87,17 +88,26 @@ public class BlueskyEmbedCardPostFactory(
 
         var postBuilder = new StringBuilder();
         var (_, blueskyHandles) = await personGuestHandleResolver.Resolve(podcastEpisode.Episode);
+        // Stored handles are posted as saved (#1897): the poster never normalises or guesses. A handle that is not a
+        // dotted Bluesky domain (a legacy bare name) cannot resolve to an account, so it is not tagged.
+        var parentBlueskyHandle = podcastEpisode.Podcast.BlueskyHandle;
+        if (SocialHandle.Validate(parentBlueskyHandle, SocialNetwork.Bluesky) is { } invalidHandle)
+        {
+            logger.LogWarning("{method}: not tagging invalid parent Bluesky handle for '{podcastName}': {error}",
+                nameof(Create), podcastEpisode.Podcast.Name, invalidHandle);
+            parentBlueskyHandle = null;
+        }
         var guestHandlesToAppend = SocialHandleDeduplicator.Deduplicate(
             blueskyHandles,
-            alreadyTagged: [podcastEpisode.Podcast.BlueskyHandle]);
+            alreadyTagged: [parentBlueskyHandle]);
         var guestHandles = guestHandlesToAppend.Length > 0
             ? " " + string.Join(" ", guestHandlesToAppend)
             : string.Empty;
         if (SocialPostKindTemplate.HasParentLine(podcastEpisode))
         {
-            if (!string.IsNullOrWhiteSpace(podcastEpisode.Podcast.BlueskyHandle))
+            if (!string.IsNullOrWhiteSpace(parentBlueskyHandle))
             {
-                postBuilder.AppendLine($"{podcastName} {podcastEpisode.Podcast.BlueskyHandle}{guestHandles}");
+                postBuilder.AppendLine($"{podcastName} {parentBlueskyHandle}{guestHandles}");
             }
             else
             {
@@ -108,7 +118,7 @@ public class BlueskyEmbedCardPostFactory(
         {
             // Film: no parent name; the film's own handle and guests still get tagged.
             var filmHandles = string.Join(" ",
-                new[] { podcastEpisode.Podcast.BlueskyHandle }.Where(x => !string.IsNullOrWhiteSpace(x))
+                new[] { parentBlueskyHandle }.Where(x => !string.IsNullOrWhiteSpace(x))
                     .Concat(guestHandlesToAppend));
             if (!string.IsNullOrWhiteSpace(filmHandles))
             {
@@ -212,7 +222,12 @@ public class BlueskyEmbedCardPostFactory(
         }
 
         var tweet = postBuilder.ToString();
-        return new BlueskyEmbedCardPost(tweet, url, urlPodcastService, platformUrl);
+        return new BlueskyEmbedCardPost(
+            tweet,
+            url,
+            urlPodcastService,
+            platformUrl,
+            WithoutCardImage: podcastEpisode.Episode.IsImageRemoved());
     }
 
     /// <summary>
@@ -222,7 +237,7 @@ public class BlueskyEmbedCardPostFactory(
     private static string SelectEndHashTags(string title, IEnumerable<HashTag> episodeHashtags)
     {
         var linkedTags = new HashSet<string>(
-            HashtagScanner.Find(title).Select(x => x.Tag), StringComparer.OrdinalIgnoreCase);
+            HashtagText.FindTagBodies(title), StringComparer.OrdinalIgnoreCase);
         return string.Join(" ",
             episodeHashtags
                 .Where(x => x.MatchingText == null)

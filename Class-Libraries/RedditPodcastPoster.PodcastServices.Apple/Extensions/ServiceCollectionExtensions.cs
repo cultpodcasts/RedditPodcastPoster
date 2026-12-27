@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using RedditPodcastPoster.EpisodeLookup.Existence;
 using RedditPodcastPoster.DependencyInjection;
 using RedditPodcastPoster.PodcastServices.Abstractions.Caches;
 using RedditPodcastPoster.PodcastServices.Apple.Clients;
@@ -14,6 +15,18 @@ namespace RedditPodcastPoster.PodcastServices.Apple.Extensions;
 
 public static class ServiceCollectionExtensions
 {
+    /// <summary>The exists-by-id source only (#1935): the amp-api client, no resolvers or enrichers.</summary>
+    public static IServiceCollection AddAppleEpisodeExistence(this IServiceCollection services)
+    {
+        return services
+            .AddHttpClient()
+            .AddSingleton<IAppleBearerTokenProvider, AppleBearerTokenProvider>()
+            .AddSingleton<IApplePodcastHttpClientFactory, ApplePodcastHttpClientFactory>()
+            .AddSingleton<IAsyncInstance<HttpClient>>(x =>
+                new AsyncInstance<HttpClient>(x.GetService<IApplePodcastHttpClientFactory>()!))
+            .AddScoped<ICatalogueExistenceSource, AppleEpisodeExistenceSource>();
+    }
+
     public static IServiceCollection AddAppleServices(this IServiceCollection services)
     {
         return services

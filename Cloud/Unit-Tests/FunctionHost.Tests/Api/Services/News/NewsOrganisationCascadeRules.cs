@@ -17,6 +17,7 @@ public class NewsOrganisationCascadeRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
     private readonly SearchCleanupMock _search = new();
+    private readonly List<NewsShow> _shows = [];
     private readonly List<NewsReport> _reports = [];
     private readonly List<NewsReport[]> _saveBatches = [];
     private NewsOrganisation? _saved;
@@ -29,6 +30,9 @@ public class NewsOrganisationCascadeRules
             .Setup(r => r.Save(It.IsAny<NewsOrganisation>()))
             .Callback<NewsOrganisation>(organisation => _saved = organisation)
             .Returns(Task.CompletedTask);
+        _mocker.GetMock<INewsShowRepository>()
+            .Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
+            .Returns(() => _shows.ToAsyncEnumerable());
         _mocker.GetMock<INewsReportRepository>()
             .Setup(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()))
             .Returns(() => _reports.ToAsyncEnumerable());
@@ -162,5 +166,78 @@ public class NewsOrganisationCascadeRules
         dto.PublisherName.Should().Be("Synthetic Broadcasting Corp");
         dto.Description.Should().Be("Synthetic evening bulletin");
         _mocker.GetMock<INewsReportRepository>().Verify(r => r.GetByNewsOrganisationId(It.IsAny<Guid>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "PATCH news organisation preserves a NewsShow report's show-projected searchTerms, language, and " +
+        "metadataVersion while combining organisation and show removal onto ParentRemoved; when the org is removed " +
+        "every show report becomes ParentRemoved and leaves search, and when restored reports of a removed show stay " +
+        "ParentRemoved (#1644).")]
+    public async Task org_cascade_preserves_show_projection_and_combines_removal()
+    {
+        // Arrange
+        var organisation = CreateOrganisation();
+        organisation.SearchTerms = "desk terms";
+        organisation.Language = "en";
+        var liveShow = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            SearchTerms = "live show terms",
+            Language = "es",
+            Timestamp = 4,
+            Removed = false
+        };
+        var removedShow = new NewsShow(_fixture.CreateTitle())
+        {
+            Id = _fixture.CreateGuid(),
+            NewsOrganisationId = organisation.Id,
+            NewsOrganisationName = organisation.Name,
+            SearchTerms = "removed show terms",
+            Language = "fr",
+            Timestamp = 9,
+            Removed = true
+        };
+        _shows.AddRange([liveShow, removedShow]);
+
+        var deskReport = AddReport(organisation);
+        var liveShowReport = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        liveShowReport.SetNewsShowProperties(liveShow, organisation.Removed);
+        var removedShowReport = new NewsReport(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+        removedShowReport.SetNewsShowProperties(removedShow, organisation.Removed);
+        _reports.AddRange([liveShowReport, removedShowReport]);
+
+        // Act
+        await Update(organisation, new NewsOrganisationChangeRequest
+        {
+            SearchTerms = "new desk terms",
+            Language = "de",
+            Removed = true
+        });
+
+        // Assert (removed = true cascades to all reports while show terms/language/version stay intact)
+        deskReport.PublisherSearchTerms.Should().Be("new desk terms");
+        deskReport.PublisherLanguage.Should().Be("de");
+        deskReport.ParentRemoved.Should().BeTrue();
+        liveShowReport.PublisherSearchTerms.Should().Be("live show terms");
+        liveShowReport.PublisherLanguage.Should().Be("es");
+        liveShowReport.ParentMetadataVersion.Should().Be(4);
+        liveShowReport.ParentRemoved.Should().BeTrue();
+        removedShowReport.PublisherSearchTerms.Should().Be("removed show terms");
+        removedShowReport.ParentRemoved.Should().BeTrue();
+        _search.DeletedKeys.Should().BeEquivalentTo([
+            deskReport.Id.ToString(), liveShowReport.Id.ToString(), removedShowReport.Id.ToString()
+        ]);
+
+        // Act (un-removing the org restores desk + live show reports, keeps removed show report hidden)
+        _saveBatches.Clear();
+        await Update(organisation, new NewsOrganisationChangeRequest { Removed = false });
+
+        // Assert
+        deskReport.ParentRemoved.Should().BeFalse();
+        liveShowReport.ParentRemoved.Should().BeFalse();
+        removedShowReport.ParentRemoved.Should().BeTrue();
+        removedShowReport.PublisherSearchTerms.Should().Be("removed show terms");
     }
 }

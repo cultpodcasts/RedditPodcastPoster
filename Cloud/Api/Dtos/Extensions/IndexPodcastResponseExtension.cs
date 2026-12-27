@@ -6,16 +6,25 @@ public static class IndexPodcastResponseExtension
 {
     public static IndexPodcastResponse ToDto(this IndexResponse indexResponse, SearchIndexerState indexed)
     {
+        var usedPreview = indexResponse.UsedPreviewHandoff;
+        var message = usedPreview ? IndexPodcastResponse.UsedPreviewMessage : null;
         if (indexResponse.UpdatedEpisodes == null)
         {
-            return new IndexPodcastResponse { IndexStatus = indexResponse.IndexStatus };
+            return new IndexPodcastResponse
+            {
+                IndexStatus = indexResponse.IndexStatus,
+                UsedPreview = usedPreview,
+                Message = message
+            };
         }
 
         return new IndexPodcastResponse
         {
             IndexStatus = indexResponse.IndexStatus,
             IndexedEpisodes = indexResponse.UpdatedEpisodes.Select(x => x.ToDto()).ToArray(),
-            SearchIndexerState = indexed
+            SearchIndexerState = indexed,
+            UsedPreview = usedPreview,
+            Message = message
         };
     }
 

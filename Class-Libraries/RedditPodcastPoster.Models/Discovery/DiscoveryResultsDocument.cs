@@ -74,4 +74,13 @@ public sealed class DiscoveryResultsDocument : CosmosSelector, IFileKeyed
     [JsonPropertyName("postSkipSpotifyUrlResolving")]
     [JsonPropertyOrder(61)]
     public bool PostSkipSpotifyUrlResolving { get; set; }
+
+    /// <summary>
+    /// UTC instant the overdue-review alert (#1782) was claimed for this report (no AI submission after the
+    /// overdue threshold). Set once by an ETag-guarded write; cleared when the report is released back to Unprocessed.
+    /// </summary>
+    [JsonPropertyName("overdueAlertedAt")]
+    [JsonPropertyOrder(70)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? OverdueAlertedAt { get; set; }
 }

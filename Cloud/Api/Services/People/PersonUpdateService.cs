@@ -2,6 +2,7 @@ using Api.Models;
 using Microsoft.Extensions.Logging;
 using PersonEntity = RedditPodcastPoster.Models.People.Person;
 using RedditPodcastPoster.ContentPublisher.Publishers;
+using RedditPodcastPoster.Models.Social;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Services.People;
@@ -24,6 +25,11 @@ public class PersonUpdateService(
             }
 
             var change = personChangeRequestWrapper.Person;
+            if (SocialHandle.ValidateHandles(change.TwitterHandle, change.BlueskyHandle) is { } handleError)
+            {
+                return new PersonUpdateResult(PersonUpdateStatus.BadRequest, Message: handleError);
+            }
+
             if (change.Name != null)
             {
                 if (string.IsNullOrWhiteSpace(change.Name))

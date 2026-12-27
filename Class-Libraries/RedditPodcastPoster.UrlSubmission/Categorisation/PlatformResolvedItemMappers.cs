@@ -51,5 +51,8 @@ public static class PlatformResolvedItemMappers
             item.Url,
             item.Explicit,
             item.Image,
-            item.PlaylistId);
+            item.PlaylistId)
+        {
+            DefaultAudioLanguage = item.DefaultAudioLanguage
+        };
 }

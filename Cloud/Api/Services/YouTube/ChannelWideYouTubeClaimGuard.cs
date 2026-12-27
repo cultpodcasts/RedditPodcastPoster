@@ -1,7 +1,9 @@
 using System.Linq.Expressions;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.TvShows;
+using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace Api.Services.YouTube;
@@ -10,14 +12,25 @@ public class ChannelWideYouTubeClaimGuard(
     IPodcastRepository podcastRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     ITvShowRepository tvShowRepository,
+    INewsShowRepository newsShowRepository,
     ILogger<ChannelWideYouTubeClaimGuard> logger) : IChannelWideYouTubeClaimGuard
 {
+    public Task<ChannelWideYouTubeClaimConflict?> Check(
+        Guid entityId,
+        ChannelWideYouTubeClaimKind kind,
+        string? projectedChannelId,
+        string? projectedPlaylistId,
+        bool projectedRemoved,
+        CancellationToken cancellationToken = default) =>
+        Check(entityId, kind, projectedChannelId, projectedPlaylistId, projectedRemoved, new HashSet<Guid>(), cancellationToken);
+
     public async Task<ChannelWideYouTubeClaimConflict?> Check(
         Guid entityId,
         ChannelWideYouTubeClaimKind kind,
         string? projectedChannelId,
         string? projectedPlaylistId,
         bool projectedRemoved,
+        IReadOnlySet<Guid> excludedEntityIds,
         CancellationToken cancellationToken = default)
     {
         if (projectedRemoved)
@@ -33,29 +46,36 @@ public class ChannelWideYouTubeClaimGuard(
 
         var conflicting = new List<Guid>();
 
-        if (kind != ChannelWideYouTubeClaimKind.Podcast)
+        // Other podcasts (main or additionalYouTubeChannels, #1615): always check when this claim is channel-wide,
+        // including when the entity being saved is itself a podcast (two channel-wide podcasts must not share a
+        // channel). News/TV edits already needed this; podcast edits need OtherHolds so self is excluded.
+        var podcastMatch = kind == ChannelWideYouTubeClaimKind.Podcast
+            ? PodcastCosmosFilters.OtherHoldsYouTubeChannel(entityId, channelId)
+            : PodcastCosmosFilters.HoldsYouTubeChannel(channelId);
+        await foreach (var podcast in podcastRepository.GetAllBy(podcastMatch)
+                           .WithCancellation(cancellationToken))
         {
-            await foreach (var podcast in podcastRepository.GetAllBy(p => p.YouTubeChannelId == channelId)
-                               .WithCancellation(cancellationToken))
+            if (excludedEntityIds.Contains(podcast.Id) ||
+                podcast.IsRemoved() ||
+                !CatalogueParentYouTubeChannels.Of(podcast).ClaimsChannelWide(channelId))
             {
-                if (podcast.IsRemoved() || !string.IsNullOrWhiteSpace(podcast.YouTubePlaylistId))
-                {
-                    continue;
-                }
-
-                conflicting.Add(podcast.Id);
+                continue;
             }
+
+            conflicting.Add(podcast.Id);
         }
 
         if (kind != ChannelWideYouTubeClaimKind.NewsOrganisation)
         {
-            Expression<Func<NewsOrganisation, bool>> match = x =>
-                x.Id != entityId && x.Indexing != null && x.Indexing.YouTubeChannelId == channelId;
+            var match = NewsOrganisationCosmosFilters.OtherHoldsYouTubeChannel(entityId, channelId);
             await foreach (var organisation in newsOrganisationRepository.GetAllBy(match)
                                .WithCancellation(cancellationToken))
             {
-                if (organisation.IsRemoved() ||
-                    !string.IsNullOrWhiteSpace(organisation.Indexing?.YouTubePlaylistId))
+                // An additional channel (#1370) is channel-wide unless its own playlist scopes it; the main playlist
+                // never scopes it.
+                if (excludedEntityIds.Contains(organisation.Id) ||
+                    organisation.IsRemoved() ||
+                    !CatalogueParentYouTubeChannels.Of(organisation).ClaimsChannelWide(channelId))
                 {
                     continue;
                 }
@@ -70,7 +90,27 @@ public class ChannelWideYouTubeClaimGuard(
                 x.Id != entityId && x.Indexing != null && x.Indexing.YouTubeChannelId == channelId;
             await foreach (var show in tvShowRepository.GetAllBy(match).WithCancellation(cancellationToken))
             {
-                if (show.IsRemoved() || !string.IsNullOrWhiteSpace(show.Indexing?.YouTubePlaylistId))
+                if (excludedEntityIds.Contains(show.Id) ||
+                    show.IsRemoved() ||
+                    !string.IsNullOrWhiteSpace(show.Indexing?.YouTubePlaylistId))
+                {
+                    continue;
+                }
+
+                conflicting.Add(show.Id);
+            }
+        }
+
+        if (kind != ChannelWideYouTubeClaimKind.NewsShow)
+        {
+            var match = NewsShowCosmosFilters.OtherHoldsYouTubeChannel(entityId, channelId);
+            await foreach (var show in newsShowRepository.GetAllBy(match).WithCancellation(cancellationToken))
+            {
+                // An additional channel (#1616) is channel-wide unless its own playlist scopes it; the main playlist
+                // never scopes it.
+                if (excludedEntityIds.Contains(show.Id) ||
+                    show.IsRemoved() ||
+                    !CatalogueParentYouTubeChannels.Of(show).ClaimsChannelWide(channelId))
                 {
                     continue;
                 }

@@ -7,7 +7,13 @@ public class BBCHttpClient(
     HttpClient httpClient,
     ILogger<BBCHttpClient> logger) : IBBCHttpClient
 {
-    public async Task<HttpResponseMessage> GetAsync(Uri url)
+    public Task<HttpResponseMessage> GetAsync(Uri url) =>
+        GetAsync(url, treatNotFoundAsExpected: false);
+
+    public Task<HttpResponseMessage> GetAllowingNotFoundAsync(Uri url) =>
+        GetAsync(url, treatNotFoundAsExpected: true);
+
+    private async Task<HttpResponseMessage> GetAsync(Uri url, bool treatNotFoundAsExpected)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url.PathAndQuery);
         request.Headers.Host = url.Host;
@@ -15,6 +21,10 @@ public class BBCHttpClient(
         if (response.StatusCode == HttpStatusCode.OK)
         {
             logger.LogInformation("bbc-http-client get: '{url}', status: {status}.", url, response.StatusCode);
+        }
+        else if (treatNotFoundAsExpected && response.StatusCode == HttpStatusCode.NotFound)
+        {
+            // Expected miss (optional feed). Caller owns the skip Warning — do not LogError.
         }
         else
         {

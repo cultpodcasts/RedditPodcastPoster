@@ -1,6 +1,7 @@
 using RedditPodcastPoster.EpisodeLookup.Extensions;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Azure;
 using Azure.Diagnostics;
@@ -41,6 +42,8 @@ public static class Ioc
             .AddScoped<IRemoteClient, RemoteClient>()
             .AddScoped(s => new iTunesSearchManager())
             .AddPushSubscriptions()
+            .AddDiscoveryReviewNotifications()
+            .AddScoped<IDiscoveryReviewOverdueSweeper, DiscoveryReviewOverdueSweeper>()
             .AddContentPublishing()
             .AddCloudflareClients()
             .AddHttpClient()
@@ -51,6 +54,7 @@ public static class Ioc
             .AddScoped<IDiscoveryLookbackResolver, DiscoveryLookbackResolver>()
             .AddScoped<IDiscoveryScheduleProvider, DiscoveryScheduleProvider>();
 
+        serviceCollection.TryAddSingleton(TimeProvider.System);
         serviceCollection.AddOptions<DiscoverOptions>().ValidateOnStart();
     }
 }

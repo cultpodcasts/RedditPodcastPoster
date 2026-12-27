@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 using Azure.Search.Documents.Indexes;
 using Azure.Search.Documents.Indexes.Models;
 
@@ -28,6 +28,27 @@ public class EpisodeSearchRecord
         IsSortable = false)]
     public string? SeriesName { get; set; }
 
+    /// <summary>
+    /// Branded news show under <see cref="SeriesName"/> (RPP #1616, slice #1647). Null for every non-news kind and
+    /// for desk reports, so only show reports carry it. Filterable so the show hub can query
+    /// <c>newsShowId eq '&lt;show id&gt;'</c>; facetable for show filter chips. Null is omitted from the upload, so
+    /// the field is added (like <see cref="Trailers"/>) with <c>CreateSearchIndex --update-existing --all-playables</c>
+    /// first. Because a merge push cannot clear a field it omits, a report that leaves its show is cleared by the
+    /// pull indexer, which projects an explicit null for both show fields (<c>PlayableSearchSources</c>).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsFilterable = true, IsFacetable = true, IsSortable = false)]
+    public string? NewsShowId { get; set; }
+
+    /// <summary>
+    /// Denormalised show name for the show hub and search display. Searchable and retrievable, not filterable.
+    /// Null is omitted, like <see cref="NewsShowId"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SearchableField(AnalyzerName = LexicalAnalyzerName.Values.EnLucene, IsFilterable = false, IsFacetable = false,
+        IsSortable = false)]
+    public string? NewsShowName { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [SearchableField(AnalyzerName = LexicalAnalyzerName.Values.EnLucene, IsFilterable = false, IsSortable = false,
         IsFacetable = false)]
@@ -52,6 +73,16 @@ public class EpisodeSearchRecord
 
     [SimpleField(IsSortable = true, IsFacetable = false, IsFilterable = false)]
     public required DateTimeOffset Release { get; set; }
+
+    /// <summary>
+    /// News report only: <see cref="Release"/> is only a year (it sorts as 1 January), so a reader shows the year
+    /// (#2024). The push omits it unless true, so other documents do not need the field. The news pull query always
+    /// projects true or false, which clears it after a full date is set. The live index must have the field
+    /// (<c>CreateSearchIndex --update-existing</c>) before a year-only report is pushed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public bool? ReleaseYearOnly { get; set; }
 
     [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
     public required string Duration { get; set; }
@@ -104,6 +135,66 @@ public class EpisodeSearchRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
     public string[]? Trailers { get; set; }
+
+    /// <summary>
+    /// Extra YouTube uploads of this item as <c>{youTubeId}|{release}|{channelName}</c>
+    /// (<see cref="Formatting.YouTubeAlternateSearchToken"/>; RPP #1411). Retrievable, not searchable, so it costs
+    /// no index terms. Null is omitted from the upload. The live index must have the field
+    /// (<c>CreateSearchIndex --update-existing</c>) before any document carries it, because Azure Search rejects a
+    /// document with an unknown field. Added to a live index the same way as <see cref="Trailers"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public string[]? YouTubeAlternates { get; set; }
+
+    /// <summary>
+    /// Film only: other titles the film is known by (original, alternative and translated titles; RPP #1431).
+    /// Searchable, so a search for "Father's House" finds Faderhuset, and retrievable for the film page.
+    /// Null is omitted from the upload, so other kinds (and films with none) never send it. The live index must have
+    /// the field (<c>CreateSearchIndex --update-existing</c>) before any document carries it, because Azure Search
+    /// rejects a document with an unknown field.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SearchableField(AnalyzerName = LexicalAnalyzerName.Values.StandardLucene, IsFilterable = false, IsFacetable = false,
+        IsSortable = false)]
+    public string[]? AlternativeTitles { get; set; }
+
+    /// <summary>
+    /// Film or TV-episode IMDb title id (<c>tt…</c>). Retrievable for public identity-service links (RPP #1437), not
+    /// searchable. Null is omitted from the upload. The live index must have the field
+    /// (<c>CreateSearchIndex --update-existing</c>) before any document carries it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public string? ImdbId { get; set; }
+
+    /// <summary>
+    /// Film TMDB movie id, or a TV episode's own TMDB episode id. Retrievable for public identity-service links
+    /// (RPP #1437). Null is omitted from the upload. The live index must have the field first.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public int? TmdbId { get; set; }
+
+    /// <summary>TV episode TheTVDB episode id. Retrievable for public identity-service links (RPP #1437).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public long? TvdbId { get; set; }
+
+    /// <summary>Parent TV show IMDb title id, denormalised onto episode documents (RPP #1437).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public string? SeriesImdbId { get; set; }
+
+    /// <summary>Parent TV show TMDB series id, denormalised onto episode documents (RPP #1437).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public int? SeriesTmdbId { get; set; }
+
+    /// <summary>Parent TV show TheTVDB series id, denormalised onto episode documents (RPP #1437).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public long? SeriesTvdbId { get; set; }
 
     // Retrievable so flix/search cards and episode pages can show language flags.
     // Still filterable+facetable for subject language chips (English ≈ null).

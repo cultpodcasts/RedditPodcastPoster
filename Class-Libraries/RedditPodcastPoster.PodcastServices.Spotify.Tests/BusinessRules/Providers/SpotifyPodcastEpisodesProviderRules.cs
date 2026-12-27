@@ -1,5 +1,5 @@
 ﻿using FluentAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.Matching;
@@ -8,6 +8,7 @@ using RedditPodcastPoster.PodcastServices.Abstractions;
 using RedditPodcastPoster.PodcastServices.Spotify;
 using RedditPodcastPoster.PodcastServices.Spotify.Client;
 using RedditPodcastPoster.PodcastServices.Spotify.Finders;
+using RedditPodcastPoster.PodcastServices.Spotify.Logging;
 using RedditPodcastPoster.PodcastServices.Spotify.Models;
 using RedditPodcastPoster.PodcastServices.Spotify.Paginators;
 using RedditPodcastPoster.PodcastServices.Spotify.Providers;
@@ -24,11 +25,6 @@ public class SpotifyPodcastEpisodesProviderRules
 {
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
-
-    public SpotifyPodcastEpisodesProviderRules()
-    {
-        _mocker.Use(NullLogger<SpotifyPodcastEpisodesProvider>.Instance);
-    }
 
     [Fact(DisplayName =
         "When resolving by podcast name with ReleasedSince, GetShowEpisodes uses Limit=50 " +
@@ -500,6 +496,93 @@ public class SpotifyPodcastEpisodesProviderRules
         // Assert
         result.Episodes.Select(x => x.Id).Should().ContainSingle().Which.Should().Be(free.Id);
     }
+
+    [Fact(DisplayName =
+        "When the show page lists a non-playable episode with restrictions.reason=market (an age-restricted episode seen without a user token), " +
+        "GetEpisodes keeps it and logs a Warning that it was kept despite the market restriction, " +
+        "because dropping it here stops the enricher's keep-market rule from ever being reached (#1795).")]
+    public async Task Show_page_keeps_market_restricted_non_playable_episode_with_warning()
+    {
+        // Arrange
+        var showId = _fixture.CreateSpotifyId();
+        var free = CreateEpisode(_fixture.CreateSpotifyId(), daysAgo: 1, isPlayable: true);
+        var ageRestricted = CreateRestrictedEpisode(_fixture.CreateSpotifyId(), "market");
+        var logger = _mocker.GetMock<ILogger<SpotifyPodcastEpisodesProvider>>();
+        StubShowPage(showId, [free, ageRestricted]);
+        var sut = _mocker.CreateInstance<SpotifyPodcastEpisodesProvider>();
+
+        // Act
+        var result = await sut.GetEpisodes(
+            new GetEpisodesRequest(new SpotifyPodcastId(showId), Market.CountryCode, HasExpensiveSpotifyEpisodesQuery: true),
+            new IndexingContext(SkipPodcastDiscovery: true, SkipExpensiveSpotifyQueries: true));
+
+        // Assert
+        result.Episodes.Select(x => x.Id).Should().BeEquivalentTo([free.Id, ageRestricted.Id]);
+        logger.Verify(
+            x => x.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((v, _) =>
+                    v!.ToString()!.Contains(SpotifyNonPlayableSkipLogger.ReturnedDespiteMarketMessagePrefix) &&
+                    v!.ToString()!.Contains(ageRestricted.Id)),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+        logger.Verify(
+            x => x.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "When the show page lists a non-playable episode with restrictions.reason=payment_required, or with no restrictions at all, " +
+        "GetEpisodes still drops it, because only the market restriction is kept; paid or subscriber-only episodes must not enter the catalogue (#1795).")]
+    public async Task Show_page_drops_payment_required_and_unrestricted_non_playable_episodes()
+    {
+        // Arrange
+        var showId = _fixture.CreateSpotifyId();
+        var free = CreateEpisode(_fixture.CreateSpotifyId(), daysAgo: 1, isPlayable: true);
+        var paid = CreateRestrictedEpisode(_fixture.CreateSpotifyId(), "payment_required");
+        var noReason = CreateEpisode(_fixture.CreateSpotifyId(), daysAgo: 1, isPlayable: false);
+        StubShowPage(showId, [free, paid, noReason]);
+        var sut = _mocker.CreateInstance<SpotifyPodcastEpisodesProvider>();
+
+        // Act
+        var result = await sut.GetEpisodes(
+            new GetEpisodesRequest(new SpotifyPodcastId(showId), Market.CountryCode, HasExpensiveSpotifyEpisodesQuery: true),
+            new IndexingContext(SkipPodcastDiscovery: true, SkipExpensiveSpotifyQueries: true));
+
+        // Assert
+        result.Episodes.Select(x => x.Id).Should().ContainSingle().Which.Should().Be(free.Id);
+    }
+
+    private void StubShowPage(string showId, IList<SimpleEpisode> items) =>
+        _mocker.GetMock<ISpotifyClientWrapper>()
+            .Setup(x => x.GetShowEpisodes(
+                showId,
+                It.IsAny<ShowEpisodesRequest>(),
+                It.IsAny<IndexingContext>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Paging<SimpleEpisode>
+            {
+                Items = items.ToList(),
+                Next = "https://api.spotify.com/v1/shows/x/episodes?offset=5"
+            });
+
+    private SimpleEpisode CreateRestrictedEpisode(string id, string reason) =>
+        new SimpleEpisodeWithRestrictions
+        {
+            Id = id,
+            Name = _fixture.CreateTitle(),
+            ReleaseDate = DomainTestFixture.UtcDateDaysAgo(1).ToString("yyyy-MM-dd"),
+            Type = ItemType.Episode,
+            IsPlayable = false,
+            Restrictions = new Dictionary<string, string> { ["reason"] = reason }
+        };
 
     private SimpleEpisode CreateEpisode(string id, int daysAgo, bool isPlayable = true) =>
         new()

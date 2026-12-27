@@ -1,4 +1,5 @@
 using Api.Models;
+using RedditPodcastPoster.Twitter.Models;
 
 namespace Api.Dtos.Extensions;
 
@@ -9,6 +10,13 @@ public static class EpisodeUpdateResponseExtension
         return new EpisodeUpdateResponse
         {
             TweetDeleted = outcome.TweetDeleted,
+            TweetDeleteFailure = outcome.TweetRemoveState switch
+            {
+                null => null,
+                RemoveTweetState.TooManyRequests => Dtos.TweetDeleteFailure.TooManyRequests,
+                _ => Dtos.TweetDeleteFailure.Failed
+            },
+            TweetPostId = outcome.TweetPostId,
             BlueskyPostDeleted = outcome.BlueskyPostDeleted,
             SearchIndexerState = outcome.SearchIndexer?.ToDto()
         };

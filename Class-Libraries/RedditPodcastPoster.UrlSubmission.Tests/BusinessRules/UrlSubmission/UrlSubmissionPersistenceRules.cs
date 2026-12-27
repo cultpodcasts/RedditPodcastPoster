@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Podcasts;
@@ -15,6 +16,7 @@ namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 public class UrlSubmissionPersistenceRules
 {
     private readonly DomainTestFixture _fixture = new();
+    private readonly AutoMocker _mocker = new();
     [Fact(DisplayName =
         "Submitting a URL for an existing episode that is enriched saves the episode.")]
     public async Task existing_episode_enriched_saves_episode()
@@ -29,7 +31,7 @@ public class UrlSubmissionPersistenceRules
             .WithDuration(_fixture.CreateDuration()));
         enrichedEpisode.PodcastId = podcast.Id;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -73,7 +75,7 @@ public class UrlSubmissionPersistenceRules
         var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
         podcastRepository.Seed(podcast);
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(SubmitResultState.None, SubmitResultState.None));
@@ -115,7 +117,7 @@ public class UrlSubmissionPersistenceRules
             .WithDuration(_fixture.CreateDuration()));
         newEpisode.PodcastId = newPodcast.Id;
 
-        var factory = new Mock<IPodcastAndEpisodeFactory>();
+        var factory = _mocker.GetMock<IPodcastAndEpisodeFactory>();
         factory
             .Setup(x => x.CreatePodcastWithEpisode(It.IsAny<CategorisedItem>(), It.IsAny<string?>()))
             .ReturnsAsync(new CreatePodcastWithEpisodeResponse(
@@ -124,7 +126,7 @@ public class UrlSubmissionPersistenceRules
                 new SubmitEpisodeDetails(false, false, false)));
 
         var processor = CreateProcessor(
-            new Mock<IPodcastProcessor>().Object,
+            _mocker.GetMock<IPodcastProcessor>().Object,
             podcastRepository,
             episodeRepository,
             factory.Object);
@@ -164,7 +166,7 @@ public class UrlSubmissionPersistenceRules
             .WithDuration(_fixture.CreateDuration()));
         newEpisode.PodcastId = podcast.Id;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -209,7 +211,7 @@ public class UrlSubmissionPersistenceRules
         var podcast = _fixture.CreateSpotifyPrimaryPodcast(_fixture.CreateSpotifyId());
         podcastRepository.Seed(podcast);
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(SubmitResultState.None, SubmitResultState.Enriched));
@@ -252,7 +254,7 @@ public class UrlSubmissionPersistenceRules
             .WithDuration(_fixture.CreateDuration()));
         newEpisode.PodcastId = newPodcast.Id;
 
-        var factory = new Mock<IPodcastAndEpisodeFactory>();
+        var factory = _mocker.GetMock<IPodcastAndEpisodeFactory>();
         factory
             .Setup(x => x.CreatePodcastWithEpisode(It.IsAny<CategorisedItem>(), It.IsAny<string?>()))
             .ReturnsAsync(new CreatePodcastWithEpisodeResponse(
@@ -261,7 +263,7 @@ public class UrlSubmissionPersistenceRules
                 new SubmitEpisodeDetails(true, false, false)));
 
         var processor = CreateProcessor(
-            new Mock<IPodcastProcessor>().Object,
+            _mocker.GetMock<IPodcastProcessor>().Object,
             podcastRepository,
             episodeRepository,
             factory.Object);
@@ -302,7 +304,7 @@ public class UrlSubmissionPersistenceRules
             .WithDuration(_fixture.CreateDuration()));
         enrichedEpisode.PodcastId = podcast.Id;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -350,7 +352,7 @@ public class UrlSubmissionPersistenceRules
             .WithDuration(_fixture.CreateDuration()));
         enrichedEpisode.PodcastId = podcast.Id;
 
-        var podcastProcessor = new Mock<IPodcastProcessor>();
+        var podcastProcessor = _mocker.GetMock<IPodcastProcessor>();
         podcastProcessor
             .Setup(x => x.AddEpisodeToExistingPodcast(It.IsAny<CategorisedItem>()))
             .ReturnsAsync(new SubmitResult(
@@ -385,21 +387,22 @@ public class UrlSubmissionPersistenceRules
         episodeRepository.SavedEpisodes.Single().Id.Should().Be(enrichedEpisode.Id);
     }
 
-    private static CategorisedItemProcessor CreateProcessor(
+    private CategorisedItemProcessor CreateProcessor(
         IPodcastProcessor podcastProcessor,
         InMemoryPodcastRepository podcastRepository,
         InMemoryEpisodeRepository episodeRepository,
         IPodcastAndEpisodeFactory? factory = null,
         IHeroEpisodePromoter? heroEpisodePromoter = null)
     {
-        factory ??= new Mock<IPodcastAndEpisodeFactory>().Object;
-        heroEpisodePromoter ??= new Mock<IHeroEpisodePromoter>().Object;
+        factory ??= _mocker.GetMock<IPodcastAndEpisodeFactory>().Object;
+        heroEpisodePromoter ??= _mocker.GetMock<IHeroEpisodePromoter>().Object;
         return new CategorisedItemProcessor(
             podcastProcessor,
             podcastRepository,
             episodeRepository,
             factory,
             heroEpisodePromoter,
-            NullLogger<CategorisedItem>.Instance);
+            NullLogger<CategorisedItem>.Instance,
+            NullLogger<HeroAutoPromote>.Instance);
     }
 }

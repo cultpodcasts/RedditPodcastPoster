@@ -64,6 +64,15 @@ public class DiscoveryResponse
         /// </summary>
         public IEnumerable<SubjectMatchDto>? SubjectMatches { get; set; }
 
+        /// <summary>
+        /// Advisory subjects suggested by the submitting agent (#1995), present only on a held submission's detail.
+        /// Never applied to <see cref="Subjects"/>. Omitted when none.
+        /// </summary>
+        [JsonPropertyName("subjectSuggestions")]
+        [JsonPropertyOrder(86)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IEnumerable<DiscoverySubjectSuggestionDto>? SubjectSuggestions { get; set; }
+
         [JsonPropertyName("youTubeViews")]
         [JsonPropertyOrder(90)]
         public ulong? YouTubeViews { get; set; }

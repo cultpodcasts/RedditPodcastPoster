@@ -2,7 +2,15 @@ using FluentAssertions;
 using Index;
 using Poster;
 using AddAudioPodcast;
+using CosmosDbDownloader;
+using CreateSearchIndex;
+using D1SearchReconcile;
+using TvShowEpisodeListDiff;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using EnrichExistingEpisodesFromPodcastServices;
+using EpisodeLanguageRedetectApply;
+using EpisodeLanguageRedetectReport;
+using RemovedContentReport;
 using SubmitUrl;
 using Xunit;
 
@@ -85,6 +93,152 @@ public class ConsoleAppCompositionTests
         // Act
         var act = async () =>
             await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(EnrichPodcastEpisodesProcessor));
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "D1SearchReconcile console app: its service registration resolves the reconciler, because a missing registration " +
+        "would crash the backfill at startup before it reads anything.")]
+    public async Task d1_search_reconcile_console_services_resolve_reconciler()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(s => s.AddD1SearchReconcileConsoleServices());
+
+        // Act
+        var act = async () => await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(ID1SearchReconciler));
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "EpisodeLanguageRedetectReport console app: its service registration resolves the processor and the detector " +
+        "behind it, because a missing registration would crash the read-only report at startup.")]
+    public async Task episode_language_redetect_report_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(
+            s => s.AddEpisodeLanguageRedetectReportConsoleServices());
+
+        // Act
+        var act = async () =>
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(LanguageRedetectReportProcessor));
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "EpisodeLanguageRedetectApply console app: its service registration resolves the processor and the curator " +
+        "client behind it, because a missing registration would crash the apply at startup.")]
+    public async Task episode_language_redetect_apply_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(
+            s => s.AddEpisodeLanguageRedetectApplyConsoleServices());
+
+        // Act
+        var act = async () =>
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(LanguageApplyProcessor));
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "RemovedContentReport console app: its service registration resolves the processor and the YouTube reader " +
+        "behind it, because a missing registration would crash the read-only report at startup.")]
+    public async Task removed_content_report_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(
+            s => s.AddRemovedContentReportConsoleServices());
+
+        // Act
+        var act = async () =>
+        {
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(RemovedContentReportProcessor));
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(IYouTubeVideoStatusReader));
+        };
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "TvShowEpisodeListDiff console app: its service registration resolves the processor and the diff behind it, " +
+        "because a missing registration (repositories, TheTVDB client, clock) would crash every run at startup.")]
+    public async Task tv_show_episode_list_diff_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(
+            s => s.AddTvShowEpisodeListDiffConsoleServices());
+
+        // Act
+        var act = async () =>
+        {
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(
+                services, typeof(global::TvShowEpisodeListDiff.Processor));
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(
+                services, typeof(RedditPodcastPoster.Catalogue.TvShows.ITvShowEpisodeListDiff));
+        };
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "TvShowEpisodeListDiff --json writes enums as their names, because a number breaks when the enum is " +
+        "reordered and tells a reader nothing.")]
+    public void tv_show_episode_list_diff_json_writes_enums_as_strings()
+    {
+        // Arrange
+        var report = new RedditPodcastPoster.Catalogue.TvShows.TvShowEpisodeListDiffReport(
+            Guid.NewGuid(), "show", null,
+            RedditPodcastPoster.Catalogue.TvShows.TvShowEpisodeListDiffStatus.UpstreamEmpty,
+            null, 0, 0, [], [], 0, 0, 0, 0);
+
+        // Act
+        var json = global::TvShowEpisodeListDiff.Processor.ToJson([report]);
+
+        // Assert
+        json.Should().Contain("\"Status\": \"UpstreamEmpty\"");
+    }
+
+    [Fact(DisplayName =
+        "CreateSearchIndex console app: its service registration resolves CreateSearchIndexProcessor and the film push " +
+        "behind it, because a missing registration (films repository, watermark store, film search client) would crash " +
+        "every CreateSearchIndex run at startup, not only teardowns.")]
+    public async Task create_search_index_console_services_resolve_processor()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(s => s.AddCreateSearchIndexConsoleServices());
+
+        // Act
+        var act = async () =>
+        {
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(CreateSearchIndexProcessor));
+            await ConsoleAppCompositionSupport.ResolveEntryPointAsync(services, typeof(IRebuildFilmPush));
+        };
+
+        // Assert
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact(DisplayName =
+        "CosmosDbDownloader console app: its service registration resolves the downloader with every repository it " +
+        "reads (news shows, file-key claim reader, discovery submissions), because a container added to the backup " +
+        "without its registration would only fail at the operator's first run.")]
+    public async Task cosmos_db_downloader_services_resolve_downloader()
+    {
+        // Arrange
+        var services = ConsoleAppCompositionSupport.CreateServiceCollection(s => s.AddCosmosDbDownloaderServices());
+
+        // Act
+        var act = async () => await ConsoleAppCompositionSupport.ResolveEntryPointAsync(
+            services, typeof(CosmosDbDownloader.CosmosDbDownloader));
 
         // Assert
         await act.Should().NotThrowAsync();

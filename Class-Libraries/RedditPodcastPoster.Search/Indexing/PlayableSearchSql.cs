@@ -18,7 +18,10 @@ public static class PlayableSearchSql
         string ContentKind,
         string TitleExpression,
         string? SeriesNameExpression,
-        bool IncludeSeries);
+        bool IncludeSeries,
+        string? NewsShowIdExpression = null,
+        string? NewsShowNameExpression = null,
+        bool IncludeReleaseYearOnly = false);
 
     /// <summary>
     /// Replacement columns for the rebuilt index. <c>title</c> replaces
@@ -107,6 +110,24 @@ public static class PlayableSearchSql
             """;
     }
 
+    /// <summary>
+    /// Cosmos projection of <c>additionalYouTube</c> as the search document's <c>youTubeAlternates</c>
+    /// tokens <c>{youTubeId}|{yyyy-MM-dd}|{channelName}</c> (RPP #1411). Release uses the first ten
+    /// characters of the stored ISO string (the UTC date). Null when the array is missing or empty so
+    /// Azure omits the field, matching <see cref="Formatting.YouTubeAlternateSearchToken.For"/>.
+    /// </summary>
+    public static string YouTubeAlternatesProjection(string alias)
+    {
+        return
+            $"IIF(IS_DEFINED({alias}.additionalYouTube) AND IS_ARRAY({alias}.additionalYouTube) AND ARRAY_LENGTH({alias}.additionalYouTube) > 0, " +
+            "ARRAY(SELECT VALUE CONCAT(" +
+            "a.youTubeId, \"|\", " +
+            "IIF(IS_DEFINED(a.release) AND IS_STRING(a.release) AND LENGTH(a.release) >= 10, SUBSTRING(a.release, 0, 10), \"\"), " +
+            "\"|\", " +
+            "IIF(IS_DEFINED(a.channelName) AND IS_STRING(a.channelName), a.channelName, \"\")) " +
+            $"FROM a IN {alias}.additionalYouTube), null)";
+    }
+
     public static string SiblingQuery(
         SiblingProjection projection,
         IReadOnlyList<string> svcKeys,
@@ -120,12 +141,30 @@ public static class PlayableSearchSql
             ArgumentException.ThrowIfNullOrWhiteSpace(projection.SeriesNameExpression);
         }
 
+        if ((projection.NewsShowIdExpression is null) != (projection.NewsShowNameExpression is null))
+        {
+            // One column without the other would silently drop both and remove the show filter from the pull index.
+            throw new ArgumentException(
+                "NewsShowIdExpression and NewsShowNameExpression must be set together or both left null.",
+                nameof(projection));
+        }
+
         var truncated = DescriptionTruncator.CosmosSql($"{documentAlias}.description");
         var seriesNameSelect = projection.IncludeSeries
             ? $"{projection.SeriesNameExpression} as seriesName,"
             : string.Empty;
+        var newsShowSelect =
+            projection.NewsShowIdExpression is not null && projection.NewsShowNameExpression is not null
+                ? $"{projection.NewsShowIdExpression} as newsShowId, {projection.NewsShowNameExpression} as newsShowName,"
+                : string.Empty;
         var release = SearchIndexCosmosSql.ReleaseSort(documentAlias);
-        var image = SearchIndexCosmosSql.ImageOrEmpty(imageCoalesceOrder, documentAlias);
+        // #2024: a year-only release is stored as a number. Always true or false, so a merge clears it.
+        var releaseYearOnlySelect = projection.IncludeReleaseYearOnly
+            ? $"IIF(IS_DEFINED({documentAlias}.release) AND IS_NUMBER({documentAlias}.release), true, false) as releaseYearOnly,"
+            : string.Empty;
+        // RPP #1430: a TV episode's identity image (c.image, the TMDB still) when no service has an image.
+        var image =
+            $"(({SearchIndexCosmosSql.CoalescedImageFallback(imageCoalesceOrder, documentAlias)} ?? {documentAlias}.image) ?? \"\")";
         var svc = SearchIndexCosmosSql.SvcProjection(svcKeys, documentAlias);
         var spotifyId = SpotifyEpisodeIdFromUrl(documentAlias);
         var appleId = AppleEpisodeIdFromUrl(documentAlias);
@@ -136,8 +175,10 @@ public static class PlayableSearchSql
                 '{projection.ContentKind}' as contentKind,
                 {projection.TitleExpression} as title,
                 {seriesNameSelect}
+                {newsShowSelect}
                 {truncated} as description,
                 {release} as release,
+                {releaseYearOnlySelect}
                 IIF(ENDSWITH({documentAlias}.duration, ".0000000"), SUBSTRING({documentAlias}.duration, 0, LENGTH({documentAlias}.duration) - 8), {documentAlias}.duration) as duration,
                 "" as bbc,
                 "" as internetArchive,
@@ -151,6 +192,14 @@ public static class PlayableSearchSql
                 {documentAlias}.publisherSearchTerms as publisherSearchTerms,
                 {documentAlias}.searchTerms as episodeSearchTerms,
                 {documentAlias}.lang as lang,
+                {documentAlias}.alternativeTitles as alternativeTitles,
+                {documentAlias}.imdbId as imdbId,
+                {documentAlias}.tmdbId as tmdbId,
+                {documentAlias}.tvdbId as tvdbId,
+                {documentAlias}.seriesImdbId as seriesImdbId,
+                {documentAlias}.seriesTmdbId as seriesTmdbId,
+                {documentAlias}.seriesTvdbId as seriesTvdbId,
+                {YouTubeAlternatesProjection(documentAlias)} as youTubeAlternates,
                 {documentAlias}._ts
             FROM c
             WHERE ((NOT IS_DEFINED({documentAlias}.parentRemoved) OR IS_NULL({documentAlias}.parentRemoved) OR {documentAlias}.parentRemoved = false)

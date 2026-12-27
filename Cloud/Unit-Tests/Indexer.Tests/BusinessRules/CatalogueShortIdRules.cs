@@ -1,5 +1,6 @@
 using FluentAssertions;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.UrlShortening.Extensions;
 using Xunit;
 
@@ -131,6 +132,81 @@ public class CatalogueShortIdRules
         // Assert
         path.Should().Be(
             $"/film/Director's%20Cut%20(1984)!*%2B%3F/{CatalogueShortId.Encode(id, CatalogueShortId.Film)}");
+    }
+
+    [Fact(DisplayName =
+        "A news report under a show is /news/{outlet}/{show}/{n-short-id} with both names encoded like a playable slug, " +
+        "and a desk report stays /news/{outlet}/{n-short-id}, because #1652 nests a show under its outlet and the flat show path is never built.")]
+    public void news_show_report_path_nests_the_show_under_the_outlet()
+    {
+        // Arrange
+        var id = _fixture.CreateGuid();
+        const string outlet = "Director's Cut (1984)!*+?";
+        const string show = "A Show & Co";
+
+        // Act
+        var nested = CatalogueShortId.NewsShowReportPath(outlet, show, id);
+        var desk = CatalogueShortId.PlayablePath(outlet, id, CatalogueShortId.NewsReport);
+
+        // Assert
+        var shortId = CatalogueShortId.Encode(id, CatalogueShortId.NewsReport);
+        nested.Should().Be($"/news/Director's%20Cut%20(1984)!*%2B%3F/A%20Show%20%26%20Co/{shortId}");
+        desk.Should().Be($"/news/Director's%20Cut%20(1984)!*%2B%3F/{shortId}");
+        CatalogueShortId.TryDecode(nested.Split('/')[^1], out var decodedId, out var kind).Should().BeTrue();
+        decodedId.Should().Be(id);
+        kind.Should().Be(CatalogueShortId.NewsReport);
+    }
+
+    [Theory(DisplayName =
+        "A nested news show path refuses a blank outlet or show, because a blank segment would emit a flat or broken path.")]
+    [InlineData("", "show")]
+    [InlineData("   ", "show")]
+    [InlineData("outlet", "")]
+    [InlineData("outlet", " ")]
+    public void news_show_report_path_refuses_blank_segments(string outlet, string show)
+    {
+        // Arrange
+        var id = _fixture.CreateGuid();
+
+        // Act
+        var path = () => CatalogueShortId.NewsShowReportPath(outlet, show, id);
+
+        // Assert
+        path.Should().Throw<ArgumentException>();
+    }
+
+    [Fact(DisplayName =
+        "A TV show page path is /tv/{name} with the name encoded like a playable slug and no short id, " +
+        "because the site addresses a TV show by name only.")]
+    public void tv_show_path_encodes_the_name_like_the_site()
+    {
+        // Arrange
+        const string name = "Director's Cut (1984)!*+?";
+
+        // Act
+        var path = CatalogueShortId.TvShowPath(name);
+
+        // Assert
+        path.Should().Be("/tv/Director's%20Cut%20(1984)!*%2B%3F");
+    }
+    [Fact(DisplayName =
+        "ContentKind.Episode and the string name Episode both build /podcast with the same short id, " +
+        "because the string overload only parses into the enum (route root is podcast, not Episode).")]
+    public void episode_enum_and_string_paths_match()
+    {
+        // Arrange
+        var id = _fixture.CreateGuid();
+        const string slug = "plain-slug";
+
+        // Act
+        var fromEnum = CatalogueShortId.PlayablePath(slug, id, ContentKind.Episode);
+        var fromName = CatalogueShortId.PlayablePath(slug, id, nameof(ContentKind.Episode));
+        var fromNull = CatalogueShortId.PlayablePath(slug, id, (string?)null);
+
+        // Assert
+        fromEnum.Should().Be(fromName);
+        fromEnum.Should().Be(fromNull);
+        fromEnum.Should().Be($"/podcast/{slug}/{id.ToBase64()}");
     }
 
     private static byte[] DecodeUrlBase64(string shortId)

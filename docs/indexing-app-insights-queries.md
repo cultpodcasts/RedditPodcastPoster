@@ -127,6 +127,7 @@ Deployed or pending (diagnostic logging work — `HourlyOrchestration`, `Orchest
 | `OrchestrationTrigger hourly-scheduled` | `OrchestrationTrigger` | Durable instance scheduled (`trigger`, `hour-utc`, `instance-id`) |
 | `RunHourly skipped. Existing 'HourlyOrchestration' instance` | `OrchestrationTrigger` | Overlap — hourly skipped |
 | `HourlyOrchestration pass-selection` | `HourlyOrchestration` | `first-pass`, `last-pass`, `youtube-enabled-hour` |
+| `HourlyOrchestration parallel-passes=` | `HourlyOrchestration` | Soak switch (#1560): `parallel-passes`, `mode` (`Off`/`OddHours`/`All`), `reason` (empty, or `youtube-hour` when YouTube quota flush forces sequential), `hour-utc` |
 | `HourlyOrchestration indexer-operation-ids` | `HourlyOrchestration` | Maps pass 1–4 → `operation_Id` for deep-dive |
 | `HourlyOrchestration indexer-pass-complete` | `HourlyOrchestration` | Per-pass rollup: `success`, `skip-youtube`, `youtube-error` |
 | `HourlyOrchestration batch-4-rollup` | `HourlyOrchestration` | Batch 4 only — same fields as pass-complete |
@@ -139,7 +140,7 @@ Deployed or pending (diagnostic logging work — `HourlyOrchestration`, `Orchest
 | `IndexerPodcastBudgetExceeded` | `PodcastsUpdater` | **Error** — a podcast's update hit `podcastUpdateBudget:PerPodcastBudgetSeconds` (default 60; × `ExpensivePassBudgetMultiplier`, default 3, on a pass that allows expensive queries); names the `stage` it was in; `expensive-pass`; `abandoned='True'` when the call ignored cancellation and was left behind after `AbandonGraceSeconds`; `consecutive-cuts` (per host process, reset on a completed update). The loop continues with the next podcast |
 | `IndexerPodcastAbandonedCompleted` | `PodcastsUpdater` | Warning — an abandoned update finally finished in the background: `status` (RanToCompletion / Faulted / Canceled), `last-stage`, `elapsed-ms`, `error-type` |
 | `IndexerCatalogueParentBudgetExceeded` | `CatalogueParentsUpdater` | **Error** — a migrated TV show's or news organisation's index hit the same `podcastUpdateBudget` budget as podcasts (hourly pass), or the curator on-demand budget `podcastUpdateBudget:OnDemandBudgetSeconds` (default and maximum 150, independent of the hourly settings; the API then answers 504 `{ reason: "TimedOut" }`). Fields: `kind` (TvShow / NewsOrganisation), `parent-id`, `parent-name`, `stage`, `detail`, `elapsed-ms`, `budget-seconds`, `expensive-pass`, `abandoned`, `consecutive-cuts`. Nothing more is written for that parent; the loop continues. Its stage lines are `IndexerPodcastStage` with the parent id in `podcast-id` (`start` detail `catalogue-parent-kind=…`, `cosmos-read-playables`, `discover-episodes`, `merge`, `sibling-podcast-check`, `filter`, `save-playables`, `patch-parent`, `complete`) |
-| `IndexerCatalogueParentSourcePodcastExists` | `CatalogueParentsUpdater` | Warning — an auto-indexed TV show or news organisation was skipped because the podcast it was migrated from (same id) still exists and is itself indexed by the podcast pass (not removed, auto-indexed): a CatalogueMigrate move stopped after writing the parent. A removed or non-auto-indexed same-id podcast does not defer the parent. The podcast stays the indexed source until the move is re-run or rolled back. Fields: `kind`, `parent-id`, `parent-name` |
+| `IndexerCatalogueParentSourcePodcastExists` | `CatalogueParentsUpdater` | Warning — an auto-indexed TV show or news organisation was skipped because the podcast it was migrated from (same id) still exists and is itself indexed by the podcast pass (not removed, auto-indexed): a kind transfer stopped after writing the parent. A removed or non-auto-indexed same-id podcast does not defer the parent. The podcast stays the indexed source until the move is re-run or rolled back. Fields: `kind`, `parent-id`, `parent-name` |
 | `IndexerCatalogueParentAbandonedCompleted` | `CatalogueParentsUpdater` | Warning — an abandoned parent index finally finished in the background: `kind`, `parent-id`, `status`, `last-stage`, `elapsed-ms`, `error-type` |
 | `IndexerCatalogueParentAbandonedOutlivesRequest` | `CatalogueParentsUpdater` | Warning — a curator on-demand index answered (504 TimedOut) while its abandoned update was still running after the bounded drain (`podcastUpdateBudget:OnDemandAbandonDrainSeconds`, default and maximum 30, after a grace capped at 15). The update may then fail once the request's DI scope is disposed. Fields: `kind`, `parent-id`, `parent-name`, `drain-seconds` |
 | `YouTubeThumbnailProbeTimeout` | `YouTubeThumbnailResolver` | Warning — a thumbnail probe hit the 15 s client timeout; the API-listed tier was kept (`action='kept-api-candidate'`) instead of storing a lower tier |
@@ -148,7 +149,7 @@ Deployed or pending (diagnostic logging work — `HourlyOrchestration`, `Orchest
 | `Spotify enrich miss:` | `SpotifyEpisodeEnricher` | Warning — no Spotify candidate matched, with rejection context |
 | `Spotify episode not available in market:` | `SpotifyNonPlayableSkipLogger` | **Error** — dropped; Spotify returned `restrictions.reason=market` |
 | `Skipping Spotify episode` | `SpotifyNonPlayableSkipLogger` | Warning — dropped; non-playable for a reason other than market |
-| `Spotify episode returned despite market:` | `SpotifyEpisodeResolver` (`LogReturnedDespiteMarket`) | Warning — direct episode-id lookup kept the episode. Not a skip |
+| `Spotify episode returned despite market:` | `SpotifyEpisodeResolver` (`LogReturnedDespiteMarket`) | Warning — kept, not a skip: a direct episode-id lookup, a show-listing item (`SpotifyPodcastEpisodesProvider`) or a catalogue match (`SpotifyEpisodeResolver`) that is non-playable with `reason=market` (age-restricted episodes, #1795). Volume: one Warning per age-restricted episode per listing run |
 | `Spotify pagination circuit-breaker tripped:` | Spotify paginators | **Error** — a bounded catalogue walk hit `MaxPages` / `MaxWalkBackPages`; in-window episodes may be missing |
 | `Spotify expensive-query flag flipped:` | `SpotifyExpensiveQueryFlag` | Warning — conclusive catalogue-order probe changed `SpotifyEpisodesQueryIsExpensive` |
 | `YouTube expensive-query flag flipped:` | `YouTubeExpensiveQueryFlag` | Warning — conclusive playlist-order probe changed `YouTubePlaylistQueryIsExpensive` |
@@ -792,7 +793,7 @@ After 06:55 UTC, confirm prior day report saved (Section 6A) before concluding q
 
 Indexer YouTube uses a **Cosmos-persisted key ring** (`YouTubeIndexerKeyState`) that **resumes within the same Pacific quota day**. Exhaustion mid-day leaves later YouTube hours with fewer keys. `Rotate indexer api-key` is **Information-level** and usually absent in production; use **`AppExceptions`** with `ring exhausted` and **`YouTubeAuthorityIndexingAudit`** instead.
 
-**YouTube windows:** hours **0 / 3 / 6 / 9 / 12 / 15 / 18 / 21 UTC** (`hour % 3 == 0`). Passes **1–2** at even YouTube hours (0/6/12/18); passes **3–4** at odd YouTube hours (3/9/15/21).
+**YouTube windows:** hours **0 / 3 / 6 / 9 / 12 / 15 / 18 / 21 UTC** (`hour % 3 == 0`). Passes **1–2** at even YouTube hours (0/6/12/18); passes **3–4** at odd YouTube hours (3/9/15/21). Expensive YouTube queries remain **once per day** on that cadence, rotating which batch is allowed (`(whole days since 31 Dec 2025) % 4`, continuous across year ends: pass 1 or 2 at hour 0, pass 3 or 4 at hour 3) — see `HourlyIndexingSchedule` / #1559.
 
 ### A. Ring exhaustion heatmap (14d)
 
@@ -923,7 +924,7 @@ AppTraces
 | order by TimeGenerated desc
 ```
 
-`SeverityLevel == 3` (Error) is a dropped market-unavailable episode or a tripped circuit breaker; `2` (Warning) is an enrich miss, another non-playable skip, or `Spotify episode returned despite market:` (kept on a direct episode-id lookup — that prefix is intentionally absent from the skip filter above).
+`SeverityLevel == 3` (Error) is a dropped market-unavailable episode or a tripped circuit breaker; `2` (Warning) is an enrich miss, another non-playable skip, or `Spotify episode returned despite market:` (kept on a direct episode-id lookup, show listing or catalogue match; one per age-restricted episode per listing run — that prefix is intentionally absent from the skip filter above).
 
 ### B. Ascending pagination circuit breaker (quota cap hit)
 
@@ -994,7 +995,7 @@ AppTraces
 
 ## 11. Episode lookup planner — per-lookup outcome and request guard
 
-`CatalogueLookupExecutor` logs one Information line per Spotify/Apple single-episode lookup (`Catalogue episode lookup:`). `CatalogueRequestGuard` logs `Catalogue request timeout guard fired:` at Warning. The Information line reaches App Insights only because function apps raise `RedditPodcastPoster.EpisodeLookup` to Information: in `Cloud/Azure/ApplicationLogLevels.cs` (the worker filter) and in each app's `host.json`. `FunctionHost.Tests` `EpisodeLookupLogLevelRules` pins this. `stage` is the strategy that matched, `miss`, or `skipped-no-show` (Index lookup for a podcast with no show id on that platform: `plan='none'`, `pages-read=0`, no API call). Design: [catalogue-pagination.md](catalogue-pagination.md), [EpisodeLookup README](../Class-Libraries/RedditPodcastPoster.EpisodeLookup/README.md).
+`CatalogueLookupExecutor` logs one Information line per Spotify/Apple single-episode lookup (`Catalogue episode lookup:`). `CatalogueRequestGuard` logs `Catalogue request timeout guard fired:` at Warning. The Information line reaches App Insights only because function apps raise `RedditPodcastPoster.EpisodeLookup` to Information: in `Cloud/Azure/ApplicationLogLevels.cs` (the worker filter) and in each app's `host.json`. `FunctionHost.Tests` `EpisodeLookupLogLevelRules` pins this. `stage` is the strategy that matched, `miss`, `skipped-no-show` (Index lookup for a podcast with no show id on that platform: `plan='none'`, `pages-read=0`, no API call), or `skipped-unchanged` (Index miss memory on the `EpisodeLookupMisses` Cosmos document keyed by podcast id: catalogue fingerprint unchanged within the retry window, #1558). Design: [catalogue-pagination.md](catalogue-pagination.md), [EpisodeLookup README](../Class-Libraries/RedditPodcastPoster.EpisodeLookup/README.md).
 
 ### A. Outcomes by platform / flow / stage (7d)
 
@@ -1010,6 +1011,36 @@ AppTraces
 | order by Lookups desc
 ```
 
+### A2. Classification cost per hour (24h, #1557)
+
+`candidates`, `classified` and `classify-ms` are appended after `pages-read`. Compare `classify-ms` with the slow `enrich` seconds from the `IndexerPodcastStage` query below (same hour buckets).
+
+`classify-ms` also covers the ignore-list lookup for lookups with `classified=0` (not enriching a YouTube-discovered episode), so only rows with `classified > 0` measure subject/guest classification. The query filters to them. `classified` counts candidates handed to classification, which may be served from the classifier's per-scope memo.
+
+```kusto
+AppTraces
+| where TimeGenerated > ago(24h)
+| where Message startswith "Catalogue episode lookup:"
+| extend Platform = extract(@"platform='([^']*)'", 1, Message),
+         Flow = extract(@"flow='([^']*)'", 1, Message),
+         Candidates = toint(extract(@"candidates=(\d+)", 1, Message)),
+         Classified = toint(extract(@"classified=(\d+)", 1, Message)),
+         ClassifyMs = tolong(extract(@"classify-ms=(\d+)", 1, Message))
+| where isnotnull(ClassifyMs) and Classified > 0
+| summarize Lookups = count(), Candidates = sum(Candidates), Classified = sum(Classified), ClassifySec = round(sum(ClassifyMs) / 1000.0, 0) by hr = hourofday(TimeGenerated), Platform, Flow
+| order by hr asc
+```
+
+Slow `enrich` seconds per hour to compare against:
+
+```kusto
+AppTraces
+| where TimeGenerated > ago(24h)
+| where Message startswith 'IndexerPodcastStage' and Message has "slow-previous-stage='True'"
+| parse Message with * "previous-stage='" prev "' previous-stage-ms='" ms:long "'" *
+| summarize podcasts=count(), sec=round(sum(ms)/1000.0,0) by hr=hourofday(TimeGenerated), prev
+| order by hr asc
+```
 ### B. One podcast or episode (24h)
 
 ```kusto
@@ -1030,6 +1061,52 @@ AppTraces
 | project TimeGenerated, AppRoleName, Message, OperationId
 | order by TimeGenerated desc
 ```
+
+---
+
+## Parallel-passes soak (#1560)
+
+App setting `indexer__ParallelPasses`: `Off` (default / absent), `OddHours`, `All`. Jon flips the setting; agents do not. YouTube-enabled hours (`hourUtc % 3 == 0`) stay sequential with `reason='youtube-hour'` so absolute YouTube quota flush cannot race across instances.
+
+| Stage | Setting | Length | Coverage |
+| --- | --- | --- | --- |
+| A | `OddHours` | 3 days | **24** parallel odd non-YouTube runs (8/day × 3); 4 odd YouTube hours/day stay sequential; 12 even sequential controls/day × 3 |
+| B | `All` | 7 days | Non-YouTube hours parallel (incl. even); YouTube hours sequential |
+
+### Parallel decision log
+
+```kusto
+AppTraces
+| where TimeGenerated > ago(2d)
+| where AppRoleName == "indexer-infra"
+| where Message startswith "HourlyOrchestration parallel-passes="
+| project TimeGenerated, Message, OperationId
+| order by TimeGenerated desc
+```
+
+### Soak error rollup (replace `<stage start>`)
+
+```kusto
+let start = datetime(<stage start>);
+let par = AppTraces
+| where TimeGenerated > start and Message startswith 'HourlyOrchestration parallel-passes='
+| parse Message with * "parallel-passes='" parallel "'" * "hour-utc='" hr:int "'" *
+| project slot = bin(TimeGenerated, 1h), parallel;
+AppTraces
+| where TimeGenerated > start
+| extend kind = case(
+    Message has 'Too-Many-Requests Failure with Spotify-API', 'spotify-429',
+    Message startswith 'IndexerPassComplete' and Message has "spotify-error='True'", 'pass-spotify-error',
+    Message startswith 'Failure calling apple-api', 'apple-http-failure',
+    Message startswith 'IndexerPodcastBudgetExceeded', 'budget-exceeded',
+    Message startswith 'HourlyOrchestration indexer-pass-failed', 'pass-failed', '')
+| where kind != ''
+| extend slot = bin(TimeGenerated, 1h)
+| join kind=leftouter par on slot
+| summarize n = count() by kind, parallel
+```
+
+Pass/fail criteria and stages: GitHub issue #1560. Also compare `orchestration:HourlyOrchestration` p50/p95 from `AppRequests` split by `parallel`.
 
 ---
 

@@ -1,16 +1,22 @@
 using System.Text.Json.Serialization;
-using RedditPodcastPoster.Models.Podcasts;
-using RedditPodcastPoster.Models.Services;
+using Api.Contracts;
 
 namespace Api.Dtos;
 
+/// <summary>
+/// Public episode JSON returned by <c>/public/episode/{id}</c> (website bookmarks). Exported to
+/// <c>@cultpodcasts/contracts</c> (RPP #1502); <see cref="Ids"/> and <see cref="Services"/> use the
+/// JSON-identical boundary DTOs so the contract stays inside <c>Api.Dtos</c>.
+/// </summary>
+[ExportContract]
 public class PublicEpisodeDto : IPlayableKindDto
 {
     /// <summary><c>Episode</c>, <c>NewsReport</c>, <c>TvShowEpisode</c> or <c>Film</c>.</summary>
     [JsonPropertyName("contentKind")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyOrder(300)]
-    public string? ContentKind { get; set; }
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public ContentKindDto? ContentKind { get; set; }
 
     /// <summary>Podcast, news organisation or TV show id; null for a film.</summary>
     [JsonPropertyName("parentId")]
@@ -56,6 +62,15 @@ public class PublicEpisodeDto : IPlayableKindDto
     [JsonPropertyOrder(70)]
     public DateTime Release { get; set; }
 
+    /// <summary>
+    /// #2024: true when a news report's release is only a year (<see cref="Release"/> is then 1 January of it), so a
+    /// client shows the year alone. Omitted otherwise (never <c>false</c>).
+    /// </summary>
+    [JsonPropertyName("releaseYearOnly")]
+    [JsonPropertyOrder(305)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReleaseYearOnly { get; set; }
+
     [JsonPropertyName("duration")]
     [JsonPropertyOrder(71)]
     public TimeSpan Length { get; set; }
@@ -70,13 +85,28 @@ public class PublicEpisodeDto : IPlayableKindDto
 
     [JsonPropertyName("ids")]
     [JsonPropertyOrder(100)]
-    public EpisodeIds? Ids { get; set; }
+    public EpisodeIdsDto? Ids { get; set; }
 
     [JsonPropertyName("services")]
     [JsonPropertyOrder(101)]
-    public Dictionary<string, ServiceLink>? Services { get; set; }
+    public Dictionary<string, ServiceLinkDto>? Services { get; set; }
 
     [JsonPropertyName("image")]
     [JsonPropertyOrder(250)]
     public Uri? Image { get; set; }
+
+    /// <summary>
+    /// RPP #1500: true when a curator removed this episode's image (<see cref="Image"/> is then null); clients show no
+    /// art instead of the YouTube thumbnail. Omitted otherwise.
+    /// </summary>
+    [JsonPropertyName("imageRemoved")]
+    [JsonPropertyOrder(252)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ImageRemoved { get; set; }
+
+    /// <summary>Other titles a film is known by (RPP #1431). Omitted for other kinds.</summary>
+    [JsonPropertyName("alternativeTitles")]
+    [JsonPropertyOrder(251)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? AlternativeTitles { get; set; }
 }

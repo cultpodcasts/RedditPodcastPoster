@@ -15,6 +15,7 @@ namespace RedditPodcastPoster.PushSubscriptions.Publishers;
 
 public class NotificationPublisher(
     IPushSubscriptionRepository pushSubscriptionRepository,
+    IWebPushClient webPushClient,
     IOptions<PushSubscriptionsOptions> pushSubscriptionsOptions,
     ILogger<NotificationPublisher> logger
 ) : INotificationPublisher
@@ -29,9 +30,6 @@ public class NotificationPublisher(
 
     public async Task SendDiscoveryNotification(DiscoveryNotification discoveryNotification)
     {
-        var pushSubscriptions = await pushSubscriptionRepository.GetAll().ToListAsync();
-        var webPushClient = new WebPushClient();
-
         var notificationBuilder = new NotificationBuilder()
             .WithTitle("New discovery available")
             .WithBody(discoveryNotification.ToString())
@@ -47,7 +45,24 @@ public class NotificationPublisher(
             .WithTimestamp(DateTimeOffset.Now)
             .WithVibrate([200, 100, 200]);
 
-        var payloadJson = JsonSerializer.Serialize(notificationBuilder.Build(), JsonSerializerOptions);
+        await Send(JsonSerializer.Serialize(notificationBuilder.Build(), JsonSerializerOptions));
+    }
+
+    public async Task SendDiscoveryReviewNotification(DiscoveryReviewNotification discoveryReviewNotification)
+    {
+        var payload = DiscoveryReviewPayloadBuilder.Build(discoveryReviewNotification, DateTimeOffset.UtcNow);
+        await Send(JsonSerializer.Serialize(payload, JsonSerializerOptions));
+    }
+
+    public async Task SendDiscoveryReviewOverdueNotification(DiscoveryReviewOverdueNotification notification)
+    {
+        var payload = DiscoveryReviewOverduePayloadBuilder.Build(notification, DateTimeOffset.UtcNow);
+        await Send(JsonSerializer.Serialize(payload, JsonSerializerOptions));
+    }
+
+    private async Task Send(string payloadJson)
+    {
+        var pushSubscriptions = await pushSubscriptionRepository.GetAll().ToListAsync();
 
         var vapidDetails = new VapidDetails(
             _pushSubscriptionsOptions.Subject,
@@ -67,7 +82,7 @@ public class NotificationPublisher(
             }
             catch (WebPushException ex)
             {
-                if (ex.HttpResponseMessage.StatusCode == HttpStatusCode.Gone)
+                if (ex.HttpResponseMessage?.StatusCode is HttpStatusCode.Gone or HttpStatusCode.NotFound)
                 {
                     logger.LogError(ex, "Subscription with id '{PushSubscriptionId}' has gone.", pushSubscription.Id);
                     try

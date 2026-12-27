@@ -5,12 +5,14 @@ public record EnrichmentContext
     public bool Updated => YouTubeUrlUpdated ||
                            SpotifyUrlUpdated ||
                            AppleUrlUpdated ||
+                           BbcSoundsUrlUpdated ||
                            ReleaseUpdated ||
                            YouTubeIdUpdated;
 
     public bool YouTubeUrlUpdated { get; private set; }
     public bool SpotifyUrlUpdated { get; private set; }
     public bool AppleUrlUpdated { get; private set; }
+    public bool BbcSoundsUrlUpdated { get; private set; }
     public bool ReleaseUpdated { get; private set; }
     public bool YouTubeIdUpdated { get; private set; }
 
@@ -32,6 +34,11 @@ public record EnrichmentContext
     public Uri? Apple
     {
         set => AppleUrlUpdated = true;
+    }
+
+    public Uri? BbcSounds
+    {
+        set => BbcSoundsUrlUpdated = true;
     }
 
     public DateTime Release

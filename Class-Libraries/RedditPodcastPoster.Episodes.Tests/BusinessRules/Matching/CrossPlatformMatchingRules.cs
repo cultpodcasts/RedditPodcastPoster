@@ -649,6 +649,12 @@ public class CrossPlatformMatchingRules
     public void Cross_platform_duration_beyond_five_minutes_does_not_merge_on_release_alignment()
     {
         // Arrange
+        // Fixed, disjoint titles (#1847): random titles from the small word list could fuzzy-match (>= 70) and
+        // title support widens the duration tolerance, so only the duration rule may vary. These share no
+        // substring, no "Episode N" marker and no episode-match regex, so the title heuristics cannot apply.
+        const string StoredTitle = "Civic turnout strategies for mid-cycle ballot measures";
+        const string IncomingTitle =
+            "She Spent a Fortune in a Wellness Scheme with a Guest: New parenthood and a decade lost";
         var publishingDelay = TimeSpan.FromDays(1);
         var audioRelease = DomainTestFixture.UtcAtTime(-1, _fixture.CreateNonMidnightTimeOfDay());
         var storedLength = TimeSpan.FromMinutes(83);
@@ -658,7 +664,7 @@ public class CrossPlatformMatchingRules
         var spotifyId = _fixture.CreateSpotifyId();
         var stored = _fixture.BuildEpisode()
             .WithPodcast(podcast)
-            .WithTitle(_fixture.CreateTitle())
+            .WithTitle(StoredTitle)
             .WithRelease(audioRelease)
             .WithLength(storedLength)
             .WithSpotify(spotifyId, _fixture.DefaultSpotifyUrl(spotifyId))
@@ -668,6 +674,7 @@ public class CrossPlatformMatchingRules
             .WithDuration(incomingLength));
         var discovered = _fixture.CreateYouTubeCatalogueEpisode(b => b
             .WithYouTubeId(youTubeInput.YouTubeId)
+            .WithTitle(IncomingTitle)
             .WithRelease(youTubeInput.Release)
             .WithDuration(incomingLength));
 

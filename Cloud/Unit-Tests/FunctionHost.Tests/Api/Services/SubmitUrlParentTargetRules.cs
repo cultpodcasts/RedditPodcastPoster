@@ -61,10 +61,12 @@ public class SubmitUrlParentTargetRules
     }
 
     [Theory(DisplayName =
-        "The website body { url, parentKind, parentId, parentName } binds and is filed under that parent by id with no podcast fields, for both kinds and any casing of the kind.")]
+        "The website body { url, parentKind, parentId, parentName } binds and is filed under that parent by id with no podcast fields, for NewsOrganisation, NewsShow, and TvShow in any casing (#1644).")]
     [InlineData("NewsOrganisation", CatalogueParentKind.NewsOrganisation)]
+    [InlineData("NewsShow", CatalogueParentKind.NewsShow)]
     [InlineData("TvShow", CatalogueParentKind.TvShow)]
     [InlineData("newsOrganisation", CatalogueParentKind.NewsOrganisation)]
+    [InlineData("newsshow", CatalogueParentKind.NewsShow)]
     [InlineData("tvshow", CatalogueParentKind.TvShow)]
     public async Task website_body_targets_parent(string parentKind, CatalogueParentKind expected)
     {
@@ -150,24 +152,27 @@ public class SubmitUrlParentTargetRules
         result.Status.Should().Be(SubmitUrlStatus.BadRequest);
     }
 
-    [Fact(DisplayName =
+    [Theory(DisplayName =
         "A parentId that is not a row of parentKind is ParentNotFound with a message naming the kind (the handler maps it to 404).")]
-    public async Task missing_parent_is_parent_not_found()
+    [InlineData(CatalogueParentKind.NewsOrganisation)]
+    [InlineData(CatalogueParentKind.NewsShow)]
+    [InlineData(CatalogueParentKind.TvShow)]
+    public async Task missing_parent_is_parent_not_found(CatalogueParentKind kind)
     {
         // Arrange
         var parentId = _fixture.CreateGuid();
         _mocker.GetMock<IUrlSubmitter>()
             .Setup(s => s.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
-            .ThrowsAsync(new SubmitParentNotFoundException(CatalogueParentKind.NewsOrganisation, parentId));
+            .ThrowsAsync(new SubmitParentNotFoundException(kind, parentId));
         var request = new SubmitUrlRequest
-            { Url = YouTubeUrl(), ParentKind = "NewsOrganisation", ParentId = parentId };
+            { Url = YouTubeUrl(), ParentKind = kind.ToString(), ParentId = parentId };
 
         // Act
         var result = await Submit(request);
 
         // Assert
         result.Status.Should().Be(SubmitUrlStatus.ParentNotFound);
-        result.Message.Should().Contain("NewsOrganisation");
+        result.Message.Should().Contain(kind.ToString());
     }
 
     [Fact(DisplayName =

@@ -1,3 +1,5 @@
+using Api.Dtos.Mapping;
+
 namespace Api.Dtos.Extensions;
 
 public static class RequestModelExtensions
@@ -19,15 +21,21 @@ public static class RequestModelExtensions
         Description = request.Description,
         Posted = request.Posted,
         Tweeted = request.Tweeted,
+        BlueskyPosted = request.BlueskyPosted,
         UnBluesky = request.UnBluesky,
+        MarkUnTweeted = request.MarkUnTweeted,
         Ignored = request.Ignored,
         Removed = request.Removed,
+        ApprovalDecision = request.ApprovalDecision,
         Explicit = request.Explicit,
         Release = request.Release,
         Duration = request.Duration,
         Urls = request.Urls,
         Images = request.Images,
         Services = request.Services,
+        AdditionalYouTube = ToYouTubeAlternateChanges(request.AdditionalYouTube),
+        ExpectedAdditionalYouTubeIds = request.ExpectedAdditionalYouTubeIds,
+        PromoteYouTubeId = request.PromoteYouTubeId,
         Subjects = request.Subjects,
         SearchTerms = request.SearchTerms,
         HashTag = request.HashTag,
@@ -48,16 +56,21 @@ public static class RequestModelExtensions
         Name = request.Name,
         Language = request.Language,
         Removed = request.Removed,
+        SearchTerms = request.SearchTerms,
         IndexAllEpisodes = request.IndexAllEpisodes,
         BypassShortEpisodeChecking = request.BypassShortEpisodeChecking,
         AlwaysPromoteAsHero = request.AlwaysPromoteAsHero,
-        ReleaseAuthority = request.ReleaseAuthority,
+        CarriesFilms = request.CarriesFilms,
+        DeclinedFilmIds = request.DeclinedFilmIds,
+        IndexRemoved = request.IndexRemoved,
+        ReleaseAuthority = request.ReleaseAuthority.ToDomain(),
         UnsetReleaseAuthority = request.UnsetReleaseAuthority,
-        PrimaryPostService = request.PrimaryPostService,
+        PrimaryPostService = request.PrimaryPostService.ToDomain(),
         UnsetPrimaryPostService = request.UnsetPrimaryPostService,
         SpotifyId = request.SpotifyId,
         AppleId = request.AppleId,
         NullAppleId = request.NullAppleId,
+        BbcSoundsBrandPid = request.BbcSoundsBrandPid,
         YouTubePublishingDelayTimeSpan = request.YouTubePublishingDelayTimeSpan,
         SkipEnrichingFromYouTube = request.SkipEnrichingFromYouTube,
         TwitterHandle = request.TwitterHandle,
@@ -72,6 +85,10 @@ public static class RequestModelExtensions
         IgnoreAllEpisodes = request.IgnoreAllEpisodes,
         YouTubeChannelId = request.YouTubeChannelId,
         YouTubePlaylistId = request.YouTubePlaylistId,
+        AdditionalYouTubeChannels = request.AdditionalYouTubeChannels?
+            .Select(x => new Models.AdditionalYouTubeChannelChange(x?.YouTubeChannelId, x?.YouTubePlaylistId))
+            .ToArray(),
+        AdditionalYouTubeChannelIds = request.AdditionalYouTubeChannelIds?.ToArray(),
         ClearYouTubeIndexingHints = request.ClearYouTubeIndexingHints,
         IgnoredAssociatedSubjects = request.IgnoredAssociatedSubjects,
         IgnoredSubjects = request.IgnoredSubjects,
@@ -106,15 +123,22 @@ public static class RequestModelExtensions
             Services = request.Services,
             Trailers = request.Trailers?.Select(trailer => new Models.FilmTrailerChange(trailer.Id, trailer.Title)).ToArray(),
             ExpectedTrailerIds = request.ExpectedTrailerIds,
+            AdditionalYouTube = ToYouTubeAlternateChanges(request.AdditionalYouTube),
+            ExpectedAdditionalYouTubeIds = request.ExpectedAdditionalYouTubeIds,
+            PromoteYouTubeId = request.PromoteYouTubeId,
             Release = request.Release,
             Duration = request.Duration,
             Explicit = request.Explicit,
             Ignored = request.Ignored,
             Posted = request.Posted,
             Tweeted = request.Tweeted,
+            BlueskyPosted = request.BlueskyPosted,
             UnBluesky = request.UnBluesky,
+            MarkUnTweeted = request.MarkUnTweeted,
             Subjects = request.Subjects,
-            Guests = request.Guests
+            Guests = request.Guests,
+            AlternativeTitles = request.AlternativeTitles,
+            Image = request.Image
         });
 
     public static Models.TvShowChangeRequest ToModel(this TvShowChangeRequest request) =>
@@ -122,7 +146,12 @@ public static class RequestModelExtensions
         {
             ImdbId = request.ImdbId,
             TvdbId = request.TvdbId,
-            TmdbId = request.TmdbId
+            TmdbId = request.TmdbId,
+            Services = request.Services,
+            Trailers = request.Trailers?
+                .Select(trailer => new Models.TvShowTrailerChange(trailer.Id, trailer.Title))
+                .ToArray(),
+            ExpectedTrailerIds = request.ExpectedTrailerIds
         }));
 
     public static Models.TvShowEpisodeChangeRequest ToModel(this TvShowEpisodeChangeRequest request) =>
@@ -134,7 +163,32 @@ public static class RequestModelExtensions
         });
 
     public static Models.NewsOrganisationChangeRequest ToModel(this NewsOrganisationChangeRequest request) =>
-        request.CopyServiceIdsTo(request.CopyPublisherFieldsTo(new Models.NewsOrganisationChangeRequest()));
+        request.CopyServiceIdsTo(request.CopyPublisherFieldsTo(new Models.NewsOrganisationChangeRequest
+        {
+            AdditionalYouTubeChannels = request.AdditionalYouTubeChannels?
+                .Select(x => new Models.AdditionalYouTubeChannelChange(x?.YouTubeChannelId, x?.YouTubePlaylistId))
+                .ToArray(),
+            AdditionalYouTubeChannelIds = request.AdditionalYouTubeChannelIds?.ToArray()
+        }));
+
+    public static Models.NewsShowCreateCommand ToModel(this NewsShowCreateRequest request) => new()
+    {
+        Name = request.Name,
+        NewsOrganisationId = request.NewsOrganisationId,
+        Description = request.Description,
+        Publisher = request.Publisher,
+        Language = request.Language,
+        SearchTerms = request.SearchTerms
+    };
+
+    public static Models.NewsShowChangeRequest ToModel(this NewsShowChangeRequest request) =>
+        request.CopyServiceIdsTo(request.CopyPublisherFieldsTo(new Models.NewsShowChangeRequest
+        {
+            AdditionalYouTubeChannels = request.AdditionalYouTubeChannels?
+                .Select(x => new Models.AdditionalYouTubeChannelChange(x?.YouTubeChannelId, x?.YouTubePlaylistId))
+                .ToArray(),
+            AdditionalYouTubeChannelIds = request.AdditionalYouTubeChannelIds?.ToArray()
+        }));
 
     public static Models.NewsReportChangeRequest ToModel(this NewsReportChangeRequest request) =>
         request.CopyPlayableFieldsTo(new Models.NewsReportChangeRequest());
@@ -145,6 +199,7 @@ public static class RequestModelExtensions
         model.PublisherName = request.Publisher;
         model.Description = request.Description;
         model.Removed = request.Removed;
+        model.IndexRemoved = request.IndexRemoved;
         model.Language = request.Language;
         model.TwitterHandle = request.TwitterHandle;
         model.BlueskyHandle = request.BlueskyHandle;
@@ -192,7 +247,9 @@ public static class RequestModelExtensions
         model.Duration = request.Duration;
         model.Posted = request.Posted;
         model.Tweeted = request.Tweeted;
+        model.BlueskyPosted = request.BlueskyPosted;
         model.UnBluesky = request.UnBluesky;
+        model.MarkUnTweeted = request.MarkUnTweeted;
         model.Explicit = request.Explicit;
         model.Ignored = request.Ignored;
         model.Removed = request.Removed;
@@ -202,8 +259,16 @@ public static class RequestModelExtensions
         model.Language = request.Language;
         model.Guests = request.Guests;
         model.Services = request.Services;
+        model.AdditionalYouTube = ToYouTubeAlternateChanges(request.AdditionalYouTube);
+        model.ExpectedAdditionalYouTubeIds = request.ExpectedAdditionalYouTubeIds;
+        model.PromoteYouTubeId = request.PromoteYouTubeId;
         return model;
     }
+
+    private static Models.YouTubeAlternateChange[]? ToYouTubeAlternateChanges(
+        YouTubeAlternateChangeRequest[]? items) =>
+        items?.Select(item =>
+            new Models.YouTubeAlternateChange(item.YouTubeId, item.Url, item.Title, item.ChannelName)).ToArray();
 
     public static Models.DiscoverySubmitRequest ToModel(this DiscoverySubmitRequest request) => new()
     {
@@ -211,7 +276,15 @@ public static class RequestModelExtensions
         ResultIds = request.ResultIds,
         LanguageDecisions = request.LanguageDecisions,
         IdentityDecisions = request.IdentityDecisions,
-        SelectedIdentityKeys = request.SelectedIdentityKeys
+        SelectedIdentityKeys = request.SelectedIdentityKeys,
+        KindDecisions = request.KindDecisions,
+        SelectedKindKeys = request.SelectedKindKeys,
+        SubjectSuggestions = request.SubjectSuggestions?
+            // A null entry stays null, so validation reports it instead of this mapping throwing.
+            .Select(s => s is null
+                ? null!
+                : new Models.DiscoverySubjectSuggestionInput(s.ResultId, s.Subject, s.Reason, s.MatchedTerms))
+            .ToArray()
     };
 
     public static Models.DiscoverySubmitOutcomeRequest ToModel(this DiscoverySubmitOutcomeRequest request) => new()
@@ -268,7 +341,9 @@ public static class RequestModelExtensions
         PrefetchedMeta = request.PrefetchedMeta,
         LanguageDecision = request.LanguageDecision,
         IdentityDecision = request.IdentityDecision,
-        SelectedIdentityKey = request.SelectedIdentityKey
+        SelectedIdentityKey = request.SelectedIdentityKey,
+        ServiceLinkConflictDecision = request.ServiceLinkConflictDecision,
+        ServiceLinkConflictEpisodeId = request.ServiceLinkConflictEpisodeId
     };
 
     public static Models.SubmitUrlPrepareRequest ToModel(this SubmitUrlPrepareRequest request) => new()

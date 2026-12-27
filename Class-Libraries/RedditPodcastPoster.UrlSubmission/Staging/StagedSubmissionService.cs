@@ -1,0 +1,668 @@
+using RedditPodcastPoster.PodcastServices.Spotify;
+using RedditPodcastPoster.UrlSubmission.Exceptions;
+using RedditPodcastPoster.PodcastServices.Abstractions.Exceptions;
+using Microsoft.Extensions.Options;
+using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.ContentKinds;
+using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.UrlSubmission.Categorisation;
+using RedditPodcastPoster.UrlSubmission.Models;
+using RedditPodcastPoster.UrlSubmission.Planning;
+using RedditPodcastPoster.UrlSubmission.Services;
+using RedditPodcastPoster.UrlSubmission.Submitters;
+
+namespace RedditPodcastPoster.UrlSubmission.Staging;
+
+/// <summary>
+/// Stage, duplicate detection, get, list and discard for staged submissions (#1211 / S6). Behind
+/// <see cref="SubmitStagingOptions.Enabled"/>: with it off, <see cref="Stage"/> is today's immediate submit.
+/// <para>
+/// <see cref="Stage"/> runs the owner route, the by-name parent lookups and the S3 guess
+/// (<see cref="SubmitContentClassifier.Guess"/>, then <see cref="SubmitProposedParentResolver.Propose"/>), then the S4
+/// plan (<see cref="SubmitOptions.PlanOnly"/>), and writes only the <see cref="StagedSubmission"/>. A language or
+/// identity gate is stored on the document instead of being returned as a decision. Enrich, already-exists and
+/// removed results have no plan and stay immediate.
+/// </para>
+/// </summary>
+public sealed partial class StagedSubmissionService(
+    IStagedSubmissionRepository repository,
+    IUrlSubmitter urlSubmitter,
+    IUrlCategoriser urlCategoriser,
+    IEpisodeUrlRouter episodeUrlRouter,
+    IPodcastRepository podcasts,
+    ITvShowRepository tvShows,
+    INewsOrganisationRepository newsOrganisations,
+    IStagedSubmissionClaimStore claimStore,
+    IUrlMembershipLookup urlMembershipLookup,
+    IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
+{
+    private const string NothingToStageMessage =
+        "This link could not be staged: nothing was found to add. Submit it as a curator to see why.";
+
+    public Task<StageOutcome> StagePromoted(
+        Uri url,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default) =>
+        options.Value.Enabled
+            ? StageCore(url, [url], StagedSubmissionSource.SignedOutQueue, null, submitter, indexingContext,
+                submitOptions, cancellationToken)
+            : Task.FromResult(new StageOutcome(StageOutcomeKind.Disabled));
+
+    public Task<StageOutcome> Stage(
+        Uri url,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default) =>
+        StageCore(url, [url], StagedSubmissionSource.Website, null, submitter, indexingContext, submitOptions,
+            cancellationToken);
+
+    public Task<StageOutcome> StageDiscovery(
+        Guid discoveryResultId,
+        IReadOnlyList<Uri> urls,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(urls);
+        if (urls.Count == 0)
+        {
+            throw new ArgumentException("A discovery result needs at least one URL to stage.", nameof(urls));
+        }
+
+        // The first URL is the primary one the plan is built from; all of them go on the one document (#1686).
+        return StageCore(urls[0], urls, StagedSubmissionSource.Discovery, discoveryResultId, submitter,
+            indexingContext, submitOptions, cancellationToken);
+    }
+
+    /// <summary>A supervised curator's submit that cannot be staged: nothing is written (#2021).</summary>
+    public const string SupervisedNotStagedMessage =
+        "Nothing was submitted: this link is already in the catalogue or would change it, and a supervised curator cannot.";
+
+    /// <summary>A supervised curator's link that only a full curator can submit.</summary>
+    public const string SupervisedNeedsCuratorMessage =
+        "Nothing was submitted: a curator must submit this link.";
+
+    private async Task<StageOutcome> StageCore(
+        Uri url,
+        IReadOnlyList<Uri> allUrls,
+        StagedSubmissionSource source,
+        Guid? discoveryResultId,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken,
+        PromoteTrace? trace = null)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(submitter);
+        ArgumentNullException.ThrowIfNull(submitOptions);
+
+        // #2021: a supervised curator's website submit never runs the persisting submit. A discovery stage is left as
+        // it is: with a supervised submitter it only runs when a supervisor applies their submission.
+        var mayNotPersist = submitter.Supervised && source == StagedSubmissionSource.Website;
+
+        if (!options.Value.Enabled)
+        {
+            return mayNotPersist
+                ? StageOutcome.Rejected(SupervisedNotStagedMessage)
+                : StageOutcome.Immediate(await urlSubmitter.Submit(url, indexingContext, submitOptions));
+        }
+
+        if (BbcNewsSubmitRejection.Applies(url))
+        {
+            var bbc = BbcNewsSubmitRejection.Result();
+            return StageOutcome.Rejected(bbc.RejectionMessage, bbc.ContentKind);
+        }
+
+        var normalisedUrls = allUrls.Select(StagedSubmissionUrlNormaliser.Normalise).Distinct().ToArray();
+        StagedSubmission? existing = null;
+        foreach (var candidate in normalisedUrls)
+        {
+            existing = await FindActive(candidate, cancellationToken);
+            if (existing != null)
+            {
+                break;
+            }
+        }
+
+        // A preview looks past an existing item or a stored link, so it can still say what the link is.
+        if (existing != null && trace != null)
+        {
+            trace.Existing = existing;
+        }
+        else if (existing != null)
+        {
+            return string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
+                ? StageOutcome.AlreadyStaged(existing.Id, existing.Guess)
+                : StageOutcome.ByOther(existing.Id, existing.Guess);
+        }
+
+        // A promote only ever creates a pending item (#2019), so it stops at anything the catalogue already stores.
+        var promoting = source == StagedSubmissionSource.SignedOutQueue;
+        if (promoting)
+        {
+            // A promote and its preview write nothing to the catalogue, so lookups must not repair stored rows.
+            indexingContext = indexingContext with { SaveNothing = true };
+        }
+
+        if (promoting && await urlMembershipLookup.IsStored(url, cancellationToken))
+        {
+            if (trace == null)
+            {
+                return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
+            }
+
+            trace.Stored = true;
+        }
+
+        // Route and categorise once for an owner-routed submit (#1697). Only that submit takes its podcast from the
+        // owner route, so only that case passes the route on; every other submit routes and categorises in the submitter.
+        var ownerRouted = IsOwnerRouted(submitOptions);
+        EpisodeUrlRoute route;
+        CategorisedItem categorised;
+        try
+        {
+            route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
+            categorised = await urlCategoriser.Categorise(
+                ownerRouted ? route.Podcast : null,
+                url,
+                indexingContext,
+                submitOptions.MatchOtherServices,
+                submitOptions.PrefetchedMeta,
+                forceMetaExtract: submitOptions.RefreshMeta);
+        }
+        // A promoted link nobody can ever resolve is an answer, not a failure (#2066). Anything that might pass
+        // on a retry is left to fail.
+        catch (Exception ex) when (promoting && (ex is IUnresolvableLink ||
+                                   ex is EpisodeNotFoundException && SpotifyPodcastServiceMatcher.IsMatch(url)))
+        {
+            return StageOutcome.Rejected(ex is IUnresolvableLink link
+                ? link.UserMessage
+                : "Spotify has no episode at this link. It may have been removed.");
+        }
+
+        if (trace != null)
+        {
+            trace.Route = route;
+            trace.Categorised = categorised;
+        }
+
+        var precomputed = ownerRouted
+            ? new SubmitPrecomputed(
+                url,
+                indexingContext,
+                submitOptions.MatchOtherServices,
+                submitOptions.PrefetchedMeta,
+                submitOptions.RefreshMeta,
+                route,
+                categorised)
+            : null;
+        if (promoting && categorised.MatchingEpisode != null && trace == null)
+        {
+            // Before the gates: a language hold would otherwise stage an episode that is already stored.
+            return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
+        }
+
+        var signals = SubmitContentClassifier.FromSubmission(url, categorised);
+        var resolved = categorised.ResolvedNonPodcastServiceItem;
+
+        var publisherMatches = await PublisherMatchesNewsOrganisation(resolved?.Publisher, cancellationToken);
+        var evidence = new SubmitParentEvidence(
+            OwnerPodcast: route.Podcast,
+            OwnerParent: route.Parent,
+            ScrapedShowName: resolved?.ShowName,
+            Publisher: resolved?.Publisher,
+            StreamingService: resolved?.StreamingService,
+            OwnerTitle: route.Owner?.Ids.YouTubeChannelTitle);
+
+        var guess = SubmitContentClassifier.Guess(
+            new SubmitGuessEvidence(signals, OwnerKind(url, route), publisherMatches));
+        if (guess.Reject)
+        {
+            return StageOutcome.Rejected(guess.RejectionMessage);
+        }
+
+        var proposedParent = SubmitProposedParentResolver.Propose(
+            guess,
+            await WithNameMatches(evidence, guess, cancellationToken));
+
+        var planned = await urlSubmitter.Submit(
+            url,
+            indexingContext,
+            submitOptions with { PlanOnly = true, Precomputed = precomputed });
+        if (trace != null)
+        {
+            trace.Planned = planned;
+        }
+
+        if (planned.Rejected)
+        {
+            return StageOutcome.Rejected(planned.RejectionMessage);
+        }
+
+        var hasPlan = planned.Plan is { IsEmpty: false };
+        var hasGateHold = planned.LanguageHold != null || planned.IdentityHold != null;
+        if (mayNotPersist && planned.RequiresCurator)
+        {
+            return StageOutcome.Rejected(SupervisedNeedsCuratorMessage);
+        }
+
+        if (promoting || mayNotPersist)
+        {
+            // An enrich has a plan but changes a stored item, so the result state decides, not the plan.
+            var stored = planned;
+            if (planned.LanguageHold != null)
+            {
+                // A TV show or news parent gates the language before it matches its stored items, so look again without
+                // the gate (still plan-only) to see whether the link matches one on another platform.
+                stored = await urlSubmitter.Submit(
+                    url,
+                    indexingContext,
+                    submitOptions with { PlanOnly = true, Precomputed = precomputed, EnforceLanguageGate = false });
+            }
+
+            if (stored.EpisodeResult is SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists
+                || stored.PodcastResult == SubmitResultState.PodcastRemoved)
+            {
+                return promoting
+                    ? new StageOutcome(StageOutcomeKind.AlreadyInCatalogue)
+                    : StageOutcome.Rejected(SupervisedNotStagedMessage);
+            }
+
+            // No new item and no question to answer (a swallowed lookup error, or one that needs a curator): never
+            // reported as in the catalogue, so the queue row is kept.
+            if (!hasGateHold && (!hasPlan || planned.EpisodeResult != SubmitResultState.Created))
+            {
+                if (promoting)
+                {
+                    return StageOutcome.Rejected(NothingToStageMessage);
+                }
+
+                if (!hasPlan)
+                {
+                    return StageOutcome.Rejected(SupervisedNotStagedMessage);
+                }
+            }
+        }
+        else if (!hasPlan && !hasGateHold)
+        {
+            // Enrich, already-exists or removed: no plan, so the persisting submit runs as today.
+            return StageOutcome.Immediate(await urlSubmitter.Submit(
+                url,
+                indexingContext,
+                submitOptions with { PlanOnly = false, Precomputed = precomputed }));
+        }
+
+        var submission = new StagedSubmission
+        {
+            Id = Guid.NewGuid(),
+            State = StagedSubmissionState.Staged,
+            Source = source,
+            SubmittedUrl = url,
+            NormalisedUrls = normalisedUrls,
+            DiscoveryResultId = discoveryResultId,
+            Submitter = submitter,
+            Scraped = BuildScraped(planned, signals.MadeAsFilm),
+            Guess = ToGuess(guess),
+            ProposedParent = proposedParent is null ? null : ToParent(proposedParent),
+            Owner = ToOwner(route.Owner)
+        };
+        if (trace != null)
+        {
+            // A preview stops here: everything a promote decides is decided, and nothing has been written.
+            trace.WouldStage = submission;
+            return StageOutcome.Staged(submission.Id, submission.Guess);
+        }
+
+        // Atomic against a concurrent stage of the same link (#1698): claim every normalised URL with a conditional
+        // create, then look again. A call that lost the claim, or finds an active item now, returns that item.
+        if (!await claimStore.TryClaim(normalisedUrls, submission.Id, cancellationToken))
+        {
+            var outcome = await ExistingOrBusy(normalisedUrls, submitter, cancellationToken);
+            return promoting && outcome.Kind == StageOutcomeKind.Rejected
+                ? new StageOutcome(StageOutcomeKind.Busy, RejectionMessage: outcome.RejectionMessage)
+                : outcome;
+        }
+
+        try
+        {
+            var raced = await FindActiveAny(normalisedUrls, cancellationToken);
+            if (raced != null)
+            {
+                return OutcomeFor(raced, submitter);
+            }
+
+            await repository.Save(submission);
+            return StageOutcome.Staged(submission.Id, submission.Guess);
+        }
+        finally
+        {
+            // The claim is a lease around "look, then save", so it is released on every exit (best effort, never
+            // throws). After a successful save that is safe: the staged document is saved before the release, so a
+            // call that wins the claim afterwards finds it in its re-look, and a discard then re-stage is not
+            // refused for the rest of the lease.
+            await claimStore.Release(normalisedUrls, submission.Id, cancellationToken);
+        }
+    }
+
+    public Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default) =>
+        repository.GetById(id, cancellationToken);
+
+    public async Task<IReadOnlyList<StagedSubmission>> List(
+        StagedSubmissionState? state,
+        string? submitterSubject,
+        CancellationToken cancellationToken = default)
+    {
+        var items = new List<StagedSubmission>();
+        var source = (submitterSubject, state) switch
+        {
+            (not null, _) => repository.GetBySubmitter(submitterSubject),
+            (null, { } stateFilter) => repository.GetByState(stateFilter),
+            _ => repository.GetAll()
+        };
+        await foreach (var item in source.WithCancellation(cancellationToken))
+        {
+            if (state is null || item.State == state)
+            {
+                items.Add(item);
+            }
+        }
+
+        return items;
+    }
+
+    public async Task<DiscardOutcome> Discard(
+        Guid id, string reason, StagedSubmissionActor actor, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return DiscardOutcome.ReasonRequired;
+        }
+
+        var current = await repository.GetById(id, cancellationToken);
+        if (current is null)
+        {
+            return DiscardOutcome.NotFound;
+        }
+
+        if (string.IsNullOrWhiteSpace(actor.Subject) ||
+            (!actor.IsCurator && !string.Equals(current.Submitter.Subject, actor.Subject, StringComparison.Ordinal)))
+        {
+            // Another submitter's item is invisible to a non-curator, as on GET.
+            return DiscardOutcome.NotFound;
+        }
+
+        if (!StagedSubmissionTtl.IsActive(current.State))
+        {
+            return DiscardOutcome.AlreadyFinished;
+        }
+
+        if (current.ETag is null)
+        {
+            return DiscardOutcome.Conflict;
+        }
+
+        current.State = StagedSubmissionState.Discarded;
+        current.DiscardReason = reason.Trim();
+        current.DiscardedBy = actor.Subject;
+        var etag = await repository.TryReplace(current, current.ETag, cancellationToken);
+        return etag is null ? DiscardOutcome.Conflict : DiscardOutcome.Discarded;
+    }
+
+    /// <summary>
+    /// True when the submitter will route this link by its channel owner: no explicit podcast id, name or parent
+    /// target, and not a create-podcast submit. Mirrors the owner-routed branch of <c>UrlSubmitter</c> (#1697).
+    /// </summary>
+    private static bool IsOwnerRouted(SubmitOptions submitOptions) =>
+        !submitOptions.CreatePodcast
+        && submitOptions.PodcastId == null
+        && string.IsNullOrWhiteSpace(submitOptions.PodcastName)
+        && submitOptions.Parent == null;
+
+    private async Task<StageOutcome> ExistingOrBusy(
+        IReadOnlyCollection<string> normalisedUrls, StagedSubmissionSubmitter submitter, CancellationToken cancellationToken)
+    {
+        var existing = await FindActiveAny(normalisedUrls, cancellationToken);
+        return existing != null
+            ? OutcomeFor(existing, submitter)
+            : StageOutcome.Rejected("This link is claimed by another staging request, or one that finished moments ago; try again in a minute or two.");
+    }
+
+    private async Task<StagedSubmission?> FindActiveAny(
+        IReadOnlyCollection<string> normalisedUrls, CancellationToken cancellationToken)
+    {
+        foreach (var candidate in normalisedUrls)
+        {
+            var found = await FindActive(candidate, cancellationToken);
+            if (found != null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static StageOutcome OutcomeFor(StagedSubmission existing, StagedSubmissionSubmitter submitter) =>
+        string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
+            ? StageOutcome.AlreadyStaged(existing.Id, existing.Guess)
+            : StageOutcome.ByOther(existing.Id, existing.Guess);
+
+    private async Task<StagedSubmission?> FindActive(string normalised, CancellationToken cancellationToken)
+    {
+        await foreach (var active in repository.GetActiveByNormalisedUrl(normalised, cancellationToken))
+        {
+            return active;
+        }
+
+        return null;
+    }
+
+    private async Task<bool> PublisherMatchesNewsOrganisation(string? publisher, CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(publisher)
+        && (await PublisherNameAttachLookup.FindByName(newsOrganisations, publisher, cancellationToken)).Count > 0;
+
+    /// <summary>
+    /// Fills the by-name lists for the guessed kind, only when no owner has already decided the parent (the resolver
+    /// reads the owner first). The draft name is the one a new parent of that kind would get, so a parent that exists
+    /// only by that name is proposed as Existing, not New.
+    /// </summary>
+    private async Task<SubmitParentEvidence> WithNameMatches(
+        SubmitParentEvidence evidence,
+        SubmitGuess guess,
+        CancellationToken cancellationToken)
+    {
+        if (evidence.OwnerPodcast != null || evidence.OwnerParent != null)
+        {
+            return evidence;
+        }
+
+        var kind = guess.ContentKind switch
+        {
+            SubmitClassification.Episode => SubmitProposedParentKind.Podcast,
+            SubmitClassification.TvShowEpisode => SubmitProposedParentKind.TvShow,
+            SubmitClassification.NewsReport => SubmitProposedParentKind.NewsOrganisation,
+            _ => (SubmitProposedParentKind?)null
+        };
+        if (kind is null || SubmitProposedParentResolver.DraftName(kind.Value, evidence) is not { } name)
+        {
+            return evidence;
+        }
+
+        return kind.Value switch
+        {
+            SubmitProposedParentKind.Podcast => evidence with
+            {
+                PodcastsByName = await PodcastNameAttachLookup.FindByName(podcasts, name, cancellationToken)
+            },
+            SubmitProposedParentKind.TvShow => evidence with
+            {
+                TvShowsByName = await PublisherNameAttachLookup.FindByName(tvShows, name, cancellationToken)
+            },
+            _ => evidence with
+            {
+                NewsOrganisationsByName = await PublisherNameAttachLookup.FindByName(newsOrganisations, name, cancellationToken)
+            }
+        };
+    }
+
+    private static SubmitGuessOwner OwnerKind(Uri url, EpisodeUrlRoute route)
+    {
+        if (route.Parent is { } parent)
+        {
+            return parent.Kind switch
+            {
+                CatalogueParentKind.TvShow => SubmitGuessOwner.TvShow,
+                CatalogueParentKind.NewsOrganisation => SubmitGuessOwner.NewsOrganisation,
+                _ => SubmitGuessOwner.NewsShow
+            };
+        }
+
+        if (route.Podcast != null)
+        {
+            return SubmitGuessOwner.Podcast;
+        }
+
+        return EpisodeUrlRouter.IsPodcastPlatformUrl(url) ? SubmitGuessOwner.Unrecognised : SubmitGuessOwner.NotLooked;
+    }
+
+    private static StagedSubmissionScrapedItem BuildScraped(SubmitResult planned, bool madeAsFilm)
+    {
+        var scraped = new StagedSubmissionScrapedItem { MadeAsFilm = madeAsFilm };
+        var playable = planned.Plan?.Writes
+            .OfType<SubmitPlanSaveEpisode>()
+            .Select(write => (RedditPodcastPoster.Models.Catalogue.Playable)write.Episode)
+            .FirstOrDefault()
+            ?? planned.Plan?.Writes.OfType<SubmitPlanSavePlayable>().Select(write => write.Playable).FirstOrDefault();
+        if (playable != null)
+        {
+            scraped.Title = playable.Title;
+            scraped.Description = playable.Description;
+            scraped.Release = playable.ReleaseSort;
+            scraped.Duration = playable.Length > TimeSpan.Zero ? playable.Length : null;
+            scraped.Explicit = playable.Explicit;
+        }
+
+        if (planned.LanguageHold is { } languageHold)
+        {
+            scraped.Language = new StagedSubmissionLanguage
+            {
+                Detected = languageHold.Code,
+                Hold = new StagedSubmissionLanguageHold
+                {
+                    Code = languageHold.Code,
+                    Name = languageHold.Name,
+                    Signals = languageHold.Signals
+                        .Select(signal => new StagedSubmissionLanguageSignal
+                        {
+                            Field = signal.Field,
+                            Label = signal.Label,
+                            Excerpt = signal.Excerpt,
+                            Reason = signal.Reason
+                        })
+                        .ToArray()
+                }
+            };
+        }
+
+        if (planned.IdentityHold is { } identityHold)
+        {
+            scraped.Identity = new StagedSubmissionIdentity
+            {
+                Target = identityHold.Target,
+                Query = identityHold.Query,
+                Candidates = identityHold.Candidates
+                    .Select(candidate => new StagedSubmissionIdentityCandidate
+                    {
+                        Key = candidate.Key,
+                        Title = candidate.Title,
+                        Year = candidate.Year,
+                        Kind = candidate.Kind,
+                        Source = candidate.Source,
+                        TmdbId = candidate.TmdbId,
+                        TvdbId = candidate.TvdbId,
+                        PageUrl = candidate.PageUrl,
+                        ThumbnailUrl = candidate.ThumbnailUrl,
+                        Description = candidate.Description
+                    })
+                    .ToArray()
+            };
+        }
+
+        return scraped;
+    }
+
+    private static StagedSubmissionGuess ToGuess(SubmitGuess guess) => new()
+    {
+        Kind = ParseContentKind(guess.ContentKind),
+        Confidence = guess.Confidence switch
+        {
+            SubmitGuessConfidence.Low => StagedSubmissionConfidence.Low,
+            SubmitGuessConfidence.Medium => StagedSubmissionConfidence.Medium,
+            _ => StagedSubmissionConfidence.High
+        },
+        Reasons = guess.Reasons.ToArray(),
+        Alternatives = guess.Alternatives.Select(ParseContentKind).ToArray()
+    };
+
+    private static ContentKind ParseContentKind(string kind) => kind switch
+    {
+        SubmitClassification.TvShowEpisode => ContentKind.TvShowEpisode,
+        SubmitClassification.Film => ContentKind.Film,
+        SubmitClassification.NewsReport => ContentKind.NewsReport,
+        _ => ContentKind.Episode
+    };
+
+    private static StagedSubmissionParent ToParent(SubmitProposedParent proposed) => new()
+    {
+        Mode = proposed.Mode switch
+        {
+            SubmitProposedParentMode.Existing => StagedSubmissionParentMode.Existing,
+            SubmitProposedParentMode.New => StagedSubmissionParentMode.New,
+            _ => StagedSubmissionParentMode.Ambiguous
+        },
+        Kind = proposed.Kind switch
+        {
+            SubmitProposedParentKind.Podcast => StagedSubmissionParentKind.Podcast,
+            SubmitProposedParentKind.TvShow => StagedSubmissionParentKind.TvShow,
+            SubmitProposedParentKind.NewsOrganisation => StagedSubmissionParentKind.NewsOrganisation,
+            _ => StagedSubmissionParentKind.NewsShow
+        },
+        Id = proposed.Existing?.Id,
+        Name = proposed.Existing?.Name ?? proposed.DraftName,
+        Draft = proposed.Mode == SubmitProposedParentMode.New && proposed.DraftName is { } draftName
+            ? new StagedSubmissionParentDraft { Name = draftName }
+            : null,
+        CandidateIds = proposed.Mode == SubmitProposedParentMode.Ambiguous
+            ? proposed.Candidates.Select(candidate => candidate.Id).ToArray()
+            : null
+    };
+
+    private static StagedSubmissionOwner? ToOwner(EpisodeUrlOwner? owner)
+    {
+        if (owner is null)
+        {
+            return null;
+        }
+
+        var ids = owner.Ids;
+        if (ids.SpotifyShowId is null && ids.ApplePodcastId is null && ids.YouTubeChannelId is null)
+        {
+            return null;
+        }
+
+        return new StagedSubmissionOwner
+        {
+            SpotifyShowId = ids.SpotifyShowId,
+            ApplePodcastId = ids.ApplePodcastId,
+            YouTubeChannelId = ids.YouTubeChannelId,
+            Title = ids.YouTubeChannelTitle
+        };
+    }
+}

@@ -8,6 +8,7 @@ using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.DependencyInjection;
 using RedditPodcastPoster.Episodes.Logging;
 using RedditPodcastPoster.Episodes.Matching;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
@@ -27,6 +28,7 @@ using RedditPodcastPoster.PodcastServices.YouTube.Quota;
 using RedditPodcastPoster.Text.EliminationTerms;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Services;
+using RedditPodcastPoster.Persistence.Abstractions.Auditing;
 
 namespace RedditPodcastPoster.PodcastServices.Updaters;
 
@@ -42,10 +44,14 @@ public class PodcastUpdater(
     IYouTubeQuotaUsageTracker youTubeQuotaUsageTracker,
     IHeroEpisodePromoter heroEpisodePromoter,
     ICatalogueShowEpisodeCounts showEpisodeCounts,
+    ICatalogueLookupMisses lookupMisses,
+    IEpisodeLookupMissesStore episodeLookupMissesStore,
     IUrlMembershipLookup urlMembershipLookup,
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
-    ILogger<PodcastUpdater> logger)
+    TimeProvider timeProvider,
+    ILogger<PodcastUpdater> logger,
+    ILogger<HeroAutoPromote> heroLogger)
     : IPodcastUpdater
 {
     /// <summary>
@@ -54,7 +60,7 @@ public class PodcastUpdater(
     public const string CatalogueOwnedUrlSkippedMessagePrefix = "Indexer skipped catalogue-owned URL:";
 
     /// <summary>
-    /// Stable log prefix when the podcast row disappeared during this pass (CatalogueMigrate deleted it after the
+    /// Stable log prefix when the podcast row disappeared during this pass (a kind transfer deleted it after the
     /// pass had already read it). App Insights keys off it. <c>stage</c> is <c>save-episodes</c> or <c>save-podcast</c>.
     /// </summary>
     public const string PodcastGoneMessagePrefix = "IndexerPodcastGone";
@@ -65,6 +71,12 @@ public class PodcastUpdater(
         ServiceKeys.Spotify,
         ServiceKeys.Apple
     ];
+
+    /// <summary>
+    /// Stable log prefix when a backlog confirm indexes the preview's episodes instead of discovering (#1656 / #1655).
+    /// App Insights keys off it.
+    /// </summary>
+    public const string PreviewHandoffUsedMessagePrefix = "IndexerPreviewHandoffUsed";
 
     private const string SaveEpisodesStage = "save-episodes";
     private const string SavePodcastStage = "save-podcast";
@@ -82,78 +94,42 @@ public class PodcastUpdater(
         var knownSpotifyExpensiveQuery = podcast.HasExpensiveSpotifyEpisodesQuery();
         var knownYouTubeIndexingHints = podcast.YouTubeIndexingHints?.Copy();
         IList<Episode> episodes;
+        IList<Episode> fullScopeEpisodes;
+        // Discovery branch: Apple/Spotify enrichment membership frozen from the merge read before MergeInPlace.
+        IList<Episode>? episodesWithAssignedPlatformIds = null;
         EpisodeMergeResult mergeResult;
+        var additionalYouTubeChannelFlagsChanged = false;
         var youTubePublishingDelay = podcast.YouTubePublishingDelay();
 
-        if (!indexingContext.ReleasedSince.HasValue)
-        {
-            throw new InvalidOperationException($"Cannot index podcast with id '{podcast.Id}' without a released-since");
-        }
-
-        var releasedSince = indexingContext.ReleasedSince.Value;
-        if (podcast.ReleaseAuthority == Service.YouTube)
-        {
-            releasedSince += youTubePublishingDelay;
-        }
-
-        var repositoryReleasedSince = youTubePublishingDelay < TimeSpan.Zero
-            ? releasedSince
-            : releasedSince - youTubePublishingDelay;
+        var (releasedSince, repositoryReleasedSince) =
+            ReleaseWindow(podcast, indexingContext, youTubePublishingDelay);
 
         logger.LogInformation("'{method}': Podcast '{podcastName}' {nameOfEnrichOnly}= '{enrichOnly}'.", 
             nameof(Update), podcast.Name, nameof(enrichOnly), enrichOnly);
-        var cancellationToken = indexingContext.CancellationToken;
+        var cancellationToken = PodcastRunScope.Current.CancellationToken;
+        // Index miss memory (#1558): seed known rows from the EpisodeLookupMisses document for skip checks.
+        var existingMissDoc = await episodeLookupMissesStore.GetAsync(podcast.Id, cancellationToken);
+        lookupMisses.Seed(podcast.Id, existingMissDoc?.Misses);
+        var hadMissDocument = existingMissDoc != null;
+
         if (!enrichOnly)
         {
-            indexingContext.ReportStage("cosmos-read-episodes");
-            var releaseScopedEpisodes = await episodeRepository
-                .GetByPodcastId(podcast.Id, EpisodeCosmosFilters.ReleasedOnOrAfter(repositoryReleasedSince))
-                .ToListAsync(cancellationToken);
-
-            indexingContext.ReportStage("discover-episodes", $"stored-in-window={releaseScopedEpisodes.Count}");
-            var newEpisodes = await episodeProvider.GetEpisodes(podcast, releaseScopedEpisodes, indexingContext);
-            cancellationToken.ThrowIfCancellationRequested();
-            // Explicit podcast MinimumDuration always applies. Bypass only skips the global posting-criteria floor.
-            var bypassGlobalShortCheck = podcast.BypassShortEpisodeChecking == true;
-            var enforceMinimumDuration = podcast.MinimumDuration.HasValue || !bypassGlobalShortCheck;
-            logger.LogInformation(
-                "Podcast '{podcastName}' has enforceMinimumDuration= '{enforceMinimumDuration}' (bypassGlobalShortCheck= '{bypassGlobalShortCheck}', podcastMinimumDuration= '{podcastMinimumDuration}').",
-                podcast.Name,
-                enforceMinimumDuration,
-                bypassGlobalShortCheck,
-                podcast.MinimumDuration);
-            if (enforceMinimumDuration)
-            {
-                var threshold = podcast.MinimumDuration ?? _postingCriteria.MinimumDuration;
-                foreach (var newEpisode in newEpisodes)
-                {
-                    newEpisode.Ignored = newEpisode.Length < threshold;
-                }
-
-                logger.LogInformation("Podcast '{podcastName}' has SkipShortEpisodes= '{SkipShortEpisodes}'.",
-                    podcast.Name, indexingContext.SkipShortEpisodes);
-                // Podcast-level floor always drops under-duration episodes on index; otherwise honour SkipShortEpisodes.
-                if (indexingContext.SkipShortEpisodes || podcast.MinimumDuration.HasValue)
-                {
-                    RemoveIgnoredEpisodes(newEpisodes);
-                }
-            }
-
-            indexingContext.ReportStage("merge", $"discovered={newEpisodes.Count}");
-            episodes = await IncludePlatformIdentifiedEpisodesForMerge(podcast.Id, releaseScopedEpisodes, cancellationToken);
-            mergeResult = episodeMerger.MergeEpisodes(podcast, episodes, newEpisodes);
-            await DropAddedEpisodesOwnedByCatalogue(podcast, mergeResult, cancellationToken);
-
-            // Merge does not mutate `episodes`; new adds live only on mergeResult until saved. Include them
-            // before enrichment and elimination filtering so new episodes are not evaluated only on a later index pass.
-            episodes = episodes
-                .Concat(mergeResult.AddedEpisodes)
-                .Where(x => EpisodeInIndexingScope(x, podcast, youTubePublishingDelay, releasedSince))
-                .ToList();
+            var discovered = await DiscoverAndMerge(
+                podcast,
+                indexingContext,
+                releasedSince,
+                repositoryReleasedSince,
+                youTubePublishingDelay,
+                cancellationToken);
+            episodesWithAssignedPlatformIds = discovered.EpisodesWithAssignedPlatformIds;
+            episodes = discovered.Episodes;
+            fullScopeEpisodes = discovered.FullScopeEpisodes;
+            mergeResult = discovered.MergeResult;
+            additionalYouTubeChannelFlagsChanged = discovered.AdditionalYouTubeChannelFlagsChanged;
         }
         else
         {
-            indexingContext.ReportStage("cosmos-read-episodes");
+            PodcastRunScope.Current.ReportStage("cosmos-read-episodes");
             episodes = await episodeRepository
                 .GetByPodcastId(podcast.Id, EpisodeCosmosFilters.ReleasedOnOrAfter(repositoryReleasedSince))
                 .ToListAsync(cancellationToken);
@@ -167,6 +143,7 @@ public class PodcastUpdater(
                      string.IsNullOrWhiteSpace(EpisodeServicePresence.YouTubeEpisodeId(episode))) ||
                     (podcast.AppleId.HasValue && EpisodeServicePresence.AppleEpisodeId(episode) is null)
                 ).ToList();
+            fullScopeEpisodes = episodes;
             mergeResult = EpisodeMergeResult.Empty;
         }
 
@@ -178,17 +155,30 @@ public class PodcastUpdater(
             }
         }
 
-        indexingContext.ReportStage("cosmos-read-platform-identified");
-        var episodesWithAssignedPlatformIds = await episodeRepository
-            .GetByPodcastId(
-                podcast.Id,
-                x => (x.Ids != null && x.Ids.Apple != null && x.Ids.Apple > 0) ||
-                     (x.Ids != null && x.Ids.Spotify != null && x.Ids.Spotify != string.Empty))
-            .ToListAsync(cancellationToken);
-        var enrichmentEpisodeContext =
-            BuildEnrichmentEpisodeContext(episodes, episodesWithAssignedPlatformIds);
+        // IndexRemoved keeps a Removed parent in hourly Index; new playables stay Removed by default (#1606).
+        if (podcast.IsIndexRemoved())
+        {
+            foreach (var episode in mergeResult.AddedEpisodes)
+            {
+                episode.Removed = true;
+            }
+        }
 
-        indexingContext.ReportStage("enrich", $"episodes={episodes.Count}");
+        if (episodesWithAssignedPlatformIds == null)
+        {
+            PodcastRunScope.Current.ReportStage("cosmos-read-platform-identified");
+            episodesWithAssignedPlatformIds = await episodeRepository
+                .GetByPodcastId(
+                    podcast.Id,
+                    x => (x.Ids != null && x.Ids.Apple != null && x.Ids.Apple > 0) ||
+                         (x.Ids != null && x.Ids.Spotify != null && x.Ids.Spotify != string.Empty))
+                .ToListAsync(cancellationToken);
+        }
+
+        var enrichmentEpisodeContext =
+            BuildEnrichmentEpisodeContext(fullScopeEpisodes, episodesWithAssignedPlatformIds);
+
+        PodcastRunScope.Current.ReportStage("enrich", $"episodes={episodes.Count}");
         var enrichmentResult = await podcastServicesEpisodeEnricher.EnrichEpisodes(
             podcast, enrichmentEpisodeContext, episodes, indexingContext);
         // Past the budget, stop before any write; the next pass repeats the work. Each write below re-checks the token,
@@ -199,9 +189,9 @@ public class PodcastUpdater(
         var eliminationTerms = eliminationTermsProvider.GetEliminationTerms();
         var filterResult = podcastFilter.Filter(podcast, episodes, eliminationTerms.Terms);
 
-        indexingContext.ReportStage(SaveEpisodesStage,
+        PodcastRunScope.Current.ReportStage(SaveEpisodesStage,
             $"enriched={enrichmentResult.UpdatedEpisodes.Count} filtered={filterResult.FilteredEpisodes.Count} merged={mergeResult.MergedEpisodes.Count} added={mergeResult.AddedEpisodes.Count}");
-        // CatalogueMigrate deletes the source podcast after the move. A pass that read the row before that delete
+        // Kind transfer deletes the source podcast after the move. A pass that read the row before that delete
         // must not upsert it back, or save episodes under an id that no longer exists. One point-read (1 RU) before
         // the first write, and again before the podcast upsert.
         if (!await PodcastRowStillExists(podcast.Id, SaveEpisodesStage, cancellationToken))
@@ -237,6 +227,8 @@ public class PodcastUpdater(
         {
             // Save the in-place merged existing episodes
             cancellationToken.ThrowIfCancellationRequested();
+            using var actor = AuditActorAccessor.Refine(
+                AuditTaskNames.IndexerPodcastMerge, AuditTaskNames.IndexerEnrichment);
             await episodeRepository.Save(mergeResult.MergedEpisodes.Select(x => x.Existing));
         }
         
@@ -260,7 +252,7 @@ public class PodcastUpdater(
 
             if (podcast.AlwaysPromoteAsHero == true)
             {
-                var utcNow = DateTime.UtcNow;
+                var utcNow = timeProvider.GetUtcNow().UtcDateTime;
                 var cutoff = HeroAutoPromoteSelector.GetCutoff(utcNow);
                 var heroIds = new List<Guid>();
                 foreach (var added in mergeResult.AddedEpisodes)
@@ -269,8 +261,9 @@ public class PodcastUpdater(
                     if (skipReason != HeroAutoPromoteSkipReason.None)
                     {
                         HeroAutoPromoteLogger.LogSkipped(
-                            logger,
+                            heroLogger,
                             skipReason,
+                            EpisodeCreationSource.Indexer,
                             added.Id,
                             podcast.Id,
                             podcast.AlwaysPromoteAsHero,
@@ -288,7 +281,7 @@ public class PodcastUpdater(
                 if (heroIds.Count > 0)
                 {
                     HeroAutoPromoteLogger.LogAttempt(
-                        logger,
+                        heroLogger,
                         EpisodeCreationSource.Indexer,
                         podcast.Id,
                         heroIds);
@@ -342,6 +335,9 @@ public class PodcastUpdater(
         // A changed show size marks the podcast changed, so spotifyEpisodeCount / appleEpisodeCount stay fresh for the
         // episode lookup planner. A successful index pass saves the podcast anyway (LastIndexed), so this rarely adds a write.
         var showEpisodeCountsChanged = ApplyObservedShowEpisodeCounts(podcast);
+        // Index miss memory (#1558): apply recorded/cleared misses onto EpisodeLookupMisses (separate Cosmos write).
+        await PersistLookupMisses(
+            podcast.Id, fullScopeEpisodes.Select(x => x.Id), hadMissDocument, cancellationToken);
 
         // The YouTube handler refreshes the hints after a full walk or uploads check; a bypassed pass still saves them.
         // A pass where an episode failed to merge keeps the previous hints, so the next pass offers that episode again
@@ -375,11 +371,12 @@ public class PodcastUpdater(
                              discoveredYouTubeExpensiveQuery || clearedYouTubeExpensiveQuery ||
                              discoveredYouTubeChannelSearchForbidden ||
                              discoveredSpotifyExpensiveQuery || clearedSpotifyExpensiveQuery ||
-                             showEpisodeCountsChanged || youTubeIndexingHintsChanged;
+                             showEpisodeCountsChanged || youTubeIndexingHintsChanged ||
+                             additionalYouTubeChannelFlagsChanged;
 
         if (indexSucceeded)
         {
-            podcast.LastIndexed = DateTime.UtcNow;
+            podcast.LastIndexed = timeProvider.GetUtcNow().UtcDateTime;
             podcastChanged = true;
         }
 
@@ -404,7 +401,7 @@ public class PodcastUpdater(
                 }
             }
 
-            indexingContext.ReportStage(SavePodcastStage);
+            PodcastRunScope.Current.ReportStage(SavePodcastStage);
             cancellationToken.ThrowIfCancellationRequested();
             if (await PodcastRowStillExists(podcast.Id, SavePodcastStage, cancellationToken))
             {
@@ -426,6 +423,369 @@ public class PodcastUpdater(
             enrichmentResult,
             spotifyBypassed,
             youTubeBypassed);
+    }
+
+    /// <summary>
+    /// Dry run of a full <see cref="Update"/> pass (cultpodcasts/RedditPodcastPoster#1433): same discovery, short-episode
+    /// floor, merge and catalogue-ownership drop as <see cref="Update"/> (one shared <see cref="DiscoverAndMerge"/>), then
+    /// the elimination terms a real pass would apply to what it adds. Nothing is saved: no episodes, no podcast row, no
+    /// hero promotion and no YouTube quota record. In-memory mutations of the loaded podcast are discarded with it.
+    /// </summary>
+    public async Task<IndexPreviewResult> Preview(Podcast podcast, IndexingContext indexingContext)
+    {
+        EpisodeLookupUseCases.ForIndex(indexingContext);
+        var youTubePublishingDelay = podcast.YouTubePublishingDelay();
+        var (releasedSince, repositoryReleasedSince) =
+            ReleaseWindow(podcast, indexingContext, youTubePublishingDelay);
+
+        logger.LogInformation("'{method}': Podcast '{podcastName}' dry run.", nameof(Preview), podcast.Name);
+        var cancellationToken = PodcastRunScope.Current.CancellationToken;
+        var discovered = await DiscoverAndMerge(
+            podcast,
+            indexingContext,
+            releasedSince,
+            repositoryReleasedSince,
+            youTubePublishingDelay,
+            cancellationToken);
+
+        var added = discovered.MergeResult.AddedEpisodes;
+        var merged = discovered.MergeResult.MergedEpisodes.Select(x => x.NewDetails).ToList();
+        if (podcast.HasIgnoreAllEpisodes())
+        {
+            foreach (var episode in added)
+            {
+                episode.Ignored = true;
+            }
+        }
+
+        // IndexRemoved keeps a Removed parent in hourly Index; new playables stay Removed by default (#1606).
+        if (podcast.IsIndexRemoved())
+        {
+            foreach (var episode in added)
+            {
+                episode.Removed = true;
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var eliminationTermsProvider = await eliminationTermsProviderInstance.GetAsync();
+        var eliminationTerms = eliminationTermsProvider.GetEliminationTerms();
+        var filterResult = podcastFilter.Filter(podcast, added, eliminationTerms.Terms);
+        var removedIds = filterResult.FilteredEpisodes.Select(x => x.Episode.Id).ToHashSet();
+        var wouldAdd = added.Where(x => !removedIds.Contains(x.Id)).ToList();
+        var newEpisodeCount = wouldAdd.Count;
+        var ignoredEpisodeCount = wouldAdd.Count(x => x.Ignored);
+
+        // Clear preview-only and in-place flags (IgnoreAllEpisodes, IndexRemoved, short-episode check, and
+        // elimination filter) on every handed-off episode, and include cross-platform merge candidates so confirm
+        // evaluates current podcast settings and reproduces both additions and cross-platform merges cleanly.
+        var handoffEpisodes = added.Concat(merged).ToList();
+        foreach (var episode in handoffEpisodes)
+        {
+            episode.Ignored = false;
+            episode.Removed = false;
+        }
+
+        return new IndexPreviewResult(newEpisodeCount, ignoredEpisodeCount, handoffEpisodes);
+    }
+
+    private static (DateTime ReleasedSince, DateTime RepositoryReleasedSince) ReleaseWindow(
+        Podcast podcast,
+        IndexingContext indexingContext,
+        TimeSpan youTubePublishingDelay)
+    {
+        if (!indexingContext.ReleasedSince.HasValue)
+        {
+            throw new InvalidOperationException($"Cannot index podcast with id '{podcast.Id}' without a released-since");
+        }
+
+        var releasedSince = indexingContext.ReleasedSince.Value;
+        if (podcast.ReleaseAuthority == Service.YouTube)
+        {
+            releasedSince += youTubePublishingDelay;
+        }
+
+        var repositoryReleasedSince = youTubePublishingDelay < TimeSpan.Zero
+            ? releasedSince
+            : releasedSince - youTubePublishingDelay;
+        return (releasedSince, repositoryReleasedSince);
+    }
+
+    private sealed record DiscoveredAndMerged(
+        IList<Episode> Episodes,
+        IList<Episode> FullScopeEpisodes,
+        IList<Episode> EpisodesWithAssignedPlatformIds,
+        EpisodeMergeResult MergeResult,
+        bool AdditionalYouTubeChannelFlagsChanged);
+
+    /// <summary>
+    /// App Insights search key for one additional YouTube channel's discovery line on a podcast (#1615).
+    /// </summary>
+    public const string AdditionalYouTubeChannelMessagePrefix = "IndexerPodcastAdditionalYouTubeChannel";
+
+    /// <summary>
+    /// The read-only front half of a full pass, shared by <see cref="Update"/> and <see cref="Preview"/>: read stored
+    /// episodes in the window, discover (main channel plus <see cref="Podcast.AdditionalYouTubeChannels"/>), apply the
+    /// short-episode floor, merge, and drop catalogue-owned URLs.
+    /// </summary>
+    private async Task<DiscoveredAndMerged> DiscoverAndMerge(
+        Podcast podcast,
+        IndexingContext indexingContext,
+        DateTime releasedSince,
+        DateTime repositoryReleasedSince,
+        TimeSpan youTubePublishingDelay,
+        CancellationToken cancellationToken)
+    {
+        PodcastRunScope.Current.ReportStage("cosmos-read-episodes");
+        var releaseScopedEpisodes = await episodeRepository
+            .GetByPodcastId(podcast.Id, EpisodeCosmosFilters.ReleasedOnOrAfter(repositoryReleasedSince))
+            .ToListAsync(cancellationToken);
+
+        IList<Episode> newEpisodes;
+        AdditionalYouTubeChannelsDiscovery additionalDiscovery;
+        if (indexingContext.PreviewedEpisodes is { } previewed)
+        {
+            // Backlog confirm (#1656 / #1655): the preview already walked the catalogue and found these. Merge exactly
+            // that set; the merge below still matches each against what is stored now, so an episode the hourly
+            // indexer saved since the preview is merged, not duplicated. Episodes published after the preview are not
+            // here by design: the next hourly run discovers them.
+            PodcastRunScope.Current.ReportStage(
+                "previewed-episodes", $"stored-in-window={releaseScopedEpisodes.Count} previewed={previewed.Count}");
+            logger.LogWarning(
+                "{Prefix} podcast-id='{PodcastId}' podcast-name='{PodcastName}' previewed-episodes='{PreviewedEpisodes}' stored-in-window='{StoredInWindow}'; discovery walk skipped.",
+                PreviewHandoffUsedMessagePrefix, podcast.Id, podcast.Name, previewed.Count,
+                releaseScopedEpisodes.Count);
+            newEpisodes = previewed.ToList();
+            additionalDiscovery = new AdditionalYouTubeChannelsDiscovery(newEpisodes, false);
+        }
+        else
+        {
+            PodcastRunScope.Current.ReportStage("discover-episodes", $"stored-in-window={releaseScopedEpisodes.Count}");
+            newEpisodes = await episodeProvider.GetEpisodes(podcast, releaseScopedEpisodes, indexingContext);
+            cancellationToken.ThrowIfCancellationRequested();
+            additionalDiscovery = await DiscoverAdditionalYouTubeChannels(
+                podcast, releaseScopedEpisodes, newEpisodes, indexingContext, cancellationToken);
+            newEpisodes = additionalDiscovery.Episodes;
+        }
+
+        // Explicit podcast MinimumDuration always applies. Bypass only skips the global posting-criteria floor.
+        var bypassGlobalShortCheck = podcast.BypassShortEpisodeChecking == true;
+        var enforceMinimumDuration = podcast.MinimumDuration.HasValue || !bypassGlobalShortCheck;
+        logger.LogInformation(
+            "Podcast '{podcastName}' has enforceMinimumDuration= '{enforceMinimumDuration}' (bypassGlobalShortCheck= '{bypassGlobalShortCheck}', podcastMinimumDuration= '{podcastMinimumDuration}').",
+            podcast.Name,
+            enforceMinimumDuration,
+            bypassGlobalShortCheck,
+            podcast.MinimumDuration);
+        if (enforceMinimumDuration)
+        {
+            var threshold = podcast.MinimumDuration ?? _postingCriteria.MinimumDuration;
+            foreach (var newEpisode in newEpisodes)
+            {
+                newEpisode.Ignored = newEpisode.Length < threshold;
+            }
+
+            logger.LogInformation("Podcast '{podcastName}' has SkipShortEpisodes= '{SkipShortEpisodes}'.",
+                podcast.Name, indexingContext.SkipShortEpisodes);
+            // Podcast-level floor always drops under-duration episodes on index; otherwise honour SkipShortEpisodes.
+            if (indexingContext.SkipShortEpisodes || podcast.MinimumDuration.HasValue)
+            {
+                RemoveIgnoredEpisodes(newEpisodes);
+            }
+        }
+
+        PodcastRunScope.Current.ReportStage("merge", $"discovered={newEpisodes.Count}");
+        var (mergeEpisodes, platformIdentified) =
+            await IncludePlatformIdentifiedEpisodesForMerge(podcast.Id, releaseScopedEpisodes, cancellationToken);
+        // Freeze Apple/Spotify membership before MergeInPlace mutates shared Episode refs from the merge read.
+        // Filtering after merge would widen enrichment vs the old Cosmos re-read of unsaved documents.
+        var episodesWithAssignedPlatformIds = platformIdentified.Where(HasAppleOrSpotifyId).ToList();
+        var mergeResult = episodeMerger.MergeEpisodes(podcast, mergeEpisodes, newEpisodes);
+        // Channel-wide main and additional passes defer to playlist-scoped sibling podcasts on that channel (#1615 / #1370).
+        await ExcludeSiblingPodcastVideos(
+            podcast, podcast.YouTubeChannelId, podcast.YouTubePlaylistId, mergeResult.AddedEpisodes,
+            repositoryReleasedSince, cancellationToken);
+        foreach (var additionalChannel in podcast.AdditionalYouTubeChannels ?? [])
+        {
+            await ExcludeSiblingPodcastVideos(
+                podcast, additionalChannel.YouTubeChannelId, additionalChannel.YouTubePlaylistId,
+                mergeResult.AddedEpisodes, repositoryReleasedSince, cancellationToken);
+        }
+
+        await DropAddedEpisodesOwnedByCatalogue(podcast, mergeResult, cancellationToken);
+
+        // Merge does not change `episodes` list membership, but MergeInPlace mutates existing Episode
+        // objects (fill-missing Apple/Spotify/YouTube). New adds live only on mergeResult until saved.
+        // Include them before enrichment and elimination filtering so new episodes are not evaluated
+        // only on a later index pass.
+        var fullScopeEpisodes = mergeEpisodes
+            .Concat(mergeResult.AddedEpisodes)
+            .Where(x => EpisodeInIndexingScope(x, podcast, youTubePublishingDelay, releasedSince))
+            .ToList();
+
+        // On a backlog confirm (#1656 preview-backed, #1661 any backlog confirm incl. a direct walk), scope enrichment
+        // and elimination filtering to the episodes this pass added or merged so the confirm does not re-enrich the
+        // entire stored back catalogue (ReleasedSince = epoch puts all of it in window) inside the on-demand budget.
+        // Hourly / hub Index / Index CLI never set the backlog policy and keep the full in-window set.
+        var episodes = !indexingContext.ScopesEnrichmentToAddedAndMerged
+            ? fullScopeEpisodes
+            : mergeResult.AddedEpisodes
+                .Concat(mergeResult.MergedEpisodes.Select(x => x.Existing))
+                .Where(x => EpisodeInIndexingScope(x, podcast, youTubePublishingDelay, releasedSince))
+                .DistinctBy(x => x.Id)
+                .ToList();
+
+        return new DiscoveredAndMerged(
+            episodes, fullScopeEpisodes, episodesWithAssignedPlatformIds, mergeResult,
+            additionalDiscovery.FlagsChanged);
+    }
+
+    /// <summary>
+    /// Multi-channel podcasts (#1615): after the main discovery, each additional channel is discovered as a whole
+    /// channel or through its own optional playlist via a YouTube-only transient podcast. Videos join this pass's
+    /// discovered list (de-duplicated by YouTube id). Per-channel indexer flags are copied back onto the entry so the
+    /// podcast save persists them. A pass that skips YouTube skips these channels too.
+    /// </summary>
+    private async Task<AdditionalYouTubeChannelsDiscovery> DiscoverAdditionalYouTubeChannels(
+        Podcast podcast,
+        IReadOnlyList<Episode> existing,
+        IList<Episode> discovered,
+        IndexingContext indexingContext,
+        CancellationToken cancellationToken)
+    {
+        var additionalChannels = (podcast.AdditionalYouTubeChannels ?? [])
+            .Where(channel => !string.Equals(
+                channel.YouTubeChannelId, podcast.YouTubeChannelId, StringComparison.Ordinal))
+            .ToList();
+        if (additionalChannels.Count == 0 || indexingContext.SkipYouTubeUrlResolving)
+        {
+            return new AdditionalYouTubeChannelsDiscovery(discovered, false);
+        }
+
+        var combined = new List<Episode>(discovered);
+        var flagsChanged = false;
+        var discoveredYouTubeIds = combined
+            .Select(EpisodeServicePresence.YouTubeEpisodeId)
+            .Where(id => id != null)
+            .ToHashSet();
+        foreach (var channel in additionalChannels)
+        {
+            var channelId = channel.YouTubeChannelId;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (indexingContext.SkipYouTubeUrlResolving)
+            {
+                break;
+            }
+
+            PodcastRunScope.Current.ReportStage("discover-additional-youtube-channel", $"channel={channelId}");
+            var transient = podcast.ToTransientPodcastForAdditionalYouTubeChannel(channelId);
+            var found = await episodeProvider.GetEpisodes(transient, existing, indexingContext);
+            var added = 0;
+            foreach (var episode in found)
+            {
+                if (EpisodeServicePresence.YouTubeEpisodeId(episode) is { } youTubeId &&
+                    !discoveredYouTubeIds.Add(youTubeId))
+                {
+                    continue;
+                }
+
+                combined.Add(episode);
+                added++;
+            }
+
+            logger.LogInformation(
+                "{Prefix} podcast-id='{PodcastId}' name='{PodcastName}' channel='{ChannelId}' playlist='{PlaylistId}' discovered='{Discovered}' added='{Added}'.",
+                AdditionalYouTubeChannelMessagePrefix, podcast.Id, podcast.Name, channelId,
+                channel.YouTubePlaylistId ?? string.Empty, found.Count, added);
+            flagsChanged |= CaptureAdditionalChannelFlags(podcast, channel, transient);
+        }
+
+        return new AdditionalYouTubeChannelsDiscovery(combined, flagsChanged);
+    }
+
+    private bool CaptureAdditionalChannelFlags(
+        Podcast podcast, AdditionalYouTubeChannel channel, Podcast transient)
+    {
+        if (channel.YouTubeChannelSearchForbidden == transient.YouTubeChannelSearchForbidden &&
+            channel.YouTubePlaylistQueryIsExpensive == transient.YouTubePlaylistQueryIsExpensive)
+        {
+            return false;
+        }
+
+        logger.LogInformation(
+            "{Prefix} podcast-id='{PodcastId}' name='{PodcastName}' channel='{ChannelId}' youtube-channel-search-forbidden='{SearchForbidden}' youtube-playlist-query-is-expensive='{PlaylistExpensive}'; stored for this channel.",
+            AdditionalYouTubeChannelMessagePrefix, podcast.Id, podcast.Name, channel.YouTubeChannelId,
+            transient.YouTubeChannelSearchForbidden, transient.YouTubePlaylistQueryIsExpensive);
+        channel.YouTubeChannelSearchForbidden = transient.YouTubeChannelSearchForbidden;
+        channel.YouTubePlaylistQueryIsExpensive = transient.YouTubePlaylistQueryIsExpensive;
+        return true;
+    }
+
+    private sealed record AdditionalYouTubeChannelsDiscovery(IList<Episode> Episodes, bool FlagsChanged);
+
+    /// <summary>
+    /// When this podcast indexes a whole YouTube channel (main or additional), videos already held by a
+    /// playlist-scoped sibling podcast on that channel stay with the sibling (#1615 / #1370 parity with
+    /// <c>CatalogueParentsUpdater.ExcludeSiblingPodcastVideos</c>). Playlist-scoped passes skip the check.
+    /// </summary>
+    private async Task ExcludeSiblingPodcastVideos(
+        Podcast self,
+        string? channelId,
+        string? playlistId,
+        IList<Episode> added,
+        DateTime releasedSince,
+        CancellationToken cancellationToken)
+    {
+        var addedYouTubeIds = added
+            .Select(EpisodeServicePresence.YouTubeEpisodeId)
+            .Where(id => id != null)
+            .ToHashSet();
+        if (string.IsNullOrWhiteSpace(channelId) || !string.IsNullOrWhiteSpace(playlistId) ||
+            addedYouTubeIds.Count == 0)
+        {
+            return;
+        }
+
+        var siblings = (await podcastRepository
+                .GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channelId))
+                .ToListAsync(cancellationToken))
+            .Where(p => p.Id != self.Id &&
+                        !string.IsNullOrWhiteSpace(CatalogueParentYouTubeChannels.Of(p).PlaylistIdOn(channelId)))
+            .ToList();
+        if (siblings.Count == 0)
+        {
+            return;
+        }
+
+        var held = new HashSet<string>();
+        foreach (var sibling in siblings)
+        {
+            await foreach (var episode in episodeRepository.GetByPodcastId(
+                               sibling.Id, EpisodeCosmosFilters.ReleasedOnOrAfter(releasedSince))
+                               .WithCancellation(cancellationToken))
+            {
+                if (EpisodeServicePresence.YouTubeEpisodeId(episode) is { } id && addedYouTubeIds.Contains(id))
+                {
+                    held.Add(id);
+                }
+            }
+        }
+
+        if (held.Count == 0)
+        {
+            return;
+        }
+
+        logger.LogInformation(
+            "Podcast '{PodcastName}' ({PodcastId}): skipped {Count} video(s) already held by playlist-scoped sibling podcast(s) {PodcastIds} on channel '{ChannelId}'.",
+            self.Name, self.Id, held.Count, string.Join(", ", siblings.Select(x => x.Id)), channelId);
+        for (var i = added.Count - 1; i >= 0; i--)
+        {
+            if (EpisodeServicePresence.YouTubeEpisodeId(added[i]) is { } id && held.Contains(id))
+            {
+                added.RemoveAt(i);
+            }
+        }
     }
 
     private async Task DropAddedEpisodesOwnedByCatalogue(
@@ -488,7 +848,7 @@ public class PodcastUpdater(
 
     /// <summary>
     /// Point-reads the podcast. When the row is gone, logs <see cref="PodcastGoneMessagePrefix"/> and reports whether
-    /// a TvShow or NewsOrganisation now has the same id (the CatalogueMigrate destination).
+    /// a TvShow or NewsOrganisation now has the same id (the kind-transfer destination).
     /// </summary>
     private async Task<bool> PodcastRowStillExists(Guid podcastId, string stage, CancellationToken cancellationToken)
     {
@@ -566,10 +926,19 @@ public class PodcastUpdater(
         await youTubeQuotaUsageTracker.RecordPodcastNotIndexedDueToQuotaAsync();
     }
 
-    private async Task<IList<Episode>> IncludePlatformIdentifiedEpisodesForMerge(
-        Guid podcastId,
-        IList<Episode> releaseScopedEpisodes,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// The in-memory equivalent of the Cosmos predicate for episodes that carry an Apple or Spotify id.
+    /// Must stay identical to the predicate used on the enrich-only branch.
+    /// </summary>
+    private static bool HasAppleOrSpotifyId(Episode episode) =>
+        episode.Ids is { } ids &&
+        (ids.Apple is > 0 || !string.IsNullOrEmpty(ids.Spotify));
+
+    private async Task<(IList<Episode> Episodes, IList<Episode> PlatformIdentified)>
+        IncludePlatformIdentifiedEpisodesForMerge(
+            Guid podcastId,
+            IList<Episode> releaseScopedEpisodes,
+            CancellationToken cancellationToken)
     {
         var platformIdentifiedEpisodes = await episodeRepository
             .GetByPodcastId(
@@ -582,13 +951,14 @@ public class PodcastUpdater(
 
         if (platformIdentifiedEpisodes.Count == 0)
         {
-            return releaseScopedEpisodes;
+            return (releaseScopedEpisodes, platformIdentifiedEpisodes);
         }
 
         var knownIds = releaseScopedEpisodes.Select(x => x.Id).ToHashSet();
-        return releaseScopedEpisodes
+        var merged = releaseScopedEpisodes
             .Concat(platformIdentifiedEpisodes.Where(x => !knownIds.Contains(x.Id)))
             .ToList();
+        return (merged, platformIdentifiedEpisodes);
     }
 
     private static IList<Episode> BuildEnrichmentEpisodeContext(
@@ -612,7 +982,7 @@ public class PodcastUpdater(
         return context;
     }
 
-    private static bool EpisodeInIndexingScope(
+    private bool EpisodeInIndexingScope(
         Episode episode,
         Podcast podcast,
         TimeSpan youTubePublishingDelay,
@@ -626,7 +996,7 @@ public class PodcastUpdater(
         return ReduceToSinceIncorporatingPublishDelay(episode, youTubePublishingDelay, releasedSince);
     }
 
-    private static bool ReduceToSinceIncorporatingPublishDelay(
+    private bool ReduceToSinceIncorporatingPublishDelay(
         Episode episode,
         TimeSpan youTubePublishingDelay,
         DateTime releasedSince)
@@ -634,7 +1004,7 @@ public class PodcastUpdater(
         var cutoff = episode.ReleaseUtc + youTubePublishingDelay;
         if (youTubePublishingDelay < TimeSpan.Zero)
         {
-            var hasReleasedOnYouTube = DateTime.UtcNow >= cutoff;
+            var hasReleasedOnYouTube = timeProvider.GetUtcNow().UtcDateTime >= cutoff;
             return episode.ReleaseUtc >= releasedSince && hasReleasedOnYouTube;
         }
 
@@ -686,4 +1056,93 @@ public class PodcastUpdater(
 
         return changed;
     }
+
+    /// <summary>
+    /// Applies Index miss-memory mutations onto the podcast's <see cref="EpisodeLookupMisses"/> document, drops
+    /// entries whose episode left this pass's enrichment scope, and caps at 50 newest by
+    /// <see cref="EpisodeLookupMiss.LastFullAttemptUtc"/>. Upserts when non-empty; deletes when empty (#1558).
+    /// Separate from the podcast save.
+    /// </summary>
+    private async Task PersistLookupMisses(
+        Guid podcastId,
+        IEnumerable<Guid> enrichmentScopeEpisodeIds,
+        bool hadMissDocument,
+        CancellationToken cancellationToken)
+    {
+        const int maxMisses = 50;
+        var list = lookupMisses.GetKnown(podcastId).Select(CloneMiss).ToList();
+        var changed = false;
+
+        if (lookupMisses.TryGetChanges(podcastId, out var mutations))
+        {
+            foreach (var mutation in mutations)
+            {
+                list.RemoveAll(m =>
+                    m.EpisodeId == mutation.EpisodeId &&
+                    m.Platform == mutation.Platform);
+                if (!mutation.Clear)
+                {
+                    list.Add(new EpisodeLookupMiss
+                    {
+                        EpisodeId = mutation.EpisodeId,
+                        Platform = mutation.Platform,
+                        NewestCatalogueId = mutation.NewestCatalogueId,
+                        ShowTotal = mutation.ShowTotal,
+                        LastFullAttemptUtc = mutation.LastFullAttemptUtc ?? timeProvider.GetUtcNow().UtcDateTime
+                    });
+                }
+
+                changed = true;
+            }
+        }
+
+        var inScope = enrichmentScopeEpisodeIds as HashSet<Guid> ?? enrichmentScopeEpisodeIds.ToHashSet();
+        var pruned = list.Where(m => inScope.Contains(m.EpisodeId)).ToList();
+        if (pruned.Count != list.Count)
+        {
+            changed = true;
+        }
+
+        if (pruned.Count > maxMisses)
+        {
+            pruned = pruned
+                .OrderByDescending(m => m.LastFullAttemptUtc)
+                .Take(maxMisses)
+                .ToList();
+            changed = true;
+        }
+
+        if (!changed)
+        {
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (pruned.Count == 0)
+        {
+            if (hadMissDocument)
+            {
+                await episodeLookupMissesStore.DeleteAsync(podcastId, cancellationToken);
+            }
+
+            return;
+        }
+
+        await episodeLookupMissesStore.UpsertAsync(
+            new EpisodeLookupMisses
+            {
+                Id = podcastId,
+                Misses = pruned
+            },
+            cancellationToken);
+    }
+
+    private static EpisodeLookupMiss CloneMiss(EpisodeLookupMiss miss) => new()
+    {
+        EpisodeId = miss.EpisodeId,
+        Platform = miss.Platform,
+        NewestCatalogueId = miss.NewestCatalogueId,
+        ShowTotal = miss.ShowTotal,
+        LastFullAttemptUtc = miss.LastFullAttemptUtc
+    };
 }

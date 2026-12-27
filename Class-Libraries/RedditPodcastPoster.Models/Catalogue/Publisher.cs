@@ -40,6 +40,16 @@ public abstract class Publisher : CosmosSelector, IPublicEntity
     [JsonPropertyOrder(25)]
     public bool? Removed { get; set; }
 
+    /// <summary>
+    /// When true with <see cref="Removed"/>, hourly Index still includes this parent (#1606).
+    /// Null/false = removed parents stay out of <c>IndexIdProvider</c> / catalogue-parent id lists.
+    /// Omitted from Cosmos JSON when null/false.
+    /// </summary>
+    [JsonPropertyName("indexRemoved")]
+    [JsonPropertyOrder(26)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IndexRemoved { get; set; }
+
     /// <summary>Network / label / brand attribution (JSON <c>publisher</c>).</summary>
     [JsonPropertyName("publisher")]
     [JsonPropertyOrder(30)]
@@ -82,4 +92,7 @@ public abstract class Publisher : CosmosSelector, IPublicEntity
     public string[]? KnownTerms { get; set; }
 
     public bool IsRemoved() => Removed == true;
+
+    /// <summary>True when a removed parent should still be hourly-indexed (#1606).</summary>
+    public bool IsIndexRemoved() => IndexRemoved == true;
 }

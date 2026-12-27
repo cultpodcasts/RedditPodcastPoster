@@ -242,7 +242,11 @@ public sealed partial class TheTvdbClient(
             parentSeriesTmdbId,
             ReadTmdbTitleId(episode.RemoteIds),
             EpisodeUrl(seriesSlug, episode.Id),
-            ImdbUrl(imdbId));
+            ImdbUrl(imdbId),
+            DateOnly.TryParseExact(episode.Aired, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var airDate)
+                ? airDate
+                : null);
     }
 
     /// <summary>

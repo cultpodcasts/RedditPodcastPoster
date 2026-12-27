@@ -20,6 +20,12 @@ public sealed record CatalogueLookup(
     TimeSpan? YouTubePublishingDelay = null,
     string? DescriptionRegex = null)
 {
+    /// <summary>
+    /// The podcast's <c>episodeMatchRegex</c> (#1675). When it extracts an <c>episodematch</c> from both titles, a different
+    /// number is a different episode; the catalogue matcher drops those candidates.
+    /// </summary>
+    public string? EpisodeMatchRegex { get; init; }
+
     /// <summary>Use-case doing the lookup (from <c>IndexingContext.LookupFlow</c>).</summary>
     public EpisodeLookupFlow Flow { get; init; } = EpisodeLookupFlow.Submit;
 
@@ -38,6 +44,22 @@ public sealed record CatalogueLookup(
     /// the video still counts as same-day when the delay pushes the expected audio release across midnight.
     /// </summary>
     public DateTime? YouTubePublished { get; init; }
+
+    /// <summary>
+    /// Podcast id for Index miss memory (#1558). Required with <see cref="EpisodeId"/> to record or clear a miss.
+    /// </summary>
+    public Guid? PodcastId { get; init; }
+
+    /// <summary>
+    /// Episode id for Index miss memory (#1558). Submit/discovery/enrich leave this null so misses are never skipped.
+    /// </summary>
+    public Guid? EpisodeId { get; init; }
+
+    /// <summary>
+    /// Remembered Index misses from the podcast's <see cref="EpisodeLookupMisses"/> document for the fingerprint
+    /// skip check (#1558).
+    /// </summary>
+    public IReadOnlyList<EpisodeLookupMiss>? KnownMisses { get; init; }
 
     /// <summary>
     /// Duration-aware matching applies when the probe has a length and comes from YouTube

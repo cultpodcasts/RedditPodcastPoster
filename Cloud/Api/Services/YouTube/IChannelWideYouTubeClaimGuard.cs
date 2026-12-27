@@ -9,7 +9,8 @@ public enum ChannelWideYouTubeClaimKind
 {
     Podcast,
     NewsOrganisation,
-    TvShow
+    TvShow,
+    NewsShow
 }
 
 /// <summary>
@@ -44,6 +45,16 @@ public interface IChannelWideYouTubeClaimGuard
         string? projectedPlaylistId,
         bool projectedRemoved,
         CancellationToken cancellationToken = default);
+
+    Task<ChannelWideYouTubeClaimConflict?> Check(
+        Guid entityId,
+        ChannelWideYouTubeClaimKind kind,
+        string? projectedChannelId,
+        string? projectedPlaylistId,
+        bool projectedRemoved,
+        IReadOnlySet<Guid> excludedEntityIds,
+        CancellationToken cancellationToken = default) =>
+        Check(entityId, kind, projectedChannelId, projectedPlaylistId, projectedRemoved, cancellationToken);
 }
 
 /// <summary>Post-apply YouTube channel / playlist / removed projection for the claim guard.</summary>
@@ -54,7 +65,8 @@ public static class ChannelWideYouTubeClaimProjection
     /// must not run the clash check — pre-existing HOLD clashes must not freeze non-YouTube edits.
     /// </summary>
     public static bool ChangeAffectsClaim(PodcastChangeRequest change) =>
-        change.YouTubeChannelId != null || change.YouTubePlaylistId != null || change.Removed != null;
+        change.YouTubeChannelId != null || change.YouTubePlaylistId != null || change.Removed != null ||
+        change.AdditionalYouTubeChannels != null || change.AdditionalYouTubeChannelIds != null;
 
     /// <inheritdoc cref="ChangeAffectsClaim(PodcastChangeRequest)"/>
     public static bool ChangeAffectsClaim(ServiceIdsChange change) =>

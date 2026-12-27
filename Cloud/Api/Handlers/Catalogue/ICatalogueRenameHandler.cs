@@ -10,4 +10,6 @@ public interface ICatalogueRenameHandler
     Task<HttpResponseData> HandleTvShow(IHandlerContext ctx, CatalogueRenameCommand command, CancellationToken c);
 
     Task<HttpResponseData> HandleFilm(IHandlerContext ctx, CatalogueRenameCommand command, CancellationToken c);
+
+    Task<HttpResponseData> HandleNewsShow(IHandlerContext ctx, CatalogueRenameCommand command, CancellationToken c);
 }

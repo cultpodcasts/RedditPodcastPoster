@@ -1,5 +1,6 @@
 using System.Net;
 using FluentAssertions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
@@ -8,6 +9,7 @@ using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.SocialPosting.Episodes;
 using RedditPodcastPoster.Twitter.Builders;
+using RedditPodcastPoster.Twitter.Configuration;
 using RedditPodcastPoster.Twitter.Clients;
 using RedditPodcastPoster.Twitter.Models;
 using RedditPodcastPoster.Twitter.Posters;
@@ -24,13 +26,27 @@ public class TweetRunStopRules
     private readonly DomainTestFixture _fixture = new();
     private readonly AutoMocker _mocker = new();
 
+    private int _releaseOffset;
+
+    /// <summary>Each episode created is older than the one before, so recency ranking keeps creation order (#1989).</summary>
+    private DateTime NextRelease() => DomainTestFixture.UtcToday.AddHours(-1 - _releaseOffset++);
+
+    public TweetRunStopRules()
+    {
+        // The daily spend guard (#1203) has room by default; its own rules live in TweeterDailySpendGuardRules.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _mocker.Use(Options.Create(new TwitterOptions()));
+    }
+
     private (PodcastEpisode First, PodcastEpisode Second) ArrangeTwoCandidates(TweetSendStatus firstStatus)
     {
         var podcast = _fixture.CreatePodcast();
-        var first = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
-        var second = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        var first = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
+        var second = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([first, second]);
         _mocker.GetMock<IShortnerService>()
@@ -50,6 +66,8 @@ public class TweetRunStopRules
     [InlineData(TweetSendStatus.PaymentRequired)]
     [InlineData(TweetSendStatus.TooManyRequests)]
     [InlineData(TweetSendStatus.AuthenticationFailed)]
+    [InlineData(TweetSendStatus.ServerError)]
+    [InlineData(TweetSendStatus.Timeout)]
     public async Task run_wide_refusal_stops_the_run(TweetSendStatus status)
     {
         // Arrange
@@ -57,12 +75,12 @@ public class TweetRunStopRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(first, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(second, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Never);
-        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Never);
+        _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -71,16 +89,16 @@ public class TweetRunStopRules
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        var first = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast))
+        var first = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()))
         {
             ContentKind = nameof(ContentKind.Film)
         };
-        var second = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast))
+        var second = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()))
         {
             ContentKind = nameof(ContentKind.Film)
         };
         _mocker.GetMock<IPodcastEpisodeProvider>()
-            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(), It.IsAny<bool>(),
+            .Setup(x => x.GetUntweetedPodcastEpisodes(It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<PodcastEpisode>?>()))
             .ReturnsAsync([]);
         _mocker.GetMock<ICataloguePlayableSocialPosts>()
@@ -95,7 +113,7 @@ public class TweetRunStopRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ICataloguePlayableSocialPosts>().Verify(x => x.GetUntweeted(), Times.Once);
@@ -112,7 +130,7 @@ public class TweetRunStopRules
         var sut = _mocker.CreateInstance<Tweeter>();
 
         // Act
-        await sut.Tweet(youTubeRefreshed: true, spotifyRefreshed: true);
+        await sut.Tweet(youTubeRefreshed: true);
 
         // Assert
         _mocker.GetMock<ITweetPoster>().Verify(x => x.PostTweet(second, It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Once);
@@ -123,12 +141,14 @@ public class TweetRunStopRules
     [InlineData(TweetSendStatus.PaymentRequired)]
     [InlineData(TweetSendStatus.AuthenticationFailed)]
     [InlineData(TweetSendStatus.TooManyRequests)]
+    [InlineData(TweetSendStatus.ServerError)]
+    [InlineData(TweetSendStatus.Timeout)]
     [InlineData(TweetSendStatus.Failed)]
     public async Task refused_post_keeps_tweeted_false(TweetSendStatus status)
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        var item = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        var item = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
         item.Episode.OldTweeted = false;
         _mocker.GetMock<ITweetBuilder>()
             .Setup(x => x.BuildTweet(item, It.IsAny<Uri?>(), It.IsAny<bool>()))
@@ -153,7 +173,7 @@ public class TweetRunStopRules
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
-        var item = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast));
+        var item = new PodcastEpisode(podcast, _fixture.CreateStoredEpisode(podcast, e => e.ReleaseUtc = NextRelease()));
         item.Episode.OldTweeted = false;
         _mocker.GetMock<ITweetBuilder>()
             .Setup(x => x.BuildTweet(item, It.IsAny<Uri?>(), It.IsAny<bool>()))
@@ -177,7 +197,9 @@ public class TweetRunStopRules
     [InlineData(HttpStatusCode.Unauthorized, TweetSendStatus.AuthenticationFailed)]
     [InlineData(HttpStatusCode.Forbidden, TweetSendStatus.AuthenticationFailed)]
     [InlineData(HttpStatusCode.BadRequest, TweetSendStatus.Failed)]
-    [InlineData(HttpStatusCode.InternalServerError, TweetSendStatus.Failed)]
+    [InlineData(HttpStatusCode.InternalServerError, TweetSendStatus.ServerError)]
+    [InlineData(HttpStatusCode.BadGateway, TweetSendStatus.ServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, TweetSendStatus.ServerError)]
     public void failure_status_codes_are_classified(HttpStatusCode code, TweetSendStatus expected)
     {
         // Arrange

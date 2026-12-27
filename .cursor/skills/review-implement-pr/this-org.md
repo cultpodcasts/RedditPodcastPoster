@@ -4,9 +4,10 @@ Use when the PR is under `cultpodcasts/*`. Other remotes: discover the repo/org 
 
 ## Board
 
-- Project: [cultpodcasts features](https://github.com/orgs/cultpodcasts/projects/1)
-- Columns: **Todo** / **In Progress** / **Done** (no Backlog)
+- Project: [cultpodcasts features](https://github.com/orgs/cultpodcasts/projects/1) (`users/cultpodcasts/projects/1`)
+- Columns: **Todo** / **In Progress** / **Ready For Review** / **Blocked** / **Done**
 - New leftover issues: **Todo**
+- **Cutover / merge-held:** keep unworked cutover tickets in **Todo**. After `/review-implement-pr`, if merge is held (D1 cutover), land in **Blocked** (draft PR) — not Ready For Review. Authoritative lifecycle: personal do-backlog skill + `~/.cursor/skills/review-implement-pr/this-org.md`.
 
 ```text
 gh issue create --repo <owner/repo> --title "…" --body "Deferred from PR <n> review. …"
