@@ -22,6 +22,7 @@ public class KVClient(
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
+    private const int LoggedBodyLength = 300;
     private readonly CloudFlareOptions _cloudFlareOptions = cloudFlareOptions.Value;
 
     public async Task<KVRecord?> ReadWithMetaData(string key, string namespaceId)
@@ -38,7 +39,7 @@ public class KVClient(
         {
             logger.LogError(
                 "{ReadWithMetaDataName} KV metadata read unsuccessful. Key '{Key}'. Status-code: {ResultStatusCode}. Response-body '{ResponseBody}'.",
-                nameof(ReadWithMetaData), key, result.StatusCode, json);
+                nameof(ReadWithMetaData), key, result.StatusCode, Shortened(json));
         }
 
         return KVMetadataResponseParser.Parse(result.StatusCode, json, key, JsonSerializerOptions);
@@ -54,11 +55,14 @@ public class KVClient(
         request.RequestUri = url;
         request.Headers.Add("Authorization", $"Bearer {_cloudFlareOptions.KVApiToken}");
         var result = await httpClient.SendAsync(request);
+        if (result.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
         if (result.StatusCode != HttpStatusCode.OK)
         {
-            logger.LogError(
-                "{WriteName} KV-write unsuccessful. Read-Key. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'.",
-                nameof(Write), result.StatusCode, await result.Content.ReadAsStringAsync());
+            throw await Refused(result, "read-value");
         }
 
         var text = await result.Content.ReadAsStringAsync();
@@ -85,7 +89,7 @@ public class KVClient(
         {
             logger.LogError(
                 "{WriteName} KV-write unsuccessful. Write-Bulk. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'.",
-                nameof(Write), result.StatusCode, await result.Content.ReadAsStringAsync());
+                nameof(Write), result.StatusCode, Shortened(await result.Content.ReadAsStringAsync()));
         }
 
         return new WriteResult(result.StatusCode == HttpStatusCode.OK);
@@ -108,7 +112,7 @@ public class KVClient(
         {
             logger.LogError(
                 "{WriteName} KV-write unsuccessful. Write-Single. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'.",
-                nameof(Write), result.StatusCode, await result.Content.ReadAsStringAsync());
+                nameof(Write), result.StatusCode, Shortened(await result.Content.ReadAsStringAsync()));
         }
 
         return new WriteResult(result.StatusCode == HttpStatusCode.OK);
@@ -124,9 +128,7 @@ public class KVClient(
         var result = await httpClient.SendAsync(request);
         if (result.StatusCode != HttpStatusCode.OK)
         {
-            logger.LogError(
-                "{WriteName} KV-write unsuccessful. Read-Key. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'.",
-                nameof(Write), result.StatusCode, await result.Content.ReadAsStringAsync());
+            throw await Refused(result, "list-keys");
         }
 
         var json = await result.Content.ReadAsStringAsync();
@@ -168,7 +170,7 @@ public class KVClient(
             {
                 logger.LogError(
                     "{method} KV-delete unsuccessful. Delete-Key '{KeyName}'. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'.",
-                    nameof(Delete), keyName, result.StatusCode, await result.Content.ReadAsStringAsync());
+                    nameof(Delete), keyName, result.StatusCode, Shortened(await result.Content.ReadAsStringAsync()));
             }
 
             return new DeleteResult(result.StatusCode == HttpStatusCode.OK);
@@ -197,7 +199,7 @@ public class KVClient(
             {
                 logger.LogError(
                     "{method} KV-bulk-delete unsuccessful. Delete-Keys. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'. Keys: {Keys}",
-                    nameof(Delete), result.StatusCode, await result.Content.ReadAsStringAsync(), string.Join(", ", keys));
+                    nameof(Delete), result.StatusCode, Shortened(await result.Content.ReadAsStringAsync()), string.Join(", ", keys));
             }
 
             return new DeleteResult(result.StatusCode == HttpStatusCode.OK);
@@ -212,6 +214,25 @@ public class KVClient(
         }
     }
 
+
+    /// <summary>
+    /// The failure of a read Cloudflare did not serve (#2193). It is thrown rather than parsed: the body may be an HTML
+    /// page, and no caller may take a refusal for an empty list or for a value.
+    /// </summary>
+    private async Task<HttpRequestException> Refused(HttpResponseMessage result, string operation)
+    {
+        var ray = result.Headers.TryGetValues("cf-ray", out var values) ? string.Join(",", values) : "none";
+        logger.LogError(
+            "KV {Operation} unsuccessful. Status-code: {ResultStatusCode}. CF-Ray '{CfRay}'. Response-body '{ResponseBody}'.",
+            operation, result.StatusCode, ray, Shortened(await result.Content.ReadAsStringAsync()));
+        return new HttpRequestException(
+            $"Cloudflare KV {operation} failed with status {(int) result.StatusCode} ({result.StatusCode}).",
+            null,
+            result.StatusCode);
+    }
+
+    private static string Shortened(string body) =>
+        body.Length <= LoggedBodyLength ? body : $"{body[..LoggedBodyLength]}... ({body.Length} characters)";
 
     private Uri GetKeyBulkDeleteUrl(string accountId, string namespaceId)
     {
