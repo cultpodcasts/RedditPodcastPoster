@@ -201,6 +201,17 @@ resource podcastKindTransferPoisonQueue 'Microsoft.Storage/storageAccounts/queue
   name: 'podcast-kind-transfer-poison'
 }
 
+// PodcastMergeQueueMessage.QueueName (#1921)
+resource podcastMergeQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-merge'
+}
+
+resource podcastMergePoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-merge-poison'
+}
+
 resource eliminationTermSweepQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
   parent: storageQueueService
   name: 'elimination-term-sweep'

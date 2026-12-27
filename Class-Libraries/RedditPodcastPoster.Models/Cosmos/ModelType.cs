@@ -143,5 +143,8 @@ public enum ModelType
     ParentMergeJob = 46,
 
     [JsonPropertyName(nameof(ParentMergeBackup))]
-    ParentMergeBackup = 47
+    ParentMergeBackup = 47,
+
+    [JsonPropertyName(nameof(ParentMergeLock))]
+    ParentMergeLock = 48
 }

@@ -49,8 +49,22 @@ public sealed class ParentMergeBackup : CosmosSelector, IFileKeyed
     [JsonPropertyOrder(16)]
     public ParentMergeOutcome? Outcome { get; set; }
 
-    [JsonPropertyName("ttl")]
+    /// <summary>
+    /// What the merge planned to do with an episode, written with the row before anything changes, so a restarted job
+    /// follows the same plan instead of planning again against half-merged rows. Null on a parent row and on a target
+    /// episode that is only merged into.
+    /// </summary>
+    [JsonPropertyName("plannedAction")]
     [JsonPropertyOrder(17)]
+    public ParentMergeAction? PlannedAction { get; set; }
+
+    /// <summary>The target episode a planned merge goes into.</summary>
+    [JsonPropertyName("plannedTargetItemId")]
+    [JsonPropertyOrder(18)]
+    public Guid? PlannedTargetItemId { get; set; }
+
+    [JsonPropertyName("ttl")]
+    [JsonPropertyOrder(19)]
     public int? TimeToLiveSeconds { get; set; } = DefaultTimeToLiveSeconds;
 
     [JsonPropertyName("fileKey")]

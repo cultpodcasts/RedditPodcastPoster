@@ -11,7 +11,8 @@ public class CatchAllRouteGuardRules
     private static readonly string[] HandedOn =
         [
             "NewsOrganisationShowsGet", "PodcastGetWithEpisodeId", "PodcastIndexBacklogPreview",
-            "PodcastIndexBacklogStatus", "PodcastKindTransferStatus", "PodcastMergePreview"
+            "PodcastIndexBacklogStatus", "PodcastKindTransferStatus", "PodcastMergePreview",
+            "PodcastMergeStatus"
         ];
 
     [Fact(DisplayName =

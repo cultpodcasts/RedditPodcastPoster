@@ -96,6 +96,13 @@ public class PodcastMergePreviewService(
             return Row(episode, PodcastMergeActionDto.LeftBehind, PodcastMergeReasonDto.HeldForApproval);
         }
 
+        // An earlier merge or move that stopped after saving under the target: finishing it is a move, not a merge
+        // of the episode into itself.
+        if (targetEpisodes.Any(x => x.Id == episode.Id))
+        {
+            return Row(episode, PodcastMergeActionDto.Move, null);
+        }
+
         var lookup = episodeMerger.FindMatch(target, episode, targetEpisodes);
         if (lookup.Ambiguous)
         {

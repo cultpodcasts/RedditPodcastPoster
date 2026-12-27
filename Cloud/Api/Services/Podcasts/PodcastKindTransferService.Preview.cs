@@ -47,6 +47,15 @@ public partial class PodcastKindTransferService
                 };
             }
 
+            if (await PodcastMergeClaim.IsHeld(mergeLocks, podcastId, UtcNow()))
+            {
+                return new PodcastKindTransferPreviewResponse
+                {
+                    PodcastId = podcastId, TargetKind = targetKind.ToString(),
+                    Error = "This podcast is being merged"
+                };
+            }
+
             var snapshot = await ReadSnapshot(podcastId, cancellationToken);
             var refusal = await CheckBeforeWriting(podcastId, targetKind, null, snapshot, cancellationToken);
             return new PodcastKindTransferPreviewResponse

@@ -1,0 +1,474 @@
+using System.Text.Json;
+using Api.Models;
+using Api.Services.Podcasts;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
+using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Episodes.TestSupport.Fakes;
+using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.PodcastServices.Abstractions.Matching;
+using RedditPodcastPoster.PodcastServices.Updaters;
+using RedditPodcastPoster.Search.Models;
+using RedditPodcastPoster.UrlShortening.Services;
+using Xunit;
+
+namespace FunctionHost.Tests.BusinessRules;
+
+public class PodcastMergeCommandRules
+{
+    private readonly DomainTestFixture _fixture = new();
+    private readonly InMemoryPodcastRepository _podcasts = new();
+    private readonly InMemoryEpisodeRepository _episodes = new() {Partitioned = true};
+    private readonly InMemoryParentMergeLockStore _mergeLocks = new();
+    private readonly InMemoryParentKindTransferLockStore _kindLocks = new();
+    private readonly InMemoryParentIndexingLockStore _indexingLocks = new();
+    private readonly InMemoryParentMergeJobStore _jobs = new();
+    private readonly InMemoryParentMergeBackupStore _backups = new();
+    private readonly Mock<IParentKindTransferJobStore> _kindJobs;
+    private readonly Mock<IEpisodeMerger> _merger;
+    private readonly Mock<IPlayableSearchDocumentSwap> _search;
+    private readonly Mock<ID1SearchSyncClient> _d1;
+    private readonly Mock<IShortnerService> _shortner;
+    private readonly Mock<IEpisodeServiceMaterialiser> _materialiser;
+    private readonly Mock<IPodcastMergeQueue> _queue;
+    private readonly Dictionary<Guid, EpisodeMatchLookup> _matches = new();
+    private readonly List<PodcastMergeQueueMessage> _sent = [];
+    private readonly Moq.AutoMock.AutoMocker _mocker = new();
+    private readonly Podcast _target;
+    private readonly Podcast _source;
+    private bool _searchWorks = true;
+
+    public PodcastMergeCommandRules()
+    {
+        _kindJobs = _mocker.GetMock<IParentKindTransferJobStore>();
+        _merger = _mocker.GetMock<IEpisodeMerger>();
+        _merger
+            .Setup(x => x.FindMatch(It.IsAny<Podcast>(), It.IsAny<Episode>(), It.IsAny<IReadOnlyList<Episode>>()))
+            .Returns((Podcast _, Episode incoming, IReadOnlyList<Episode> _) =>
+                _matches.GetValueOrDefault(incoming.Id, new EpisodeMatchLookup(null, false)));
+        _search = _mocker.GetMock<IPlayableSearchDocumentSwap>();
+        _search
+            .Setup(x => x.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _searchWorks);
+        _search
+            .Setup(x => x.DeleteAsync(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _searchWorks);
+        _d1 = _mocker.GetMock<ID1SearchSyncClient>();
+        _shortner = _mocker.GetMock<IShortnerService>();
+        _shortner
+            .Setup(x => x.Redirect(It.IsAny<PodcastEpisode>(), It.IsAny<string>()))
+            .ReturnsAsync(new WriteResult(true));
+        _materialiser = _mocker.GetMock<IEpisodeServiceMaterialiser>();
+        _queue = _mocker.GetMock<IPodcastMergeQueue>();
+        _queue
+            .Setup(x => x.EnqueueAsync(It.IsAny<PodcastMergeQueueMessage>(), It.IsAny<CancellationToken>()))
+            .Callback((PodcastMergeQueueMessage message, CancellationToken _) => _sent.Add(message))
+            .Returns(Task.CompletedTask);
+        _target = Podcast();
+        _source = Podcast();
+    }
+
+    private Podcast Podcast()
+    {
+        var podcast = _fixture.CreatePodcast(p =>
+        {
+            p.Id = _fixture.CreateGuid();
+            p.Name = _fixture.CreateShortTitle();
+            p.Removed = null;
+        });
+        _podcasts.Seed(podcast);
+        return podcast;
+    }
+
+    private Episode Stored(Podcast podcast, Action<Episode>? configure = null)
+    {
+        var episode = _fixture.CreateStoredEpisode(podcast, e =>
+        {
+            e.Removed = false;
+            e.Posted = false;
+            e.TweetPost = null;
+            e.OldTweeted = null;
+            e.BlueskyPost = null;
+            e.OldBlueskyPosted = null;
+            e.Services = null;
+            e.Ids = null;
+            e.Subjects = [];
+            e.RemovedSubjects = [];
+            configure?.Invoke(e);
+        });
+        _episodes.Seed(episode);
+        return episode;
+    }
+
+    /// <summary>A source episode that matches a target episode, so the merge folds one into the other.</summary>
+    private (Episode From, Episode Into) Duplicate(Action<Episode>? from = null, Action<Episode>? into = null)
+    {
+        var sourceEpisode = Stored(_source, from);
+        var targetEpisode = Stored(_target, into);
+        _matches[sourceEpisode.Id] = new EpisodeMatchLookup(targetEpisode, false);
+        return (sourceEpisode, targetEpisode);
+    }
+
+    private PodcastMergePreviewService Preview() =>
+        new(_podcasts, _episodes, _merger.Object, NullLogger<PodcastMergePreviewService>.Instance);
+
+    private Task<PodcastMergeEnqueueResult> Post() =>
+        new PodcastMergeEnqueueService(
+                Preview(), _mergeLocks, _kindLocks, _kindJobs.Object, _jobs, _queue.Object, TimeProvider.System,
+                NullLogger<PodcastMergeEnqueueService>.Instance)
+            .EnqueueAsync(new PodcastMergeCommand(_target.Id, _source.Id), CancellationToken.None);
+
+    private Task Work(Guid mergeId) =>
+        new PodcastMergeJobRunner(
+                _jobs, _backups, _mergeLocks, _kindLocks, _kindJobs.Object, _indexingLocks, Preview(), _podcasts,
+                _episodes, _search.Object, _d1.Object, _shortner.Object, _materialiser.Object, TimeProvider.System,
+                NullLogger<PodcastMergeJobRunner>.Instance)
+            .RunAsync(mergeId, CancellationToken.None);
+
+    private async Task<ParentMergeJob> PostAndWork()
+    {
+        var accepted = await Post();
+        await Work(accepted.MergeId!.Value);
+        return (await _jobs.Get(accepted.MergeId!.Value))!;
+    }
+
+    private void NothingWasWritten()
+    {
+        _episodes.SavedEpisodes.Should().BeEmpty();
+        _podcasts.SavedPodcasts.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A merge with any conflicting episode is refused before any write: no job, no message and no claim is left.")]
+    public async Task conflict_refuses_the_whole_merge()
+    {
+        // Arrange
+        Stored(_source);
+        var unclear = Stored(_source);
+        _matches[unclear.Id] = new EpisodeMatchLookup(null, true);
+
+        // Act
+        var result = await Post();
+
+        // Assert
+        result.Status.Should().Be(PodcastMergeEnqueueStatus.Conflict);
+        _sent.Should().BeEmpty();
+        _mergeLocks.IsHeld(_target.Id).Should().BeFalse();
+        _mergeLocks.IsHeld(_source.Id).Should().BeFalse();
+        NothingWasWritten();
+    }
+
+    [Fact(DisplayName = "A podcast that another merge holds cannot be merged.")]
+    public async Task held_by_a_merge_is_refused()
+    {
+        // Arrange
+        await _mergeLocks.TryAcquire(_source.Id, _fixture.CreateGuid(), TimeProvider.System.GetUtcNow().UtcDateTime,
+            PodcastMergeClaim.StaleAfter);
+
+        // Act
+        var result = await Post();
+
+        // Assert
+        result.Status.Should().Be(PodcastMergeEnqueueStatus.Conflict);
+        result.Error.Should().Be(PodcastMergeEnqueueService.HeldByMergeError);
+        _mergeLocks.IsHeld(_target.Id).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "A podcast that a kind transfer holds cannot be merged.")]
+    public async Task held_by_a_kind_transfer_is_refused()
+    {
+        // Arrange
+        _kindLocks.SeedMarker(_target.Id, TimeProvider.System.GetUtcNow().UtcDateTime);
+
+        // Act
+        var result = await Post();
+
+        // Assert
+        result.Status.Should().Be(PodcastMergeEnqueueStatus.Conflict);
+        result.Error.Should().Be(PodcastMergeEnqueueService.HeldByTransferError);
+        _mergeLocks.IsHeld(_target.Id).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "An accepted merge is queued with both podcasts claimed, lowest id first, and nothing else is written by the command.")]
+    public async Task accepted_merge_is_queued_and_claimed()
+    {
+        // Arrange
+        Stored(_source);
+
+        // Act
+        var result = await Post();
+
+        // Assert
+        result.Status.Should().Be(PodcastMergeEnqueueStatus.Queued);
+        _sent.Single().MergeId.Should().Be(result.MergeId!.Value);
+        (await _jobs.Get(result.MergeId!.Value))!.Phase.Should().Be(ParentMergeJobPhase.Queued);
+        _mergeLocks.Acquisitions.Should().Equal(new[] {_target.Id, _source.Id}.Order());
+        NothingWasWritten();
+    }
+
+    [Fact(DisplayName = "A merge that cannot be queued is marked Failed and releases both podcasts.")]
+    public async Task queue_failure_releases_the_claim()
+    {
+        // Arrange
+        _queue
+            .Setup(x => x.EnqueueAsync(It.IsAny<PodcastMergeQueueMessage>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException());
+
+        // Act
+        var result = await Post();
+
+        // Assert
+        result.Status.Should().Be(PodcastMergeEnqueueStatus.Failed);
+        _mergeLocks.IsHeld(_target.Id).Should().BeFalse();
+        _mergeLocks.IsHeld(_source.Id).Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "A merge moves unmatched episodes, folds matched ones into the target with their links, subjects and post state, then removes the source and records where it went.")]
+    public async Task merge_moves_merges_and_removes_the_source()
+    {
+        // Arrange
+        var alone = Stored(_source);
+        var hidden = Stored(_source, e => e.Removed = true);
+        var appleId = _fixture.CreateAppleId();
+        var subject = _fixture.CreateShortTitle();
+        var (from, into) = Duplicate(e =>
+        {
+            e.Ids = new EpisodeIds {Apple = appleId};
+            e.Subjects = [subject];
+            e.Posted = true;
+        });
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        job.Moved.Should().Be(1);
+        job.Merged.Should().Be(1);
+        job.LeftBehind.Should().Be(1);
+        _episodes.GetStored(alone.Id).PodcastId.Should().Be(_target.Id);
+        (await _episodes.GetEpisode(_source.Id, alone.Id)).Should().BeNull();
+        var kept = _episodes.GetStored(into.Id);
+        kept.Ids!.Apple.Should().Be(appleId);
+        kept.Subjects.Should().Contain(subject);
+        kept.Posted.Should().BeTrue();
+        (await _episodes.GetEpisode(_source.Id, from.Id)).Should().BeNull();
+        _episodes.GetStored(hidden.Id).PodcastId.Should().Be(_source.Id);
+        var removed = _podcasts.GetStored(_source.Id);
+        removed.Removed.Should().BeTrue();
+        removed.MergedInto.Should().Be(_target.Id);
+        var outcome = (await _backups.Get(job.Id, from.Id))!.Outcome!;
+        outcome.Action.Should().Be(ParentMergeAction.Merged);
+        outcome.TargetItemId.Should().Be(into.Id);
+        outcome.AddedSubjects.Should().Equal(subject);
+        outcome.AddedServices.Should().Contain(ServiceKeys.Apple);
+        _mergeLocks.IsHeld(_target.Id).Should().BeFalse();
+        _mergeLocks.IsHeld(_source.Id).Should().BeFalse();
+        _shortner.Verify(x => x.Redirect(It.IsAny<PodcastEpisode>(), It.IsAny<string>()), Times.Exactly(2));
+    }
+
+    [Fact(DisplayName =
+        "Both podcasts, every episode to be moved or merged and every episode merged into are saved as they were before anything changes.")]
+    public async Task every_touched_row_is_backed_up_as_it_was()
+    {
+        // Arrange
+        var alone = Stored(_source);
+        var (from, into) = Duplicate(e => e.Posted = true);
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        var rows = await _backups.GetByMerge(job.Id).ToListAsync();
+        rows.Select(x => x.Id).Should().BeEquivalentTo([_target.Id, _source.Id, alone.Id, from.Id, into.Id]);
+        rows.Single(x => x.Id == into.Id).Document!.Value.Deserialize<Episode>()!.Posted.Should().BeFalse();
+        rows.Single(x => x.Id == alone.Id).Document!.Value.Deserialize<Episode>()!.PodcastId.Should().Be(_source.Id);
+    }
+
+    [Fact(DisplayName = "When the backup does not read back, the merge does not start: nothing is written.")]
+    public async Task unreadable_backup_stops_before_the_first_write()
+    {
+        // Arrange
+        var alone = Stored(_source);
+        _backups.OnRead = row => row.Id == alone.Id ? null : row;
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        NothingWasWritten();
+    }
+
+    [Fact(DisplayName = "A search write that fails stops the merge before the source row is deleted.")]
+    public async Task search_failure_keeps_the_source_row()
+    {
+        // Arrange
+        var alone = Stored(_source);
+        _searchWorks = false;
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        (await _episodes.GetEpisode(_source.Id, alone.Id)).Should().NotBeNull();
+        _podcasts.GetStored(_source.Id).Removed.Should().NotBe(true);
+    }
+
+    [Fact(DisplayName = "Sending a stopped merge again finishes it: an episode already saved under the target is moved, not merged into itself.")]
+    public async Task resending_finishes_a_stopped_merge()
+    {
+        // Arrange
+        var alone = Stored(_source);
+        _searchWorks = false;
+        await PostAndWork();
+        _searchWorks = true;
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        (await _episodes.GetEpisode(_source.Id, alone.Id)).Should().BeNull();
+        _episodes.GetStored(alone.Id).PodcastId.Should().Be(_target.Id);
+    }
+
+    [Fact(DisplayName =
+        "A restarted job follows the plan saved with its backup, even where the preview would now say otherwise.")]
+    public async Task restart_follows_the_saved_plan()
+    {
+        // Arrange: stop after the target was written, then leave the job as a dead worker would.
+        var (from, into) = Duplicate(e => e.Posted = true);
+        _searchWorks = false;
+        var stopped = await PostAndWork();
+        stopped.Phase = ParentMergeJobPhase.Running;
+        await _jobs.Save(stopped);
+        _matches[from.Id] = new EpisodeMatchLookup(null, true);
+        _searchWorks = true;
+
+        // Act
+        await Work(stopped.Id);
+
+        // Assert
+        (await _jobs.Get(stopped.Id))!.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        (await _episodes.GetEpisode(_source.Id, from.Id)).Should().BeNull();
+        _episodes.GetStored(into.Id).Posted.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "An episode that arrives on the source while the merge runs stops it as Incomplete and the source is not removed.")]
+    public async Task late_arrival_is_incomplete()
+    {
+        // Arrange
+        Stored(_source);
+        var added = false;
+        _episodes.BeforeDelete = (_, _) =>
+        {
+            if (!added)
+            {
+                added = true;
+                Stored(_source);
+            }
+        };
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Incomplete);
+        _podcasts.GetStored(_source.Id).Removed.Should().NotBe(true);
+    }
+
+    [Fact(DisplayName = "A merge whose claim another holder takes stops writing.")]
+    public async Task lost_claim_stops_writing()
+    {
+        // Arrange
+        Stored(_source);
+        Stored(_source);
+        _episodes.BeforeDelete = (_, _) =>
+            _mergeLocks.Steal(_source.Id, _fixture.CreateGuid(), TimeProvider.System.GetUtcNow().UtcDateTime);
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Running);
+        _episodes.SavedEpisodes.Should().HaveCount(1);
+        _podcasts.SavedPodcasts.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "A merge does not start while either podcast is being indexed.")]
+    public async Task indexing_in_progress_fails_the_job()
+    {
+        // Arrange
+        Stored(_source);
+        _indexingLocks.SeedMarker(_source.Id, TimeProvider.System.GetUtcNow().UtcDateTime);
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        NothingWasWritten();
+        _mergeLocks.IsHeld(_source.Id).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "A merge status is read only under its own target podcast.")]
+    public async Task status_belongs_to_its_target()
+    {
+        // Arrange
+        var accepted = await Post();
+        var service = new PodcastMergeStatusService(_jobs);
+
+        // Act
+        var own = await service.GetAsync(new PodcastMergeStatusQuery(_target.Id, accepted.MergeId!.Value));
+        var other = await service.GetAsync(new PodcastMergeStatusQuery(_source.Id, accepted.MergeId!.Value));
+
+        // Assert
+        own!.State.Should().Be(nameof(ParentMergeJobPhase.Queued));
+        other.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "A podcast that a merge holds cannot be moved to another kind.")]
+    public async Task kind_transfer_refuses_a_merging_podcast()
+    {
+        // Arrange
+        await Post();
+        var service = new PodcastKindTransferEnqueueService(
+            _podcasts, _kindLocks, _kindJobs.Object, _mocker.GetMock<IPodcastKindTransferQueue>().Object,
+            _mergeLocks, TimeProvider.System, NullLogger<PodcastKindTransferEnqueueService>.Instance);
+
+        // Act
+        var result = await service.EnqueueAsync(
+            _source.Id,
+            new PodcastKindTransferRequest {TargetKind = CatalogueParentKind.TvShow},
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(PodcastKindTransferEnqueueStatus.AlreadyRunning);
+    }
+
+    [Fact(DisplayName = "The merge status path reaches the status route even when the catch-all takes it.")]
+    public void catch_all_hands_on_the_status_path()
+    {
+        // Arrange
+        var mergeId = _fixture.CreateGuid();
+
+        // Act
+        var resolution = PodcastGetRouteResolver.ForCatchAll($"{_target.Id}/merge/{mergeId}");
+
+        // Assert
+        resolution.ContinuesAs.Should().Be(PodcastGetContinuation.MergeStatus);
+        resolution.MergeStatusQuery.Should().Be(new PodcastMergeStatusQuery(_target.Id, mergeId));
+    }
+}

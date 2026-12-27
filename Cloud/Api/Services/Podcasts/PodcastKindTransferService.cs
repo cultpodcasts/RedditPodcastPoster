@@ -68,6 +68,7 @@ public partial class PodcastKindTransferService(
     IFileKeyAllocator fileKeyAllocator,
     IParentKindTransferLockStore lockStore,
     IParentKindTransferJobStore jobStore,
+    IParentMergeLockStore mergeLocks,
     IYouTubePlaylistGuard youTubePlaylistGuard,
     ICatalogueNameRedirectGuard nameRedirectGuard,
     IOptions<PostingCriteria> postingCriteria,
@@ -140,6 +141,14 @@ public partial class PodcastKindTransferService(
                     "from {runningSinceUtc:O} (that transfer was to {previousTargetKind}).",
                     nameof(TransferAsync), podcastId, targetKind, acquisition.RunningSinceUtc,
                     acquisition.PreviousTargetKind);
+            }
+
+            // Our marker is taken before looking for a merge's, and a merge does the reverse, so never both write.
+            if (await PodcastMergeClaim.IsHeld(mergeLocks, podcastId, UtcNow()))
+            {
+                logger.LogInformation("{method}: Podcast '{podcastId}' is being merged; not transferred.",
+                    nameof(TransferAsync), podcastId);
+                return new PodcastKindTransferResult(PodcastKindTransferStatus.AlreadyRunning, podcastId, targetKind);
             }
 
             return await TransferUnderLock(

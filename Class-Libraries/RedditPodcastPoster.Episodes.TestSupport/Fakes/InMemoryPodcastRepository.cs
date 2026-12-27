@@ -144,6 +144,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             LastIndexed = podcast.LastIndexed,
             LatestReleased = podcast.LatestReleased,
             Removed = podcast.Removed,
+            MergedInto = podcast.MergedInto,
             IndexRemoved = podcast.IndexRemoved
         };
 }

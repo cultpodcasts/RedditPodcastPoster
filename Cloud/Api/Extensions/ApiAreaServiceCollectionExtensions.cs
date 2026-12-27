@@ -118,6 +118,14 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPodcastGetService, PodcastGetService>()
             .AddScoped<IPodcastMergePreviewService, PodcastMergePreviewService>()
             .AddScoped<IGetPodcastMergePreviewHandler, GetPodcastMergePreviewHandler>()
+            .AddScoped<IPodcastMergeEnqueueService, PodcastMergeEnqueueService>()
+            .AddScoped<IPodcastMergeJobRunner, PodcastMergeJobRunner>()
+            .AddScoped<IPodcastMergeStatusService, PodcastMergeStatusService>()
+            .AddScoped<IPostPodcastMergeHandler, PostPodcastMergeHandler>()
+            .AddScoped<IGetPodcastMergeStatusHandler, GetPodcastMergeStatusHandler>()
+            .AddSingleton<IPodcastMergeQueue>(_ => new PodcastMergeQueue(
+                new Lazy<QueueClient>(() =>
+                    PodcastKindTransferQueueClientFactory.Create(PodcastMergeQueueMessage.QueueName))))
             .AddScoped<IPodcastUpdateService, PodcastUpdateService>()
             .AddScoped<IPodcastKindTransferService, PodcastKindTransferService>()
             .AddScoped<IPodcastKindTransferEnqueueService, PodcastKindTransferEnqueueService>()
