@@ -6,12 +6,11 @@
 > production write. Every production step is **Jon-only** unless a step says an agent may run it on
 > Jon's typed go. Anything not verified is marked **UNVERIFIED**.
 
-Updated 26 Dec 2026 from GitHub only (tickets, pull requests, workflow runs and logs), including
-Jon's three later decisions of that day on
-[#2112](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2112) (section 11). No production
-system was queried for this update.
+Updated 27 Dec 2026 from GitHub only (tickets and pull requests), for Jon's 27 Dec decisions on the
+soak, the burst overload and the order of #2018 (section 11). The rest of section 1 is as read on 26 Dec.
+No production system was queried for this update.
 
-## 1. State on 26 Dec 2026
+## 1. State on 26 and 27 Dec 2026
 
 | Item | State | Source |
 |------|-------|--------|
@@ -19,9 +18,10 @@ system was queried for this update.
 | Production `search` Worker | Version `8a018449`, commit `34801c0`, deployed 23 Dec 22:27Z (it replaced `e7d19596`, deployed 17:04Z) | `search-stack` run [51450042611](https://github.com/cultpodcasts/Api/actions/runs/51450042611) log. That it is still the live version is UNVERIFIED |
 | D1 search schema | 7 (migrations 0001-0007). `0008_release_year_only.sql` is on Api `main`, not applied | Runs and Api `main` |
 | **Queued search deploys** | Run [51606462443](https://github.com/cultpodcasts/Api/actions/runs/51606462443) (`2cacb25`) is **waiting** for `cloudflare-production` approval; run [51805734069](https://github.com/cultpodcasts/Api/actions/runs/51805734069) (`ef59061`, has 0008) is pending behind it. **Approving either changes the Worker under soak.** Jon, 26 Dec: **neither is approved before the flip.** Flip the soaked Worker; apply the newer version after the flip, once the first day's check has passed | `gh run list`; Jon |
-| Re-soak | 24 Dec passed; 25 Dec passing at 23:18Z. 26 Dec is the third day, so the earliest evaluation is after **27 Dec 00:00Z** | [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) soak report |
+| Re-soak | **Passed** (Jon, 27 Dec): 24, 25 and 26 Dec green by the agreed rule. 20-26 Dec: 7 unavailable of 59,645 samples (0.01%). The dashboard shows 26 Dec as failed because it judges each day alone | [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) |
+| Burst overload ([Api#525](https://github.com/cultpodcasts/Api/issues/525)) | **Open, required before the flip.** 26 Dec 18:52 UTC: all 7 of the day's unavailable samples (0.11% of 6,338) were D1 overload during a burst of long typed searches. [Api#528](https://github.com/cultpodcasts/Api/pull/528) (open) is a partial fix only; Jon has to choose among the remaining options | Api#525, #1317 |
 | Podcast ids ([RPP#1712](https://github.com/cultpodcasts/RedditPodcastPoster/pull/1712)) | Merged 23 Dec | `gh` |
-| Podcast ids backfill ([#2018](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2018)) | **Dry runs done 25 Dec; neither apply approved** (below) | #2018 |
+| Podcast ids backfill ([#2018](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2018)) | Dry runs done 25 Dec (below). **No apply approved.** Jon, 27 Dec: one show first, check it, then the rest | #2018 |
 | D1 timeouts | Hedged read merged ([Api#440](https://github.com/cultpodcasts/Api/pull/440)); arrival and read lines matched (56 and 56, no D1 failures) after the 23 Dec 17:04Z deploy; [#2000](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2000) and [#1863](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1863) closed | Tickets |
 | D1 push on save ([RPP#2134](https://github.com/cultpodcasts/RedditPodcastPoster/pull/2134)) | **Merged 26 Dec 12:15Z.** Needs no search Worker redeploy. That it is deployed is UNVERIFIED | `gh` |
 | website [#704](https://github.com/cultpodcasts/website/pull/704) (description clamp) | Merged 23 Dec, before the flip. Deployed build UNVERIFIED | `gh` |
@@ -60,7 +60,7 @@ also removes the orphan rows from D1. Each apply needs Jon; run the reconcile dr
 | P1 | Parity baseline (G0) | Met ([parity-evidence.md](./parity-evidence.md), 8 Nov) |
 | P2 | Sync content (G1 / G2) | Met on a 17 Dec read; counts have moved since (25 Dec: 90,505 rows) |
 | P3 | Search Worker deployed with the hedge | Met (`8a018449`) |
-| P4 | Re-soak: 3 consecutive green days | **Running**; earliest 27 Dec 00:00Z |
+| P4 | Re-soak: 3 consecutive green days | **Met** (Jon, 27 Dec, by the rolling 7-day availability rule) |
 | P5 | Typed-search evidence | **Unmet.** Text was 9 samples on 24 Dec and 121 over 18-24 Dec. The replay (step 4) is the mitigation |
 | P6 | Phrase-first ranking proven in production data ([#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) / Api#225) | **Unmet.** Not run |
 | P7 | **Drift gate** (separate from the soak): podcast ids filled and D1 reconciled (#2018), then a **`--full`** reconcile dry run with at most 0.5% drift and no orphans | **Unmet.** Applies not approved |
@@ -68,9 +68,11 @@ also removes the orphan rows from D1. Each apply needs Jon; run the reconcile dr
 | P9 | This runbook approved | **Unmet** (draft) |
 | P10 | Jon's approval of the flip merge | **Unmet** (by design) |
 | P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Unmet.** Code merged 26 Dec 14:11Z ([Api#505](https://github.com/cultpodcasts/Api/pull/505)); the Cloudflare monitor is not created or tested |
+| P12 | The burst overload is fixed ([Api#525](https://github.com/cultpodcasts/Api/issues/525)): a burst like 26 Dec's no longer returns 503, with figures on the ticket | **Unmet.** [Api#528](https://github.com/cultpodcasts/Api/pull/528) cuts database time per long search by about 28% on synthetic local data; 7 worst-case searches still need about 14 s, above D1's 10 s window |
 
 Api#231 records the unblock condition as: the green days, #2018 done, and Jon's approval. Jon added on
-26 Dec that drift is its own gate (P7) and that the alert (P11) comes before the flip.
+26 Dec that drift is its own gate (P7) and that the alert (P11) comes before the flip, and on 27 Dec that
+the burst overload fix (P12) does too.
 
 ## 4. Steps left, in order
 
@@ -78,15 +80,29 @@ Every "agent" step is read-only or a pull request that is not merged.
 
 1. **Jon:** approve no queued search deploy before the flip (step 15). Decide whether to approve the
    #2018 applies.
-2. **Jon (or an agent on a typed go):** daily soak read (section 5) until three consecutive green days.
+2. Done: the soak passed (P4). The rule is in section 5.
+   **Before the flip:** Jon chooses how to finish [Api#525](https://github.com/cultpodcasts/Api/issues/525) (P12); it is then built,
+   deployed and shown to pass.
 3. **Jon:** run the phrase-first proof (section 6); post the result on #1317 and Api#225.
 4. **Jon, or an agent on a typed go naming the run:** typed replay (section 6).
-5. **Jon:** #2018 applies (hydrate, then `D1SearchReconcile --write --allow-drift --full`), then a
-   **`--full`** reconcile dry run. This is the drift gate (P7): at most 0.5% drift and no orphans. The
-   commands on the ticket need `--full` added. Without it, the run after a successful write only checks
-   for stale rows changed since that write, so it can pass while older rows are still wrong.
-   Do not run these inside the flip window. Whether they may run during the soak is open (section 12).
-   **Side effects of the hydrate apply** (from the code, not tried): about 93,000 episodes get a new
+5. #2018, in two approvals (Jon, 27 Dec: one show first, check it, then the rest).
+   - **5a. One show.** Jon types this in the session that runs production work:
+
+     > Approve R2018-20261227-ONESHOW: pick one show with at most 50 lagging episodes; run
+     > HydrateEpisodePodcastProjections --podcast-id for it as a dry run, then with --apply; after the next
+     > hourly publish, check read-only that show's rows in production D1 for the Spotify and YouTube ids;
+     > report the show, the counts and any episode whose removed flag changed. No other show and no
+     > reconcile write.
+
+     This runbook does not give that approval.
+   - **5b. The rest,** only after Jon has seen 5a's report and approved again: the hydrate apply for all
+     shows, then `D1SearchReconcile --write --allow-drift --full`, then a **`--full`** reconcile dry run.
+     The last is the drift gate (P7): at most 0.5% drift and no orphans. The commands on the ticket need
+     `--full` added. Without it, the run after a successful write only checks for stale rows changed since
+     that write, so it can pass while older rows are still wrong.
+
+   Do not run these inside the flip window.
+   **Side effects of the full hydrate apply** (from the code, not tried): about 93,000 episodes get a new
    change time. The hourly Publisher looks back 180 minutes, so about three runs would each try to push
    them all to D1, and Azure's indexer is expected to re-read them, while Azure is still the fallback.
    Whether either finishes in its time limit is UNVERIFIED. Watch both before going on.
@@ -125,7 +141,7 @@ Every "agent" step is read-only or a pull request that is not merged.
 
 ## 5. Re-soak
 
-Rule (Jon, 17 and 23 Dec):
+Rule (Jon, 17 and 23 Dec; **passed on 27 Dec**, P4):
 
 - At least **3 green days, consecutive**, on the new search Worker and final config; after a breach
   the count restarts from the breach's **fix**. Day 1 is 24 Dec UTC.
@@ -389,10 +405,17 @@ PR; rollback; closing Api#231 and SP-4.x.
 | 26 Dec, search deploys | "After the switch": flip the soaked Worker; apply the newer version once the first day's check has passed |
 | 26 Dec, alert | "Build the alert first": Api#503 is a flip precondition; Jon still decides any rollback |
 | 26 Dec, alert delivery | "Email is enough" (Api#503): an email alert is enough for a search outage, overnight included |
+| 27 Dec, soak | The soak passed by the rolling 7-day availability rule (#1317) |
+| 27 Dec, burst overload | [Api#525](https://github.com/cultpodcasts/Api/issues/525) is required before the flip |
+| 27 Dec, #2018 order | One show first, check it, then run the rest; the rest needs a second approval |
 
 ## 12. Open decisions (Jon)
 
-- **#2018 applies:** approve, and whether they may run while the soak is being judged (they rewrite
+- **#2018 applies:** the one-show approval (step 5a), then the approval for the rest.
+- **Api#525:** which of the remaining options to take. Also: a fix under `workers/search` changes the
+  Worker that was soaked, against "flip the soaked Worker" (26 Dec). Decide whether it is deployed before
+  the flip as it is, or needs further green days first, and what happens to the queued runs, which are older
+  than the fix.
   most D1 rows).
 - Whether a preview D1 soak is still wanted (Api#230 closed without one).
 - Api#369 HCP token rotation.
