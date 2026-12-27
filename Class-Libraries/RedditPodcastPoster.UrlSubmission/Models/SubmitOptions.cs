@@ -39,6 +39,10 @@ namespace RedditPodcastPoster.UrlSubmission.Models;
 /// The owner route and categorised item for this URL, already resolved by the caller (#1697). Used only on the
 /// owner-routed branch, so the URL is not routed or categorised a second time. Null when the caller did not resolve them.
 /// </param>
+/// <param name="Preview">
+/// With <paramref name="PlanOnly"/>, for a plan that is shown and thrown away (#2172): a new podcast takes no file key,
+/// so nothing at all is written. Never set it for a plan that may be committed.
+/// </param>
 public record SubmitOptions(
     Guid? PodcastId,
     bool MatchOtherServices,
@@ -65,4 +69,5 @@ public record SubmitOptions(
     ServiceLinkConflictChoice ServiceLinkConflict = ServiceLinkConflictChoice.CreateNew,
     Guid? ServiceLinkConflictEpisodeId = null,
     bool PlanOnly = false,
-    SubmitPrecomputed? Precomputed = null);
+    SubmitPrecomputed? Precomputed = null,
+    bool Preview = false);

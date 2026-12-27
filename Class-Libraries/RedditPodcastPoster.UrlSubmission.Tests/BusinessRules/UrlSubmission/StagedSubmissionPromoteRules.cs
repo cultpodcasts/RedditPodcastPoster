@@ -128,6 +128,22 @@ public class StagedSubmissionPromoteRules
     }
 
     [Fact(DisplayName =
+        "when a link is previewed, then lookups are told to save nothing and the plan is marked a preview, so nothing is healed or claimed")]
+    public async Task preview_asks_for_a_look_only_lookup_and_plan()
+    {
+        // Arrange
+        _planned = NewItem();
+
+        // Act
+        await Preview(Url);
+
+        // Assert
+        _mocker.GetMock<IEpisodeUrlRouter>()
+            .Verify(x => x.RouteByOwner(Url, It.Is<IndexingContext>(c => c.SaveNothing)), Times.Once);
+        _submitCalls.Should().OnlyContain(x => x.Preview && x.PlanOnly);
+    }
+
+    [Fact(DisplayName =
         "when a previewed link is stored and a submit would enrich it, then the preview names the stored item and says a direct submit would add the link")]
     public async Task preview_of_a_stored_link_names_the_item()
     {

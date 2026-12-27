@@ -24,6 +24,8 @@ public sealed partial class StagedSubmissionService
             return new PromotePreview(PromotePreviewOutcome.Unknown, false, Message: "Staging is switched off.");
         }
 
+        // Not even a file key claim for a show the catalogue does not hold.
+        submitOptions = submitOptions with { Preview = true };
         var trace = new PromoteTrace();
         StageOutcome? outcome = null;
         Exception? failure = null;

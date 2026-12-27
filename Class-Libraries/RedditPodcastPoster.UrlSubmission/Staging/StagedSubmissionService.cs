@@ -145,6 +145,12 @@ public sealed partial class StagedSubmissionService(
 
         // A promote only ever creates a pending item (#2019), so it stops at anything the catalogue already stores.
         var promoting = source == StagedSubmissionSource.SignedOutQueue;
+        if (promoting)
+        {
+            // A promote and its preview write nothing to the catalogue, so lookups must not repair stored rows.
+            indexingContext = indexingContext with { SaveNothing = true };
+        }
+
         if (promoting && await urlMembershipLookup.IsStored(url, cancellationToken))
         {
             if (trace == null)
