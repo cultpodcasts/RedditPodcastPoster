@@ -91,6 +91,7 @@ public class TvShowEpisodeService(
                 return saved.Result;
             }
 
+            var before = EditSnapshot.Of(episode);
             if (!PlayableChangeApplier.TryApply(episode, request.Change, out var postStatus, out var playableError))
             {
                 return new TvShowEpisodeUpdateResult(TvShowEpisodeUpdateStatus.BadRequest, playableError);
@@ -111,11 +112,13 @@ public class TvShowEpisodeService(
 
             // Both deletes run before the save, so the stored flags only drop once a delete has succeeded:
             // Bluesky needs the AT URI still stored; tweeted is cleared only when the tweet was deleted.
+            var fieldsUnchanged = before == EditSnapshot.Of(episode);
             var outcome = new EpisodeUpdateOutcome
             {
                 BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, episode, target)
             };
             outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, episode, target));
+            outcome.RecordUnchanged(fieldsUnchanged);
             await tvShowEpisodeRepository.Save(episode);
 
             // As news reports: removed=true always deletes the search document and the short link (the sibling pull
@@ -223,6 +226,7 @@ public class TvShowEpisodeService(
                 return new TvShowEpisodePersist(new TvShowEpisodeUpdateResult(TvShowEpisodeUpdateStatus.Conflict, held), null);
             }
 
+            var before = EditSnapshot.Of(latest.Item);
             var readIds = (latest.Item.ImdbId, latest.Item.TvdbId, latest.Item.TmdbId);
             if (!PlayableChangeApplier.TryApply(latest.Item, change, out var postStatus, out var error))
             {
@@ -236,6 +240,7 @@ public class TvShowEpisodeService(
                 SkipFrom(change),
                 cancellationToken);
 
+            var fieldsUnchanged = before == EditSnapshot.Of(latest.Item);
             if (!await tvShowEpisodeRepository.TryReplace(latest.Item, latest.ETag))
             {
                 continue;
@@ -247,6 +252,7 @@ public class TvShowEpisodeService(
                 BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, latest.Item, target)
             };
             outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, latest.Item, target));
+            outcome.RecordUnchanged(fieldsUnchanged);
             var saved = latest.Item;
             if (outcome.TweetDeleted == true || outcome.BlueskyPostDeleted == true)
             {
