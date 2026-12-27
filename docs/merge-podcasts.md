@@ -2,7 +2,7 @@
 
 The preview (#2036) has a Worker route and website view. The merge command and its job are built (#2180) but the Worker does not route them yet. Undo (#2181) is not built. Design: [merge-podcasts-command-design.md](merge-podcasts-command-design.md).
 
-No merge may be run until the old podcast's pages and short links redirect to the target (#2206).
+A completed merge redirects `/podcast/{source}` pages to the target's (#2206), and moved and merged episodes' short links to the target's episode. No page redirect is written when both podcasts have the same name or another podcast keeps the source's name. A merge is refused when the target's name is itself a redirect source. The website does not yet send a **merged** episode's old page to the episode it was merged into (it shows the target podcast); no merge may be run until it does.
 
 ## Command
 

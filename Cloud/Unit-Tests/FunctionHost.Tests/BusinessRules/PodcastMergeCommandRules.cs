@@ -5,6 +5,8 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using RedditPodcastPoster.Cloudflare.Models;
+using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.CloudflareRedirect.Services;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
 using RedditPodcastPoster.Episodes.TestSupport.Fakes;
@@ -37,6 +39,7 @@ public class PodcastMergeCommandRules
     private readonly Mock<IPlayableSearchDocumentSwap> _search;
     private readonly Mock<ID1SearchSyncClient> _d1;
     private readonly Mock<IShortnerService> _shortner;
+    private readonly Mock<IRedirectService> _redirects;
     private readonly Mock<IEpisodeServiceMaterialiser> _materialiser;
     private readonly Mock<IPodcastMergeQueue> _queue;
     private readonly Dictionary<Guid, EpisodeMatchLookup> _matches = new();
@@ -66,6 +69,9 @@ public class PodcastMergeCommandRules
         _shortner
             .Setup(x => x.Redirect(It.IsAny<PodcastEpisode>(), It.IsAny<string>()))
             .ReturnsAsync(new WriteResult(true));
+        _redirects = _mocker.GetMock<IRedirectService>();
+        _redirects.Setup(x => x.IsPodcastRedirectSafe(It.IsAny<PodcastRedirect>())).ReturnsAsync(true);
+        _redirects.Setup(x => x.CreatePodcastRedirect(It.IsAny<PodcastRedirect>())).ReturnsAsync(true);
         _materialiser = _mocker.GetMock<IEpisodeServiceMaterialiser>();
         _queue = _mocker.GetMock<IPodcastMergeQueue>();
         _queue
@@ -129,7 +135,8 @@ public class PodcastMergeCommandRules
     private Task Work(Guid mergeId) =>
         new PodcastMergeJobRunner(
                 _jobs, _backups, _mergeLocks, _kindLocks, _kindJobs.Object, _indexingLocks, Preview(), _podcasts,
-                _episodes, _search.Object, _d1.Object, _shortner.Object, _materialiser.Object, TimeProvider.System,
+                _episodes, _search.Object, _d1.Object, _shortner.Object, _redirects.Object,
+                _materialiser.Object, TimeProvider.System,
                 NullLogger<PodcastMergeJobRunner>.Instance)
             .RunAsync(mergeId, CancellationToken.None);
 
@@ -639,6 +646,86 @@ public class PodcastMergeCommandRules
 
         // Assert
         (await _backups.Get(stopped.Id, from.Id))!.Outcome!.ETagAfter.Should().Be(first);
+    }
+
+    [Fact(DisplayName = "A completed merge redirects the source podcast's pages to the target's.")]
+    public async Task source_pages_redirect_to_the_target()
+    {
+        // Arrange
+        Stored(_source);
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        _redirects.Verify(
+            x => x.CreatePodcastRedirect(new PodcastRedirect(_source.Name, _target.Name)), Times.Once);
+    }
+
+    [Theory(DisplayName =
+        "No page redirect is written when the two share a name, or another podcast keeps the source's name.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task shared_name_is_not_redirected(bool sharedWithTarget)
+    {
+        // Arrange
+        if (sharedWithTarget)
+        {
+            _source.Name = _target.Name;
+            _podcasts.Seed(_source);
+        }
+        else
+        {
+            var other = Podcast();
+            other.Name = _source.Name;
+            _podcasts.Seed(other);
+        }
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        _redirects.Verify(x => x.CreatePodcastRedirect(It.IsAny<PodcastRedirect>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "A merge whose redirect would loop is refused before any write.")]
+    public async Task unsafe_redirect_refuses_the_merge()
+    {
+        // Arrange
+        Stored(_source);
+        _redirects.Setup(x => x.IsPodcastRedirectSafe(It.IsAny<PodcastRedirect>())).ReturnsAsync(false);
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        NothingWasWritten();
+    }
+
+    [Fact(DisplayName =
+        "A redirect that cannot be written leaves the source in place, and sending the merge again writes it.")]
+    public async Task failed_redirect_is_retried()
+    {
+        // Arrange
+        Stored(_source);
+        _redirects
+            .SetupSequence(x => x.CreatePodcastRedirect(It.IsAny<PodcastRedirect>()))
+            .ThrowsAsync(new InvalidOperationException())
+            .ReturnsAsync(true);
+        var failed = await PostAndWork();
+        var sourceRemoved = _podcasts.GetStored(_source.Id).Removed;
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        failed.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        sourceRemoved.Should().NotBe(true);
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        _podcasts.GetStored(_source.Id).Removed.Should().BeTrue();
     }
 
     [Fact(DisplayName = "A merge status is read only under its own target podcast.")]
