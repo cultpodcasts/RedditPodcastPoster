@@ -21,6 +21,7 @@ public class NewsReportController(
     IPublishEpisodeHandler publishEpisodeHandler,
     IPostNewsReportTvShowMoveHandler postNewsReportTvShowMoveHandler,
     IPostNewsReportFilmMoveHandler postNewsReportFilmMoveHandler,
+    IPostNewsReportFilmMovePreviewHandler filmMovePreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsReportController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -112,4 +113,14 @@ public class NewsReportController(
             postNewsReportFilmMoveHandler.Handle,
             Unauthorised,
             ct);
+
+    /// <summary>Look-only trial run of <see cref="MoveToFilm"/> (#2167); changes nothing.</summary>
+    [Function("NewsReportMoveToFilmPreview")]
+    public Task<HttpResponseData> PreviewMoveToFilm(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsreport/{reportId:guid}/film/preview")]
+        HttpRequestData req,
+        Guid reportId,
+        [FromBody] Dtos.EpisodeFilmMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate", "read:mcp"], new NewsReportFilmMoveCommand(reportId, request.ToModel()), filmMovePreviewHandler.Handle, Unauthorised, ct);
 }

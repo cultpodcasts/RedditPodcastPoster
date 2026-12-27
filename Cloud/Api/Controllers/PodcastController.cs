@@ -25,6 +25,7 @@ public class PodcastController(
     IIndexPodcastHandler indexPodcastHandler,
     IRenamePodcastHandler renamePodcastHandler,
     IPostPodcastNewsMoveHandler postPodcastNewsMoveHandler,
+    IPostPodcastKindTransferPreviewHandler kindPreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<PodcastController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -281,4 +282,14 @@ public class PodcastController(
             postPodcastHandler.Handle,
             Unauthorised,
             ct);
+
+    /// <summary>Look-only trial run of <see cref="TransferKind"/> (#2167); changes nothing.</summary>
+    [Function("PodcastKindTransferPreview")]
+    public Task<HttpResponseData> PreviewTransferKind(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "podcast/{podcastId:guid}/kind/preview")]
+        HttpRequestData req,
+        Guid podcastId,
+        [FromBody] Dtos.PodcastKindTransferRequest request,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate", "read:mcp"], new PodcastKindTransferCommand(podcastId, request.ToModel()), kindPreviewHandler.Handle, Unauthorised, ct);
 }

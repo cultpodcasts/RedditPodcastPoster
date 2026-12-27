@@ -21,6 +21,8 @@ public class NewsShowController(
     IPostNewsReportNewsShowMoveHandler postNewsReportNewsShowMoveHandler,
     IPostNewsReportShowClearPreviewHandler postNewsReportShowClearPreviewHandler,
     IPostNewsShowCreatePreviewHandler postNewsShowCreatePreviewHandler,
+    IPostNewsReportNewsShowMovePreviewHandler movePreviewHandler,
+    IPostNewsShowChangePreviewHandler changePreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsShowController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -195,6 +197,32 @@ public class NewsShowController(
             ["curate", "read:mcp"],
             request.ToClearCommand(),
             postNewsReportShowClearPreviewHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>Look-only trial run of <see cref="MoveReports"/> (#2167); changes nothing.</summary>
+    [Function("NewsShowReportsMovePreview")]
+    public Task<HttpResponseData> PreviewMoveReports(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/{newsShowId:guid}/reports/move/preview")]
+        HttpRequestData req,
+        Guid newsShowId,
+        [FromBody] Dtos.NewsReportNewsShowMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate", "read:mcp"], request.ToCommand(newsShowId), movePreviewHandler.Handle, Unauthorised, ct);
+
+    /// <summary>Look-only trial run of the news show PATCH (#2167); changes nothing.</summary>
+    [Function("NewsShowPatchPreview")]
+    public Task<HttpResponseData> PreviewPatch(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/{newsShowId:guid}/preview")]
+        HttpRequestData req,
+        Guid newsShowId,
+        [FromBody] Dtos.NewsShowChangeRequest request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate", "read:mcp"],
+            new NewsShowChangeRequestWrapper(newsShowId, request.ToModel()),
+            changePreviewHandler.Handle,
             Unauthorised,
             ct);
 }
