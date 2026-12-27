@@ -131,7 +131,7 @@ public abstract class BaseHttpFunction(
     /// <paramref name="apiRole"/>, or <c>write:mcp</c> together with the Worker's proof; the second writes as the
     /// agent task, carrying the Worker's audit id.
     /// </summary>
-    protected async Task<HttpResponseData> HandleMcpWriteRequest<T>(
+    protected virtual async Task<HttpResponseData> HandleMcpWriteRequest<T>(
         HttpRequestData req,
         string apiRole,
         string? workerProof,

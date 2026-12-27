@@ -36,6 +36,8 @@ public class McpWriteRouteRules
     private readonly RsaSecurityKey _key = new(RSA.Create(2048));
     private readonly AuditActorAccessor _accessor = new("Api");
     private readonly McpWriteOptions _options = new();
+    private readonly Mock<IMemoryProbeScope> _probe = new();
+    private bool _handlerFails;
     private readonly string _proof;
     private readonly string _client;
     private AuditActor? _during;
@@ -56,13 +58,18 @@ public class McpWriteRouteRules
         _mocker.Use(Options.Create(_options));
         _mocker.Use<IClientPrincipalFactory>(_mocker.CreateInstance<ClientPrincipalFactory>());
         _mocker.GetMock<IMemoryProbeOrchestrator>()
-            .Setup(m => m.Start(It.IsAny<string>())).Returns(Mock.Of<IMemoryProbeScope>());
+            .Setup(m => m.Start(It.IsAny<string>())).Returns(_probe.Object);
         _mocker.GetMock<IPostNewsReportNewsShowMoveHandler>()
             .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<NewsReportNewsShowMoveCommand>(),
                 It.IsAny<CancellationToken>()))
             .Returns((IHandlerContext ctx, NewsReportNewsShowMoveCommand _, CancellationToken token) =>
             {
                 _during = _accessor.Current;
+                if (_handlerFails)
+                {
+                    throw new InvalidOperationException();
+                }
+
                 return ctx.Accepted(new { }, token);
             });
     }
@@ -171,6 +178,23 @@ public class McpWriteRouteRules
         // Assert
         status.Should().Be(HttpStatusCode.Accepted);
         _during.Should().Be(AuditActor.Person($"auth0|{_client}"));
+    }
+
+    [Theory(DisplayName =
+        "A failing clear answers 500 and ends the memory probe as failed, for a curator and for an agent.")]
+    [InlineData("curate")]
+    [InlineData("write:mcp")]
+    public async Task failure_is_probed_and_answered(string permission)
+    {
+        // Arrange
+        _handlerFails = true;
+
+        // Act
+        var status = await Send(permission, _proof);
+
+        // Assert
+        status.Should().Be(HttpStatusCode.InternalServerError);
+        _probe.Verify(x => x.End(false, nameof(InvalidOperationException)), Times.Once);
     }
 
     [Fact(DisplayName = "No other write accepts write:mcp, even with the proof.")]
