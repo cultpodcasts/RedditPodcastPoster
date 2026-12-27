@@ -86,6 +86,7 @@ public class NewsReportService(
                 return saved.Result;
             }
 
+            var before = EditSnapshot.Of(report);
             if (!PlayableChangeApplier.TryApply(report, request.Change, out var postStatus, out var error))
             {
                 return new NewsReportUpdateResult(NewsReportUpdateStatus.BadRequest, error);
@@ -93,11 +94,13 @@ public class NewsReportService(
 
             // Both deletes run before the save, so the stored flags only drop once a delete has succeeded:
             // Bluesky needs the AT URI still stored; tweeted is cleared only when the tweet was deleted.
+            var fieldsUnchanged = before == EditSnapshot.Of(report);
             var outcome = new EpisodeUpdateOutcome
             {
                 BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, report, target)
             };
             outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, report, target));
+            outcome.RecordUnchanged(fieldsUnchanged);
             await newsReportRepository.Save(report);
 
             // As the episode API: removed=true always deletes the search document and the short link (the newsreport
@@ -181,11 +184,13 @@ public class NewsReportService(
                 return new NewsReportPersist(new NewsReportUpdateResult(NewsReportUpdateStatus.Conflict, held), null);
             }
 
+            var before = EditSnapshot.Of(latest.Item);
             if (!PlayableChangeApplier.TryApply(latest.Item, change, out var postStatus, out var error))
             {
                 return new NewsReportPersist(new NewsReportUpdateResult(NewsReportUpdateStatus.BadRequest, error), null);
             }
 
+            var fieldsUnchanged = before == EditSnapshot.Of(latest.Item);
             if (!await newsReportRepository.TryReplace(latest.Item, latest.ETag))
             {
                 continue;
@@ -197,6 +202,7 @@ public class NewsReportService(
                 BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, latest.Item, target)
             };
             outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, latest.Item, target));
+            outcome.RecordUnchanged(fieldsUnchanged);
             var report = latest.Item;
             if (outcome.TweetDeleted == true || outcome.BlueskyPostDeleted == true)
             {

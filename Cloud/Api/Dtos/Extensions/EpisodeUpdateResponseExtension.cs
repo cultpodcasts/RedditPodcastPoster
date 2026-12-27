@@ -18,7 +18,8 @@ public static class EpisodeUpdateResponseExtension
             },
             TweetPostId = outcome.TweetPostId,
             BlueskyPostDeleted = outcome.BlueskyPostDeleted,
-            SearchIndexerState = outcome.SearchIndexer?.ToDto()
+            SearchIndexerState = outcome.SearchIndexer?.ToDto(),
+            NoChange = outcome.NoChange ? true : null
         };
     }
 }
