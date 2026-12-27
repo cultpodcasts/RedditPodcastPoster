@@ -206,10 +206,11 @@ public class CategorisedItemProcessor(
                 return Probe(admission);
             }
 
-            var result = await podcastAndEpisodeFactory.CreatePodcastWithEpisode(
-                categorisedItem,
-                submitOptions.PodcastName,
-                admission.LanguageCode);
+            Func<CategorisedItem, string?, string?, Task<CreatePodcastWithEpisodeResponse>> create =
+                submitOptions.Preview
+                    ? podcastAndEpisodeFactory.PreviewPodcastWithEpisode
+                    : podcastAndEpisodeFactory.CreatePodcastWithEpisode;
+            var result = await create(categorisedItem, submitOptions.PodcastName, admission.LanguageCode);
             submitResult = new SubmitResult(SubmitResultState.Created,
                 SubmitResultState.Created,
                 result.SubmitEpisodeDetails,

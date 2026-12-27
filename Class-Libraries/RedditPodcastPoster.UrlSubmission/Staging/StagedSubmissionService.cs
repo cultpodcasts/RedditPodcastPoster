@@ -26,7 +26,7 @@ namespace RedditPodcastPoster.UrlSubmission.Staging;
 /// removed results have no plan and stay immediate.
 /// </para>
 /// </summary>
-public sealed class StagedSubmissionService(
+public sealed partial class StagedSubmissionService(
     IStagedSubmissionRepository repository,
     IUrlSubmitter urlSubmitter,
     IUrlCategoriser urlCategoriser,
@@ -96,7 +96,8 @@ public sealed class StagedSubmissionService(
         StagedSubmissionSubmitter submitter,
         IndexingContext indexingContext,
         SubmitOptions submitOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PromoteTrace? trace = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(submitter);
@@ -130,7 +131,12 @@ public sealed class StagedSubmissionService(
             }
         }
 
-        if (existing != null)
+        // A preview looks past an existing item or a stored link, so it can still say what the link is.
+        if (existing != null && trace != null)
+        {
+            trace.Existing = existing;
+        }
+        else if (existing != null)
         {
             return string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
                 ? StageOutcome.AlreadyStaged(existing.Id, existing.Guess)
@@ -139,9 +145,20 @@ public sealed class StagedSubmissionService(
 
         // A promote only ever creates a pending item (#2019), so it stops at anything the catalogue already stores.
         var promoting = source == StagedSubmissionSource.SignedOutQueue;
+        if (promoting)
+        {
+            // A promote and its preview write nothing to the catalogue, so lookups must not repair stored rows.
+            indexingContext = indexingContext with { SaveNothing = true };
+        }
+
         if (promoting && await urlMembershipLookup.IsStored(url, cancellationToken))
         {
-            return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
+            if (trace == null)
+            {
+                return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
+            }
+
+            trace.Stored = true;
         }
 
         // Route and categorise once for an owner-routed submit (#1697). Only that submit takes its podcast from the
@@ -170,6 +187,12 @@ public sealed class StagedSubmissionService(
                 : "Spotify has no episode at this link. It may have been removed.");
         }
 
+        if (trace != null)
+        {
+            trace.Route = route;
+            trace.Categorised = categorised;
+        }
+
         var precomputed = ownerRouted
             ? new SubmitPrecomputed(
                 url,
@@ -180,7 +203,7 @@ public sealed class StagedSubmissionService(
                 route,
                 categorised)
             : null;
-        if (promoting && categorised.MatchingEpisode != null)
+        if (promoting && categorised.MatchingEpisode != null && trace == null)
         {
             // Before the gates: a language hold would otherwise stage an episode that is already stored.
             return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
@@ -213,6 +236,11 @@ public sealed class StagedSubmissionService(
             url,
             indexingContext,
             submitOptions with { PlanOnly = true, Precomputed = precomputed });
+        if (trace != null)
+        {
+            trace.Planned = planned;
+        }
+
         if (planned.Rejected)
         {
             return StageOutcome.Rejected(planned.RejectionMessage);
@@ -285,6 +313,13 @@ public sealed class StagedSubmissionService(
             ProposedParent = proposedParent is null ? null : ToParent(proposedParent),
             Owner = ToOwner(route.Owner)
         };
+        if (trace != null)
+        {
+            // A preview stops here: everything a promote decides is decided, and nothing has been written.
+            trace.WouldStage = submission;
+            return StageOutcome.Staged(submission.Id, submission.Guess);
+        }
+
         // Atomic against a concurrent stage of the same link (#1698): claim every normalised URL with a conditional
         // create, then look again. A call that lost the claim, or finds an active item now, returns that item.
         if (!await claimStore.TryClaim(normalisedUrls, submission.Id, cancellationToken))

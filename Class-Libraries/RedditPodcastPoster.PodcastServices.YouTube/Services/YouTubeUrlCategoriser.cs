@@ -206,7 +206,7 @@ public class YouTubeUrlCategoriser(
         {
             string channelDescription = "", channelContentOwner = "";
             await SlowStepTimer.Run(logger, "youtube-heal-ids",
-                () => HealYouTubeIdsExtractableFromUrls(matchingPodcast, episodes)); // pragma: allowlist secret
+                () => HealYouTubeIdsExtractableFromUrls(matchingPodcast, episodes, indexingContext.SaveNothing)); // pragma: allowlist secret
             var mismatchedEpisodes = episodes.Where(HasInconsistentYouTubeIdAndUrl).ToArray();
             if (mismatchedEpisodes.Any())
             {
@@ -493,7 +493,8 @@ public class YouTubeUrlCategoriser(
     /// calls, and Save upserts the whole document, so the loaded instance is not what gets written.
     /// Rows this cannot reconcile stay for <see cref="HasInconsistentYouTubeIdAndUrl"/>.
     /// </summary>
-    private async Task HealYouTubeIdsExtractableFromUrls(Podcast podcast, IList<EpisodeModel> episodes) // pragma: allowlist secret
+    private async Task HealYouTubeIdsExtractableFromUrls(Podcast podcast, IList<EpisodeModel> episodes, // pragma: allowlist secret
+        bool saveNothing)
     {
         foreach (var episode in episodes) // pragma: allowlist secret
         {
@@ -503,6 +504,11 @@ public class YouTubeUrlCategoriser(
             }
 
             if (!EpisodeServicePresence.FillYouTubeIdFromUrl(episode)) // pragma: allowlist secret
+            {
+                continue;
+            }
+
+            if (saveNothing)
             {
                 continue;
             }
