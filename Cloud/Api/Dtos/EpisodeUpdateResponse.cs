@@ -29,6 +29,11 @@ public class EpisodeUpdateResponse
     [JsonPropertyName("blueskyPostDeleted")]
     public bool? BlueskyPostDeleted { get; set; }
 
+    /// <summary>True when the edit changed nothing; omitted otherwise.</summary>
+    [JsonPropertyName("noChange")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? NoChange { get; set; }
+
     [JsonPropertyName("searchIndexerState")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public SearchIndexerState? SearchIndexerState { get; set; }
