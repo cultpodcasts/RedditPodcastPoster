@@ -416,7 +416,6 @@ PR; rollback; closing Api#231 and SP-4.x.
   Worker that was soaked, against "flip the soaked Worker" (26 Dec). Decide whether it is deployed before
   the flip as it is, or needs further green days first, and what happens to the queued runs, which are older
   than the fix.
-  most D1 rows).
 - Whether a preview D1 soak is still wanted (Api#230 closed without one).
 - Api#369 HCP token rotation.
 - Alert delivery: which address.
