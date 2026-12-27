@@ -14,7 +14,8 @@ namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class TvShowEpisodeRepository(
     Container container,
-    ILogger<TvShowEpisodeRepository> logger)
+    ILogger<TvShowEpisodeRepository> logger,
+    IPlayableWritePolicy? audit = null)
     : ITvShowEpisodeRepository
 {
     private static PartitionKey ToPartitionKey(Guid tvShowId) => new(tvShowId.ToString());
@@ -46,10 +47,16 @@ public class TvShowEpisodeRepository(
         try
         {
             var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.TvShowId));
+            PlayableWritePolicy.SourceLog(stored, episode);
             if (StoredDocument.Matches(stored, episode, etag))
             {
                 PlayableWriteProbe.RecordSkipped(episode.Id);
                 return true;
+            }
+
+            if (stored is { } document)
+            {
+                audit?.Append(document, episode);
             }
 
             var response = await container.ReplaceItemAsync(
@@ -76,7 +83,8 @@ public class TvShowEpisodeRepository(
         string ifMatchETag,
         CataloguePlayableFieldPatch patch) =>
         CataloguePlayableFieldPatchOperations.Apply(
-            container, episodeId.ToString(), ToPartitionKey(tvShowId), ifMatchETag, patch);
+            container, episodeId.ToString(), ToPartitionKey(tvShowId), ifMatchETag, patch,
+            audit, nameof(TvShowEpisode), episodeId);
 
     public IAsyncEnumerable<TvShowEpisode> GetAll() => GetAllBy(_ => true);
 
@@ -145,10 +153,16 @@ public class TvShowEpisodeRepository(
         }
 
         var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.TvShowId));
+        PlayableWritePolicy.SourceLog(stored, episode);
         if (StoredDocument.Matches(stored, episode))
         {
             PlayableWriteProbe.RecordSkipped(episode.Id);
             return;
+        }
+
+        if (stored is { } document)
+        {
+            audit?.Append(document, episode);
         }
 
         var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.TvShowId));

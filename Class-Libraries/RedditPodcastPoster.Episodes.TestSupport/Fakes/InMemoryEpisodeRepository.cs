@@ -174,6 +174,8 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         return Task.CompletedTask;
     }
 
+    public Task Restore(Episode episode) => Save(episode);
+
     public Task Save(IEnumerable<Episode> episodes)
     {
         OnSaving?.Invoke();

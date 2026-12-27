@@ -1,6 +1,8 @@
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Azure.Cosmos.Linq;
 using Microsoft.Extensions.Logging;
@@ -20,7 +22,8 @@ public class EpisodeRepository(
     Container container,
     ILookupRepository lookupRepository,
     IPodcastRepository podcastRepository,
-    ILogger<EpisodeRepository> logger)
+    ILogger<EpisodeRepository> logger,
+    IPlayableWritePolicy? audit = null)
     : IEpisodeRepository
 {
     public async Task<Episode?> GetEpisode(Guid podcastId, Guid episodeId)
@@ -52,10 +55,16 @@ public class EpisodeRepository(
             EpisodeServicePresence.FillYouTubeIdFromUrl(episode);
             var stored = await StoredDocument.Read(
                 container, episode.Id.ToString(), ToPartitionKey(episode.PodcastId));
+            PlayableWritePolicy.SourceLog(stored, episode);
             if (StoredDocument.Matches(stored, episode, etag))
             {
                 PlayableWriteProbe.RecordSkipped(episode.Id);
                 return true;
+            }
+
+            if (stored is { } document)
+            {
+                audit?.Append(document, episode);
             }
 
             var response = await container.ReplaceItemAsync(
@@ -261,7 +270,11 @@ public class EpisodeRepository(
         return EpisodeMostRecent.OfAsync(GetByPodcastId(podcastId));
     }
 
-    public async Task Save(Episode episode)
+    public Task Save(Episode episode) => Write(episode, restore: false);
+
+    public Task Restore(Episode episode) => Write(episode, restore: true);
+
+    private async Task Write(Episode episode, bool restore)
     {
         if (episode.PodcastId == Guid.Empty)
         {
@@ -276,6 +289,12 @@ public class EpisodeRepository(
         // Save gate: any path that left services.youtube.url without ids.youtube (search reads the id only).
         EpisodeServicePresence.FillYouTubeIdFromUrl(episode);
         var stored = await StoredDocument.Read(container, episode.Id.ToString(), ToPartitionKey(episode.PodcastId));
+        // A restore into a place that holds nothing is the one write whose log comes from the caller.
+        if (stored is not null || !restore)
+        {
+            PlayableWritePolicy.SourceLog(stored, episode);
+        }
+
         if (StoredDocument.Matches(stored, episode))
         {
             PlayableWriteProbe.RecordSkipped(episode.Id);
@@ -285,6 +304,15 @@ public class EpisodeRepository(
         var existingEpisode = StoredDocument.As<Episode>(stored);
         var previousCountedState = existingEpisode is not null && IsCountedForHomepage(existingEpisode);
         var nextCountedState = IsCountedForHomepage(episode);
+        if (stored is { } document)
+        {
+            audit?.Append(document, episode);
+        }
+        else if (restore)
+        {
+            audit?.AppendRestored(episode);
+        }
+
         var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.PodcastId));
         PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);
         await UpdateHomePageActiveEpisodeCount(previousCountedState, nextCountedState);
@@ -372,10 +400,53 @@ public class EpisodeRepository(
 
         ArgumentNullException.ThrowIfNull(guests);
 
-        await container.PatchItemAsync<Episode>(
-            episodeId.ToString(),
-            ToPartitionKey(podcastId),
-            [PatchOperation.Set("/guests", guests)]);
+        if (audit?.Enabled != true)
+        {
+            await container.PatchItemAsync<Episode>(
+                episodeId.ToString(),
+                ToPartitionKey(podcastId),
+                [PatchOperation.Set("/guests", guests)]);
+            return;
+        }
+
+        // A patch has no before-image, so the record needs a read, and the ETag keeps it true of what it replaces.
+        for (var attempt = 1; ; attempt++)
+        {
+            var stored = await StoredDocument.Read(container, episodeId.ToString(), ToPartitionKey(podcastId));
+            List<PatchOperation> operations = [PatchOperation.Set("/guests", guests)];
+            string? etag = null;
+            if (stored is { } document)
+            {
+                var changes = new Dictionary<string, JsonNode?> { ["guests"] = JsonSerializer.SerializeToNode(guests) };
+                if (!audit.TryAppend(document, changes, nameof(Episode), episodeId, out var log))
+                {
+                    return;
+                }
+
+                if (log is not null)
+                {
+                    operations.Add(PatchOperation.Set("/auditLog", log));
+                }
+
+                etag = document.TryGetProperty("_etag", out var value) ? value.GetString() : null;
+            }
+
+            try
+            {
+                await container.PatchItemAsync<Episode>(
+                    episodeId.ToString(),
+                    ToPartitionKey(podcastId),
+                    operations,
+                    new PatchItemRequestOptions { IfMatchEtag = etag });
+                return;
+            }
+            catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed && attempt < 3)
+            {
+                logger.LogInformation(
+                    "{method}: episode '{EpisodeId}' changed while being patched; reading again.",
+                    nameof(PatchGuests), episodeId);
+            }
+        }
     }
 
     public async Task<Episode?> GetBy(Expression<Func<Episode, bool>> selector)

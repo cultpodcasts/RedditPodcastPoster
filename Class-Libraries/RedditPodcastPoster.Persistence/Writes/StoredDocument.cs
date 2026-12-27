@@ -14,8 +14,11 @@ namespace RedditPodcastPoster.Persistence.Writes;
 /// </summary>
 internal static class StoredDocument
 {
-    /// <summary>Members the database owns.</summary>
-    private static readonly string[] DatabaseMembers = ["_rid", "_self", "_etag", "_attachments", "_ts"];
+    /// <summary>
+    /// Members the database owns, and a playable's audit log: a record is added because something else changed, so
+    /// the log is never a change of its own.
+    /// </summary>
+    private static readonly string[] IgnoredMembers = ["_rid", "_self", "_etag", "_attachments", "_ts", "auditLog"];
 
     /// <summary>The options the Cosmos serialiser writes with, so that items are compared in their written form.</summary>
     private static readonly JsonSerializerOptions Written = new JsonSerializerOptionsProvider().GetJsonSerializerOptions();
@@ -56,7 +59,7 @@ internal static class StoredDocument
     {
         if (node is JsonObject document)
         {
-            foreach (var member in DatabaseMembers)
+            foreach (var member in IgnoredMembers)
             {
                 document.Remove(member);
             }

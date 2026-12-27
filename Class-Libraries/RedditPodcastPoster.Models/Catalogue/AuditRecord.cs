@@ -4,7 +4,7 @@ namespace RedditPodcastPoster.Models.Catalogue;
 
 /// <summary>
 /// One change to a playable, held on the playable itself as <c>auditLog</c>, newest last (#1937;
-/// <c>docs/playable-audit-log.md</c>). Nothing writes it yet. It is never published: no DTO, search document,
+/// <c>docs/playable-audit-log.md</c>). Written only when <c>playableAudit:Enabled</c> is on. It is never published: no DTO, search document,
 /// public database file or homepage carries it. Backups do, because they are the stored document.
 /// </summary>
 public sealed class AuditRecord
