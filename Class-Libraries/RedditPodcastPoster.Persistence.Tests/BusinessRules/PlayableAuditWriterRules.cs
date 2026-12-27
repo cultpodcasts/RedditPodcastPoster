@@ -103,6 +103,26 @@ public class PlayableAuditWriterRules
         JsonSerializer.Serialize(field.After).Should().Be(JsonSerializer.Serialize(after));
     }
 
+    [Fact(DisplayName = "An agent's write records its task, client and audit id as ref (#2200).")]
+    public async Task agent_write_keeps_the_audit_id()
+    {
+        // Arrange
+        var episode = Episode();
+        ArrangeStored(episode);
+        var client = _fixture.CreateYouTubeId();
+        var auditId = _fixture.CreateGuid().ToString();
+        episode.Title = _fixture.CreateShortTitle();
+
+        // Act
+        await Repository(true, AuditActor.System(AuditTaskNames.McpCuratorData, client, auditId)).Save(episode);
+
+        // Assert
+        var record = _upserted!.AuditLog!.Should().ContainSingle().Subject;
+        record.Ref.Should().Be(auditId);
+        record.Actor.Task.Should().Be(AuditTaskNames.McpCuratorData);
+        record.Actor.ClientId.Should().Be(client);
+    }
+
     [Fact(DisplayName = "With the writer off, which is the default, a change is written with no record.")]
     public async Task off_by_default()
     {

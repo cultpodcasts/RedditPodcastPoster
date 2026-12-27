@@ -107,6 +107,7 @@ public static class Ioc
             .AddApiEliminationTerms()
             .AddApiTitleCasingRules()
             .BindConfiguration<HostingOptions>("hosting")
+            .BindConfiguration<McpWriteOptions>("mcpWrite")
             .AddApiDiscoveryReviewNotifications()
             .BindConfiguration<IndexerOptions>("indexer")
             .BindConfiguration<MemoryProbeOptions>("memoryProbe")

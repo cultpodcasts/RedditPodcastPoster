@@ -29,6 +29,9 @@ param d1SearchSendPodcastIds bool = false
 @secure()
 @description('Entra scope (api://{appId}/.default) of the api Worker app registration, for the api and indexer managed identity (RPP #1918). Key Vault secret Entra-ApiScope. A value not starting with api:// (for example off) keeps the D1 search writer and hero curation on Auth0.')
 param entraApiScope string
+@secure()
+@description('Proof the api Worker sends with an agent write (RPP #2200; Worker secret mcpWriteProof). Key Vault secret Mcp-WriteProof. off refuses every agent write.')
+param mcpWriteProof string
 @description('Disables discover and indexer timer functions so a host start cannot run schedules. Production passes false.')
 param disableScheduledFunctions bool = false
 @secure()
@@ -652,10 +655,15 @@ var entra= {
     entra__ManagedIdentityClientId: userAssignedIdentity.properties.clientId
 }
 
+var mcpWrite= {
+    mcpWrite__Proof: mcpWriteProof
+}
+
 var apiSettings= union(
     coreSettings,
     apiMemoryProbe,
     auth0,
+    mcpWrite,
     d1Search,
     entra,
     indexer,
