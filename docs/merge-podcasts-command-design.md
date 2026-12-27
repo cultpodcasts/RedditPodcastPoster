@@ -1,6 +1,6 @@
 # Podcast merge command: job, lock, backup and undo (#1921, proposed)
 
-**Status: proposal for Jon to review. Nothing here is built.** The preview that exists is in [merge-podcasts.md](merge-podcasts.md).
+**Status: agreed by Jon on 27 Dec 2026 (all proposed answers, recorded on #1921).** Built so far: the two containers and their stores (#2179). The command (#2180) and undo (#2181) are not built. The preview that exists is in [merge-podcasts.md](merge-podcasts.md).
 
 ## In one paragraph
 
@@ -68,7 +68,9 @@ An item changed since the merge (its version differs) is **not** touched. It is 
 - News shows and TV shows. The same job shape is intended for them later.
 - Two B episodes that duplicate each other and match nothing in A. Both move.
 
-## Questions for Jon
+## Decisions (Jon, 27 Dec 2026)
+
+Each question below was answered with the proposed option.
 
 1. **Conflicts:** refuse the whole merge until they are resolved (proposed), or merge the rest and leave B in place?
 2. **Backup retention:** 90 days (proposed), longer, or for ever?

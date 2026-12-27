@@ -137,5 +137,11 @@ public enum ModelType
     XDailyPostSpend = 44,
 
     [JsonPropertyName(nameof(XPostCuratorOrder))]
-    XPostCuratorOrder = 45
+    XPostCuratorOrder = 45,
+
+    [JsonPropertyName(nameof(ParentMergeJob))]
+    ParentMergeJob = 46,
+
+    [JsonPropertyName(nameof(ParentMergeBackup))]
+    ParentMergeBackup = 47
 }
