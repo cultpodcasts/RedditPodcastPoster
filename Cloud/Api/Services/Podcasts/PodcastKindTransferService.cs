@@ -56,7 +56,7 @@ namespace Api.Services.Podcasts;
 /// count is not touched: it counts the destination playables too, so a transfer changes it by nothing.
 /// </para>
 /// </summary>
-public class PodcastKindTransferService(
+public partial class PodcastKindTransferService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     ITvShowRepository tvShowRepository,
@@ -67,6 +67,7 @@ public class PodcastKindTransferService(
     ID1SearchSyncClient d1SearchSync,
     IFileKeyAllocator fileKeyAllocator,
     IParentKindTransferLockStore lockStore,
+    IParentKindTransferJobStore jobStore,
     IYouTubePlaylistGuard youTubePlaylistGuard,
     ICatalogueNameRedirectGuard nameRedirectGuard,
     IOptions<PostingCriteria> postingCriteria,
@@ -189,6 +190,63 @@ public class PodcastKindTransferService(
             return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
         }
 
+        if (await CheckBeforeWriting(podcastId, targetKind, previousTargetKind, snapshot, cancellationToken) is
+            { } refusal)
+        {
+            return refusal;
+        }
+
+        var podcast = snapshot.Podcast!;
+
+        // From here on the transfer writes; the caller's token is no longer honoured, and any exception (including
+        // a client-side Cosmos or HTTP timeout surfacing as OperationCanceledException) is a real failure.
+        try
+        {
+            return targetKind switch
+            {
+                CatalogueParentKind.TvShow => await TransferParent(
+                    podcast, snapshot.Episodes, resuming: snapshot.ExistingTvShow is not null, TvShowTarget(), lease),
+                CatalogueParentKind.NewsOrganisation => await TransferParent(
+                    podcast, snapshot.Episodes, resuming: snapshot.ExistingNewsOrganisation is not null,
+                    NewsOrganisationTarget(podcast), lease),
+                _ => new PodcastKindTransferResult(PodcastKindTransferStatus.InvalidTarget)
+            };
+        }
+        catch (TransferLeaseLostException ex) when (ex.TakenOver)
+        {
+            logger.LogError(
+                ex,
+                "{method}: Another request took over the kind transfer of podcast '{podcastId}'; this attempt stopped.",
+                nameof(TransferAsync), podcastId);
+            return new PodcastKindTransferResult(PodcastKindTransferStatus.AlreadyRunning, podcastId, targetKind);
+        }
+        catch (TransferLeaseLostException ex)
+        {
+            logger.LogError(
+                ex,
+                "{method}: The kind transfer of podcast '{podcastId}' could not keep its marker renewed, so it stopped " +
+                "writing without compensating; re-run the transfer to finish.",
+                nameof(TransferAsync), podcastId);
+            return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "{method}: Failed to transfer podcast '{podcastId}'.", nameof(TransferAsync), podcastId);
+            return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
+        }
+    }
+
+    /// <summary>
+    /// The checks a transfer makes before its first write: the refusal, or null when it may start. Writes nothing, so
+    /// the preview (#2167) runs it too.
+    /// </summary>
+    private async Task<PodcastKindTransferResult?> CheckBeforeWriting(
+        Guid podcastId,
+        CatalogueParentKind targetKind,
+        CatalogueParentKind? previousTargetKind,
+        Snapshot snapshot,
+        CancellationToken cancellationToken)
+    {
         if (snapshot.Podcast is not { } podcast)
         {
             return snapshot.ExistingTvShow is not null || snapshot.ExistingNewsOrganisation is not null
@@ -292,42 +350,7 @@ public class PodcastKindTransferService(
             }
         }
 
-        // From here on the transfer writes; the caller's token is no longer honoured, and any exception (including
-        // a client-side Cosmos or HTTP timeout surfacing as OperationCanceledException) is a real failure.
-        try
-        {
-            return targetKind switch
-            {
-                CatalogueParentKind.TvShow => await TransferParent(
-                    podcast, snapshot.Episodes, resuming: snapshot.ExistingTvShow is not null, TvShowTarget(), lease),
-                CatalogueParentKind.NewsOrganisation => await TransferParent(
-                    podcast, snapshot.Episodes, resuming: snapshot.ExistingNewsOrganisation is not null,
-                    NewsOrganisationTarget(podcast), lease),
-                _ => new PodcastKindTransferResult(PodcastKindTransferStatus.InvalidTarget)
-            };
-        }
-        catch (TransferLeaseLostException ex) when (ex.TakenOver)
-        {
-            logger.LogError(
-                ex,
-                "{method}: Another request took over the kind transfer of podcast '{podcastId}'; this attempt stopped.",
-                nameof(TransferAsync), podcastId);
-            return new PodcastKindTransferResult(PodcastKindTransferStatus.AlreadyRunning, podcastId, targetKind);
-        }
-        catch (TransferLeaseLostException ex)
-        {
-            logger.LogError(
-                ex,
-                "{method}: The kind transfer of podcast '{podcastId}' could not keep its marker renewed, so it stopped " +
-                "writing without compensating; re-run the transfer to finish.",
-                nameof(TransferAsync), podcastId);
-            return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "{method}: Failed to transfer podcast '{podcastId}'.", nameof(TransferAsync), podcastId);
-            return new PodcastKindTransferResult(PodcastKindTransferStatus.Failed, podcastId);
-        }
+        return null;
     }
 
     private async Task<Snapshot> ReadSnapshot(Guid podcastId, CancellationToken cancellationToken)

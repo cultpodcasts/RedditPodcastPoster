@@ -31,7 +31,7 @@ namespace Api.Services.News;
 /// refused (409, nothing written). Re-sending resumes: a report already carrying the target show is reported as
 /// already moved.
 /// </summary>
-public class NewsReportNewsShowMoveService(
+public partial class NewsReportNewsShowMoveService(
     INewsShowRepository newsShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     INewsReportRepository newsReportRepository,
@@ -67,32 +67,10 @@ public class NewsReportNewsShowMoveService(
                 return await ClearShow(requestedIds, cancellationToken);
             }
 
-            var show = await newsShowRepository.GetNewsShow(command.TargetNewsShowId.Value);
-            if (show is null)
+            var (show, targetOrg, refusedTarget) = await ResolveTarget(command.TargetNewsShowId.Value);
+            if (refusedTarget is not null)
             {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.NotFound, Error: "News show not found");
-            }
-
-            if (show.Removed == true)
-            {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
-                    Error: "A removed news show cannot take reports");
-            }
-
-            var targetOrg = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
-            if (targetOrg is null)
-            {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.NotFound, Error: "News show organisation not found");
-            }
-
-            if (targetOrg.Removed == true)
-            {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
-                    Error: "A removed news organisation cannot take reports");
+                return refusedTarget;
             }
 
             await using var showLease = await TryLease(show.Id);
@@ -109,32 +87,10 @@ public class NewsReportNewsShowMoveService(
 
             // Re-read and classify under both leases before any cross-org writes so concurrent indexer passes or
             // edits cannot slip in between validation and persistence.
-            show = await newsShowRepository.GetNewsShow(command.TargetNewsShowId.Value);
-            if (show is null)
+            (show, targetOrg, refusedTarget) = await ResolveTarget(command.TargetNewsShowId.Value);
+            if (refusedTarget is not null)
             {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.NotFound, Error: "News show not found");
-            }
-
-            if (show.Removed == true)
-            {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
-                    Error: "A removed news show cannot take reports");
-            }
-
-            targetOrg = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
-            if (targetOrg is null)
-            {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.NotFound, Error: "News show organisation not found");
-            }
-
-            if (targetOrg.Removed == true)
-            {
-                return new NewsReportNewsShowMoveResult(
-                    NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
-                    Error: "A removed news organisation cannot take reports");
+                return refusedTarget;
             }
 
             var reports = await NewsReportShowClearChecks.FindReports(
@@ -308,6 +264,41 @@ public class NewsReportNewsShowMoveService(
             return new NewsReportNewsShowMoveResult(NewsReportNewsShowMoveStatus.Failed, command.TargetNewsShowId,
                 Error: "Unable to move the reports. Reports not yet moved are kept; re-send to resume");
         }
+    }
+
+    /// <summary>The target show and its organisation, both set unless there is a refusal. Reads only.</summary>
+    private async Task<(NewsShow Show, NewsOrganisation Organisation, NewsReportNewsShowMoveResult? Refusal)>
+        ResolveTarget(Guid showId)
+    {
+        var show = await newsShowRepository.GetNewsShow(showId);
+        if (show is null)
+        {
+            return (null!, null!, new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.NotFound, Error: "News show not found"));
+        }
+
+        if (show.Removed == true)
+        {
+            return (show, null!, new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
+                Error: "A removed news show cannot take reports"));
+        }
+
+        var organisation = await newsOrganisationRepository.GetNewsOrganisation(show.NewsOrganisationId);
+        if (organisation is null)
+        {
+            return (show, null!, new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.NotFound, Error: "News show organisation not found"));
+        }
+
+        if (organisation.Removed == true)
+        {
+            return (show, organisation, new NewsReportNewsShowMoveResult(
+                NewsReportNewsShowMoveStatus.BadRequest, show.Id, show.Name.Trim(),
+                Error: "A removed news organisation cannot take reports"));
+        }
+
+        return (show, organisation, null);
     }
 
     private async Task<NewsReportNewsShowMoveResult> ClearShow(
