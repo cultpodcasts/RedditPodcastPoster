@@ -24,6 +24,7 @@ public sealed class DownloadContainerSelection
     public const string StagedSubmissionsName = "stagedsubmissions";
     public const string DiscoverySubmissionsName = "discoverysubmissions";
     public const string FileKeyClaimsName = "filekeyclaims";
+    public const string ParentMergeBackupsName = "parentmergebackups";
 
     /// <summary>One row per Cosmos container. Extra aliases are single-container only.</summary>
     private static readonly ContainerCatalogEntry[] Catalog =
@@ -44,7 +45,8 @@ public sealed class DownloadContainerSelection
         new(NewsReportsName, ["newsreport", "news-reports"]),
         new(StagedSubmissionsName, ["stagedsubmission", "staged-submissions", "staged"]),
         new(DiscoverySubmissionsName, ["discoverysubmission", "discovery-submissions", "discovery-submission"]),
-        new(FileKeyClaimsName, ["filekeyclaim", "file-key-claims", "file-key-claim"])
+        new(FileKeyClaimsName, ["filekeyclaim", "file-key-claims", "file-key-claim"]),
+        new(ParentMergeBackupsName, ["parentmergebackup", "parent-merge-backups", "merge-backups"])
     ];
 
     /// <summary>Aliases that expand to every container in a product family (parent + playable).</summary>
@@ -67,6 +69,7 @@ public sealed class DownloadContainerSelection
         Catalog.Select(entry => entry.CanonicalName).ToArray();
 
     public bool Podcasts => Includes(PodcastsName);
+    public bool ParentMergeBackups => Includes(ParentMergeBackupsName);
     public bool Episodes => Includes(EpisodesName);
     public bool LookUps => Includes(LookUpsName);
     public bool TitleCasing => Includes(TitleCasingName);
