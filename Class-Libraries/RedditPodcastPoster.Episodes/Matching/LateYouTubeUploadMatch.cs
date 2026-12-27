@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using RedditPodcastPoster.Text.Matchers;
 
@@ -28,7 +29,9 @@ public static partial class LateYouTubeUploadMatch
         TimeSpan youTubeLength,
         string? podcastName)
     {
-        if (!EpisodeTitlePartMarkers.SameEpisodeNumber(audioTitle, youTubeTitle))
+        if (!EpisodeTitlePartMarkers.SameEpisodeNumber(audioTitle, youTubeTitle) &&
+            !TryReadBareNumber(ref audioTitle, youTubeTitle) &&
+            !TryReadBareNumber(ref youTubeTitle, audioTitle))
         {
             return false;
         }
@@ -57,6 +60,29 @@ public static partial class LateYouTubeUploadMatch
     }
 
     /// <summary>
+    /// #2202: a title with no <c>Episode N</c> marker may number itself with a bare leading number
+    /// (<c>"02 The Unbreakable Cult"</c>). True when that number is the other title's only episode number, and
+    /// <paramref name="title"/> then has it removed so it does not count against the stem. Used here only: a bare
+    /// number is not an episode marker anywhere else.
+    /// </summary>
+    private static bool TryReadBareNumber(ref string title, string marked)
+    {
+        var bare = LeadingBareNumber().Match(title);
+        var numbers = EpisodeTitlePartMarkers.Episodes(marked);
+        if (!bare.Success ||
+            EpisodeTitlePartMarkers.Episodes(title).Count > 0 ||
+            numbers.Count != 1 ||
+            !numbers.Contains(int.Parse(bare.Groups["n"].Value, CultureInfo.InvariantCulture)) ||
+            EpisodeTitlePartMarkers.PartsConflict(title, marked))
+        {
+            return false;
+        }
+
+        title = title[bare.Length..];
+        return true;
+    }
+
+    /// <summary>
     /// The title without the podcast name and the <c>Episode N</c> marker, lower-cased, with punctuation and
     /// separators collapsed to single spaces: <c>"The Cult on the Cape | Episode 44 - Stories from the Stand"</c>
     /// and <c>"Episode 44 Stories from the Stand"</c> both give <c>"stories from the stand"</c>.
@@ -73,6 +99,9 @@ public static partial class LateYouTubeUploadMatch
         stem = NonWordRun().Replace(stem, " ");
         return stem.Trim().ToLowerInvariant();
     }
+
+    [GeneratedRegex(@"^\s*(?<n>\d{1,3})\s+(?=\p{L})", RegexOptions.CultureInvariant)]
+    private static partial Regex LeadingBareNumber();
 
     [GeneratedRegex(@"[^\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
     private static partial Regex NonWordRun();
