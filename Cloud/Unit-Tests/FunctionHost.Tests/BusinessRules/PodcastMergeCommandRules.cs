@@ -12,6 +12,7 @@ using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Models.YouTube;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Abstractions.Matching;
 using RedditPodcastPoster.PodcastServices.Updaters;
@@ -421,6 +422,223 @@ public class PodcastMergeCommandRules
         job.Phase.Should().Be(ParentMergeJobPhase.Failed);
         NothingWasWritten();
         _mergeLocks.IsHeld(_source.Id).Should().BeFalse();
+    }
+
+    /// <summary>A merge that stopped on a failed search write, leaving the episode under both podcasts.</summary>
+    private async Task<ParentMergeJob> StoppedMerge()
+    {
+        _searchWorks = false;
+        var job = await PostAndWork();
+        _searchWorks = true;
+        return job;
+    }
+
+    private async Task Edit(Guid podcastId, Guid episodeId, Action<Episode> edit)
+    {
+        var episode = (await _episodes.GetEpisode(podcastId, episodeId))!;
+        edit(episode);
+        _episodes.Seed(episode);
+    }
+
+    private void DuringSearchUpload(Func<Task> happens)
+    {
+        var done = false;
+        _search
+            .Setup(x => x.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (!done)
+                {
+                    done = true;
+                    await happens();
+                }
+
+                return true;
+            });
+    }
+
+    [Theory(DisplayName =
+        "A post made on a source episode after a merge stopped is carried to the target before the source row is deleted.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task post_on_the_source_row_after_a_stopped_merge_is_carried(bool duplicate)
+    {
+        // Arrange
+        var (episodeId, keptId) = duplicate ? Ids(Duplicate()) : Same(Stored(_source));
+        await StoppedMerge();
+        var tweet = _fixture.CreateShortTitle();
+        await Edit(_source.Id, episodeId, e =>
+        {
+            e.Posted = true;
+            e.TweetPost = tweet;
+        });
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        var kept = (await _episodes.GetEpisode(_target.Id, keptId))!;
+        kept.Posted.Should().BeTrue();
+        kept.TweetPost.Should().Be(tweet);
+        (await _episodes.GetEpisode(_source.Id, episodeId)).Should().BeNull();
+    }
+
+    private static (Guid, Guid) Ids((Episode From, Episode Into) pair) => (pair.From.Id, pair.Into.Id);
+
+    private static (Guid, Guid) Same(Episode episode) => (episode.Id, episode.Id);
+
+    [Fact(DisplayName =
+        "A source episode edited after a merge stopped is not deleted: the merge stops with both copies kept.")]
+    public async Task source_edit_after_a_stopped_merge_stops_the_resend()
+    {
+        // Arrange
+        var alone = Stored(_source);
+        await StoppedMerge();
+        await Edit(_source.Id, alone.Id, e => e.Title = _fixture.CreateShortTitle());
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        job.FailureReason.Should().Contain(alone.Id.ToString());
+        (await _episodes.GetEpisode(_source.Id, alone.Id)).Should().NotBeNull();
+    }
+
+    [Theory(DisplayName =
+        "A post or edit on a source episode while search is being written reaches the target before the source row is deleted.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task change_during_the_run_reaches_the_target(bool edited)
+    {
+        // Arrange
+        var alone = Stored(_source);
+        var title = edited ? _fixture.CreateShortTitle() : alone.Title;
+        DuringSearchUpload(() => Edit(_source.Id, alone.Id, e =>
+        {
+            e.Posted = true;
+            e.Title = title;
+        }));
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        var kept = _episodes.GetStored(alone.Id);
+        kept.PodcastId.Should().Be(_target.Id);
+        kept.Posted.Should().BeTrue();
+        kept.Title.Should().Be(title);
+    }
+
+    [Fact(DisplayName = "A source episode edited while it is being merged into another is not deleted.")]
+    public async Task edit_during_a_merge_keeps_the_source_row()
+    {
+        // Arrange
+        var (from, _) = Duplicate();
+        DuringSearchUpload(() => Edit(_source.Id, from.Id, e => e.Title = _fixture.CreateShortTitle()));
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        (await _episodes.GetEpisode(_source.Id, from.Id)).Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "A target copy removed after a merge stopped is backed up and kept out of search, and the source row is deleted.")]
+    public async Task removed_target_copy_is_not_put_back_in_search()
+    {
+        // Arrange
+        var alone = Stored(_source);
+        await StoppedMerge();
+        await Edit(_target.Id, alone.Id, e => e.Removed = true);
+        _search.Invocations.Clear();
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        _search.Verify(
+            x => x.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        (await _backups.GetByMerge(job.Id).ToListAsync())
+            .Should().ContainSingle(x => x.Kind == ParentMergeBackupKind.TargetCopy)
+            .Which.OwnerId.Should().Be(_target.Id);
+        (await _episodes.GetEpisode(_source.Id, alone.Id)).Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "A redelivered merge writes nothing once a later merge has removed or redirected either podcast.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task redelivery_rechecks_the_podcasts(bool targetChanged)
+    {
+        // Arrange
+        var alone = Stored(_source);
+        var stopped = await StoppedMerge();
+        stopped.Phase = ParentMergeJobPhase.Running;
+        await _jobs.Save(stopped);
+        var changed = _podcasts.GetStored(targetChanged ? _target.Id : _source.Id);
+        changed.Removed = true;
+        changed.MergedInto = _fixture.CreateGuid();
+        _podcasts.Seed(changed);
+
+        // Act
+        await Work(stopped.Id);
+
+        // Assert
+        (await _jobs.Get(stopped.Id))!.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        (await _episodes.GetEpisode(_source.Id, alone.Id)).Should().NotBeNull();
+        _podcasts.SavedPodcasts.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "A merged episode's extra YouTube uploads and guests are carried to the target and recorded for undo.")]
+    public async Task extra_uploads_and_guests_are_carried()
+    {
+        // Arrange
+        var videoId = _fixture.CreateYouTubeId();
+        var guest = _fixture.CreateShortTitle();
+        var (from, into) = Duplicate(e =>
+        {
+            e.AdditionalYouTube =
+                [new YouTubeAlternate {YouTubeId = videoId, Url = _fixture.DefaultYouTubeUrl(videoId)}];
+            e.Guests = [guest];
+        });
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        var kept = _episodes.GetStored(into.Id);
+        kept.AdditionalYouTube.Should().ContainSingle().Which.YouTubeId.Should().Be(videoId);
+        kept.Guests.Should().Equal(guest);
+        var outcome = (await _backups.Get(job.Id, from.Id))!.Outcome!;
+        outcome.AddedAlternates.Should().Equal(videoId);
+        outcome.AddedGuests.Should().Equal(guest);
+    }
+
+    [Fact(DisplayName =
+        "A job run again keeps the version it first recorded, so a target edited in between is left alone by undo.")]
+    public async Task rerun_keeps_the_recorded_version()
+    {
+        // Arrange
+        var (from, _) = Duplicate(e => e.Posted = true);
+        var stopped = await StoppedMerge();
+        var first = (await _backups.Get(stopped.Id, from.Id))!.Outcome!.ETagAfter;
+        stopped.Phase = ParentMergeJobPhase.Running;
+        await _jobs.Save(stopped);
+        _episodes.NextETag = _fixture.CreateShortTitle();
+
+        // Act
+        await Work(stopped.Id);
+
+        // Assert
+        (await _backups.Get(stopped.Id, from.Id))!.Outcome!.ETagAfter.Should().Be(first);
     }
 
     [Fact(DisplayName = "A merge status is read only under its own target podcast.")]

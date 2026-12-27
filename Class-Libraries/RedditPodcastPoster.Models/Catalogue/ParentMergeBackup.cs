@@ -75,7 +75,13 @@ public sealed class ParentMergeBackup : CosmosSelector, IFileKeyed
 public enum ParentMergeBackupKind
 {
     Podcast = 0,
-    Episode = 1
+    Episode = 1,
+
+    /// <summary>
+    /// The target's own copy of an episode being moved, left by a stopped merge. Its row id is derived, because the
+    /// source row has the episode's id; the saved document carries the episode id.
+    /// </summary>
+    TargetCopy = 2
 }
 
 public enum ParentMergeAction
@@ -100,6 +106,13 @@ public sealed class ParentMergeOutcome
 
     [JsonPropertyName("addedSubjects")]
     public List<string> AddedSubjects { get; set; } = [];
+
+    /// <summary>YouTube video ids of the extra uploads the merge added to the target episode.</summary>
+    [JsonPropertyName("addedAlternates")]
+    public List<string> AddedAlternates { get; set; } = [];
+
+    [JsonPropertyName("addedGuests")]
+    public List<string> AddedGuests { get; set; } = [];
 
     /// <summary>The row's version after the merge wrote it; undo leaves a row alone when it has moved on.</summary>
     [JsonPropertyName("etagAfter")]

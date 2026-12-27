@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Api.Dtos;
 using Api.Models;
 using Api.Services.Catalogue;
@@ -11,6 +14,7 @@ using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Models.YouTube;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.PodcastServices.Updaters;
 using RedditPodcastPoster.UrlShortening.Extensions;
@@ -178,6 +182,12 @@ public class PodcastMergeJobRunner(
 
             var row = Row(job, episode.Id, ParentMergeBackupKind.Episode, job.SourceId, episode);
             row.PlannedAction = ParentMergeAction.Moved;
+            if (planned.Action == PodcastMergeActionDto.Move &&
+                await episodeRepository.GetEpisode(job.TargetId, episode.Id) is { } copy)
+            {
+                rows.Add(Row(job, TargetCopyRowId(episode.Id), ParentMergeBackupKind.TargetCopy, job.TargetId, copy));
+            }
+
             if (planned.Action == PodcastMergeActionDto.Merge)
             {
                 var targetEpisodeId = planned.TargetEpisodeId!.Value;
@@ -216,6 +226,9 @@ public class PodcastMergeJobRunner(
         return null;
     }
 
+    private static Guid TargetCopyRowId(Guid episodeId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes($"target-copy:{episodeId:D}")).AsSpan(0, 16));
+
     private static ParentMergeBackup Row<T>(
         ParentMergeJob job, Guid itemId, ParentMergeBackupKind kind, Guid ownerId, T document) =>
         new()
@@ -235,6 +248,12 @@ public class PodcastMergeJobRunner(
                      ?? throw new InvalidOperationException($"Target podcast '{job.TargetId}' is gone.");
         var source = await podcastRepository.GetPodcast(job.SourceId)
                      ?? throw new InvalidOperationException($"Source podcast '{job.SourceId}' is gone.");
+        if (await ReasonNotToWrite(job, target, source) is { } reason)
+        {
+            await Finish(job, ParentMergeJobPhase.Failed, reason);
+            return;
+        }
+
         var rows = await backupStore.GetByMerge(job.Id).ToDictionaryAsync(x => x.Id, cancellationToken: cancellationToken);
         if (rows.Count != job.BackedUpRows)
         {
@@ -280,6 +299,23 @@ public class PodcastMergeJobRunner(
             job.Id, source.Id, target.Id, job.Moved, job.Merged, job.LeftBehind);
     }
 
+    /// <summary>
+    /// A queued message can be delivered again long after its job was planned, when a later merge or a kind transfer
+    /// has changed these podcasts. A source already marked as merged into this target is this job's own work.
+    /// </summary>
+    private async Task<string?> ReasonNotToWrite(ParentMergeJob job, Podcast target, Podcast source)
+    {
+        if (target.IsRemoved() || target.MergedInto != null || (source.IsRemoved() && source.MergedInto != target.Id))
+        {
+            return "These podcasts have been removed or merged since the merge was planned. Nothing further was changed";
+        }
+
+        return await PodcastKindTransferInProgress.Find(kindLocks, kindJobs, target.Id, Now()) is not null ||
+               await PodcastKindTransferInProgress.Find(kindLocks, kindJobs, source.Id, Now()) is not null
+            ? PodcastMergeEnqueueService.HeldByTransferError
+            : null;
+    }
+
     private async Task Hold(PodcastMergeClaim claim)
     {
         if (!await claim.Renew(Now()))
@@ -288,6 +324,9 @@ public class PodcastMergeJobRunner(
         }
     }
 
+    private const string ChangedSincePlanned =
+        "An episode changed since the merge was planned. Send the merge again";
+
     private const string SearchFailed = "Search could not be updated. Nothing further was changed; send the merge again";
 
     private async Task<string?> Move(
@@ -295,8 +334,8 @@ public class PodcastMergeJobRunner(
         CancellationToken cancellationToken)
     {
         var original = await episodeRepository.GetEpisode(source.Id, row.Id);
-        var moved = await episodeRepository.GetEpisode(target.Id, row.Id);
-        if (moved is null)
+        string? ownCopy = null;
+        if (await episodeRepository.GetEpisode(target.Id, row.Id) is null)
         {
             // Deleted, removed or held since it was planned: it is not moved.
             if (original is null || original.Removed || original.IsHeldForApproval())
@@ -304,32 +343,153 @@ public class PodcastMergeJobRunner(
                 return null;
             }
 
-            moved = await episodeRepository.GetEpisode(source.Id, row.Id);
+            var moved = await episodeRepository.GetEpisode(source.Id, row.Id);
             moved!.SetPodcastProperties(target);
             await episodeRepository.Save(moved);
+            ownCopy = (await episodeRepository.GetEpisodeWithETag(target.Id, row.Id))?.ETag;
         }
 
-        var written = await episodeRepository.GetEpisodeWithETag(target.Id, row.Id);
-        await backupStore.RecordOutcome(job.Id, row.Id, new ParentMergeOutcome
+        var settled = await Settle(target, source, row.Id, ownCopy);
+        if (settled.Error is not null)
         {
-            Action = ParentMergeAction.Moved, TargetItemId = row.Id, ETagAfter = written?.ETag
-        });
+            return settled.Error;
+        }
 
-        var document = new PodcastEpisode(target, moved).ToEpisodeSearchRecord(includeUnifiedPlayableFields: true);
-        if (!await searchSwap.UploadAsync([document], cancellationToken))
+        if (!await Publish(target, settled.Episode!, cancellationToken))
         {
             return SearchFailed;
         }
 
-        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(Move),
-            [D1SearchDocuments.For(target, moved)]);
         if (original is not null)
         {
+            // Posting does not take the indexing lease, and an edit can land while search is written.
+            var again = await Settle(target, source, row.Id, ownCopy is null ? null : settled.ETag);
+            if (again.Error is not null)
+            {
+                return again.Error;
+            }
+
+            if (again.Replaced && !await Publish(target, again.Episode!, cancellationToken))
+            {
+                return SearchFailed;
+            }
+
+            settled = again with {Wrote = settled.Wrote || again.Wrote, PreviousETag = settled.PreviousETag};
             await episodeRepository.Delete(source.Id, row.Id);
         }
 
-        await RedirectShortLink(new PodcastEpisode(target, moved), target, moved);
+        if (row.Outcome is null || ownCopy is not null || settled.Wrote)
+        {
+            // A copy edited since this merge wrote it keeps the recorded version, so that undo leaves it alone.
+            var recorded = row.Outcome?.ETagAfter;
+            var untouched = row.Outcome is null || ownCopy is not null || recorded == settled.PreviousETag;
+            var current = await episodeRepository.GetEpisodeWithETag(target.Id, row.Id);
+            row.Outcome = new ParentMergeOutcome
+            {
+                Action = ParentMergeAction.Moved, TargetItemId = row.Id,
+                ETagAfter = untouched ? current?.ETag : recorded
+            };
+            await backupStore.RecordOutcome(job.Id, row.Id, row.Outcome);
+        }
+
+        await RedirectShortLink(new PodcastEpisode(target, settled.Episode!), target, settled.Episode!);
         return null;
+    }
+
+    /// <summary>A removed or held copy is taken out of search; any other is written to it.</summary>
+    private async Task<bool> Publish(Podcast target, Episode episode, CancellationToken cancellationToken)
+    {
+        if (episode.Removed || episode.IsHeldForApproval())
+        {
+            if (!await searchSwap.DeleteAsync([episode.Id], cancellationToken))
+            {
+                return false;
+            }
+
+            await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(Publish), [episode.Id]);
+            return true;
+        }
+
+        var document = new PodcastEpisode(target, episode).ToEpisodeSearchRecord(includeUnifiedPlayableFields: true);
+        if (!await searchSwap.UploadAsync([document], cancellationToken))
+        {
+            return false;
+        }
+
+        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(Publish),
+            [D1SearchDocuments.For(target, episode)]);
+        return true;
+    }
+
+    private sealed record Settled(
+        string? Error, Episode? Episode = null, string? ETag = null, string? PreviousETag = null,
+        bool Wrote = false, bool Replaced = false);
+
+    /// <summary>
+    /// Brings the target's copy of a moved episode up to date with the source row, which is about to be deleted. Post
+    /// state is carried. Any other difference is taken from the source only while the copy is still the one this run
+    /// wrote; otherwise neither side can be chosen and the merge stops with both rows kept.
+    /// </summary>
+    private async Task<Settled> Settle(Podcast target, Podcast source, Guid id, string? ownCopy)
+    {
+        var version = await episodeRepository.GetEpisodeWithETag(target.Id, id);
+        if (version is null)
+        {
+            return new Settled("A target episode is gone since the merge was planned. Send the merge again");
+        }
+
+        var into = version.Item;
+        if (await episodeRepository.GetEpisode(source.Id, id) is not { } latest)
+        {
+            return new Settled(null, into, version.ETag, version.ETag);
+        }
+
+        var wrote = PostStateCarry.Carry(latest, into);
+        var replaced = false;
+        var hidden = into.Removed || into.IsHeldForApproval();
+        if (!SameContent(latest, into, target, hidden))
+        {
+            if (ownCopy != version.ETag)
+            {
+                return new Settled(
+                    $"Episode {id} differs between the two podcasts. Make both copies match, then send the merge again");
+            }
+
+            var replacement = Copy(latest);
+            replacement.SetPodcastProperties(target);
+            PostStateCarry.Carry(into, replacement);
+            into = replacement;
+            wrote = replaced = true;
+        }
+
+        if (wrote && !await episodeRepository.TryReplace(into, version.ETag))
+        {
+            return new Settled(ChangedSincePlanned);
+        }
+
+        var etag = wrote ? (await episodeRepository.GetEpisodeWithETag(target.Id, id))?.ETag : version.ETag;
+        return new Settled(null, into, etag, version.ETag, wrote, replaced);
+    }
+
+    /// <summary>The fields posting writes: they are carried between copies, so they do not make two copies differ.</summary>
+    private static readonly string[] PostFields =
+        ["posted", "tweeted", "tweetPost", "tweetSkipReason", "bluesky", "blueskyPost"];
+
+    private static bool SameContent(Episode left, Episode right, Podcast under, bool ignoreRemoval) =>
+        JsonNode.DeepEquals(Content(left, under, ignoreRemoval), Content(right, under, ignoreRemoval));
+
+    private static JsonObject Content(Episode episode, Podcast under, bool ignoreRemoval)
+    {
+        var copy = Copy(episode);
+        copy.SetPodcastProperties(under);
+        var content = JsonSerializer.SerializeToNode(copy)!.AsObject();
+        var ignored = ignoreRemoval ? PostFields.Append("removed").Append("approvalStatus") : PostFields;
+        foreach (var name in ignored.Concat(content.Select(x => x.Key).Where(x => x.StartsWith('_'))).ToArray())
+        {
+            content.Remove(name);
+        }
+
+        return content;
     }
 
     private async Task<string?> Merge(
@@ -353,11 +513,13 @@ public class PodcastMergeJobRunner(
         var into = version.Item;
         if (original is not null)
         {
-            const string changed = "An episode changed since the merge was planned. Send the merge again";
             if (into.Removed || into.IsHeldForApproval())
             {
-                return changed;
+                return ChangedSincePlanned;
             }
+
+            var before = JsonSerializer.SerializeToNode(into);
+            string? wroteFrom = null;
 
             var moving = Copy(original);
             await materialiser.MaterialiseAsync(target, into, cancellationToken);
@@ -365,19 +527,24 @@ public class PodcastMergeJobRunner(
             var keys = LinkKeys(moving);
             if (EpisodeServiceLinks.Move(Copy(moving), Copy(into), keys).Conflicting.Count > 0)
             {
-                return changed;
+                return ChangedSincePlanned;
             }
 
             EpisodeServiceLinks.Move(moving, into, keys);
             into.Subjects.AddRange(NewSubjects(into, moving));
+            AddMissingExtras(into, moving);
             PostStateCarry.Carry(original, into);
-            if (!await episodeRepository.TryReplace(into, version.ETag))
+            if (!JsonNode.DeepEquals(before, JsonSerializer.SerializeToNode(into)))
             {
-                return changed;
+                if (!await episodeRepository.TryReplace(into, version.ETag))
+                {
+                    return ChangedSincePlanned;
+                }
+
+                wroteFrom = version.ETag;
             }
 
-            var written = await episodeRepository.GetEpisodeWithETag(target.Id, into.Id);
-            await backupStore.RecordOutcome(job.Id, row.Id, Added(row, targetRow, written?.ETag));
+            await Record(job, target, row, targetRow, wroteFrom);
         }
 
         var document = new PodcastEpisode(target, into).ToEpisodeSearchRecord(includeUnifiedPlayableFields: true);
@@ -389,14 +556,76 @@ public class PodcastMergeJobRunner(
 
         await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(Merge), [D1SearchDocuments.For(target, into)]);
         await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(Merge), [row.Id]);
-        if (original is not null)
+        if (original is not null && await episodeRepository.GetEpisode(source.Id, row.Id) is { } latest)
         {
+            // Read again immediately before the delete: posting does not take the indexing lease.
+            if (!SameContent(latest, original, source, ignoreRemoval: false))
+            {
+                return ChangedSincePlanned;
+            }
+
+            if (await episodeRepository.GetEpisodeWithETag(target.Id, targetRow.Id) is not { } current)
+            {
+                return ChangedSincePlanned;
+            }
+
+            if (PostStateCarry.Carry(latest, current.Item))
+            {
+                if (!await episodeRepository.TryReplace(current.Item, current.ETag))
+                {
+                    return ChangedSincePlanned;
+                }
+
+                await Record(job, target, row, targetRow, current.ETag);
+            }
+
             await episodeRepository.Delete(source.Id, row.Id);
         }
 
         var saved = original ?? row.Document!.Value.Deserialize<Episode>()!;
         await RedirectShortLink(new PodcastEpisode(source, saved), target, into);
         return null;
+    }
+
+    /// <summary>
+    /// Records what the merge did. The first recorded version is kept unless this run wrote a row nobody had edited
+    /// since, so that undo still sees an edit made between two runs.
+    /// </summary>
+    private async Task Record(
+        ParentMergeJob job, Podcast target, ParentMergeBackup row, ParentMergeBackup targetRow, string? writtenFrom)
+    {
+        if (row.Outcome is not null && (writtenFrom is null || row.Outcome.ETagAfter != writtenFrom))
+        {
+            return;
+        }
+
+        var current = await episodeRepository.GetEpisodeWithETag(target.Id, targetRow.Id);
+        row.Outcome = Added(row, targetRow, current?.ETag);
+        await backupStore.RecordOutcome(job.Id, row.Id, row.Outcome);
+    }
+
+    private static List<YouTubeAlternate> MissingAlternates(Episode into, Episode from) =>
+        (from.AdditionalYouTube ?? [])
+        .Where(x => x.YouTubeId != EpisodeServicePresence.NestedYouTubeId(into) &&
+                    into.AdditionalYouTube?.Any(y => y.YouTubeId == x.YouTubeId) != true)
+        .ToList();
+
+    private static List<string> MissingGuests(Episode into, Episode from) =>
+        (from.Guests ?? [])
+        .Where(x => into.Guests?.Contains(x, StringComparer.OrdinalIgnoreCase) != true)
+        .ToList();
+
+    private static void AddMissingExtras(Episode into, Episode from)
+    {
+        if (MissingAlternates(into, from) is {Count: > 0} alternates)
+        {
+            into.AdditionalYouTube = [..into.AdditionalYouTube ?? [], ..alternates];
+        }
+
+        if (MissingGuests(into, from) is {Count: > 0} guests)
+        {
+            into.Guests = [..into.Guests ?? [], ..guests];
+        }
     }
 
     /// <summary>What the merge added, worked out from the two saved documents so a re-run records the same.</summary>
@@ -413,6 +642,8 @@ public class PodcastMergeJobRunner(
             TargetItemId = targetRow.Id,
             AddedServices = moved.Where(key => !Holds(into, key)).ToList(),
             AddedSubjects = subjects,
+            AddedAlternates = MissingAlternates(probe, from).Select(x => x.YouTubeId).ToList(),
+            AddedGuests = MissingGuests(into, from),
             ETagAfter = etag
         };
     }
