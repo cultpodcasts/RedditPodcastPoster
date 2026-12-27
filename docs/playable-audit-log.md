@@ -1,6 +1,6 @@
 # Playable audit log: design and cost note (#1937)
 
-Status: **updated 24 Dec 2026 with Jon's 23 Dec decisions and the agent audit plan (Api#412). The original open items are all answered; three new ones are listed below. No code, no infra.** Slice 1 of #1937. Build slices are separate tickets. The first version (PR #1969) proposed a dedicated `PlayableAuditLog` container; Jon replaced it with an embedded member (#1988).
+Status: **updated 27 Dec 2026. Jon's 23 Dec and 27 Dec answers are in; none is open.** Slice 1 of #1937. Build slices are separate tickets. The first version (PR #1969) proposed a dedicated `PlayableAuditLog` container; Jon replaced it with an embedded member (#1988).
 
 Jon, 20 Dec 2026: every update to a playable (episode, TV episode, news report, film) gains an audit entry (who / what / when / details); curator edits and every system write count; **no no-op writes** (a write that changes nothing must not happen, so no `_ts` bump and no entry). Lazy start: the log begins on a playable's first update after the feature ships; no backfill.
 
@@ -25,15 +25,15 @@ Signed by Jon, no longer open (22 Dec 2026 in a side chat; 23 Dec 2026 in commen
 | D11 | Task names | The proposed set (under Who) |
 | Saves | Full-entity saves | Accepted for now. Patch-based writes are a later follow-up |
 
-## Open decisions
+## Decisions of 27 Dec
 
-Raised by "no cap" and by the agent audit plan. None blocks the probe or the no-op skip.
+All three were answered by Jon on 27 Dec 2026; none is open.
 
-| # | Question | Recommendation |
-|---|----------|----------------|
-| O1 | Exclude `/auditLog/*` from the indexing policy of the four playable containers? None of them declares a policy, so every path of every record would be indexed and each write would pay for it | **Yes.** Nothing queries the log across playables (D8). It is an `Infrastructure/cosmos-db.bicep` change, so it needs a provision run; land it before the writer |
-| O2 | What happens as a playable nears the 2 MB item limit? Past it every save of that item fails | **Warn at 500 KB. At 1.5 MB stop appending, log an Error and keep saving the playable.** This loses records, against "no pruning", for one broken item only, until it is looked at. The alternative is to let saves fail |
-| O3 | Does the agent audit log's copy of a deleted record (Api#412 D6) include the record's `auditLog`? | **Yes**, so an undo restores the history too. The copy then holds curator Auth0 subject ids outside Cosmos, in `cultpodcasts-mcp-audit`; no read tool may return them |
+| # | Decision |
+|---|----------|
+| O1 | `/auditLog/*` **is excluded** from the indexing of the four playable containers (`Infrastructure/cosmos-db.bicep`, #2190; it provisions on merge) |
+| O2 | **Warn at 500 KB. At 1.5 MB stop appending**, log an Error and keep saving the playable. This loses records, against "no pruning", for that one item only, until it is looked at |
+| O3 | The agent audit log's copy of a deleted record (Api#412 D6) **includes its `auditLog`**, so an undo restores the history. **No read tool returns it**: the copy holds curator subject ids outside Cosmos, in `cultpodcasts-mcp-audit`. Built with the agent log (Api), not here |
 
 ## Where updates happen today
 
@@ -220,7 +220,7 @@ Cosmos cost reduction: skipping no-ops is a standalone saving (it also cuts Azur
 
 No production data was read. Estimates are stated-assumption; the `PlayableWriteProbe` replaces them.
 
-- **Infra:** nothing new apart from the O1 indexing exclusion, if accepted. No container, no RU provisioning, no backup entry. The container design's extra write per update (about 5 RU) is gone.
+- **Infra:** nothing new apart from the O1 indexing exclusion. No container, no RU provisioning, no backup entry. The container design's extra write per update (about 5 RU) is gone.
 - **Write size:** a record is at most 1 KB, typically about 0.3 to 0.6 KB. The extra bytes ride in the playable write that happens anyway, about 5.5 RU per KB (rule of thumb), so about 2 to 5 RU extra per real update, and the whole log is written again with every later update (next point).
 - **Growth with no cap:** a write is priced on the whole item. Using the same rule of thumb and 0.5 KB records, a log of 10 records adds about 28 RU to every write, 100 records about 275 RU, 1,000 records about 2,750 RU. Few records, as Jon expects, cost little; a churning item gets steadily more expensive. Indexing the log would add to this (O1).
 - **Read size:** every read of a playable (point read or `SELECT *`) carries the whole log, in RU and in Function memory. Queries that project fields do not. Where a heavy `SELECT *` over playables exists, project the fields (build slice check).
