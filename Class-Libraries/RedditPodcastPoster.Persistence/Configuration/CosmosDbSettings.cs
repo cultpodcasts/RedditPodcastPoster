@@ -65,5 +65,21 @@ public class CosmosDbSettings
 
     public const string DefaultDiscoveryIdentityHoldsContainer = "DiscoveryIdentityHolds";
 
+    /// <summary>
+    /// Status of parent merges (#1921), one document per merge with a 7 day <c>ttl</c>. Defaults so the code can ship
+    /// before the app setting exists. Kept out of backups, DatabasePublisher and search. Created by Bicep.
+    /// </summary>
+    public string ParentMergeJobsContainer { get; set; } = DefaultParentMergeJobsContainer;
+
+    public const string DefaultParentMergeJobsContainer = "ParentMergeJobs";
+
+    /// <summary>
+    /// Rows saved before a parent merge writes (#1921), partitioned by merge id with a 90 day <c>ttl</c>. Defaults
+    /// like <see cref="ParentMergeJobsContainer"/>. In backups; never in DatabasePublisher or search. Created by Bicep.
+    /// </summary>
+    public string ParentMergeBackupsContainer { get; set; } = DefaultParentMergeBackupsContainer;
+
+    public const string DefaultParentMergeBackupsContainer = "ParentMergeBackups";
+
     public bool? UseGateway { get; set; }
 }

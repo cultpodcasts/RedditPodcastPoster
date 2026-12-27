@@ -28,7 +28,8 @@ public static class CosmosContainerBackupCatalogue
             ["FileKeyClaimsContainer"] = DownloadContainerSelection.FileKeyClaimsName,
             ["TitleCasingRulesContainer"] = DownloadContainerSelection.TitleCasingName,
             ["PushSubscriptionsContainer"] = DownloadContainerSelection.PushSubscriptionsName,
-            ["StagedSubmissionsContainer"] = DownloadContainerSelection.StagedSubmissionsName
+            ["StagedSubmissionsContainer"] = DownloadContainerSelection.StagedSubmissionsName,
+            ["ParentMergeBackupsContainer"] = DownloadContainerSelection.ParentMergeBackupsName
         };
 
     /// <summary>CosmosDbSettings property name to why the container is deliberately not backed up.</summary>
@@ -48,6 +49,8 @@ public static class CosmosContainerBackupCatalogue
             ["DiscoveryIdentityHoldsContainer"] =
                 "DiscoveryIdentityHolds: open ambiguous shared-channel discovery holds with a 30 day (open) or 7 day " +
                 "(finished) per-item ttl (#1703); the curator's choice, once applied, is the episode in the catalogue.",
+            ["ParentMergeJobsContainer"] =
+                "ParentMergeJobs: merge job status with a 7 day per-item ttl (#1921); the saved rows are backed up.",
             ["IndexPreviewHandoffsContainer"] =
                 "IndexPreviewHandoffs: ephemeral backlog-index preview hand-off with a 10 minute ttl (#1656).",
             ["StagedSubmissionClaimsContainer"] =
