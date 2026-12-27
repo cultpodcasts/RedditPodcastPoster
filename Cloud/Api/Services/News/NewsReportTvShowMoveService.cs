@@ -131,6 +131,7 @@ public class NewsReportTvShowMoveService(
                 // A news report already keeps Services only (url + image), as a TV episode does, so nothing is
                 // materialised from platform ids.
                 tvEpisode = CatalogueParentKindMapper.ToTvShowEpisode(report, show!);
+                PlayableAuditCarry.Carry(report, tvEpisode);
                 if (!string.IsNullOrWhiteSpace(request.Title))
                 {
                     tvEpisode.Title = request.Title.Trim();

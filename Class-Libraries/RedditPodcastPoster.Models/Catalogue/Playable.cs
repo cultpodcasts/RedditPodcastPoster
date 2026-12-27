@@ -235,6 +235,9 @@ public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IP
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<AuditRecord>? AuditLog { get; set; }
 
+    [JsonIgnore]
+    public AuditCarry? MovedFrom { get; set; }
+
     public bool IsRemoved() => Removed == true;
 
     public void SetRelease(CatalogueRelease? release) => Release = release;

@@ -15,6 +15,9 @@ public interface IPlayableWritePolicy
     /// <summary>Records that an item with a history was brought back into a place that did not hold it.</summary>
     void AppendRestored(IPlayable item);
 
+    /// <summary>Appends <c>moved-in</c> to an item being created by a move; does nothing for any other item.</summary>
+    void AppendMovedIn(IPlayable item);
+
     /// <summary>For a partial patch of the stored document.</summary>
     /// <param name="changes">Top-level members being set; a null value removes the member.</param>
     /// <returns>False when the patch changes nothing; otherwise the log to set with it.</returns>

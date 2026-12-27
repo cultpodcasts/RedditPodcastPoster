@@ -969,4 +969,26 @@ public class EpisodeFilmMoveServiceRules
         upserted.Should().Equal(episode.Id.ToString());
         deleted.Should().Equal();
     }
+
+    [Fact(DisplayName =
+        "Moving an episode to a film hands its audit log to the film (#2194).")]
+    public async Task move_to_film_carries_audit_log()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        episode.AuditLog = earlier;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+
+        // Act
+        await Move(podcast.Id, episode.Id);
+
+        // Assert
+        var film = _savedFilms.Should().ContainSingle().Subject;
+        film.MovedFrom.Should().NotBeNull();
+        film.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        film.MovedFrom.FromParentId.Should().Be(podcast.Id);
+    }
 }

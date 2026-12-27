@@ -145,6 +145,7 @@ public class EpisodeTvShowMoveService(
                 // from ids (clients first) so search/Watch keep every platform after the move.
                 await episodeServiceMaterialiser.MaterialiseAsync(podcast, episode, cancellationToken);
                 tvEpisode = CatalogueParentKindMapper.ToTvShowEpisode(episode, show!);
+                PlayableAuditCarry.Carry(episode, tvEpisode);
                 if (!string.IsNullOrWhiteSpace(request.Title))
                 {
                     tvEpisode.Title = request.Title.Trim();

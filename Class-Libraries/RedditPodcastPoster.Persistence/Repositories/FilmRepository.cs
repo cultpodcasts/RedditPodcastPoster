@@ -51,6 +51,10 @@ public class FilmRepository(
             {
                 audit?.Append(current, film);
             }
+            else
+            {
+                audit?.AppendMovedIn(film);
+            }
 
             var response = await filmsContainer.UpsertItemAsync(film, partitionKey);
             PlayableWriteProbe.Record(film.Id, response?.RequestCharge ?? 0);
@@ -119,6 +123,7 @@ public class FilmRepository(
     public async Task<bool> TryCreate(Film film)
     {
         PlayableWritePolicy.SourceLog(null, film);
+        audit?.AppendMovedIn(film);
         try
         {
             await filmsContainer.CreateItemAsync(film, new PartitionKey(film.Id.ToString()));

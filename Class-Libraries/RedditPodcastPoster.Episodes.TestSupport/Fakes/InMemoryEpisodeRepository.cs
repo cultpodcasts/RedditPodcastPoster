@@ -182,7 +182,13 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         return Task.CompletedTask;
     }
 
-    public Task Restore(Episode episode) => Save(episode);
+    public List<Guid> RestoredIds { get; } = [];
+
+    public Task Restore(Episode episode)
+    {
+        RestoredIds.Add(episode.Id);
+        return Save(episode);
+    }
 
     public Task Save(IEnumerable<Episode> episodes)
     {
@@ -313,6 +319,8 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         {
             Id = episode.Id,
             PodcastId = episode.PodcastId,
+            AuditLog = episode.AuditLog?.ToList(),
+            MovedFrom = episode.MovedFrom,
             Title = episode.Title,
             Description = episode.Description,
             ReleaseUtc = episode.ReleaseUtc,

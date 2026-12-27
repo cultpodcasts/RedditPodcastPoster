@@ -716,4 +716,23 @@ public class NewsReportFilmMoveServiceRules
         _shortLinkDeletes.Should().Equal(report.Id, failing.Id);
         _reports.Should().BeEmpty();
     }
+
+    [Fact(DisplayName =
+        "Moving a news report to a film hands its audit log to the film (#2194).")]
+    public async Task report_to_film_carries_audit_log()
+    {
+        // Arrange
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        var report = SeedReport(configure: item => item.AuditLog = earlier);
+        var organisationId = report.NewsOrganisationId;
+
+        // Act
+        await Move(report.Id);
+
+        // Assert
+        var film = _savedFilms.Should().ContainSingle().Subject;
+        film.MovedFrom.Should().NotBeNull();
+        film.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        film.MovedFrom.FromParentId.Should().Be(organisationId);
+    }
 }

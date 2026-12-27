@@ -54,6 +54,9 @@ public sealed class Film : Publisher, IPlayable, ICatalogueYouTubeItem, IPromota
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<AuditRecord>? AuditLog { get; set; }
 
+    [JsonIgnore]
+    public AuditCarry? MovedFrom { get; set; }
+
     private CatalogueRelease? _release;
 
     [JsonPropertyName("release")]

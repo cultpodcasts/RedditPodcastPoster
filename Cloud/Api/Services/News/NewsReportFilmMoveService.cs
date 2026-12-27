@@ -112,6 +112,7 @@ public partial class NewsReportFilmMoveService(
                 }
 
                 film = CatalogueParentKindMapper.ToFilm(await Organisation(report), report);
+                PlayableAuditCarry.Carry(report, film);
                 film.Name = name;
                 film.FileKey = await fileKeyAllocator.Allocate(FileKeyKind.Film, name, film.Id);
                 // ToFilm copies publisher fields from the organisation, including Removed. Here the (active) report is

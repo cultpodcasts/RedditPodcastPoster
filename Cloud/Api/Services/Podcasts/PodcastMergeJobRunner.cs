@@ -344,6 +344,7 @@ public class PodcastMergeJobRunner(
             }
 
             var moved = await episodeRepository.GetEpisode(source.Id, row.Id);
+            PlayableAuditCarry.Carry(moved!, moved!);
             moved!.SetPodcastProperties(target);
             await episodeRepository.Save(moved);
             ownCopy = (await episodeRepository.GetEpisodeWithETag(target.Id, row.Id))?.ETag;
@@ -484,7 +485,8 @@ public class PodcastMergeJobRunner(
         copy.SetPodcastProperties(under);
         var content = JsonSerializer.SerializeToNode(copy)!.AsObject();
         var ignored = ignoreRemoval ? PostFields.Append("removed").Append("approvalStatus") : PostFields;
-        foreach (var name in ignored.Concat(content.Select(x => x.Key).Where(x => x.StartsWith('_'))).ToArray())
+        // The two logs differ as soon as the copy is saved, so a log is never a difference (#2194).
+        foreach (var name in ignored.Append("auditLog").Concat(content.Select(x => x.Key).Where(x => x.StartsWith('_'))).ToArray())
         {
             content.Remove(name);
         }

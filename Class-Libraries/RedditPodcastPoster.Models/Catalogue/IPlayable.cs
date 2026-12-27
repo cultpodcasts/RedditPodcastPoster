@@ -17,6 +17,9 @@ public interface IPlayable
     /// <summary>The history of changes (#1937). Never published. See <see cref="AuditRecord"/>.</summary>
     List<AuditRecord>? AuditLog { get; set; }
 
+    /// <summary>Set by <see cref="PlayableAuditCarry"/> on a move; never stored.</summary>
+    AuditCarry? MovedFrom { get; set; }
+
     /// <summary>UTC creation stamp (#1929); null on rows created before it existed. See <see cref="CatalogueCreated"/>.</summary>
     DateTime? Created { get; set; }
 
