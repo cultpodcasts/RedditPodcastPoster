@@ -776,4 +776,17 @@ public class PodcastMergeCommandRules
         resolution.ContinuesAs.Should().Be(PodcastGetContinuation.MergeStatus);
         resolution.MergeStatusQuery.Should().Be(new PodcastMergeStatusQuery(_target.Id, mergeId));
     }
+
+    [Fact(DisplayName = "Merging keeps a 'keep as podcast' answer on the episode that survives (#2195).")]
+    public async Task keep_as_podcast_goes_with_the_episode()
+    {
+        // Arrange
+        var (_, into) = Duplicate(from: x => x.KeepAsPodcast = true, into: x => x.KeepAsPodcast = false);
+
+        // Act
+        await PostAndWork();
+
+        // Assert
+        (await _episodes.GetEpisode(_target.Id, into.Id))!.KeepAsPodcast.Should().BeTrue();
+    }
 }

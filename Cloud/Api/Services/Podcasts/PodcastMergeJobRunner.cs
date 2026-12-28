@@ -581,6 +581,7 @@ public class PodcastMergeJobRunner(
             into.Subjects.AddRange(NewSubjects(into, moving));
             AddMissingExtras(into, moving);
             PostStateCarry.Carry(original, into);
+            into.KeepAsPodcast |= original.KeepAsPodcast;
             if (!JsonNode.DeepEquals(before, JsonSerializer.SerializeToNode(into)))
             {
                 if (!await episodeRepository.TryReplace(into, version.ETag))
