@@ -117,6 +117,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IChannelWideYouTubeClaimGuard, ChannelWideYouTubeClaimGuard>()
             .AddScoped<IPodcastGetService, PodcastGetService>()
             .AddScoped<IPodcastMergePreviewService, PodcastMergePreviewService>()
+            .AddScoped<IEpisodeKeepAsPodcastService, EpisodeKeepAsPodcastService>()
+            .AddScoped<IKeepAsPodcastHandler, KeepAsPodcastHandler>()
             .AddScoped<IGetPodcastMergePreviewHandler, GetPodcastMergePreviewHandler>()
             .AddScoped<IPodcastMergeEnqueueService, PodcastMergeEnqueueService>()
             .AddScoped<IPodcastMergeJobRunner, PodcastMergeJobRunner>()

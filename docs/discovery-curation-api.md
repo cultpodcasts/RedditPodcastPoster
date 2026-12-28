@@ -162,6 +162,12 @@ Query, `curate`: existing films ranked for one result in the queue (#2058), for 
 
 To attach the result to a film the curator picks, submit it with `kindDecisions[resultId] = "select"` and `selectedKindKeys[resultId] = "catalogue:film:<filmId>"`.
 
+**Keep as podcast on the episode (#2195).** The answer is held on the episode (`keepAsPodcast`), so it is not asked
+again. `PUT episode/{podcastId}/{episodeId}/keep-as-podcast` sets it and `DELETE` clears it (`curate`, empty 202;
+404 unknown episode; 409 the episode kept changing). The episode film-candidates response and the curator's episode
+read report it. Accepting a discovery result with `kindDecisions[resultId] = "continue"` sets it on the podcast
+episode the accept created or attached to. Merges carry it to the episode that survives.
+
 ---
 
 ### POST `DiscoveryCuration/submit-outcome`
