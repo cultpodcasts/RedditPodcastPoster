@@ -21,7 +21,8 @@ public static class FilmCandidateSearch
         IFilmRepository films,
         FilmSearchSubject subject,
         CancellationToken c,
-        bool? carriesFilms = null)
+        bool? carriesFilms = null,
+        bool? keepAsPodcast = null)
     {
         var catalogue = new List<Film>();
         await foreach (var film in films.GetAll().WithCancellation(c))
@@ -40,7 +41,8 @@ public static class FilmCandidateSearch
             Query = string.IsNullOrEmpty(typed) ? subject.Title : typed,
             Total = ranked.Count,
             Films = ranked.Take(limit).Select(ToDto).ToArray(),
-            CarriesFilms = carriesFilms
+            CarriesFilms = carriesFilms,
+            KeepAsPodcast = keepAsPodcast
         };
     }
 

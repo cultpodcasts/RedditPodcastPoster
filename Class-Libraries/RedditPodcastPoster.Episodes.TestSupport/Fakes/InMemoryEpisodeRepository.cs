@@ -354,6 +354,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             BlueskyPost = episode.BlueskyPost,
             Ignored = episode.Ignored,
             Removed = episode.Removed,
+            KeepAsPodcast = episode.KeepAsPodcast,
             ApprovalStatus = episode.ApprovalStatus,
             Subjects = [.. episode.Subjects],
             RemovedSubjects = [.. episode.RemovedSubjects],

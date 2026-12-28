@@ -41,6 +41,15 @@ public class Episode : Playable
     [JsonPropertyOrder(53)]
     public EpisodeIds? Ids { get; set; }
 
+    /// <summary>
+    /// A curator's answer to "Is this a film?": this item stays a podcast episode, so it is not asked again (#2195).
+    /// Omitted while false.
+    /// </summary>
+    [JsonPropertyName("keepAsPodcast")]
+    [JsonPropertyOrder(89)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepAsPodcast { get; set; }
+
     [JsonPropertyName("podcastName")]
     [JsonPropertyOrder(90)]
     public string? PodcastName { get; set; }
