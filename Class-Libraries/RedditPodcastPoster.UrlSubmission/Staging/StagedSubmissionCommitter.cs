@@ -742,7 +742,7 @@ public sealed class StagedSubmissionCommitter(
     private static bool IsLeaseExpired(StagedSubmissionCommit? commit) =>
         commit is null || DateTime.UtcNow - UtcDateTimes.ToUtc(commit.StartedAt) > CommitLease;
 
-    private static bool IsSupervisorAllowed(StagedSubmission current, string approverSubject, bool approverIsAdmin)
+    internal static bool IsSupervisorAllowed(StagedSubmission current, string approverSubject, bool approverIsAdmin)
     {
         var subjects = current.Submitter.SupervisorSubjects;
         return approverIsAdmin || subjects is null || subjects.Length == 0 || subjects.Contains(approverSubject, StringComparer.Ordinal);

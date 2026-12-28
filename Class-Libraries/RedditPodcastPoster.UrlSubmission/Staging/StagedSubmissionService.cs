@@ -409,11 +409,21 @@ public sealed partial class StagedSubmissionService(
             return DiscardOutcome.NotFound;
         }
 
+        // A supervised submitter's stage-only pick is discarded by whoever may create it (#2253).
+        var supervisorPick = current.SupervisorCreates == true;
+        var supervises = supervisorPick && actor.IsSupervisor &&
+                         StagedSubmissionCommitter.IsSupervisorAllowed(current, actor.Subject, actor.IsAdmin);
         if (string.IsNullOrWhiteSpace(actor.Subject) ||
-            (!actor.IsCurator && !string.Equals(current.Submitter.Subject, actor.Subject, StringComparison.Ordinal)))
+            (!actor.IsCurator && !supervises &&
+             !string.Equals(current.Submitter.Subject, actor.Subject, StringComparison.Ordinal)))
         {
             // Another submitter's item is invisible to a non-curator, as on GET.
             return DiscardOutcome.NotFound;
+        }
+
+        if (supervisorPick && !supervises)
+        {
+            return DiscardOutcome.NotPermitted;
         }
 
         if (!StagedSubmissionTtl.IsActive(current.State))

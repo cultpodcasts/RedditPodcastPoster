@@ -898,6 +898,35 @@ public class StagedSubmissionServiceRules
         _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
     }
 
+    [Theory(DisplayName =
+        "a supervised submitter's stage-only pick is discarded only by one of their supervisors or an admin")]
+    [InlineData(true, true, false, DiscardOutcome.Discarded)]
+    [InlineData(false, true, true, DiscardOutcome.Discarded)]
+    [InlineData(false, true, false, DiscardOutcome.NotPermitted)]
+    [InlineData(true, false, false, DiscardOutcome.NotPermitted)]
+    public async Task StageOnlyPickIsDiscardedByItsSupervisor(
+        bool named, bool isSupervisor, bool isAdmin, DiscardOutcome expected)
+    {
+        // Arrange
+        var actorSubject = _fixture.Create<string>();
+        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        item.SupervisorCreates = true;
+        item.Submitter.SupervisorSubjects = [named ? actorSubject : _fixture.Create<string>()];
+        item.ETag = _fixture.Create<string>();
+        var repository = _mocker.GetMock<IStagedSubmissionRepository>();
+        repository.Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        repository.Setup(x => x.TryReplace(item, item.ETag, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(_fixture.Create<string>());
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.Discard(item.Id, _fixture.Create<string>(),
+            new StagedSubmissionActor(actorSubject, true, isSupervisor, isAdmin));
+
+        // Assert
+        outcome.Should().Be(expected);
+    }
+
     private static SubmitOptions StageOnly(StagedSubmitterNotes? notes = null) =>
         new(null, true, StageOnly: true, SubmitterNotes: notes);
 

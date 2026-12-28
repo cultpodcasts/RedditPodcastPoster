@@ -130,8 +130,8 @@ public class StagedSubmissionsControllerAuthTests
     }
 
     [Fact(DisplayName =
-        "A supervised curator (curate:supervised only) reads any subject's staged item, so supervisors can review it.")]
-    public async Task supervised_curator_gets_another_subjects_item()
+        "A supervised curator reads their own staged items only: another subject's item is 404.")]
+    public async Task supervised_curator_gets_not_found_for_another_subjects_item()
     {
         // Arrange
         var item = StagedFor(OtherSubmitter);
@@ -143,7 +143,7 @@ public class StagedSubmissionsControllerAuthTests
         var result = await sut.GetById(req.Object, item.Id, req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
-        result.StatusCode.Should().Be(HttpStatusCode.OK);
+        result.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact(DisplayName =
