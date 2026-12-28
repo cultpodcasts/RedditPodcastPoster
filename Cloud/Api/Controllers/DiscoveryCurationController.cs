@@ -58,6 +58,7 @@ public class DiscoveryCurationController(
             [DiscoveryPermissions.Curate, DiscoveryPermissions.CurateSupervised],
             discoverySubmitRequest.ToModel(),
             postDiscoveryCurationHandler.Handle,
+            postDiscoveryCurationHandler.HandleFromMcpSignIn,
             Unauthorised,
             ct);
 

@@ -7,7 +7,9 @@ using System.Text.Json;
 using Api;
 using Api.Configuration;
 using Api.Factories;
+using Api.Handlers.Discovery;
 using Api.Handlers.DiscoverySubmissions;
+using Api.Models;
 using Api.Services.Discovery;
 using Azure.Diagnostics;
 using AutoFixture;
@@ -216,6 +218,40 @@ public class DiscoveryMcpSignInRules
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         repository.Verify(x => x.GetBySubmitter(subject, It.IsAny<CancellationToken>()), Times.Once);
         repository.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName =
+        "A supervised submit from an MCP sign-in can carry at most 50 reports; a larger one is refused and nothing " +
+        "is held. Api-audience callers have no cap (#2241).")]
+    [InlineData(true, 50, HttpStatusCode.Accepted)]
+    [InlineData(true, 51, HttpStatusCode.BadRequest)]
+    [InlineData(false, 51, HttpStatusCode.Accepted)]
+    public async Task mcp_submit_is_capped(bool mcp, int reports, HttpStatusCode expected)
+    {
+        // Arrange
+        var token = mcp
+            ? McpToken(UseMcp, Curate, Supervised)
+            : Token(_audience, true, Curate, Supervised);
+        var mocker = Mocker(new HostingOptions { UserRoles = [] });
+        var hold = mocker.GetMock<IDiscoverySubmissionHoldService>();
+        hold.Setup(x => x.HoldAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.Held, Guid.NewGuid()));
+        mocker.Use<IPostDiscoveryCurationHandler>(mocker.CreateInstance<PostDiscoveryCurationHandler>());
+        var controller = mocker.CreateInstance<global::Api.Controllers.DiscoveryCurationController>();
+        var body = new global::Api.Dtos.DiscoverySubmitRequest
+        {
+            DiscoveryResultsDocumentIds = Enumerable.Range(0, reports).Select(_ => Guid.NewGuid()).ToArray()
+        };
+
+        // Act
+        var response = await controller.Post(Request(token), null!, body, CancellationToken.None);
+
+        // Assert
+        response.StatusCode.Should().Be(expected);
+        hold.Verify(x => x.HoldAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()),
+            expected == HttpStatusCode.Accepted ? Times.Once() : Times.Never());
     }
 
     private string McpAudience => _audience + "/mcp";

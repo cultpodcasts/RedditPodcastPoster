@@ -57,7 +57,7 @@ A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` 
 | `GET DiscoverySubmissions` | the caller's own submissions |
 | `GET DiscoverySubmissions/{submissionId}` | one of the caller's own submissions (403 for another's) |
 
-A submit is always held for a supervisor and only the caller's own submissions are shown. There is no review, apply or merge. Api-audience callers (web and machine clients) are unchanged.
+A submit is always held for a supervisor and only the caller's own submissions are shown. There is no review, apply or merge. One submit carries at most **50 reports** (`ids`); a larger request is refused with **400** `{ message }` and nothing is held (#2241). Api-audience callers (web and machine clients) are unchanged.
 
 ## Endpoints
 

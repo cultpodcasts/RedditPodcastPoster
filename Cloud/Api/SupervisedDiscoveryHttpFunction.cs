@@ -52,17 +52,29 @@ public abstract class SupervisedDiscoveryHttpFunction(
     }
 
     /// <inheritdoc cref="HandleSupervisedDiscoveryRequest"/>
-    protected async Task<HttpResponseData> HandleSupervisedDiscoveryRequest<T>(
+    protected Task<HttpResponseData> HandleSupervisedDiscoveryRequest<T>(
         HttpRequestData req,
         string[] roles,
         T model,
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct) =>
+        HandleSupervisedDiscoveryRequest(req, roles, model, authorised, authorised, unauthorised, ct);
+
+    /// <inheritdoc cref="HandleSupervisedDiscoveryRequest"/>
+    /// <param name="mcpAuthorised">Runs in place of <paramref name="authorised"/> for an MCP-resource token.</param>
+    protected async Task<HttpResponseData> HandleSupervisedDiscoveryRequest<T>(
+        HttpRequestData req,
+        string[] roles,
+        T model,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> mcpAuthorised,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
         var caller = await _clientPrincipalFactory.CreateForMcpReadAsync(req);
         return caller is { IsMcpResource: true }
-            ? await HandleMcpSupervisedRequest(req, caller.Principal, model, authorised, unauthorised, ct)
+            ? await HandleMcpSupervisedRequest(req, caller.Principal, model, mcpAuthorised, unauthorised, ct)
             : await HandleRequest(req, roles, model, authorised, unauthorised, ct);
     }
 

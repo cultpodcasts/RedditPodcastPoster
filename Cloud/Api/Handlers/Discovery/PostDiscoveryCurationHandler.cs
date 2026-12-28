@@ -14,6 +14,23 @@ public class PostDiscoveryCurationHandler(
     IDiscoverySubmissionHoldService discoverySubmissionHoldService,
     ILogger<PostDiscoveryCurationHandler> logger) : IPostDiscoveryCurationHandler
 {
+    public async Task<HttpResponseData> HandleFromMcpSignIn(
+        IHandlerContext ctx,
+        Api.Models.DiscoverySubmitRequest model,
+        CancellationToken c)
+    {
+        if (model.DiscoveryResultsDocumentIds is { Length: > DiscoveryMcpSubmitRules.MaxReports })
+        {
+            return await ctx.BadRequest(new DiscoveryErrorResponse
+            {
+                Message = $"A submit from an MCP sign-in can carry at most {DiscoveryMcpSubmitRules.MaxReports} " +
+                          "reports. Send fewer ids and submit the rest separately."
+            }, c);
+        }
+
+        return await Handle(ctx, model, c);
+    }
+
     public async Task<HttpResponseData> Handle(
         IHandlerContext ctx,
         Api.Models.DiscoverySubmitRequest model,
