@@ -1,10 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Moq;
-using RedditPodcastPoster.Cloudflare.Clients;
-using RedditPodcastPoster.Cloudflare.Models;
-using RedditPodcastPoster.CloudflareRedirect.Configuration;
 using RedditPodcastPoster.CloudflareRedirect.Models;
 using RedditPodcastPoster.CloudflareRedirect.Services;
 using Xunit;
@@ -13,35 +9,33 @@ namespace FunctionHost.Tests.Redirects;
 
 public class CatalogueRedirectRules
 {
-    private const string Namespace = "synthetic-redirect-namespace";
-    private readonly Mock<IKVClient> _kv = new();
+    private readonly Mock<IRedirectStore> _store = new();
     private readonly Dictionary<string, string> _existing = [];
-    private readonly List<KVRecord> _writes = [];
+    private readonly List<KeyValuePair<string, string>> _writes = [];
+    private int _writeCalls;
+    private Exception? _writeFailure;
 
     public CatalogueRedirectRules()
     {
-        _kv.Setup(k => k.GetAll(Namespace)).ReturnsAsync(() => _existing);
-        _kv.Setup(k => k.Write(It.IsAny<KVRecord>(), Namespace))
-            .Callback<KVRecord, string>((record, _) =>
+        _store.Setup(k => k.ReadAll()).ReturnsAsync(() => new Dictionary<string, string>(_existing));
+        _store.Setup(k => k.Write(It.IsAny<IReadOnlyDictionary<string, string>>()))
+            .Returns((IReadOnlyDictionary<string, string> redirects) =>
             {
-                _writes.Add(record);
-                _existing[record.Key] = record.Value;
-            })
-            .ReturnsAsync(new WriteResult(true));
-        _kv.Setup(k => k.Write(It.IsAny<IEnumerable<KVRecord>>(), Namespace))
-            .Callback<IEnumerable<KVRecord>, string>((records, _) =>
-            {
-                foreach (var record in records)
+                if (_writeFailure is not null)
                 {
-                    _bulkWrites.Add(record);
-                    _existing[record.Key] = record.Value;
+                    return Task.FromException(_writeFailure);
                 }
-            })
-            .ReturnsAsync(() => new WriteResult(_bulkWriteSucceeds));
-    }
 
-    private readonly List<KVRecord> _bulkWrites = [];
-    private bool _bulkWriteSucceeds = true;
+                _writeCalls++;
+                foreach (var redirect in redirects)
+                {
+                    _writes.Add(redirect);
+                    _existing[redirect.Key] = redirect.Value;
+                }
+
+                return Task.CompletedTask;
+            });
+    }
 
     /// <summary>The website's one-hop read (kv-redirect.ts): the KV value for /tv/{name}[/{id}] as a news path, or null.</summary>
     private string? WebsiteTarget(string name, string? itemId)
@@ -56,8 +50,7 @@ public class CatalogueRedirectRules
     }
 
     private RedirectService Service => new(
-        _kv.Object,
-        Options.Create(new RedirectOptions { KVRedirectNamespaceId = Namespace }),
+        _store.Object,
         NullLogger<RedirectService>.Instance);
 
     [Theory(DisplayName =
@@ -139,13 +132,13 @@ public class CatalogueRedirectRules
         // Act
         var again = await Service.CreateCatalogueRedirect(
             new CatalogueRedirect(CatalogueRedirectKind.Film, "Synthetic Old", "Synthetic New"));
-        _kv.Setup(k => k.Write(It.IsAny<KVRecord>(), Namespace)).ReturnsAsync(new WriteResult(false));
+        _writeFailure = new HttpRequestException("synthetic refusal");
         var failing = () => Service.CreateCatalogueRedirect(
             new CatalogueRedirect(CatalogueRedirectKind.Film, "Synthetic Old", "Synthetic New"));
 
         // Assert
         again.Should().BeTrue();
-        await failing.Should().ThrowAsync<InvalidOperationException>();
+        await failing.Should().ThrowAsync<HttpRequestException>();
     }
 
     [Fact(DisplayName =
@@ -162,7 +155,7 @@ public class CatalogueRedirectRules
         // Assert
         created.Should().BeTrue();
         _writes.Should().ContainSingle().Which.Should().BeEquivalentTo(
-            new KVRecord { Key = "tv/bbc-panorama", Value = "news/BBC News/Panorama" });
+            KeyValuePair.Create("tv/bbc-panorama", "news/BBC News/Panorama"));
         CatalogueRedirect.TvShowToNewsShow("Law & Order", "Desk & Co", "Fixture & Brief").NewName
             .Should().Be("news/Desk & Co/Fixture & Brief");
         System.Text.RegularExpressions.Regex.IsMatch(_writes[0].Value, @"^news/([^/]+)/([^/]+)$").Should().BeTrue();
@@ -235,8 +228,8 @@ public class CatalogueRedirectRules
 
         // Assert
         repointed.Should().BeEquivalentTo(["tv/Synthetic A", "tv/Synthetic A2"]);
-        _bulkWrites.Should().OnlyContain(record => record.Value == moved.NewName);
-        _kv.Verify(k => k.Write(It.IsAny<IEnumerable<KVRecord>>(), Namespace), Times.Once);
+        _writes.Should().OnlyContain(record => record.Value == moved.NewName);
+        _writeCalls.Should().Be(1);
     }
 
     [Fact(DisplayName =
@@ -259,7 +252,7 @@ public class CatalogueRedirectRules
 
         // Assert
         repointed.Should().BeEmpty();
-        _bulkWrites.Should().BeEmpty();
+        _writes.Should().BeEmpty();
         _existing.Should().BeEquivalentTo(before);
     }
 
@@ -272,14 +265,14 @@ public class CatalogueRedirectRules
         _existing["tv/Synthetic A"] = "Synthetic B";
         _existing[moved.Key] = moved.NewName;
         await Service.RepointTvRedirects(moved);
-        _bulkWrites.Clear();
+        _writes.Clear();
 
         // Act
         var again = await Service.RepointTvRedirects(moved);
 
         // Assert
         again.Should().BeEmpty();
-        _bulkWrites.Should().BeEmpty();
+        _writes.Should().BeEmpty();
         _existing["tv/Synthetic A"].Should().Be(moved.NewName);
         _existing[moved.Key].Should().Be(moved.NewName);
     }
@@ -298,6 +291,7 @@ public class CatalogueRedirectRules
         _existing["tv/Synthetic Cycle1"] = "Synthetic Cycle2";
         _existing["tv/Synthetic Cycle2"] = "Synthetic Cycle1";
         await Service.CreateCatalogueRedirect(moved);
+        _writeCalls = 0;
 
         // Act
         var repointed = await Service.RepointTvRedirects(moved);
@@ -307,7 +301,7 @@ public class CatalogueRedirectRules
         WebsiteTarget("Synthetic X", "item1").Should().Be("/news/Synthetic Org/Synthetic Show/item1");
         WebsiteTarget("Synthetic X2", null).Should().Be("/news/Synthetic Org/Synthetic Show");
         _existing["tv/Synthetic Cycle1"].Should().Be("Synthetic Cycle2");
-        _kv.Verify(k => k.Write(It.IsAny<IEnumerable<KVRecord>>(), Namespace), Times.Once);
+        _writeCalls.Should().Be(1);
     }
 
     [Fact(DisplayName =
@@ -324,7 +318,7 @@ public class CatalogueRedirectRules
 
         // Assert
         repointed.Should().BeEmpty();
-        _bulkWrites.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact(DisplayName =
@@ -334,7 +328,7 @@ public class CatalogueRedirectRules
         // Arrange
         var moved = CatalogueRedirect.TvShowToNewsShow("Synthetic B", "Synthetic Org", "Synthetic Show");
         _existing["tv/Synthetic A"] = "Synthetic B";
-        _bulkWriteSucceeds = false;
+        _writeFailure = new HttpRequestException("synthetic refusal");
 
         // Act
         var failing = () => Service.RepointTvRedirects(moved);
@@ -342,7 +336,7 @@ public class CatalogueRedirectRules
             new CatalogueRedirect(CatalogueRedirectKind.TvShow, "Synthetic B", "Synthetic C"));
 
         // Assert
-        await failing.Should().ThrowAsync<InvalidOperationException>();
+        await failing.Should().ThrowAsync<HttpRequestException>();
         await wrongKind.Should().ThrowAsync<ArgumentException>();
     }
 
@@ -397,12 +391,12 @@ public class CatalogueRedirectRules
     }
 
     [Fact(DisplayName =
-        "When the KV read fails (an exception or a null response) the create guard throws, as the rename loop guard does, so a caller refuses instead of assuming the name is free.")]
+        "When the redirect read fails the create guard throws, as the rename loop guard does, so a caller refuses instead of assuming the name is free.")]
     public async Task find_live_redirect_throws_when_the_kv_read_fails()
     {
         // Arrange
         var service = Service;
-        _kv.Setup(k => k.GetAll(Namespace)).ThrowsAsync(new HttpRequestException("synthetic KV outage"));
+        _store.Setup(k => k.ReadAll()).ThrowsAsync(new HttpRequestException("synthetic KV outage"));
 
         // Act
         var create = () => service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic Name");
@@ -412,9 +406,6 @@ public class CatalogueRedirectRules
         // Assert
         await create.Should().ThrowAsync<HttpRequestException>();
         await rename.Should().ThrowAsync<HttpRequestException>();
-        _kv.Setup(k => k.GetAll(Namespace)).ReturnsAsync((IDictionary<string, string>)null!);
-        var nullResponse = () => service.FindLiveCatalogueRedirect(CatalogueRedirectKind.NewsShow, "Synthetic Name");
-        await nullResponse.Should().ThrowAsync<InvalidOperationException>();
     }
 
     [Theory(DisplayName =

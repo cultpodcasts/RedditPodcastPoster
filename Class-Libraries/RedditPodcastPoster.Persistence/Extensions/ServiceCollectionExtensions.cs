@@ -169,6 +169,9 @@ public static class ServiceCollectionExtensions
                     new ParentMergeLockStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ParentMergeLockStore>>()))
+                .AddSingleton<IRecentRedirectStore>(s =>
+                    new RecentRedirectStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))
                 .AddSingleton<IFilmTrailerClaimStore>(s =>
                     new FilmTrailerClaimStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer(),
