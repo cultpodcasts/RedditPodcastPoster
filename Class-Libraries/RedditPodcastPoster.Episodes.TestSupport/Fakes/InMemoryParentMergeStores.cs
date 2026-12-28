@@ -69,6 +69,9 @@ public sealed class InMemoryParentMergeJobStore : IParentMergeJobStore
             ? JsonSerializer.Deserialize<ParentMergeJob>(json)
             : null);
 
+    /// <summary>The status document expires long before its backup.</summary>
+    public void Expire(Guid mergeId) => _jobs.Remove(mergeId);
+
     public Task Save(ParentMergeJob job)
     {
         _jobs[job.Id] = JsonSerializer.Serialize(job);
