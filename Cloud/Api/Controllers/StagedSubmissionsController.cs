@@ -7,6 +7,7 @@ using Api.Configuration;
 using Api.Dtos;
 using Api.Factories;
 using Api.Handlers;
+using Api.Services.Discovery;
 using Api.Services;
 using Azure.Diagnostics;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -266,7 +267,7 @@ public class StagedSubmissionsController(
                 }
 
                 var outcome = await stagedSubmissionCommitter.ApproveSupervisorReview(
-                    stagedSubmissionId, ifMatch, ctx.Subject, CuratorIndexingContext.Create(indexerOptions.Value), c);
+                    stagedSubmissionId, ifMatch, ctx.Subject, IsAdmin(ctx), CuratorIndexingContext.Create(indexerOptions.Value), c);
                 logger.LogInformation("Staged approve {StagedSubmissionId} outcome {Outcome}.",
                     stagedSubmissionId, outcome.Outcome);
                 return await WriteCommitOutcome(ctx, outcome, c);
@@ -320,6 +321,7 @@ public class StagedSubmissionsController(
 
                 var results = await stagedSubmissionBulkCommitter.ApproveSupervisorReviews(
                     ctx.Subject,
+                    IsAdmin(ctx),
                     model.Items.Select(x => new StagedBulkApproveRequestItem(x.Id, x.ETag)).ToArray(),
                     CuratorIndexingContext.Create(indexerOptions.Value),
                     c);
@@ -388,7 +390,7 @@ public class StagedSubmissionsController(
                 }
 
                 var outcome = await stagedSubmissionCommitter.ReturnSupervisorReview(
-                    stagedSubmissionId, ifMatch, ctx.Subject, model.Reason, c);
+                    stagedSubmissionId, ifMatch, ctx.Subject, IsAdmin(ctx), model.Reason, c);
                 logger.LogInformation("Staged return {StagedSubmissionId} outcome {Outcome}.",
                     stagedSubmissionId, outcome.Outcome);
                 return await WriteCommitOutcome(ctx, outcome, c);
@@ -635,7 +637,8 @@ public class StagedSubmissionsController(
         var outcome = ctx.HasScope(CuratorScope) && !ctx.HasScope(SupervisedCuratorScope)
             ? await stagedSubmissionCommitter.Commit(stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
             : await stagedSubmissionCommitter.SubmitForSupervisorReview(
-                stagedSubmissionId, ifMatch, ctx.Subject, decision, null, ct);
+                stagedSubmissionId, ifMatch, ctx.Subject, decision,
+                ctx.ClaimValues(DiscoveryPermissions.SupervisorsClaim), ct);
 
         logger.LogInformation("Staged commit {StagedSubmissionId} outcome {Outcome}.",
             stagedSubmissionId, outcome.Outcome);
@@ -809,7 +812,10 @@ public class StagedSubmissionsController(
 
     /// <summary>A supervisor (supervise or admin); a curate:supervised caller never is, even holding supervise.</summary>
     private static bool IsSupervisor(IHandlerContext ctx) =>
-        !ctx.HasScope(SupervisedCuratorScope) && (ctx.HasScope(SuperviseScope) || ctx.HasScope("admin"));
+        !ctx.HasScope(SupervisedCuratorScope) && (ctx.HasScope(SuperviseScope) || IsAdmin(ctx));
+
+    /// <summary>An admin may approve or return an item whoever its recorded supervisors are, as in Discovery.</summary>
+    private static bool IsAdmin(IHandlerContext ctx) => ctx.HasScope("admin");
 
     /// <summary>Reads any subject's item: a curator, or a supervisor (supervise, #1844) who reviews other people's Adds.</summary>
     private static bool CanReadAny(IHandlerContext ctx) =>

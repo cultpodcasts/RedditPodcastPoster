@@ -118,6 +118,7 @@ public sealed class StagedSubmissionCommitter(
         Guid id,
         string? etag,
         string approverSubject,
+        bool approverIsAdmin,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default)
     {
@@ -144,7 +145,7 @@ public sealed class StagedSubmissionCommitter(
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotStaged);
         }
 
-        if (!IsSupervisorAllowed(current, approverSubject))
+        if (!IsSupervisorAllowed(current, approverSubject, approverIsAdmin))
         {
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotPermitted, "This supervisor may not review this submission.");
         }
@@ -156,6 +157,7 @@ public sealed class StagedSubmissionCommitter(
         Guid id,
         string? etag,
         string approverSubject,
+        bool approverIsAdmin,
         string reason,
         CancellationToken cancellationToken = default)
     {
@@ -185,7 +187,7 @@ public sealed class StagedSubmissionCommitter(
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotStaged);
         }
 
-        if (!IsSupervisorAllowed(current, approverSubject))
+        if (!IsSupervisorAllowed(current, approverSubject, approverIsAdmin))
         {
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.NotPermitted, "This supervisor may not review this submission.");
         }
@@ -722,10 +724,10 @@ public sealed class StagedSubmissionCommitter(
     private static bool IsLeaseExpired(StagedSubmissionCommit? commit) =>
         commit is null || DateTime.UtcNow - UtcDateTimes.ToUtc(commit.StartedAt) > CommitLease;
 
-    private static bool IsSupervisorAllowed(StagedSubmission current, string approverSubject)
+    private static bool IsSupervisorAllowed(StagedSubmission current, string approverSubject, bool approverIsAdmin)
     {
         var subjects = current.Submitter.SupervisorSubjects;
-        return subjects is null || subjects.Length == 0 || subjects.Contains(approverSubject, StringComparer.Ordinal);
+        return approverIsAdmin || subjects is null || subjects.Length == 0 || subjects.Contains(approverSubject, StringComparer.Ordinal);
     }
 
     private static bool IsFilm(StagedSubmissionDecision decision) => decision.Kind == ContentKind.Film;

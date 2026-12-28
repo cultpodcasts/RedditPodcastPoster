@@ -29,9 +29,9 @@ public class StagedSubmissionBulkApproveRules
     public StagedSubmissionBulkApproveRules()
     {
         _mocker.GetMock<IStagedSubmissionCommitter>()
-            .Setup(c => c.ApproveSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(),
+            .Setup(c => c.ApproveSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(),
                 It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Guid id, string? etag, string approver, IndexingContext _, CancellationToken _) =>
+            .ReturnsAsync((Guid id, string? etag, string approver, bool _, IndexingContext _, CancellationToken _) =>
             {
                 _approvals.Add((id, etag, approver));
                 _clock.Advance(_eachItemTakes);
@@ -44,6 +44,25 @@ public class StagedSubmissionBulkApproveRules
                     ? outcome
                     : StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed);
             });
+    }
+
+    [Theory(DisplayName = "A bulk approve applies the admin rule to every item: the caller's admin standing is passed to each approve.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task bulk_approve_passes_admin_standing(bool isAdmin)
+    {
+        // Arrange
+        var items = new[] { Request(), Request() };
+        Configure();
+
+        // Act
+        await _mocker.CreateInstance<StagedSubmissionBulkCommitter>()
+            .ApproveSupervisorReviews("supervisor|1", isAdmin, items, new IndexingContext(), CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(x => x.ApproveSupervisorReview(It.IsAny<Guid>(),
+            It.IsAny<string?>(), It.IsAny<string>(), isAdmin, It.IsAny<IndexingContext>(),
+            It.IsAny<CancellationToken>()), Times.Exactly(items.Length));
     }
 
     private static StagedBulkApproveRequestItem Request(string? etag = "\"e\"") => new(Guid.NewGuid(), etag);
@@ -75,7 +94,7 @@ public class StagedSubmissionBulkApproveRules
 
     private Task<IReadOnlyList<StagedBulkApproveItem>> RunCore(StagedBulkApproveRequestItem[] items) =>
         _mocker.CreateInstance<StagedSubmissionBulkCommitter>()
-            .ApproveSupervisorReviews("supervisor|1", items, new IndexingContext(), CancellationToken.None);
+            .ApproveSupervisorReviews("supervisor|1", false, items, new IndexingContext(), CancellationToken.None);
 
     [Fact(DisplayName =
         "Each item is approved on its own through the single-item approve, as the calling supervisor, with its own ETag, in request order.")]
@@ -255,7 +274,7 @@ public class StagedSubmissionBulkApproveRules
         using var cts = new CancellationTokenSource();
         var item = Request();
         _mocker.GetMock<IStagedSubmissionCommitter>()
-            .Setup(c => c.ApproveSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(),
+            .Setup(c => c.ApproveSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(),
                 It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()))
             .Returns(() =>
             {
@@ -266,7 +285,7 @@ public class StagedSubmissionBulkApproveRules
         // Act
         Configure();
         var act = () => _mocker.CreateInstance<StagedSubmissionBulkCommitter>()
-            .ApproveSupervisorReviews("supervisor|1", [item], new IndexingContext(), cts.Token);
+            .ApproveSupervisorReviews("supervisor|1", false, [item], new IndexingContext(), cts.Token);
 
         // Assert
         await act.Should().ThrowAsync<OperationCanceledException>();

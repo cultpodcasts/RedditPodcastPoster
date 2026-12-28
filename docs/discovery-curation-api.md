@@ -114,6 +114,7 @@ Items with no score (`acceptProbability: null`) sort last (treated as `-1` inter
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | GUID | Result ID — use in POST `resultIds` to accept |
+| `reportId` | GUID | The report (one of `ids`) that holds this card; for a deduplicated card, the report of the copy that survived. Name only the reports you reviewed in POST `ids`: every card of a named report that is not accepted is rejected. |
 | `episodeName` | string? | |
 | `showName` | string? | |
 | `episodeDescription` | string? | |

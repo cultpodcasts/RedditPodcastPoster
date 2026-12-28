@@ -24,6 +24,15 @@ public class DiscoveryResponse
         [JsonPropertyOrder(10)]
         public Guid Id { get; set; } = Guid.NewGuid();
 
+        /// <summary>
+        /// The report (one of <see cref="Ids"/>) that holds this card. Omitted where the card is already listed under
+        /// its report, as on a held submission.
+        /// </summary>
+        [JsonPropertyName("reportId")]
+        [JsonPropertyOrder(15)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Guid? ReportId { get; set; }
+
         [JsonPropertyName("episodeName")]
         [JsonPropertyOrder(20)]
         public string? EpisodeName { get; set; }

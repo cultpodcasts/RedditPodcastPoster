@@ -34,11 +34,15 @@ public interface IStagedSubmissionCommitter
         IReadOnlyList<string>? supervisorSubjects,
         CancellationToken cancellationToken = default);
 
-    /// <summary>A supervisor approves: runs the normal commit with the stored decision.</summary>
+    /// <summary>
+    /// A supervisor approves: runs the normal commit with the stored decision. Where the item records its submitter's
+    /// supervisors, only they or an admin may approve or return it.
+    /// </summary>
     Task<StagedCommitOutcome> ApproveSupervisorReview(
         Guid id,
         string? etag,
         string approverSubject,
+        bool approverIsAdmin,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default);
 
@@ -47,6 +51,7 @@ public interface IStagedSubmissionCommitter
         Guid id,
         string? etag,
         string approverSubject,
+        bool approverIsAdmin,
         string reason,
         CancellationToken cancellationToken = default);
 }
