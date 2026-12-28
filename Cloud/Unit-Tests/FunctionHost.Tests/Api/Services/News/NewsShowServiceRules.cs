@@ -141,6 +141,28 @@ public class NewsShowServiceRules
         return show;
     }
 
+    [Theory(DisplayName = "Creating a news show trims each comma-separated search term and drops empty items.")]
+    [InlineData(" alpha , ,beta gamma ,", "alpha,beta gamma")]
+    [InlineData(" , ", "")]
+    [InlineData(null, "")]
+    public async Task create_trims_search_terms(string? sent, string saved)
+    {
+        // Arrange
+        var org = SeedOrganisation();
+        var sut = _mocker.CreateInstance<NewsShowService>();
+
+        // Act
+        await sut.CreateAsync(new NewsShowCreateCommand
+        {
+            Name = _fixture.CreateTitle(),
+            NewsOrganisationId = org.Id,
+            SearchTerms = sent
+        }, CancellationToken.None);
+
+        // Assert
+        _savedShows.Should().ContainSingle().Which.SearchTerms.Should().Be(saved);
+    }
+
     [Fact(DisplayName =
         "Creating a news show under an active organisation allocates a newsshow- file key, denormalises the organisation name, saves the show, and returns Accepted with its id and organisation.")]
     public async Task create_under_active_organisation_succeeds()
