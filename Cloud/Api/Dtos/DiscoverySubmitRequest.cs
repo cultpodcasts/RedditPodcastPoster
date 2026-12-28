@@ -45,4 +45,15 @@ public class DiscoverySubmitRequest
     /// </summary>
     [JsonPropertyName("subjectSuggestions")]
     public DiscoverySubjectSuggestionRequest[]? SubjectSuggestions { get; set; }
+
+    /// <summary>Supervised submits only, as are <see cref="SubmitterItems"/> and <see cref="IdempotencyKey"/>.</summary>
+    [JsonPropertyName("submissionNote")]
+    public string? SubmissionNote { get; set; }
+
+    [JsonPropertyName("submitterItems")]
+    public DiscoverySubmitterItemRequest?[]? SubmitterItems { get; set; }
+
+    /// <summary>A repeat from the same submitter returns the submission already made.</summary>
+    [JsonPropertyName("idempotencyKey")]
+    public string? IdempotencyKey { get; set; }
 }

@@ -206,7 +206,7 @@ public class DiscoverySubjectSuggestionBusinessRules
     }
 
     [Fact(DisplayName =
-        "More than 10 suggestions for one result, more than 100 in a submission, or the same subject twice for one result are invalid.")]
+        "More than 15 suggestions for one result, more than 100 in a submission, or the same subject twice for one result are invalid.")]
     public void count_caps_and_duplicates()
     {
         // Arrange

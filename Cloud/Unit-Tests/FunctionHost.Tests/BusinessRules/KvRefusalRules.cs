@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Cloudflare.Models;
 using System.Net;
 using System.Text;
 using FluentAssertions;
@@ -126,5 +127,22 @@ public class KvRefusalRules
         // Assert
         await act.Should().ThrowAsync<HttpRequestException>();
         handler.Methods.Should().Equal(HttpMethod.Get);
+    }
+
+    [Fact(DisplayName = "A podcast redirect that KV does not store fails; it is not reported as written (#2206).")]
+    public async Task refused_redirect_write_fails()
+    {
+        // Arrange
+        var client = _mocker.GetMock<IKVClient>();
+        client.Setup(x => x.GetAll(_namespace)).ReturnsAsync(new Dictionary<string, string>());
+        client.Setup(x => x.Write(It.IsAny<KVRecord>(), _namespace)).ReturnsAsync(new WriteResult(false));
+        _mocker.Use(Options.Create(new RedirectOptions { KVRedirectNamespaceId = _namespace }));
+        var service = _mocker.CreateInstance<RedirectService>();
+
+        // Act
+        var act = () => service.CreatePodcastRedirect(new PodcastRedirect(_key, _namespace));
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>();
     }
 }
