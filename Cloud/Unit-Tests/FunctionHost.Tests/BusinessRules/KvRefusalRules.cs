@@ -256,6 +256,33 @@ public class KvRefusalRules
         await act.Should().ThrowAsync<InvalidOperationException>();
     }
 
+    [Theory(DisplayName =
+        "A bulk write or delete answered 200 succeeds only when it reports success and lists no unsuccessful key.")]
+    [InlineData(true, true, false, true)]
+    [InlineData(false, true, false, true)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, false, false, false)]
+    public async Task bulk_change_reports_unsuccessful_keys(bool delete, bool success, bool unsuccessful, bool expected)
+    {
+        // Arrange
+        var body = JsonSerializer.Serialize(new
+        {
+            success,
+            result = new { unsuccessful_keys = unsuccessful ? new[] { _key } : [] }
+        });
+        var client = Client(new Handler(_ => (HttpStatusCode.OK, body)));
+
+        // Act
+        var applied = delete
+            ? (await client.Delete(_key, _namespace)).Success
+            : (await client.Write(new KVRecord { Key = _key, Value = _namespace }, _namespace)).Success;
+
+        // Assert
+        applied.Should().Be(expected);
+    }
+
     [Theory(DisplayName = "Deleting or writing a redirect sends its key in the body, not in the path (#2258).")]
     [InlineData(true)]
     [InlineData(false)]

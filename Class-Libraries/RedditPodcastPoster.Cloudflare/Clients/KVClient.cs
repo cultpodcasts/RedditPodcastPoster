@@ -91,14 +91,15 @@ public class KVClient(
         var requestContent = JsonContent.Create(records, options: JsonSerializerOptions);
         request.Content = requestContent;
         var result = await httpClient.SendAsync(request);
-        if (result.StatusCode != HttpStatusCode.OK)
+        var applied = await Applied(result);
+        if (!applied)
         {
             logger.LogError(
                 "{WriteName} KV-write unsuccessful. Write-Bulk. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'.",
                 nameof(Write), result.StatusCode, Shortened(await result.Content.ReadAsStringAsync()));
         }
 
-        return new WriteResult(result.StatusCode == HttpStatusCode.OK);
+        return new WriteResult(applied);
     }
 
     public async Task<WriteResult> Write(KVRecord record, string namespaceId)
@@ -200,14 +201,15 @@ public class KVClient(
         try
         {
             var result = await httpClient.SendAsync(request);
-            if (result.StatusCode != HttpStatusCode.OK)
+            var applied = await Applied(result);
+            if (!applied)
             {
                 logger.LogError(
                     "{method} KV-bulk-delete unsuccessful. Delete-Keys. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'. Keys: {Keys}",
                     nameof(Delete), result.StatusCode, Shortened(await result.Content.ReadAsStringAsync()), string.Join(", ", keys));
             }
 
-            return new DeleteResult(result.StatusCode == HttpStatusCode.OK);
+            return new DeleteResult(applied);
         }
         catch (Exception ex)
         {
@@ -219,6 +221,29 @@ public class KVClient(
         }
     }
 
+
+    /// <summary>
+    /// Whether a bulk write or delete applied every key: a 200 that does not report success, or that lists
+    /// unsuccessful keys, did not.
+    /// </summary>
+    private static async Task<bool> Applied(HttpResponseMessage result)
+    {
+        if (result.StatusCode != HttpStatusCode.OK)
+        {
+            return false;
+        }
+
+        try
+        {
+            var response = JsonSerializer.Deserialize<CloudflareApiResponse<KVBulkResult>>(
+                await result.Content.ReadAsStringAsync());
+            return response is { Success: true } && response.Result?.UnsuccessfulKeys is null or { Length: 0 };
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// The failure of a read Cloudflare did not serve (#2193). It is thrown rather than parsed: the body may be an HTML
