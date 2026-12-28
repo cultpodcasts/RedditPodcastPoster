@@ -32,6 +32,8 @@ public class PodcastMergeStatusService(IParentMergeJobStore jobStore) : IPodcast
             Merged = job.Merged,
             LeftBehind = job.LeftBehind,
             FailureReason = job.FailureReason,
+            Restored = job.Restored,
+            Skipped = job.Skipped.Select(x => new PodcastMergeSkippedDto {Id = x.Id, Reason = x.Reason}).ToList(),
             EnqueuedUtc = UtcDateTimes.ToUtcOffset(job.EnqueuedUtc),
             StartedUtc = job.StartedUtc is { } started ? UtcDateTimes.ToUtcOffset(started) : null,
             CompletedUtc = job.CompletedUtc is { } completed ? UtcDateTimes.ToUtcOffset(completed) : null

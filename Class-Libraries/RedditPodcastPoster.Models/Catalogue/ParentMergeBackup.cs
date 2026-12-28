@@ -117,4 +117,8 @@ public sealed class ParentMergeOutcome
     /// <summary>The row's version after the merge wrote it; undo leaves a row alone when it has moved on.</summary>
     [JsonPropertyName("etagAfter")]
     public string? ETagAfter { get; set; }
+
+    /// <summary>An undo put this row back (#2181), so a re-run leaves it alone.</summary>
+    [JsonPropertyName("undone")]
+    public bool Undone { get; set; }
 }
