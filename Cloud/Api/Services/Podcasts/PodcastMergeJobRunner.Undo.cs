@@ -216,7 +216,11 @@ public partial class PodcastMergeJobRunner
 
         if (copyRow is null)
         {
-            await episodeRepository.Delete(target.Id, row.Id);
+            // Conditional: a change can still land between that read and this delete.
+            if (latest is not null && !await episodeRepository.TryDelete(target.Id, row.Id, latest.ETag))
+            {
+                return new Unmade(BothCopiesKept);
+            }
         }
         else if (latest is not null)
         {
