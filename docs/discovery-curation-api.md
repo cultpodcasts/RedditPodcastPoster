@@ -38,6 +38,8 @@ Permissions are Auth0 API permissions (JWT `permissions` / OAuth `scope`, checke
 | `curate:supervised` | Discovery submits are **held for a supervisor** instead of applied (see [Supervised submit](#supervised-submit-curatesupervised)). Takes precedence over `curate` / `admin` on POST. |
 | `supervise` | May review and apply held submissions (endpoints arrive in a follow-up PR; `admin` may also supervise). |
 
+Setting up supervised curators, their supervisors and bots: [supervised-curators-and-bots.md](supervised-curators-and-bots.md).
+
 **Supervised users must hold both `curate` and `curate:supervised`.** Only discovery submit is supervised: `curate` is still needed to GET discovery reports and is what lets them edit episodes/podcasts/subjects directly. `curate:supervised` alone can POST but cannot GET.
 
 Optional supervisor mapping: Auth0 `app_metadata.supervisorIds` exposed by a Post-Login Action as the `https://api.cultpodcasts.com/supervisors` claim; when absent, any `supervise`/`admin` holder may supervise. Send the same Auth0 bearer token / Easy Auth headers used for other curation endpoints (`Episode`, `Podcast`, `Subject`, etc.).
