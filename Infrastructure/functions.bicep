@@ -997,6 +997,48 @@ resource dailyCapReachedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01
   }
 }
 
+// X refuses every post once credits run out or the account is usage-capped, and the hourly run only logs it (#2217).
+// The alert stays fired while the refusals go on, so one email covers the episode; it resolves, and can fire again,
+// once no refusal has been logged for a while. The window spans hours in which there was nothing to post.
+resource xPostingRefusedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts) {
+  name: 'functions-x-refused-alert-${suffix}'
+  location: location
+  properties: {
+    displayName: 'X is refusing posts: out of credits or usage-capped'
+    description: 'X refused a post because credits have run out or the account is usage-capped. Nothing more is posted until X accepts posts again.'
+    enabled: true
+    scopes: [
+      logAnalyticsWorkspace.id
+    ]
+    evaluationFrequency: 'PT1H'
+    windowSize: 'PT6H'
+    severity: 2
+    autoMitigate: true
+    criteria: {
+      allOf: [
+        {
+          query: 'AppTraces | where Message startswith "X credits depleted" or tostring(Properties.Reason) startswith "X credits depleted"'
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        monitoringActionGroup.id
+      ]
+      customProperties: {
+        category: 'XPostingRefused'
+      }
+    }
+  }
+}
+
 var storageAccountName = storage.name
 var applicationInsightsConnectionString = applicationInsights.properties.ConnectionString
 var userAssignedIdentityId = userAssignedIdentity.id
