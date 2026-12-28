@@ -9,6 +9,7 @@ using Moq;
 using Moq.AutoMock;
 using Api.Configuration;
 using Api.Controllers;
+using Api.Dtos;
 using Api.Factories;
 using Azure.Diagnostics;
 using RedditPodcastPoster.Auth0.Models;
