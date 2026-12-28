@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
@@ -73,6 +74,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             return Task.FromResult<ETagged<Episode>?>(null);
         }
 
+        _lastRead[Key(podcastId, episodeId)] = JsonSerializer.Serialize(episode);
         return Task.FromResult<ETagged<Episode>?>(new ETagged<Episode>(Clone(episode), NextETag ?? "etag-1"));
     }
 
@@ -207,6 +209,28 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>Each row as <see cref="GetEpisodeWithETag"/> last returned it: what its ETag stands for.</summary>
+    private readonly Dictionary<(Guid, Guid), string> _lastRead = new();
+
+    /// <summary>Refuses, as Cosmos does, when the row has changed since it was last read with its ETag.</summary>
+    public Task<bool> TryDelete(Guid podcastId, Guid episodeId, string etag)
+    {
+        BeforeDelete?.Invoke(podcastId, episodeId);
+        var key = Key(podcastId, episodeId);
+        if (!_episodes.TryGetValue(key, out var episode) || episode.PodcastId != podcastId)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (!_lastRead.TryGetValue(key, out var read) || read != JsonSerializer.Serialize(episode))
+        {
+            return Task.FromResult(false);
+        }
+
+        _episodes.Remove(key);
+        return Task.FromResult(true);
     }
 
     /// <summary>Episode ids passed to each <see cref="DeleteMany"/> call, in call order.</summary>

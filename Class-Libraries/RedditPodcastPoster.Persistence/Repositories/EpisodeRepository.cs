@@ -327,12 +327,22 @@ public class EpisodeRepository(
         }
     }
 
-    public async Task Delete(Guid podcastId, Guid episodeId)
+    public async Task Delete(Guid podcastId, Guid episodeId) =>
+        await DeleteRow(podcastId, episodeId, null);
+
+    public async Task<bool> TryDelete(Guid podcastId, Guid episodeId, string etag)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(etag);
+        return await DeleteRow(podcastId, episodeId, new ItemRequestOptions {IfMatchEtag = etag});
+    }
+
+    /// <summary>False only when <paramref name="options"/> makes the delete conditional and the row has changed.</summary>
+    private async Task<bool> DeleteRow(Guid podcastId, Guid episodeId, ItemRequestOptions? options)
     {
         var existingEpisode = await GetEpisode(podcastId, episodeId);
         try
         {
-            await container.DeleteItemAsync<Episode>(episodeId.ToString(), ToPartitionKey(podcastId));
+            await container.DeleteItemAsync<Episode>(episodeId.ToString(), ToPartitionKey(podcastId), options);
             if (existingEpisode is not null && IsCountedForHomepage(existingEpisode))
             {
                 await lookupRepository.IncrementHomePageActiveEpisodeCount(-1);
@@ -344,6 +354,15 @@ public class EpisodeRepository(
         {
             // idempotent delete
         }
+        catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
+        {
+            logger.LogWarning(
+                "{method}: episode '{EpisodeId}' changed since it was read, so it was not deleted.",
+                nameof(TryDelete), episodeId);
+            return false;
+        }
+
+        return true;
     }
 
     public async Task<EpisodeBulkDeleteResult> DeleteMany(Guid podcastId, IReadOnlyCollection<Episode> episodes)

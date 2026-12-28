@@ -47,6 +47,12 @@ public interface IEpisodeRepository : IRepository<Episode>, IFilterableRepositor
     Task Delete(Guid podcastId, Guid episodeId);
 
     /// <summary>
+    /// Deletes the row only if it is still the version <paramref name="etag"/> was read from (#2209). False when the
+    /// row has changed, so nothing was deleted; true when it is deleted or was already gone.
+    /// </summary>
+    Task<bool> TryDelete(Guid podcastId, Guid episodeId, string etag);
+
+    /// <summary>
     /// Point-deletes <paramref name="episodes"/> from <paramref name="podcastId"/>'s partition with bounded
     /// parallelism (<see cref="CatalogueBulkWrite.Parallelism"/>), retrying throttling. Every episode must belong to
     /// <paramref name="podcastId"/>; this is checked before any delete, so a refused call deletes nothing. A missing
