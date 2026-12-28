@@ -31,8 +31,16 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
         return Task.FromResult(_podcasts.TryGetValue(podcastId, out var podcast) ? Clone(podcast) : null);
     }
 
+    /// <summary>Makes a save fail, to model a write that did not happen.</summary>
+    public Func<Podcast, bool>? FailSave { get; set; }
+
     public Task Save(Podcast entity)
     {
+        if (FailSave?.Invoke(entity) == true)
+        {
+            throw new InvalidOperationException("The save failed.");
+        }
+
         _podcasts[entity.Id] = Clone(entity);
         _savedPodcasts.Add(Clone(entity));
         return Task.CompletedTask;

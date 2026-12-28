@@ -24,7 +24,7 @@ using Xunit;
 
 namespace FunctionHost.Tests.BusinessRules;
 
-public class PodcastMergeCommandRules
+public partial class PodcastMergeCommandRules
 {
     private readonly DomainTestFixture _fixture = new();
     private readonly InMemoryPodcastRepository _podcasts = new();
@@ -72,6 +72,8 @@ public class PodcastMergeCommandRules
         _redirects = _mocker.GetMock<IRedirectService>();
         _redirects.Setup(x => x.IsPodcastRedirectSafe(It.IsAny<PodcastRedirect>())).ReturnsAsync(true);
         _redirects.Setup(x => x.CreatePodcastRedirect(It.IsAny<PodcastRedirect>())).ReturnsAsync(true);
+        _redirects.Setup(x => x.RemovePodcastRedirect(It.IsAny<PodcastRedirect>())).ReturnsAsync(true);
+        _shortner.Setup(x => x.Restore(It.IsAny<PodcastEpisode>())).ReturnsAsync(new WriteResult(true));
         _materialiser = _mocker.GetMock<IEpisodeServiceMaterialiser>();
         _queue = _mocker.GetMock<IPodcastMergeQueue>();
         _queue

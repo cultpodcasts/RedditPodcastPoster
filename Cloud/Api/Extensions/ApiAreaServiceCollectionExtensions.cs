@@ -123,6 +123,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPodcastMergeEnqueueService, PodcastMergeEnqueueService>()
             .AddScoped<IPodcastMergeJobRunner, PodcastMergeJobRunner>()
             .AddScoped<IPodcastMergeStatusService, PodcastMergeStatusService>()
+            .AddScoped<IPodcastMergeUndoService, PodcastMergeUndoService>()
+            .AddScoped<IPostPodcastMergeUndoHandler, PostPodcastMergeUndoHandler>()
             .AddScoped<IPostPodcastMergeHandler, PostPodcastMergeHandler>()
             .AddScoped<IGetPodcastMergeStatusHandler, GetPodcastMergeStatusHandler>()
             .AddSingleton<IPodcastMergeQueue>(_ => new PodcastMergeQueue(

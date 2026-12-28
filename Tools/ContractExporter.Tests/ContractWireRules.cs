@@ -82,9 +82,11 @@ public class ContractWireRules
                 "PodcastMergePreviewResponse",
 
                 "PodcastMergeRequest",
+                "PodcastMergeSkippedDto",
                 "PodcastMergeReasonDto",
 
                 "PodcastMergeStatusResponse",
+                "PodcastMergeUndoAcceptedResponse",
                 "PublicEpisodeDto",
                 "SearchIndexerState",
                 "ServiceDto",
