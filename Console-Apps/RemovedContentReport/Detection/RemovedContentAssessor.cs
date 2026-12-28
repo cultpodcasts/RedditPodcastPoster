@@ -5,7 +5,7 @@ namespace RemovedContentReport.Detection;
 /// decides an action; a verdict is a candidate for a curator to judge.
 /// <list type="bullet">
 /// <item>An episode is <see cref="RemovalVerdict.Available"/> when ANY held service (an upload, a Spotify or an
-/// Apple id) still has it, including a YouTube alternate (RPP #1411).</item>
+/// Apple id, or a link on another service) still has it, including a YouTube alternate (RPP #1411).</item>
 /// <item>An error, or a quota or budget stop, is never a removal: the episode is
 /// <see cref="RemovalVerdict.Unknown"/>.</item>
 /// <item>It is <see cref="RemovalVerdict.LikelyRemoved"/> only when EVERY held service says gone (a YouTube video
@@ -85,12 +85,19 @@ public static class RemovedContentAssessor
         AddServiceEvidence(Spotify, episode.Spotify, evidence);
         AddServiceEvidence(Apple, episode.Apple, evidence);
 
+        var others = episode.OtherServices ?? [];
+        foreach (var other in others)
+        {
+            AddServiceEvidence(other, ServiceState.NotChecked, evidence);
+        }
+
         var held = new[]
             {
                 (Name: YouTube, State: youTube),
                 (Name: Spotify, State: episode.Spotify),
                 (Name: Apple, State: episode.Apple)
             }
+            .Concat(others.Select(name => (Name: name, State: ServiceState.NotChecked)))
             .Where(s => s.State != ServiceState.NoId)
             .ToArray();
 
@@ -105,7 +112,7 @@ public static class RemovedContentAssessor
 
         if (held.Length == 0)
         {
-            evidence.Add(new Evidence(EvidenceStrength.Info, "Episode", "holds no YouTube, Spotify or Apple id to check"));
+            evidence.Add(new Evidence(EvidenceStrength.Info, "Episode", "holds no YouTube, Spotify, Apple or other service link to check"));
             return Result(episode, RemovalVerdict.Unknown, RemovalConfidence.None, evidence);
         }
 

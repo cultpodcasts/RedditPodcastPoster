@@ -38,6 +38,12 @@ public interface IEpisodeRepository : IRepository<Episode>, IFilterableRepositor
     Task<Episode?> GetMostRecentByPodcastId(Guid podcastId);
     /// <summary>Podcast episodes only; never a catalogue projection (see the interface remarks).</summary>
     Task Save(IEnumerable<Episode> episodes);
+
+    /// <summary>
+    /// Saves an episode read from a backup. Where none is stored, the backup's audit log is kept (#1937); otherwise
+    /// this is a save.
+    /// </summary>
+    Task Restore(Episode episode);
     Task Delete(Guid podcastId, Guid episodeId);
 
     /// <summary>

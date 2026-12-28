@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using Api.Services.Episodes;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer;
@@ -31,6 +32,7 @@ namespace Api.Services.Catalogue;
 /// </summary>
 public class CataloguePlayableSearchSync(
     IPlayableSearchDocumentSwap searchUpload,
+    ID1SearchSyncClient d1SearchSync,
     EpisodeSearchIndexCleanup searchIndexCleanup,
     IShortnerService shortnerService,
     ITvShowRepository tvShowRepository,
@@ -84,6 +86,7 @@ public class CataloguePlayableSearchSync(
 
                 return document;
             },
+            () => D1SearchDocuments.For(report),
             shortLinkTarget,
             cancellationToken);
     }
@@ -124,6 +127,7 @@ public class CataloguePlayableSearchSync(
 
                 return document;
             },
+            () => D1SearchDocuments.For(episode),
             shortLinkTarget,
             cancellationToken);
     }
@@ -164,6 +168,7 @@ public class CataloguePlayableSearchSync(
 
                 return document;
             },
+            () => D1SearchDocuments.For(film),
             shortLinkTarget,
             cancellationToken);
 
@@ -220,6 +225,8 @@ public class CataloguePlayableSearchSync(
                 }
 
                 succeeded &= pushed;
+                await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(AfterIndex),
+                    changed.Where(x => !excluded.Contains(x.Id)).Select(ToD1Document).ToList());
             }
 
             return new EntitySearchIndexerResponse
@@ -248,6 +255,14 @@ public class CataloguePlayableSearchSync(
                 CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(newsShowOrganisation, show, report),
             _ => CataloguePlayableSearchIndexEligibility.ShouldExcludeFromSearch(playable)
         };
+
+    private static D1SearchDocument ToD1Document(Playable playable) => playable switch
+    {
+        TvShowEpisode episode => D1SearchDocuments.For(episode),
+        NewsReport report => D1SearchDocuments.For(report),
+        _ => throw new ArgumentOutOfRangeException(nameof(playable), playable.GetType().Name,
+            "Only TV episodes and news reports are indexed on demand.")
+    };
 
     private static EpisodeSearchRecord ToSearchDocument(Playable playable) => playable switch
     {
@@ -287,6 +302,7 @@ public class CataloguePlayableSearchSync(
         bool removedByChange,
         bool excluded,
         Func<EpisodeSearchRecord> document,
+        Func<D1SearchDocument> d1Document,
         PodcastEpisode shortLinkTarget,
         CancellationToken cancellationToken)
     {
@@ -307,6 +323,8 @@ public class CataloguePlayableSearchSync(
             }
 
             var pushed = await searchUpload.UploadAsync([document()], cancellationToken);
+            // D1 is pushed whatever Azure answered: Cosmos is the source of truth (#2132).
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(AfterSave), [d1Document()]);
             if (!pushed)
             {
                 logger.LogError("Failed to push search document '{id}' of '{parentName}' after a catalogue edit.", id,

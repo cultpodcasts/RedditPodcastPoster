@@ -57,6 +57,24 @@ public class IdentityMetadataEnricherRules
     }
 
     [Fact(DisplayName =
+        "Reading a film lets a failed TMDB call through, so a caller can tell an outage from a film TMDB does not have.")]
+    public async Task failed_read_throws()
+    {
+        // Arrange
+        var imdbId = _fixture.CreateImdbId();
+        _mocker.GetMock<ITmdbClient>()
+            .Setup(client => client.FindMovieByImdbIdAsync(imdbId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("TMDB request failed with status 503."));
+        var sut = _mocker.CreateInstance<IdentityMetadataEnricher>();
+
+        // Act
+        var act = () => sut.ReadFilmAsync(null, imdbId);
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact(DisplayName =
         "A TV episode with a TheTVDB id is found on TMDB by the parent show's TMDB series id and the TheTVDB season and " +
         "episode number.")]
     public async Task tv_episode_resolves_through_thetvdb_and_the_show()

@@ -26,6 +26,7 @@ public class SubmitUrlService(
     ILookupRepository lookupRepository,
     ILogger<SubmitUrlService> logger,
     IPlayableSearchDocumentSwap playableSearch,
+    ICatalogueSubmitD1Push d1Push,
     IOptions<SubmitContentTypesOptions>? submitContentTypes = null,
     IStagedSubmissionService? stagedSubmissions = null,
     IOptions<SubmitStagingOptions>? submitStaging = null) : ISubmitUrlService
@@ -381,6 +382,7 @@ public class SubmitUrlService(
         if (result.FilmSearchSource is { } film)
         {
             await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger, cancellationToken);
+            await d1Push.FilmAsync(film);
         }
 
         if (result.PlayableId.HasValue && result.Episode == null)
@@ -439,8 +441,11 @@ public class SubmitUrlService(
     }
 
     /// <summary>A URL routed to a news organisation / TV show is indexed now, like a podcast episode.</summary>
-    private Task IndexCatalogueParentItem(CatalogueSearchSource source, CancellationToken cancellationToken) =>
-        CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, source, logger, cancellationToken);
+    private async Task IndexCatalogueParentItem(CatalogueSearchSource source, CancellationToken cancellationToken)
+    {
+        await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, source, logger, cancellationToken);
+        await d1Push.PlayableAsync(source);
+    }
 
     private Task<IReadOnlyCollection<string>> SupportedLanguageCodes() =>
         SupportedLanguageCodeSource.Load(lookupRepository);

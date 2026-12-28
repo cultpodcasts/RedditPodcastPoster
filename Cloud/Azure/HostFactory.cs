@@ -5,23 +5,20 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Azure.Monitor.OpenTelemetry.Exporter;
 
 namespace Azure;
 
 public static class HostFactory
 {
-    private const float DefaultTraceSamplingRatio = 0.25f;
-
     public static IHost Create(
         string[] args,
         Action<IServiceCollection> configureServices,
         Action<IFunctionsWorkerApplicationBuilder>? configureWorker = null)
     {
         var builder = FunctionsApplication.CreateBuilder(args);
-        var isDevelopment = builder.Configuration.IsDevelopment();
-        var appInsightsConnectionString = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"];
-        var enableAzureMonitorExporter = !isDevelopment && !string.IsNullOrWhiteSpace(appInsightsConnectionString);
+        var settings = HostStartupSettings.From(builder.Configuration);
 
         builder.Services.AddLogging();
         builder.Logging.AddConfiguration(builder.Configuration.GetSection("Logging"));
@@ -29,13 +26,9 @@ public static class HostFactory
 
         builder.Logging.ConsoleWriteConfig();
 
-        if (enableAzureMonitorExporter)
+        if (settings.EnableAzureMonitorExporter)
         {
-            builder.Services
-                .AddReducedAzureMonitorTelemetry()
-                .AddOpenTelemetry()
-                .UseFunctionsWorkerDefaults()
-                .UseAzureMonitorExporter(options => ConfigureAzureMonitorExporter(options, builder.Configuration));
+            builder.Services.AddHostAzureMonitorTelemetry(builder.Configuration);
         }
         else
         {
@@ -48,29 +41,30 @@ public static class HostFactory
         return builder.Build();
     }
 
-    private static void ConfigureAzureMonitorExporter(
-        AzureMonitorExporterOptions options,
+    /// <summary>
+    /// The exporter and its settings. The settings are registered after the library's own configuration, so ours win.
+    /// </summary>
+    public static IServiceCollection AddHostAzureMonitorTelemetry(
+        this IServiceCollection services,
         IConfiguration configuration)
     {
-        options.TracesPerSecond = null;
-        options.SamplingRatio = ResolveTraceSamplingRatio(configuration);
-        AzureMonitorExporterPolicy.Apply(options);
+        services.Configure<HostStartupSettings>(configuration);
+        services
+            .AddReducedAzureMonitorTelemetry()
+            .AddOpenTelemetry()
+            .UseFunctionsWorkerDefaults()
+            .UseAzureMonitorExporter();
+        services.AddOptions<AzureMonitorExporterOptions>()
+            .Configure<IOptions<HostStartupSettings>>(ConfigureAzureMonitorExporter);
+        return services;
     }
 
-    private static float ResolveTraceSamplingRatio(IConfiguration configuration)
+    private static void ConfigureAzureMonitorExporter(
+        AzureMonitorExporterOptions options,
+        IOptions<HostStartupSettings> settings)
     {
-        var percentage = configuration["APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE"];
-        if (float.TryParse(percentage, out var parsedPercentage) && parsedPercentage is > 0 and <= 100)
-        {
-            return parsedPercentage / 100f;
-        }
-
-        var ratio = configuration["OTEL_TRACES_SAMPLER_ARG"];
-        if (float.TryParse(ratio, out var parsedRatio) && parsedRatio is > 0 and <= 1)
-        {
-            return parsedRatio;
-        }
-
-        return DefaultTraceSamplingRatio;
+        options.TracesPerSecond = null;
+        options.SamplingRatio = settings.Value.TraceSamplingRatio;
+        AzureMonitorExporterPolicy.Apply(options);
     }
 }

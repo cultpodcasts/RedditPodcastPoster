@@ -206,7 +206,7 @@ public class DiscoverySubjectSuggestionBusinessRules
     }
 
     [Fact(DisplayName =
-        "More than 10 suggestions for one result, more than 100 in a submission, or the same subject twice for one result are invalid.")]
+        "More than 15 suggestions for one result, more than 100 in a submission, or the same subject twice for one result are invalid.")]
     public void count_caps_and_duplicates()
     {
         // Arrange
@@ -500,4 +500,19 @@ public class DiscoverySubjectSuggestionBusinessRules
             ResultIds = [report.DiscoveryResults.First().Id],
             SubjectSuggestions = suggestions
         };
+
+    [Fact(DisplayName = "A null suggestion entry is reported as required, not an unhandled error.")]
+    public void a_null_entry_is_reported()
+    {
+        // Arrange
+        var request = new global::Api.Dtos.DiscoverySubmitRequest { SubjectSuggestions = [null!] };
+
+        // Act
+        var errors = DiscoverySubjectSuggestionRules.Validate(
+            global::Api.Dtos.Extensions.RequestModelExtensions.ToModel(request).SubjectSuggestions,
+            new HashSet<Guid>());
+
+        // Assert
+        errors.Should().ContainSingle().Which.Should().Be("subjectSuggestions[0]: entry is required.");
+    }
 }

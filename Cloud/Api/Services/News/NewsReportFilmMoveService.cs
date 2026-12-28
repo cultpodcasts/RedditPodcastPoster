@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using Api.Models;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
@@ -34,12 +35,13 @@ namespace Api.Services.News;
 /// The source news organisation is never changed or deleted, even when it has no reports left; the result names it in
 /// <see cref="EpisodeFilmMoveResult.EmptiedNewsOrganisationId"/> so the curator can retire it.
 /// </summary>
-public class NewsReportFilmMoveService(
+public partial class NewsReportFilmMoveService(
     INewsReportRepository newsReportRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     IFilmRepository filmRepository,
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ICatalogueIdentityEnricher identityEnricher,
     IIdentityMetadataEnricher identityMetadata,
@@ -121,6 +123,7 @@ public class NewsReportFilmMoveService(
             }
 
             // Same document shape as the film PATCH and the film pull indexer, so the next pull run does not rewrite it.
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(MoveAsync), [D1SearchDocuments.For(film)]);
             if (!await searchSwap.UploadAsync([CataloguePlayableSearchDocument.For(film)], cancellationToken))
             {
                 logger.LogError(

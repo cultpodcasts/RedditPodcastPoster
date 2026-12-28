@@ -20,6 +20,11 @@ public class CatalogueIdentityLookupResponse
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Message { get; set; }
 
+    /// <summary>The film's title, on a lookup by id.</summary>
+    [JsonPropertyName("title")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; set; }
+
     [JsonPropertyName("ids")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CatalogueIdentityIdsBody? Ids { get; set; }

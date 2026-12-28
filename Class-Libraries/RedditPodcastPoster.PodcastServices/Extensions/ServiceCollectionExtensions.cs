@@ -40,6 +40,7 @@ using RedditPodcastPoster.PodcastServices.Models;
 using RedditPodcastPoster.PodcastServices.Providers;
 using RedditPodcastPoster.PodcastServices.Updaters;
 using RedditPodcastPoster.AbcIview.Extensions;
+using RedditPodcastPoster.AbcListen.Extensions;
 using RedditPodcastPoster.CbcGem.Extensions;
 using RedditPodcastPoster.TvnzPlus.Extensions;
 using RedditPodcastPoster.BcVideo.Extensions;
@@ -123,7 +124,8 @@ public static class ServiceCollectionExtensions
                 .AddArdServices()
                 .AddCanalPlusServices()
                 .AddAbcIviewServices()
-                .AddCbcGemServices();
+                .AddCbcGemServices()
+                .AddAbcListenServices();
         }
 
         public IServiceCollection AddRemoteClient()

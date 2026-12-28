@@ -15,6 +15,7 @@ namespace RedditPodcastPoster.PushSubscriptions.Publishers;
 
 public class NotificationPublisher(
     IPushSubscriptionRepository pushSubscriptionRepository,
+    IWebPushClient webPushClient,
     IOptions<PushSubscriptionsOptions> pushSubscriptionsOptions,
     ILogger<NotificationPublisher> logger
 ) : INotificationPublisher
@@ -62,7 +63,6 @@ public class NotificationPublisher(
     private async Task Send(string payloadJson)
     {
         var pushSubscriptions = await pushSubscriptionRepository.GetAll().ToListAsync();
-        var webPushClient = new WebPushClient();
 
         var vapidDetails = new VapidDetails(
             _pushSubscriptionsOptions.Subject,
@@ -82,7 +82,7 @@ public class NotificationPublisher(
             }
             catch (WebPushException ex)
             {
-                if (ex.HttpResponseMessage.StatusCode == HttpStatusCode.Gone)
+                if (ex.HttpResponseMessage?.StatusCode is HttpStatusCode.Gone or HttpStatusCode.NotFound)
                 {
                     logger.LogError(ex, "Subscription with id '{PushSubscriptionId}' has gone.", pushSubscription.Id);
                     try

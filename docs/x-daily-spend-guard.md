@@ -9,6 +9,10 @@ of it. Nothing about Reddit, Bluesky or other posting changes.
 
 - `twitter__DailyBudgetDollars` (default **2.00**, 0 to 20.00) and `twitter__UrlPostCostDollars` (default **0.20**, > 0)
   give the cap: `DailyUrlPostCap = floor(DailyBudgetDollars / UrlPostCostDollars)`; the default is 10 posts per UTC day.
+  **Production sets the budget to 1.00** (`Infrastructure/functions.bicep`), so 5 posts per UTC day.
+- The two together may allow at most **100** URL posts a day. Each range alone would let a mistyped price (0.02 for
+  0.20) multiply the posts, each still billed at the real price. Posting hosts check this, with the two ranges, when
+  they start (`TwitterOptionsValidator`), so app settings over the limit stop the host from starting.
 - This is separate from `twitter__MaxPosts`, which is **per run**. A run still stops at `MaxPosts`; the day's total
   across all runs and Indexer instances stops at the daily cap.
 - `Tweeter.TryTweet` reserves one slot for the current UTC day before each send (`IXDailyPostSpendStore.TryReserveAsync`).
@@ -16,7 +20,9 @@ of it. Nothing about Reddit, Bluesky or other posting changes.
   untweeted and is retried when the budget allows (the next UTC day).
 - A slot is released when no billed post went out: `Failed`, `TooManyRequests`, `PaymentRequired`,
   `AuthenticationFailed`, `DuplicateForbidden`, `Untweetable`, or an exception. A post that is or may be live (`Sent`,
-  `SentNotSaved`, `ServerError`, `Timeout`) keeps its slot, so the guard errs towards not overspending.
+  `SentNotSaved`, `ServerError`, `Timeout`) keeps its slot, so the guard errs towards not overspending. A connection that
+  fails after the request may have been sent (reset, cut-off or unexplained response) is reported as `Timeout`; only a
+  failure that shows nothing was sent (name resolution, connection, TLS or proxy tunnel) releases the slot.
 - If the store cannot be read or written, the run stops without posting (fail closed).
 
 ## Storage and concurrency
@@ -31,8 +37,8 @@ the slot counted (over-counts, the safe direction). The day is the UTC date from
 ## Tuning
 
 Set `twitter__DailyBudgetDollars` / `twitter__UrlPostCostDollars` as Function app settings (they bind to the `twitter`
-section like `twitter__MaxPosts`). Nothing is set in `Infrastructure/functions.bicep` by this change, so the default of
-2.00 dollars (10 posts) applies until it is set. Also set the spend cap in the X developer console.
+section like `twitter__MaxPosts`). `Infrastructure/functions.bicep` sets `twitter__DailyBudgetDollars` to `1.00` (5 posts
+at 0.20 dollars) for production, from the next provision run; the code default stays 2.00. Also set the spend cap in the X developer console.
 
 ## Hero reserve (#1993)
 

@@ -14,6 +14,30 @@ public class CatalogueParentKindMapperRules
     private readonly DomainTestFixture _fixture = new();
 
     [Fact(DisplayName =
+        "An episode mapped to a TV episode, news report or film keeps the episode _ts, so a move's D1 push is not " +
+        "older than the row it replaces and dropped as stale (#2132, #1875).")]
+    public void mappers_keep_source_timestamp()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        episode.Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var show = CatalogueParentKindMapper.ToTvShow(podcast);
+        var organisation = CatalogueParentKindMapper.ToNewsOrganisation(podcast);
+
+        // Act
+        var timestamps = new[]
+        {
+            CatalogueParentKindMapper.ToTvShowEpisode(episode, show).Timestamp,
+            CatalogueParentKindMapper.ToNewsReport(episode, organisation).Timestamp,
+            CatalogueParentKindMapper.ToFilm(podcast, episode).Timestamp
+        };
+
+        // Assert
+        timestamps.Should().AllBeEquivalentTo(episode.Timestamp);
+    }
+
+    [Fact(DisplayName =
         "Mapping a podcast to a TV show keeps the podcast id as the TV show id and does not mint a new guid.")]
     public void tv_show_keeps_podcast_id()
     {

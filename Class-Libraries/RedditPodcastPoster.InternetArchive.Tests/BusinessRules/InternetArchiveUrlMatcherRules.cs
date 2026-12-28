@@ -38,4 +38,37 @@ public class InternetArchiveUrlMatcherRules
         matches.Should().BeFalse();
         InternetArchiveUrlMatcher.IsInternetArchiveUrl(url).Should().BeTrue();
     }
+
+    [Theory(DisplayName = "archive.org and its subdomains are Internet Archive URLs.")]
+    [InlineData("archive.org")]
+    [InlineData("www.archive.org")]
+    [InlineData("ARCHIVE.ORG")]
+    [InlineData("web.archive.org")]
+    public void archive_org_hosts_and_subdomains_match(string host)
+    {
+        // Arrange
+        var url = new Uri($"https://{host}/details/{_fixture.CreateYouTubeId()}");
+
+        // Act
+        var matches = InternetArchiveUrlMatcher.IsInternetArchiveUrl(url);
+
+        // Assert
+        matches.Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "A host that only contains archive.org is not an Internet Archive URL.")]
+    [InlineData("evilarchive.org")]
+    [InlineData("archive.org.example.test")]
+    [InlineData("myarchive.org")]
+    public void other_hosts_do_not_match(string host)
+    {
+        // Arrange
+        var url = new Uri($"https://{host}/details/{_fixture.CreateYouTubeId()}");
+
+        // Act
+        var matches = InternetArchiveUrlMatcher.IsInternetArchiveUrl(url);
+
+        // Assert
+        matches.Should().BeFalse();
+    }
 }

@@ -121,9 +121,12 @@ public class HomepageCataloguePlayables(
             }
 
             var projection = CatalogueParentKindMapper.ToPostProjection(report, organisation);
-            items.Add(ToItem(
+            var item = ToItem(
                 nameof(ContentKind.NewsReport), projection.Episode, organisation.Name, organisation,
-                organisation.Indexing));
+                organisation.Indexing);
+            items.Add(report.Release?.Precision == CatalogueReleasePrecision.Year
+                ? item with { ReleaseYearOnly = true }
+                : item);
         }
 
         return items;

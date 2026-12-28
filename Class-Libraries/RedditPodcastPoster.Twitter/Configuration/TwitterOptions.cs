@@ -54,8 +54,8 @@ public class TwitterOptions
     public const int MaxFailuresLimit = 20;
 
     /// <summary>
-    /// Maximum tweets sent in one run. Podcast episodes are posted first; TV, news and film items
-    /// fill any remaining slots. Defaults to 1, which is the historical one-tweet-per-run cadence.
+    /// Maximum tweets sent in one run. Podcast episodes and TV, news and film items are ranked together
+    /// for X (see <c>XPostRanker</c>). Defaults to 1, which is the historical one-tweet-per-run cadence.
     /// Must be between 1 and <see cref="MaxPostsLimit"/> inclusive. Production Functions set this
     /// with <c>twitter__MaxPosts</c>.
     /// </summary>
@@ -94,6 +94,9 @@ public class TwitterOptions
 
     /// <summary>Inclusive upper bound for <see cref="DailyBudgetDollars"/>: a typo must not lift the guard.</summary>
     public const decimal DailyBudgetDollarsLimit = 20.00m;
+
+    /// <summary>The most URL posts a day that the budget and price together may allow.</summary>
+    public const int DailyUrlPostCapLimit = 100;
 
     /// <summary>URL posts allowed per UTC day: floor(<see cref="DailyBudgetDollars"/> / <see cref="UrlPostCostDollars"/>).</summary>
     public int DailyUrlPostCap =>

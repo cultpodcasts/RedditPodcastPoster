@@ -76,8 +76,10 @@ above. Azure.Identity caches the token in memory; no token is persisted.
 
 - **No fallback:** with an `api://` scope, a token failure is logged at Warning (`Api Worker token: the managed
   identity could not get an Entra token`) and the call fails as an Auth0 failure would. A 401 is not retried.
-- **Consoles** (`D1SearchReconcile`, `Index`, `SubmitUrl`, ...) never use managed identity; they stay on Auth0.
-- The Auth0 settings and Key Vault secrets stay for the off switch and the consoles.
+- **Consoles** (`D1SearchReconcile`, `Index`, `SubmitUrl`, ...) never use managed identity. Their search writes stay on Auth0.
+  `Index` and `SubmitUrl` send hero curation with the developer's Azure CLI Entra token (#2023;
+  [Console-Apps/README.md](../../Console-Apps/README.md#hero-promotion-sign-in-index-submiturl)).
+- The Auth0 settings and Key Vault secrets stay for the off switch and the consoles' search writes.
 
 #### Key Vault secret
 
@@ -152,6 +154,15 @@ flowchart LR
   returned unchanged.
 - **One index:** the Functions write the **production** D1 index only (there are no preview Functions; Jon,
   17 Nov 2026). Settings: `d1Search:Enabled`, `d1Search:ClientId`, `d1Search:ClientSecret`, plus the existing `api:Endpoint`, `auth0client:Domain` and `auth0client:Audience`. With an `api://` `entra:Scope` (#1918) only `d1Search:Enabled` and `api:Endpoint` are needed.
+- **Podcast ids (#1706):** episode documents carry the parent podcast's `podcastSpotifyId` and `podcastYouTubeId`.
+  `d1Search:SendPodcastIds` gates the two keys in the one writer that serialises every request (drip, reconcile, push
+  mirror, episode move, rebuild load). It is **on**: production sets `param d1SearchSendPodcastIds = true` in
+  `Infrastructure/functions.bicepparam`, and the code default is true, so a console needs no setting. It needs Api
+  migration `0007_podcast_ids.sql` and the Worker from Api PR #384 (a Worker without them answers 400).
+  - **The keys must not be left out:** the Worker's upsert writes every column, so a writer without them writes NULL
+    over stored ids. Do not run a D1 writer built from a checkout older than #1706, and do not set the flag to false.
+  - **Backfill:** run `HydrateEpisodePodcastProjections` (dry run, then `--apply`), then `D1SearchReconcile` (dry run,
+    then `--write`; expect drift above the threshold, so it needs `--allow-drift`). Both before the search engine flip.
 - **Switch:** `d1Search:Enabled` (bicep `d1SearchProductionEnabled`, **false** until Jon's OK). Enabled without
   endpoint or credentials is skipped with one warning. Other console apps have no D1 writer settings, so they never
   write D1. The one exception is `D1SearchReconcile` (SP-2.2): it reuses `api:Endpoint` and `auth0client:Domain` /

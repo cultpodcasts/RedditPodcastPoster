@@ -156,6 +156,14 @@ A video on a YouTube channel shared by several playlist-scoped podcasts, none of
 
 ---
 
+### GET `DiscoveryCuration/{resultId}/film-candidates`
+
+Query, `curate`: existing films ranked for one result in the queue (#2058), for the "Is this a film?" step of review. Query string: `q` (text, or a film, IMDb or TMDB id; blank uses the result's title) and `limit` (default 10, at most 200). Same body as the episode route `GET episode/{podcastId}/{episodeId}/film-candidates`, plus `carriesFilms`: true when the result is held by podcasts that all carry films and is not routed to a news organisation, news show or TV show. With nothing typed and `carriesFilms` false, no films are searched and `films` is empty. 404 when the result is not in the unprocessed queue.
+
+To attach the result to a film the curator picks, submit it with `kindDecisions[resultId] = "select"` and `selectedKindKeys[resultId] = "catalogue:film:<filmId>"`.
+
+---
+
 ### POST `DiscoveryCuration/submit-outcome`
 
 **CQRS query** (POST-with-body; no GET). Reads durable per-result stamps after Save so the UI can reconcile a lost HTTP response without re-ingesting. Does **not** change Cosmos state.
@@ -263,7 +271,7 @@ Hidden items can still be accepted: load them with `includeHidden=true`, include
 | Field | Description |
 |-------|-------------|
 | `errorsOccurred` | `true` if any submit threw; those items get `AcceptError` state |
-| `results[].message` | `DiscoverySubmitResultState` name (e.g. `CreatedEpisode`, `EnrichedEpisode`, `EpisodeAlreadyExists`), `Error`, or `Staged` (with `submitStaging` on). With `submitStaging` on, an item whose plan is empty (an enrich, an already-exists) takes the Immediate branch and reports the same `DiscoverySubmitResultState` name (mapped by `ISubmitResultAdaptor`), never a raw `SubmitResultState` name such as `Created` or `Enriched`. A refused or held persisting submit (rejected URL, needs a curator, redirect-source name, service-link conflict hold, removed podcast) is `Error` with the reason in `error`, so the item is `AcceptError`, as in the flag-off ingest (#1821) |
+| `results[].message` | `DiscoverySubmitResultState` name (e.g. `CreatedEpisode`, `EnrichedEpisode`, `EpisodeAlreadyExists`), `Error`, or `Staged` (with `submitStaging` on). With `submitStaging` on, an item whose plan is empty (an enrich, an already-exists) takes the Immediate branch and reports the same `DiscoverySubmitResultState` name (mapped by `ISubmitResultAdaptor`), never a raw `SubmitResultState` name such as `Created` or `Enriched`. A refused or held persisting submit (rejected URL, needs a curator, redirect-source name, service-link conflict hold, removed podcast) is `Error` with the reason in `error`, so the item is `AcceptError`, as in the flag-off ingest (#1821). A result from which nothing could be added (no link; links with different owners) is `Error` with a `Not added: ...` reason, never `NoUrls` / `DifferentPodcasts` (#2126) |
 | `results[].contentKind` | `NewsReport` or `TvShowEpisode` when the result's channel / show belongs to a news organisation / TV show: it was stored under that parent (no podcast is created) and `episodeId` / `podcastId` are the item and the parent. Omitted for podcast episodes. Same field on submission `itemOutcomes[]` |
 | `searchIndexerState` | Azure Search indexing outcome for created/updated podcast episodes (news reports / TV episodes are indexed at submit) |
 
@@ -319,12 +327,32 @@ One validator (`DiscoverySubjectSuggestionRules`) runs before anything is held; 
 | `subject` | required, non-blank, max **200** characters (trimmed) |
 | `reason` | required, non-blank, max **1000** characters (trimmed) |
 | `matchedTerms` | required array (`[]` allowed), max **20** terms, each non-blank and max **200** characters; stored trimmed and de-duplicated (case-insensitive) |
-| count | max **10** per result, max **100** per submission |
+| count | max **15** per result, max **100** per submission |
 | duplicates | the same subject (case-insensitive) twice for one result is refused |
 
 Stored on the `DiscoverySubmission` as `subjectSuggestions[]` `{ id, resultId, subject, reason, matchedTerms }` (`id` is assigned by the server). Suggestions are **advisory only**: they are never applied to a result's `subjects` / `subjectMatches`, never reach the subject matcher and never change an episode. They are shown on the held submission and a supervisor can remove one (below). Ignored on a non-supervised submit.
 
 ---
+
+#### Submitter notes (advisory, supervised submit only; #2215 / #2213)
+
+A `curate:supervised` submit may also carry:
+
+```json
+{ "submissionNote": "...", "idempotencyKey": "...",
+  "submitterItems": [{ "resultId": "<guid>", "confidence": "keep", "note": "...",
+    "languageCode": "es", "languageNote": "...", "nonCanonicalSubjects": ["..."],
+    "suggestedSearchTerms": ["..."], "flaggedWrongSubjects": [{ "subject": "...", "reason": "..." }] }] }
+```
+
+Limits: 200 items, one per result; `submissionNote` 2,000 characters; `note` 1,000; `languageNote` 300; `languageCode` 20; non-canonical subjects 10 of 120; search terms 20 of 100; flagged subjects 10 (subject 200, reason 200); `idempotencyKey` 100. A breach refuses the whole submit (400).
+
+- A submit carrying any of these three without `curate:supervised` is refused (403) and nothing is applied.
+- A repeat with the same `idempotencyKey` from the same submitter over the same set of reports answers 202 with the submission already made. A `Released` submission is never replayed, so the key may be used again for a new hold.
+- The same key over a different set of reports, while its submission is not `Released`, is **409** `{ message, documentIds: [], submissionIds }` and holds nothing.
+- A 409 for held reports also carries `submissionIds`: the caller's own submissions over them (never anyone else's).
+- They are stored on the submission and returned by the detail read: `submissionNote`, and `submitter` on each result. They are separate from supervisor comments and are never applied to episodes or used to create subjects.
+- Matching podcasts on a result carry `defaultSubject` and `language` when the podcast has them.
 
 ## Supervised discovery (held submissions and supervisor review)
 
@@ -519,11 +547,24 @@ the result's Spotify show, Apple show and YouTube channel, main or additional; a
 the kind suggester treats it like a mapped show (#1873): the strict rule (exact folded title, duration band, year checks; films only,
 no TMDB / TV / news candidates), so the film is offered as `catalogue:film:<filmId>`. It is still only a candidate:
 never pre-selected, the curator selects it with `kindDecisions` / `selectedKindKeys`, and nothing is auto-attached.
-A flagged podcast with no exact-title film offers nothing. Nothing changes for other results: a result held by an
+A flagged podcast with no matching film (exact, or the word match below) offers nothing. Nothing changes for other results: a result held by an
 unflagged podcast (or by removed podcasts only, or by a flagged and an unflagged live podcast together) gets exactly
 the suggestions it got before #1872 (the looser word-bounded film hint, TV, news and TMDB candidates). The #1909
 Spotify/Apple 409 still applies to the select. The flag is a curator action (Real Stories is flagged in the UI after
 deploy, not by a data change).
+
+**A film title inside a longer title, and "Keep as podcast" (#1938).** For the same flagged-podcast results only, a
+film whose title (or alternative title) appears as whole words inside a longer result title is offered too, after any
+exact match and under the same duration and year rules. The title needs at least two words with a letter in them,
+not counting a leading article: a one-word title ("Manic", "Faith", "The Cult") is only ever offered on an exact
+match. An apostrophe or hyphen inside a word keeps it one word, so "Holy Hell's" does not match "Holy Hell". A
+multi-word title that is also the name of a group can still be offered; the curator declines it once.
+
+A `continue` answer on a film offer is stored on each live podcast holding the result (`declinedFilmIds`), once no
+other item holds the submit. Those films are then not offered to that podcast again, on an exact title either;
+attaching by hand stays possible. The podcast read model reports `declinedFilmIds`, and the podcast PATCH replaces
+the list (an empty list clears it, omitted leaves it unchanged). `Podcast` keeps no unknown fields, so **every host
+and tool that saves podcasts must run a build with this field**, or a save drops the list.
 
 **Attaching to an existing film with a different link (#1909).** A kind `select` of `catalogue:film:<filmId>` attaches
 the result's Spotify / Apple link to that film. A film holds one link per service, so when the film already holds a
@@ -842,7 +883,7 @@ review.`, tag `discovery-review`, link `/discovery-review`.
   Nothing is `required`, so no host fails at startup. The code default stays off, but Bicep
   sets `discoveryReviewNotifications__Enabled: 'true'` (`functions.bicep`), so the push is ON in production from #1783
   once the Actions provision applies it. `Enabled` is read only by the Api host (the new-review push); the overdue sweep in the
-  Discovery host has its own switch and stays OFF until `OverdueEnabled` is set (below). To turn the push off, set the app setting to
+  Discovery host has its own switch, `OverdueEnabled` (below). To turn the push off, set the app setting to
   `false` or remove it via Bicep. Verification is tracked on #1780.
 - The Api host registers `AddPushSubscriptions()` (publisher + options); the VAPID keys are already in `coreSettings`.
 - Follow-up (not in this slice): non-admin supervisor audience (slice 3).
@@ -866,7 +907,7 @@ Unprocessed report is curated).
 - Releasing a held report back to `Unprocessed` (`TryTransitionState` to `Unprocessed`) clears the marker; the write also
   moves `_ts`, so the 10 minutes restart.
 - Silent when `DiscoveryScheduleConfig.enabled=false`.
-- Own switch: `discoveryReviewNotifications:OverdueEnabled` (default `false`, bicep `'false'`). `Enabled` (the new-review
+- Own switch: `discoveryReviewNotifications:OverdueEnabled` (code default `false`; bicep `'true'`, so the sweep is ON in production once provisioned, #1777). `Enabled` (the new-review
   push) never turns the sweep on. Also `OverdueAfter` (default `00:10:00`) and `MaxAge` (default `12:00:00`); nothing is
   required, so no host fails at startup. Azure disable switch: `AzureWebJobs.DiscoveryReviewOverdue.Disabled` (set by
   `disableScheduledFunctions` in `functions.bicep`).

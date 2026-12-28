@@ -16,7 +16,9 @@ public abstract class PlayableFieldsChangeRequest
     [JsonPropertyName("description")]
     public string? Description { get; set; }
 
-    /// <summary>Calendar date <c>yyyy-MM-dd</c>. Anything else is a 400.</summary>
+    /// <summary>
+    /// Calendar date <c>yyyy-MM-dd</c>; a news report also takes a year <c>yyyy</c> (#2024). Anything else is a 400.
+    /// </summary>
     [JsonPropertyName("release")]
     public string? Release { get; set; }
 

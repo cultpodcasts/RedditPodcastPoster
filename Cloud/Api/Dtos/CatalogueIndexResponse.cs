@@ -47,16 +47,6 @@ public class CatalogueIndexRejection
     public const string TimedOutMessage =
         "Indexing ran out of time; anything it saved will reach search on the next pull-indexer run. Try again later.";
 
-    /// <summary>
-    /// The 504 message of a podcast backlog index (confirm). It states what the cut means for saved data and search,
-    /// and how to proceed: retry confirm within a kept preview's 10-minute window, or run a fresh preview first if none
-    /// is live (#1656).
-    /// </summary>
-    public const string BacklogTimedOutMessage =
-        "The backlog index ran out of time, so some of the episodes may already be saved (anything saved will reach " +
-        "search on the next pull-indexer run). Confirm again within 10 minutes to retry with a kept preview, or run " +
-        "the preview first and confirm within 10 minutes so the confirm does not repeat the catalogue walk.";
-
     /// <summary>The 409 message when confirming a backlog preview whose 10-minute hand-off has expired (#1656).</summary>
     public const string PreviewExpiredMessage =
         "The preview expired (previews are kept for 10 minutes). Count the backlog again before indexing.";

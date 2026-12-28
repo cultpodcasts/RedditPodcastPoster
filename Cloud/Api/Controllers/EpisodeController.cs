@@ -28,6 +28,9 @@ public class EpisodeController(
     IPostEpisodeAttachRestoreHandler postEpisodeAttachRestoreHandler,
     IPostEpisodeTvShowMoveHandler postEpisodeTvShowMoveHandler,
     IPostEpisodeNewsMoveHandler postEpisodeNewsMoveHandler,
+    IPostEpisodeNewsMovePreviewHandler postEpisodeNewsMovePreviewHandler,
+    IPostEpisodeFilmMovePreviewHandler filmMovePreviewHandler,
+    IPostEpisodeYouTubeAlternatePreviewHandler youTubeAlternatePreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<EpisodeController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -49,6 +52,7 @@ public class EpisodeController(
     private const string? AttachRestoreRoute = "episode/{podcastId:guid}/{episodeId:guid}/undo-attach";
     private const string? TvShowMoveRoute = "episode/{podcastId:guid}/{episodeId:guid}/tvshow";
     private const string? NewsMoveRoute = "episode/{podcastId:guid}/{episodeId:guid}/news";
+    private const string? NewsMovePreviewRoute = "episode/{podcastId:guid}/{episodeId:guid}/news/preview";
 
 
     [Function("PodcastNameEpisodeGet")]
@@ -349,6 +353,31 @@ public class EpisodeController(
     }
 
     /// <summary>
+    /// Look-only trial run of <see cref="MoveToNews"/> with the same body (cultpodcasts/Api#501): a query that changes
+    /// nothing, so the agent read permission <c>read:mcp</c> is accepted here and not on the write route.
+    /// </summary>
+    [Function("PodcastEpisodeMoveToNewsPreview")]
+    public Task<HttpResponseData> PreviewMoveToNews(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = NewsMovePreviewRoute)]
+        HttpRequestData req,
+        Guid podcastId,
+        Guid episodeId,
+        FunctionContext _,
+        [FromBody]
+        Dtos.EpisodeNewsMoveRequest? request,
+        CancellationToken ct
+    )
+    {
+        return HandleRequest(
+            req,
+            ["curate", "read:mcp"],
+            new EpisodeNewsMoveCommand(podcastId, episodeId, request.ToModel()),
+            postEpisodeNewsMovePreviewHandler.Handle,
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
     /// Attaches one podcast episode to an existing Film as a trailer; the episode row is then deleted.
     /// Body: <c>filmId</c>, optional <c>title</c>.
     /// </summary>
@@ -476,5 +505,47 @@ public class EpisodeController(
             postEpisodeAttachRestoreHandler.Handle,
             Unauthorised,
             ct);
+    }
+
+    /// <summary>Look-only trial run of <see cref="MoveToFilm"/> (#2167); changes nothing.</summary>
+    [Function("PodcastEpisodeMoveToFilmPreview")]
+    public Task<HttpResponseData> PreviewMoveToFilm(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "episode/{podcastId:guid}/{episodeId:guid}/film/preview")]
+        HttpRequestData req,
+        Guid podcastId,
+        Guid episodeId,
+        [FromBody] Dtos.EpisodeFilmMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate", "read:mcp"], new EpisodeFilmMoveCommand(podcastId, episodeId, request.ToModel()), filmMovePreviewHandler.Handle, Unauthorised, ct);
+
+    /// <summary>Look-only trial run of <see cref="AttachYouTubeAlternate"/> (#2167); changes nothing.</summary>
+    [Function("PodcastEpisodeAttachYouTubeAlternatePreview")]
+    public Task<HttpResponseData> PreviewAttachYouTubeAlternate(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post",
+            Route = "episode/{podcastId:guid}/{episodeId:guid}/youtube-alternate/preview")]
+        HttpRequestData req,
+        Guid podcastId,
+        Guid episodeId,
+        [FromBody] Dtos.EpisodeYouTubeAlternateAttachRequest? request,
+        CancellationToken ct)
+    {
+        const string invalid = "Body must include targetId and targetKind (Film, NewsReport, TvShowEpisode or Episode)";
+        var model = request.ToModel();
+        return model is null
+            ? HandleRequest(
+                req,
+                ["curate", "read:mcp"],
+                invalid,
+                async (ctx, message, token) =>
+                    await ctx.BadRequest(Api.Dtos.ApiErrorResponse.Failure(message), token),
+                Unauthorised,
+                ct)
+            : HandleRequest(
+                req,
+                ["curate", "read:mcp"],
+                new EpisodeYouTubeAlternateAttachCommand(podcastId, episodeId, model),
+                youTubeAlternatePreviewHandler.Handle,
+                Unauthorised,
+                ct);
     }
 }

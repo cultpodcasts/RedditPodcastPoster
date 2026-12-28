@@ -17,7 +17,9 @@ public static class DiscoveryResultExtensions
                 Name = kv.Value.Name,
                 IsVisible = kv.Value.IsVisible,
                 VisibleEpisodes = kv.Value.VisibleEpisodes,
-                Kind = kv.Value.Kind
+                Kind = kv.Value.Kind,
+                DefaultSubject = kv.Value.DefaultSubject,
+                Language = kv.Value.Language
             });
 
         return new DiscoveryResponse

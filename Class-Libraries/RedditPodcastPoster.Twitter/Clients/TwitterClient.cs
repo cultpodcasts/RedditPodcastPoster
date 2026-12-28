@@ -72,6 +72,14 @@ public class TwitterClient(
                 tweet);
             return new PostTweetResponse(TweetSendStatus.Timeout, tweet);
         }
+        catch (HttpRequestException ex) when (MayHaveReachedX(ex))
+        {
+            // A reset or cut-off response after the request went out: the post may be live, so treat it like a timeout.
+            logger.LogError(ex,
+                "Failed to send tweet. The connection to X failed after the request may have been sent; the post may still have been accepted. Tweet: '{Tweet}'.",
+                tweet);
+            return new PostTweetResponse(TweetSendStatus.Timeout, tweet);
+        }
 
         using var responseLifetime = response;
         if (response.IsSuccessStatusCode)
@@ -258,6 +266,14 @@ public class TwitterClient(
         !cancellationToken.IsCancellationRequested &&
         (exception is TimeoutException ||
          exception is TaskCanceledException { InnerException: TimeoutException });
+
+    /// <summary>
+    /// False only when the failure shows that no request was sent: the host was not resolved, or no connection,
+    /// TLS session or proxy tunnel was established. Anything else may have delivered the post.
+    /// </summary>
+    private static bool MayHaveReachedX(HttpRequestException exception) =>
+        exception.HttpRequestError is not (HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+            or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError);
 
     private async Task<XApiSkipReason?> TryGetActiveSkip(CancellationToken cancellationToken)
     {

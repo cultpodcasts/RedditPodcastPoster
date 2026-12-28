@@ -21,10 +21,24 @@ public class PodcastAndEpisodeFactory(
     ILogger<PodcastAndEpisodeFactory> logger
 ) : IPodcastAndEpisodeFactory
 {
-    public async Task<CreatePodcastWithEpisodeResponse> CreatePodcastWithEpisode(
+    public Task<CreatePodcastWithEpisodeResponse> CreatePodcastWithEpisode(
         CategorisedItem categorisedItem,
         string? podcastName = null,
-        string? defaultLanguage = null)
+        string? defaultLanguage = null) =>
+        Build(categorisedItem, podcastName, defaultLanguage, podcastFactory.Create);
+
+    public Task<CreatePodcastWithEpisodeResponse> PreviewPodcastWithEpisode(
+        CategorisedItem categorisedItem,
+        string? podcastName = null,
+        string? defaultLanguage = null) =>
+        Build(categorisedItem, podcastName, defaultLanguage,
+            name => Task.FromResult(podcastFactory.Draft(name)));
+
+    private async Task<CreatePodcastWithEpisodeResponse> Build(
+        CategorisedItem categorisedItem,
+        string? podcastName,
+        string? defaultLanguage,
+        Func<string, Task<Podcast>> newPodcastNamed)
     {
         string showName;
         string publisher;
@@ -56,7 +70,7 @@ public class PodcastAndEpisodeFactory(
             showName = podcastName.Trim();
         }
 
-        var newPodcast = await podcastFactory.Create(showName);
+        var newPodcast = await newPodcastNamed(showName);
         var storedLanguage = EpisodeLanguageResolution.ToStoredLanguage(defaultLanguage);
         if (storedLanguage != null)
         {

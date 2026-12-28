@@ -16,6 +16,7 @@ namespace Api.Controllers;
 public class XPostOrderController(
     IGetXPostOrderHandler getXPostOrderHandler,
     IPutXPostOrderHandler putXPostOrderHandler,
+    IGetXPostQueueHandler getXPostQueueHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<XPostOrderController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -23,6 +24,21 @@ public class XPostOrderController(
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
     private const string Route = "x-post-order";
+    private const string QueueRoute = "x-post-queue";
+
+    /// <summary>The eligible items in default order (#2034). Admin-only, like the order itself.</summary>
+    [Function("XPostQueueGet")]
+    public Task<HttpResponseData> GetQueue(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = QueueRoute)]
+        HttpRequestData req,
+        FunctionContext _,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["admin"],
+            getXPostQueueHandler.Handle,
+            Unauthorised,
+            ct);
 
     [Function("XPostOrderGet")]
     public Task<HttpResponseData> Get(

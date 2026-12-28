@@ -31,6 +31,7 @@ public class DiscoveryCurationSubmitService(
     IDiscoveryUrlSubmitter discoveryUrlSubmitter,
     IEpisodeSearchIndexerService searchIndexerService,
     IPlayableSearchDocumentSwap playableSearch,
+    ICatalogueSubmitD1Push d1Push,
     IPodcastRepository podcastRepository,
     IPodcastService podcastService,
     ILookupRepository lookupRepository,
@@ -288,6 +289,15 @@ public class DiscoveryCurationSubmitService(
                     continue;
                 }
 
+                if (NothingAdded(result.State) is { } notAdded)
+                {
+                    // Reported as an error so no page or submission record shows the result as created (#2126).
+                    erroredResults.Add(discoveryResult.Id);
+                    submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id, null, null,
+                        DiscoverySubmitItemOutcomeMessages.Error, notAdded));
+                    continue;
+                }
+
                 submitResults.Add(new DiscoverySubmitItemOutcome(discoveryResult.Id,
                     result.Episode?.Id ?? result.PlayableId,
                     result.Episode?.PodcastId ?? result.ParentId,
@@ -314,6 +324,15 @@ public class DiscoveryCurationSubmitService(
 
         return erroredResults.ToArray();
     }
+
+    private static string? NothingAdded(DiscoverySubmitResultState state) => state switch
+    {
+        DiscoverySubmitResultState.NoUrls =>
+            "Not added: the result has no Spotify, Apple or YouTube link.",
+        DiscoverySubmitResultState.DifferentPodcasts =>
+            "Not added: the result's links belong to different podcasts, news organisations or TV shows.",
+        _ => null
+    };
 
     /// <summary>
     /// Records the identity hold for an ambiguous result. If the hold cannot be recorded (for example the container is
@@ -349,12 +368,14 @@ public class DiscoveryCurationSubmitService(
         {
             await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, searchSource, logger,
                 CancellationToken.None);
+            await d1Push.PlayableAsync(searchSource);
         }
 
         if (film != null)
         {
             await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger,
                 CancellationToken.None);
+            await d1Push.FilmAsync(film);
         }
     }
 
@@ -547,6 +568,7 @@ public class DiscoveryCurationSubmitService(
         }
 
         var kindHolds = new List<DiscoveryKindHold>();
+        var keptAsPodcast = new List<DiscoveryResult>();
         foreach (var discoveryResult in discoveryResults)
         {
             if (await IsStoredAgainstRemovedPodcast(discoveryResult))
@@ -574,6 +596,7 @@ public class DiscoveryCurationSubmitService(
 
             if (KindChoiceFor(request, discoveryResult.Id) is DiscoveryKindChoice.Continue)
             {
+                keptAsPodcast.Add(discoveryResult);
                 continue;
             }
 
@@ -641,6 +664,21 @@ public class DiscoveryCurationSubmitService(
                     [],
                     new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse(),
                     IdentityDecisionsRequired: identityHolds));
+        }
+
+        // #1938: only once nothing holds the submit, so a "Keep as podcast" that goes nowhere is not remembered.
+        foreach (var discoveryResult in keptAsPodcast)
+        {
+            try
+            {
+                await discoveryKindSuggester.RememberKeptAsPodcastAsync(discoveryResult);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Could not remember 'Keep as podcast' for discovery-result '{DiscoveryResultId}'; continuing.",
+                    discoveryResult.Id);
+            }
         }
 
         return null;

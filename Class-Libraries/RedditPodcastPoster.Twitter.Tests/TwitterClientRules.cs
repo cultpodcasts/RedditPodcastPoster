@@ -160,6 +160,44 @@ public class TwitterClientRules
         _x.Requests.Should().ContainSingle();
     }
 
+    [Theory(DisplayName =
+        "When the connection fails after the post may have reached X, then Send reports it like a timeout without re-sending, because the post may be live and billed, so the slot is kept and the run stops.")]
+    [InlineData(HttpRequestError.ResponseEnded)]
+    [InlineData(HttpRequestError.HttpProtocolError)]
+    [InlineData(HttpRequestError.Unknown)]
+    public async Task transport_failure_after_sending_may_be_live(HttpRequestError error)
+    {
+        // Arrange
+        _x.Throw(new HttpRequestException(error, _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<TwitterClient>();
+
+        // Act
+        var result = await sut.Send(_tweet);
+
+        // Assert
+        result.TweetSendStatus.Should().Be(TweetSendStatus.Timeout);
+        _x.Requests.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName =
+        "When the request provably never reached X, then the failure propagates as before, so the reserved slot is given back.")]
+    [InlineData(HttpRequestError.NameResolutionError)]
+    [InlineData(HttpRequestError.ConnectionError)]
+    [InlineData(HttpRequestError.SecureConnectionError)]
+    [InlineData(HttpRequestError.ProxyTunnelError)]
+    public async Task transport_failure_before_sending_is_not_a_live_post(HttpRequestError error)
+    {
+        // Arrange
+        _x.Throw(new HttpRequestException(error, _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<TwitterClient>();
+
+        // Act
+        var send = () => sut.Send(_tweet);
+
+        // Assert
+        await send.Should().ThrowAsync<HttpRequestException>();
+    }
+
     [Fact(DisplayName =
         "A client-forbidden problem type is reported as AuthenticationFailed whatever the HTTP status, because the app may not post at all and the run must stop.")]
     public async Task client_forbidden_problem_type_is_authentication_failed()

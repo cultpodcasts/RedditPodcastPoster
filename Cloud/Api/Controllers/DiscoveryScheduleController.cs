@@ -21,6 +21,8 @@ public class DiscoveryScheduleController(
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
+    protected override LogLevel RequestLineLevel => LogLevel.Debug;
+
     private const string? Route = "discovery-schedule";
 
     [Function("DiscoveryScheduleGet")]

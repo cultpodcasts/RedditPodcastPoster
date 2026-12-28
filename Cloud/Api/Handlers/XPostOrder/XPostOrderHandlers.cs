@@ -4,10 +4,16 @@ using Api.Models;
 using Api.Services.XPostOrder;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.Models.Serialization;
 
 namespace Api.Handlers.XPostOrder;
 
 public interface IGetXPostOrderHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c);
+}
+
+public interface IGetXPostQueueHandler
 {
     Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c);
 }
@@ -47,9 +53,39 @@ public class GetXPostOrderHandler(
                 Items = items,
                 UpdatedUtc = result.Order == null
                     ? null
-                    : new DateTimeOffset(DateTime.SpecifyKind(result.Order.UpdatedUtc, DateTimeKind.Utc))
+                    : UtcDateTimes.ToUtcOffset(result.Order.UpdatedUtc)
             },
             c);
+    }
+}
+
+/// <summary>Query: returns the posting queue in default order and changes nothing.</summary>
+public class GetXPostQueueHandler(
+    IXPostQueueGetService queueService,
+    ILogger<GetXPostQueueHandler> logger) : IGetXPostQueueHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c)
+    {
+        var result = await queueService.GetAsync(c);
+        if (result.Status != XPostQueueGetStatus.Ok)
+        {
+            logger.LogError("X post queue get failed.");
+            return ctx.InternalError();
+        }
+
+        var items = (result.Items ?? [])
+            .Select(x => new XPostQueueItemDto
+            {
+                Id = x.Id,
+                Kind = Enum.Parse<ContentKindDto>(x.Kind),
+                Title = x.Title,
+                ParentName = x.ParentName,
+                Release = UtcDateTimes.ToUtcOffset(x.ReleaseUtc),
+                Reason = x.Hero ? XPostQueueReasonDto.Hero : XPostQueueReasonDto.Release,
+                FitsTodaysBudget = x.FitsBudget
+            })
+            .ToArray();
+        return await ctx.Ok(new XPostQueueResponse { Items = items }, c);
     }
 }
 
@@ -60,8 +96,14 @@ public class PutXPostOrderHandler(
 {
     public async Task<HttpResponseData> Handle(IHandlerContext ctx, XPostOrderUpdateRequest body, CancellationToken c)
     {
+        // Only an empty list clears the order: a body without a list of items is malformed, not a clear.
+        if (body.Items is null || body.Items.Any(x => x is null))
+        {
+            return await ctx.BadRequest(ApiErrorResponse.Failure("items must be a list of items"), c);
+        }
+
         var result = await updateService.UpdateAsync(
-            (body.Items ?? []).Select(x => new XPostOrderItemRef(x.Id, x.Kind.ToString())).ToArray(), c);
+            body.Items.Select(x => new XPostOrderItemRef(x.Id, x.Kind.ToString())).ToArray(), c);
         return result.Status switch
         {
             XPostOrderUpdateStatus.Ok => ctx.Accepted(),

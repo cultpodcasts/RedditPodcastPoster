@@ -1,22 +1,22 @@
 # Budgeted X posting: rank eligible items, post the top N within the daily spend (design, #1947)
 
-Status: **approved by Jon, 22 Dec 2026 ("approve all recommendations")**: every recommendation in [Decisions for Jon](#decisions-for-jon) (D1 to D10) is accepted. Slice S1 (the pure ranker, #1989) is implemented in `RedditPodcastPoster.Twitter` (`XPostRanker`, consumed by `Tweeter` with an empty hero list and curator order via `IXPostRankingInputs`); the other slices are not. Nothing here changes Reddit, X request construction or Bluesky behaviour. Written against `origin/main` at `b1c0f2887` (21 Dec 2026). Claims marked **(unverified)** were not confirmed in this repo.
+Status: **approved by Jon, 22 Dec 2026 ("approve all recommendations")**: every recommendation in [Decisions for Jon](#decisions-for-jon) (D1 to D10) is accepted. Implemented: the ranker (#1989, `XPostRanker`), the curator order routes (#1990), the hero read (#1991), the hero reserve (#1993), posting by the saved order (#2032) and the queue read (#2034), the Worker routes (`GET`/`PUT /x-post-order`, `GET /x-post-queue`) and the website `/x-post-order` page (website#818). Sections 1 and 4 record the state before implementation. Nothing here changes Reddit, X request construction or Bluesky behaviour. Written against `origin/main` at `b1c0f2887` (21 Dec 2026). Claims marked **(unverified)** were not confirmed in this repo.
 
 Inputs from Jon (20 Dec 2026, relayed on #1947, binding): budget **$2/day by default, configurable**; "top" is **curator-ordered**; automation rules apply before curator order: (1) a **heroed** item is automatically eligible and prioritised inside the daily budget, (2) curator order next, (3) tie-break / fallback for un-ordered items is OPEN (default proposal: recency), (4) other rules such as parents with `alwaysPromoteAsHero` are OPEN.
 
-## 1. What exists today (verified on origin/main)
+## 1. What existed before implementation (verified on origin/main at the time)
 
 | Fact | Where |
 | --- | --- |
 | The Indexer `Tweet` activity calls `ITweeter.Tweet` once per hourly orchestration; the orchestration timer is `0 3 * * * *` (hourly at :03 UTC) with a `0 8 * * * *` catch-up. | `Cloud/Indexer/Activities/Tweet.cs`, `Cloud/Indexer/Triggers/OrchestrationTrigger.cs`; `activities__RunTweet: 'true'` in `Infrastructure/functions.bicep` |
 | A run takes podcast candidates first (`IPodcastEpisodeProvider.GetUntweetedPodcastEpisodes`), then catalogue playables (`ICataloguePlayableSocialPosts.GetUntweeted`) only if the run still has capacity. Within each group the order is **newest release first** (`OrderByDescending(x => x.Episode.ReleaseUtc)`). There is no ranking beyond that. | `Class-Libraries/RedditPodcastPoster.Twitter/Posters/Tweeter.cs`; `RedditPodcastPoster.SocialPosting/Episodes/PodcastEpisodeProvider.cs`, `PodcastEpisodeFilter.cs` |
-| `twitter__MaxPosts` is **per run** (prod `2`); `twitter__MaxFailures` prod `5`. | `TwitterOptions.cs`; `Infrastructure/functions.bicep` (`twitter__MaxPosts: 2`) |
+| `twitter__MaxPosts` is **per run** (prod `2` at the time; #2216 later set it to `1`); `twitter__MaxFailures` prod `5`. Production `twitter__DailyBudgetDollars` is `1.00`, 5 posts per UTC day (#2169; the code default stays 2.00). | `TwitterOptions.cs`; `Infrastructure/functions.bicep` (`twitter__MaxPosts: 2` at the time) |
 | The daily guard (#1203, PR #1960) reserves one slot of a persisted per-UTC-day counter before every send in `Tweeter.TryTweet`, releases it when no billed post went out, and stops the run (fail closed) when the day is full or the store is unreadable. | `Tweeter.cs`; [x-daily-spend-guard.md](x-daily-spend-guard.md); `Persistence/Lookups/XDailyPostSpendStore.cs` |
 | The window for candidates is `postingCriteria__TweetDays` = **2** days. | `Infrastructure/functions.bicep` |
 | This repo can **write** to the Worker hero list (`IApiClient.AppendHeroEpisodes`, used by hero auto-promote when `Podcast.AlwaysPromoteAsHero` is true and the episode is in the 7-day window) but has **no read** of it. | `RedditPodcastPoster.EdgeApi/Clients/IApiClient.cs`; `PodcastServices.Abstractions/Heroes/IHeroEpisodePromoter.cs` |
 | There is no stored curator order for X posting. | grep of the repo; none found |
 
-Consequence: with the guard alone, the day's slots go to whatever is newest in the first runs after 00:00 UTC. With prod `MaxPosts` 2 and an hourly run, the 10-post cap can be spent by the 04:03 UTC run (runs at 00:03 to 04:03 = 5 runs x 2 posts) if candidates exist. Anything better that arrives later in the day, a hero for example, finds the day full. That is the problem ranking and pacing must solve.
+Consequence: with the guard alone, the day's slots go to whatever is newest in the first runs after 00:00 UTC. With prod `MaxPosts` 2 at the time and an hourly run, the production 5-post cap could be spent by the 02:03 UTC run (runs at 00:03 to 02:03, up to 2 posts a run) if candidates existed. #2216 later set `MaxPosts` to 1. Anything better that arrives later in the day, a hero for example, finds the day full. That is the problem ranking and pacing must solve.
 
 ## 2. Cost arithmetic (currency: US dollars; unit: URL posts)
 
@@ -27,12 +27,13 @@ Unit price: **$0.20 per URL post**. Source: the #1203 guard defaults, `TwitterOp
 | Default daily cap | floor(2.00 / 0.20) | 10 posts per UTC day |
 | Default daily spend at the cap | 10 x 0.20 | $2.00 per day |
 | Longest-month spend at the cap | 31 x 2.00 | $62.00 (30 days: $60.00) |
-| Per-run ceiling today | `MaxPosts` 2 x 0.20 | $0.40 per run |
-| Today's ceiling without the guard, if every hourly run found 2 candidates | 24 runs x 2 posts x 0.20 | $9.60 per day (48 posts) |
+| Per-run ceiling today | `MaxPosts` 1 x 0.20 | $0.20 per run |
+| Today's ceiling without the guard, if every hourly run found a candidate | 24 runs x 1 post x 0.20 | $4.80 per day (24 posts) |
+| Production budget (bicep) | floor(1.00 / 0.20) | 5 posts, $1.00 per UTC day |
 | Largest allowed budget | floor(20.00 / 0.20) | 100 posts, $20.00 per day (`DailyBudgetDollarsLimit`) |
 | Non-multiple budget | $0.50 -> floor(0.50 / 0.20) | 2 posts; $0.10 of the budget is never spendable |
 
-The 24 runs per day comes from the hourly timer (`0 3 * * * *`); the :08 catch-up only runs when the hourly orchestration did not (not verified to be mutually exclusive in every case, so the $9.60 is an upper bound on the normal cadence, not a measured figure). `docs/post-migration/cost-analysis.md` covers the Azure bill in GBP and has no X figures, so nothing there is reused.
+The 24 runs per day comes from the hourly timer (`0 3 * * * *`); the :08 catch-up only runs when the hourly orchestration did not (not verified to be mutually exclusive in every case, so the $4.80 is an upper bound on the normal cadence, not a measured figure). `docs/post-migration/cost-analysis.md` covers the Azure bill in GBP and has no X figures, so nothing there is reused.
 
 ## 3. Design
 
@@ -77,7 +78,7 @@ Greedy posting spends the day early (section 1). Options for Jon (D3): (a) greed
 
 A skipped item is simply left untweeted (`Tweeted` false), as the guard already does. It stays eligible until it leaves the 2-day window (`TweetDays`), so unposted items carry over to tomorrow for up to the window and then age out silently. That is the current behaviour and needs no code. Alternatives: a hard drop (mark not-tweetable via `PromotableTweetSkip.ApplyNotTweetable`) or a longer window. This is D4.
 
-## 4. Persisted state
+## 4. Persisted state (as designed, before implementation)
 
 | State | Where | Day key / lifetime |
 | --- | --- | --- |
@@ -97,7 +98,7 @@ Cross-repo: the order UI and the hero read are Api / website / Worker work (comp
 - **Order unreadable:** fall back to hero (if readable) then newest first; log a Warning with a stable prefix; do not stop the run (spend is still guarded).
 - **Hero list unreadable:** treat as no heroes; log a Warning; do not stop the run.
 - **Curator order changes mid-run:** the run uses the snapshot it read; the next run picks up the change.
-- **Order write is a command** (CQRS): `PUT`/`POST` answers an empty 202; the UI GETs the order to display it. Concurrent edits use an etag; the loser re-reads.
+- **Order write is a command** (CQRS): `PUT`/`POST` answers an empty 202; the UI GETs the order to display it. Last writer wins, no etag.
 
 ## 6. The two uncounted tweet paths (#1203 follow-on; D6 decided, #1992)
 
@@ -116,7 +117,7 @@ The section as first drafted put the `TweetEpisode` send at line 184 (that is th
 ### Behaviour and budget consequences
 
 - A manual publish (path 1) or targeted Poster tweet (path 2) always sends, whatever the day's count: it is never refused when the budget is spent, and it never reads the store.
-- It does not take a slot, so it does not shrink the automatic run's cap. With the default `twitter__DailyBudgetDollars` 2.00 and `twitter__UrlPostCostDollars` 0.20 (10 posts per UTC day), the automatic run can still post 10 and manual posts add to that: **true X spend per day can exceed the budget by 0.20 dollars per manual post** (every post carries a URL and is billed at the Create-with-URL price).
+- It does not take a slot, so it does not shrink the automatic run's cap. With the default `twitter__DailyBudgetDollars` 2.00 and `twitter__UrlPostCostDollars` 0.20 (10 posts per UTC day), the automatic run can still post 10 and manual posts add to that (production sets the budget to 1.00, 5 posts): **true X spend per day can exceed the budget by 0.20 dollars per manual post** (every post carries a URL and is billed at the Create-with-URL price).
 - The excess is bounded by hand: path 1 is a curator action on one item per request, and path 2 is an operator running the console for one item. Neither loops. The backstop for the worst case is the spend cap set in the X developer console.
 - The budgeted ranking (sections 3 and 5) is unaffected: it ranks the automatic run's candidates only. A manually published item drops out of automatic selection because `Tweeted` is set (post state is saved by the poster, and carried with the item on attach).
 - Every other rule of the manual paths is unchanged (`SentNotSaved` recovery, 402 handling, duplicate handling).
@@ -148,9 +149,9 @@ Per the split rule, no slice depends on another being merged first:
 | Slice | Content | Stands alone because |
 | --- | --- | --- |
 | S1 | Pure ranker `rank(...)` plus `BusinessRules` tests; `Tweeter` consumes it with empty hero and empty curator order, so output equals today's order (apart from the D5 decision). | No inputs required; behaviour-preserving. |
-| S2 | **Implemented (#1990).** Curator order persistence plus Api command (202) and query routes, with tests. See [S2 routes](#s2-curator-order-routes-1990). | Nothing reads it until S1's ranker is given it; ships inert. |
+| S2 | **Implemented (#1990).** Curator order persistence plus Api command (202) and query routes, with tests. See [S2 routes](#s2-curator-order-routes-1990). | The Tweeter reads the saved order (#2032). |
 | S3 | **Implemented RPP side (#1991).** Hero read: a Worker route (companion cultpodcasts/Api#428) plus `IApiClient.GetHeroEpisodeIds`; `Tweeter` passes heroes to the ranker. See [S3 hero read](#s3-hero-read-1991). | Absent route degrades to "no heroes". |
-| S4 | Website curator ordering UI (website repo). | Needs S2's route; a separate repo ticket that reaches RFR against a stub or after S2 merges. Split further if it cannot. |
+| S4 | **Implemented (website#818).** Curator ordering UI (website repo). | Needs S2's route; a separate repo ticket that reaches RFR against a stub or after S2 merges. Split further if it cannot. |
 | S5 | Manual paths: document the exclusion, or count them (D6). | Independent of the ranker. |
 | S6 | **Implemented (#1993).** Optional hero reserve K (D3b). See [S6 hero reserve](#s6-hero-reserve-1993). | Rule only, default K = 0 (no behaviour change); no counter field was needed. |
 
@@ -165,7 +166,7 @@ Each behaviour change ships a `BusinessRules/**` test whose `DisplayName` states
 | # | Decision | Options | Recommendation |
 | --- | --- | --- | --- |
 | D1 | Ranking signal and weights | Strict rule order (hero > curator > fallback) as relayed, or weighted score | Strict order; no weights, so the result is explainable |
-| D2 | Budget / N | $2/day (10 posts) is the default; confirm it stays a setting and whether the cap may exceed $20 | Keep as is |
+| D2 | Budget / N | $2/day (10 posts) is the default (production sets $1, 5 posts); confirm it stays a setting and whether the cap may exceed $20 | Keep as is |
 | D3 | Pacing: the day's slots vs late heroes | (a) greedy, (b) reserve K for heroes, (c) posting hours | (b) with K default 0 |
 | D4 | Items skipped for budget | Carry over within the 2-day window (today), hard drop, or longer window | Carry over (no code) |
 | D5 | Podcasts-before-catalogue | Keep it, or rank podcasts and catalogue together | Rank together |
@@ -177,9 +178,8 @@ Each behaviour change ships a `BusinessRules/**` test whose `DisplayName` states
 
 ## Not verified
 
-- Whether the hero list can be read from the Worker, and its shape (this repo only writes it).
 - X's current prices (only the repo's $0.20 default and the issue-quoted $0.015 are used).
-- Whether the :03 and :08 orchestration triggers can both run the Tweet activity in one hour (the $9.60 figure is an upper bound).
+- Whether the :03 and :08 orchestration triggers can both run the Tweet activity in one hour (the $4.80 figure is an upper bound).
 - Whether Bluesky posting has any cost.
 
 ## S2 curator order routes (#1990)
@@ -193,22 +193,32 @@ Stored as one `XPostCuratorOrder` singleton in `LookUps` (`ModelType.XPostCurato
 
 Scope is `admin`: the order decides which items spend the daily X budget, matching publish and the discovery schedule (curate-only is refused).
 
-Command rules: at most 100 items (the largest daily cap); a repeated id keeps its first position; every id must be in the current eligible set (the podcast-episode and catalogue-playable sets the Tweeter ranks) with a matching `kind` (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`), else 400 and nothing is stored; an empty list clears the order; a repeat of the same list stores the same order (last writer wins, no etag). Reading rules: a stale entry is ignored by the ranker (`XPostCuratorOrderRanks.ToRanks` skips empty ids and negative ranks, keeps the lowest rank for a repeated id); nothing reads the order yet, so posting is unchanged. S4 / website#815 (ordering UI) and a Worker route consume these; S1's `IXPostRankingInputs.GetCuratorRanks` will read the store in a later wiring.
+Command rules: at most 100 items (the largest daily cap); a repeated id keeps its first position; every id must be in the current eligible set (the podcast-episode and catalogue-playable sets the Tweeter ranks) with a matching `kind` (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`), else 400 and nothing is stored; an empty list clears the order; a repeat of the same list stores the same order (last writer wins, no etag). Reading rules: a stale entry is ignored by the ranker (`XPostCuratorOrderRanks.ToRanks` skips empty ids and negative ranks, keeps the lowest rank for a repeated id); the Tweeter reads the order through `XPostRankingInputs.GetCuratorRanks` (#2032; see [S3 hero read](#s3-hero-read-1991)). S4 / website#815 (ordering UI) and a Worker route consume these routes.
+
+## Queue read (#2034)
+
+| Route | Kind | Scope | Result |
+| --- | --- | --- | --- |
+| `GET x-post-queue` | query | `admin` | `XPostQueueResponse { items: [{ id, kind, title, parentName, release, reason, fitsTodaysBudget }] }` in default order |
+
+The default order is what the Tweeter posts when nothing is saved: the same candidate sets, `XPostRanker` with the hero list and no curator order. `reason` is `Hero` or `Release` (newest first). `fitsTodaysBudget` applies the posting run's daily caps (`XPostDailyCaps`, including the hero reserve) to the posts already counted today; as in a run, nothing after the first item that does not fit is marked. It applies to the default order only: with a saved order, posting follows that order, so different items may fit. It is a forecast: per-run `MaxPosts`, skips and later releases are not modelled, and YouTube-delayed items are judged as a run that refreshed YouTube would (the same as `PUT x-post-order`, so every listed id can be saved). The query reserves nothing and writes nothing. Unreadable candidates or day count: 500. Unreadable hero list: no heroes, as in a run. The Worker route and page stay on #2009.
 
 ## S3 hero read (#1991)
 
-RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Abstractions/Heroes`), implemented by `EdgeHeroEpisodeReader` over `IApiClient.GetHeroEpisodeIds` (same `api:endpoint`, Auth0 M2M token and HttpClient as `AppendHeroEpisodes`; no new settings. When `entra:Scope` is an `api://` scope, the Functions use their managed identity's Entra token for both, #1918). `HeroListXPostRankingInputs` (registered by `AddTwitterServices`, scoped) is the `IXPostRankingInputs` the Tweeter reads: heroes come from the reader, the curator order is still empty.
+RPP reads the Worker hero list through `IHeroEpisodeReader` (`PodcastServices.Abstractions/Heroes`), implemented by `EdgeHeroEpisodeReader` over `IApiClient.GetHeroEpisodeIds` (same `api:endpoint`, Auth0 M2M token and HttpClient as `AppendHeroEpisodes`; no new settings. When `entra:Scope` is an `api://` scope, the Functions use their managed identity's Entra token for both, #1918). `XPostRankingInputs` (registered by `AddTwitterServices`, scoped) is the `IXPostRankingInputs` the Tweeter reads: heroes come from the reader, and the curator order comes from the stored `XPostCuratorOrder` (#2032).
+
+**The saved order drives posting (#2032; Jon, 23 Dec 2026).** Heroes rank first whatever position the curator gave them; the saved items follow in saved order; items not in the saved order, including releases made after it was saved, rank behind them, newest first. Saved ids that are no longer eligible are skipped. Nothing saved (or the order cleared), or a failed or slow (10 s) read, means the default ranking. The daily spend guard is unchanged.
 
 **Assumed contract for the Worker route (to be matched by cultpodcasts/Api#428):** `GET {api:endpoint}hero-curation/episodes` (the same path as the existing append `POST`), `Authorization: Bearer <M2M token>`, answering 200 with `{ "episodeIds": ["<episode guid>", ...] }` (the current hero list; order not significant, unknown ids tolerated). `404` is read as "no heroes".
 
-Failure rules (all leave the run going; ranking then equals the recency-only order of #1996): no reader registered (a host without `AddEdgeApiClient`, for example the Poster console), a `404`, any other non-success status, a malformed body, or a read slower than 10 seconds all give an empty hero list. Every case except "no reader" and `404` logs a Warning starting `X post ranking`. A hero id that is not among the eligible items is ignored by the ranker, so a hero never widens eligibility. D9 rule 1b (parents with `alwaysPromoteAsHero`) stays deferred. **Curator order is not wired by S3:** the design assigns it to no slice (S3 says only "passes heroes"; S2 says nothing reads the order until the ranker is given it), so `GetCuratorRanks` stays empty pending Jon's decision on which ticket wires `IXPostCuratorOrderStore` / `XPostCuratorOrderRanks.ToRanks`.
+Failure rules (all leave the run going; ranking then has no heroes): no reader registered (a host without `AddEdgeApiClient`, for example the Poster console), a `404`, any other non-success status, a malformed body, or a read slower than 10 seconds all give an empty hero list. Every case except "no reader" and `404` logs a Warning starting `X post ranking`. A hero id that is not among the eligible items is ignored by the ranker, so a hero never widens eligibility. D9 rule 1b (parents with `alwaysPromoteAsHero`) stays deferred.
 
 ## S6 hero reserve (#1993)
 
 Setting: `twitter__HeroReserveSlots` (`TwitterOptions.HeroReserveSlots`, an integer, **default 0**, bound with the other `twitter` settings). With K = 0 posting is exactly as before. Nothing sets it in `Infrastructure/functions.bicep`; turning it on is a configuration change for Jon, not part of this slice.
 
-Rule: of the day's `DailyUrlPostCap` slots (10 at 2.00 dollars / 0.20 dollars), the last K may only be spent on heroes. `Tweeter` asks the daily store to reserve against `DailyUrlPostCap` for a hero (an item in the hero list the ranker already received) and against `DailyUrlPostCap - K` for any other item. Because heroes rank first, the first refused non-hero ends the run; the item stays untweeted and carries over within the window (D4). No second counter is stored: the persisted `posts` count is enough, so `XDailyPostSpend`, `ModelType` and the container are unchanged (the earlier "counter field" idea in section 4 was not required by the rule).
+Rule: of the day's `DailyUrlPostCap` slots (5 in production, 1.00 dollars / 0.20 dollars; 10 at the 2.00 default), the last K may only be spent on heroes. `Tweeter` asks the daily store to reserve against `DailyUrlPostCap` for a hero (an item in the hero list the ranker already received) and against `DailyUrlPostCap - K` for any other item. Because heroes rank first, the first refused non-hero ends the run; the item stays untweeted and carries over within the window (D4). No second counter is stored: the persisted `posts` count is enough, so `XDailyPostSpend`, `ModelType` and the container are unchanged (the earlier "counter field" idea in section 4 was not required by the rule).
 
-Logging (stable prefix `X post budget`): Information when a non-hero is stopped at the reserve line (or the day is full; with K > 0 this replaces the `X daily spend guard` Warning for non-heroes, so a full day is still visible through the hero path and the next run); Warning once per run when K is negative, which is then treated as 0. K at or above the cap leaves only heroes posting. Hero identity is the existing hero list only: eligibility is not widened and D9 rule 1b stays deferred.
+Logging (stable prefix `X post budget`): Warning (the hosts drop anything lower from this category) when a non-hero is stopped at the reserve line (or the day is full; with K > 0 this replaces the `X daily spend guard` Warning for non-heroes, so a full day is still visible through the hero path and the next run); Warning once per run when K is negative, which is then treated as 0. K at or above the cap leaves only heroes posting. Hero identity is the existing hero list only: eligibility is not widened and D9 rule 1b stays deferred.
 
 With K > 0 and an empty hero list (no heroes in the list, the list unreadable, or no hero among the eligible items), no item can use the reserved slots, so K slots per day go unused. This is the cost of the reserve; leave K at 0 unless heroes are reliably readable.

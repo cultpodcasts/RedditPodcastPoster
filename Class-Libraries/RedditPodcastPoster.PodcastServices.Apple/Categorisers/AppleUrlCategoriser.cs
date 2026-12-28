@@ -36,7 +36,7 @@ public class AppleUrlCategoriser(
             await applePodcastResolver.FindPodcast(findApplePodcastRequest);
 
         if (podcast == null &&
-            matchingPodcast != null &&
+            matchingPodcast is {AppleId: null} &&
             !string.IsNullOrWhiteSpace(criteria.ShowName) &&
             !string.Equals(findApplePodcastRequest.PodcastName.Trim(), criteria.ShowName.Trim(),
                 StringComparison.OrdinalIgnoreCase))
@@ -56,11 +56,6 @@ public class AppleUrlCategoriser(
         {
             logger.LogWarning("Could not find podcast with name '{CriteriaShowName}'.", criteria.ShowName);
             return null;
-        }
-
-        if (matchingPodcast is {AppleId: null})
-        {
-            matchingPodcast.AppleId = podcast.Id;
         }
 
         var result = await FindEpisode(matchingPodcast, podcast, criteria, indexingContext);

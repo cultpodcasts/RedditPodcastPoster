@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Linq.Expressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -184,6 +185,26 @@ public class NewsReportTvShowMoveServiceRules
 
     private Task<EpisodeTvShowMoveResult> MoveToShow(Guid reportId, Guid showId, string? title = null) =>
         Move(reportId, new EpisodeTvShowMoveRequest { TvShowId = showId, Title = title });
+
+    [Fact(DisplayName =
+        "A TV episode made from a news report is pushed to D1 at once, with a modifiedAt no older than the report it replaces, so the Worker does not drop it as stale (#2132).")]
+    public async Task move_pushes_tv_episode_to_d1()
+    {
+        // Arrange
+        var show = SeedShow();
+        var sourceTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var report = SeedReport(configure: r => r.Timestamp = sourceTimestamp);
+
+        // Act
+        await MoveToShow(report.Id, show.Id);
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == report.Id.ToString() && d.ContentKind == SearchContentKind.TvShowEpisode &&
+                d.ModifiedAt >= sourceTimestamp * 1000)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact(DisplayName =
         "Moving a news report into an existing TV show saves a TV episode with the report id, the show's id and name, title, services, YouTube id and posted flags, then deletes only that report row.")]
@@ -854,5 +875,26 @@ public class NewsReportTvShowMoveServiceRules
         _savedShows.Should().BeEmpty();
         _savedTvEpisodes.Should().BeEmpty();
         _reports.Should().Contain(report);
+    }
+
+
+    [Fact(DisplayName =
+        "A news report with a year-only release cannot move to a TV show: only news reports keep a year alone, so " +
+        "it is refused and nothing is saved or deleted (#2024).")]
+    public async Task year_only_report_is_not_moved_to_a_tv_show()
+    {
+        // Arrange
+        var show = SeedShow();
+        var year = DomainTestFixture.UtcDateDaysAgo(3650).Year;
+        var report = SeedReport(configure: item => item.SetRelease(CatalogueRelease.FromYear(year)));
+
+        // Act
+        var result = await MoveToShow(report.Id, show.Id);
+
+        // Assert
+        result.Status.Should().Be(EpisodeTvShowMoveStatus.BadRequest);
+        result.Error.Should().Contain("full release date");
+        _savedTvEpisodes.Should().BeEmpty();
+        _reportDeletes.Should().BeEmpty();
     }
 }

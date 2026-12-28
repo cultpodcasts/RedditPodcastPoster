@@ -24,12 +24,32 @@ public sealed class D1SearchDocument
     /// <summary>ISO-8601 with a zone; the Worker stores it as UTC.</summary>
     [JsonPropertyName("release")] public required DateTimeOffset Release { get; init; }
 
+    /// <summary>News report only: the release is only a year (#2024). Omitted unless true.</summary>
+    [JsonPropertyName("releaseYearOnly")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReleaseYearOnly { get; init; }
+
     /// <summary>.NET <see cref="TimeSpan"/> string, as Azure has it.</summary>
     [JsonPropertyName("duration")] public required string Duration { get; init; }
 
     [JsonPropertyName("spotifyId")] public string? SpotifyId { get; init; }
     [JsonPropertyName("appleId")] public string? AppleId { get; init; }
     [JsonPropertyName("podcastAppleId")] public string? PodcastAppleId { get; init; }
+
+    public const string PodcastSpotifyIdKey = "podcastSpotifyId";
+    public const string PodcastYouTubeIdKey = "podcastYouTubeId";
+
+    /// <summary>
+    /// The parent podcast's Spotify show id (column <c>podcast_spotify_id</c>, Api migration <c>0007_podcast_ids.sql</c>,
+    /// Api PR #384). Sent while <c>d1Search:SendPodcastIds</c> is on, the default (#1706).
+    /// </summary>
+    [JsonPropertyName(PodcastSpotifyIdKey)] public string? PodcastSpotifyId { get; init; }
+
+    /// <summary>
+    /// The parent podcast's main YouTube channel id (column <c>podcast_youtube_id</c>, Api migration
+    /// <c>0007_podcast_ids.sql</c>, Api PR #384). Sent while <c>d1Search:SendPodcastIds</c> is on, the default (#1706).
+    /// </summary>
+    [JsonPropertyName(PodcastYouTubeIdKey)] public string? PodcastYouTubeId { get; init; }
     [JsonPropertyName("youtubeId")] public string? YoutubeId { get; init; }
     [JsonPropertyName("bbc")] public string? Bbc { get; init; }
     [JsonPropertyName("internetArchive")] public string? InternetArchive { get; init; }

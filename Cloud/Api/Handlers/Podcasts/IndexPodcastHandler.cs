@@ -13,33 +13,23 @@ public class IndexPodcastHandler(
     IPodcastIndexService podcastIndexService,
     IPodcastBacklogConfirmEnqueueService backlogConfirmEnqueueService,
     IPodcastBacklogConfirmStatusService backlogConfirmStatusService,
-    IPodcastBacklogConfirmSyncShim backlogConfirmSyncShim,
     ILogger<IndexPodcastHandler> logger) : IIndexPodcastHandler
 {
     public Task<HttpResponseData> Handle(
         IHandlerContext ctx,
         string podcastName,
         CancellationToken c) =>
-        Respond(ctx, () => podcastIndexService.IndexAsync(podcastName, c), CatalogueIndexRejection.TimedOutMessage, c);
+        Respond(ctx, () => podcastIndexService.IndexAsync(podcastName, c), c);
 
     /// <summary>
     /// Command (#1668): accepts the backlog confirm and returns 202 with the job id; the work runs in a durable background
-    /// job and the client GETs the status route. The only synchronous 200 left is the TEMPORARY compatibility shim
-    /// (#1842, removal ticket #1858): no <c>Prefer: respond-async</c> and a small kept preview.
+    /// job and the client GETs the status route. Nothing is indexed inside the request (#1858).
     /// </summary>
     public async Task<HttpResponseData> HandleBacklog(
         IHandlerContext ctx,
         PodcastBacklogIndexRequest request,
         CancellationToken c)
     {
-        // TEMPORARY (#1842): the shim answers the old synchronous outcome for a small kept preview when the caller did not
-        // send Prefer: respond-async; null means the durable job path below answers exactly as in #1668.
-        var inline = await backlogConfirmSyncShim.TryRunAsync(request, c);
-        if (inline is not null)
-        {
-            return await Respond(ctx, () => Task.FromResult(inline), CatalogueIndexRejection.BacklogTimedOutMessage, c);
-        }
-
         var result = await backlogConfirmEnqueueService.EnqueueAsync(request, c);
         return result.Status switch
         {
@@ -120,7 +110,6 @@ public class IndexPodcastHandler(
     private async Task<HttpResponseData> Respond(
         IHandlerContext ctx,
         Func<Task<PodcastIndexResult>> index,
-        string timedOutMessage,
         CancellationToken c)
     {
         var result = await index();
@@ -149,7 +138,7 @@ public class IndexPodcastHandler(
                 await ctx.Json(HttpStatusCode.GatewayTimeout, new CatalogueIndexRejection
                 {
                     Reason = CatalogueIndexRejection.TimedOut,
-                    Message = timedOutMessage
+                    Message = CatalogueIndexRejection.TimedOutMessage
                 }, c),
             PodcastIndexStatus.Failed =>
                 await ctx.InternalError(ApiErrorResponse.Failure("Unable to index podcast"), c),

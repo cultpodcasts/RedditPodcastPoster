@@ -32,6 +32,13 @@ public class RecentEpisode
     [JsonPropertyName("release")]
     public DateTime Release { get; set; }
 
+    /// <summary>
+    /// #2024: true when a news report's release is only a year, so the site shows the year alone. Omitted otherwise.
+    /// </summary>
+    [JsonPropertyName("releaseYearOnly")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReleaseYearOnly { get; set; }
+
     [JsonPropertyName("releaseDayDisplay")]
     public string ReleaseDayDisplay => TimeZoneInfo
         .ConvertTime(Release, TimeZoneInfo.Utc, London)

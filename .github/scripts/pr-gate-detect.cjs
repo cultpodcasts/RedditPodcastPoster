@@ -62,7 +62,13 @@ const NON_BUILD_PATTERNS = [
 //     build) and pr-gate.yml (it is the gate).
 // Not allowlisted, so they run the build: any *.cs / *.csproj / *.slnx / *.props / *.targets / global.json /
 // nuget.config / *.json / scripts/** (Pester + guardrail inputs) / contracts/** / plans/** and every unknown path.
-const INFRA_READ_BY_TESTS = [/^Infrastructure\/functions\.bicep$/, /^Infrastructure\/cosmos-db\.bicep$/];
+const INFRA_READ_BY_TESTS = [
+  /^Infrastructure\/functions\.bicep$/,
+  /^Infrastructure\/cosmos-db\.bicep$/,
+  /^Infrastructure\/cosmos-db-diagnostics\.bicep$/,
+  /^Infrastructure\/function-application-insights\.bicep$/,
+  /^Infrastructure\/log-analytics-workspace-transforms\.bicep$/,
+];
 const PR_EXTRA_NON_BUILD_PATTERNS = [
   /^Infrastructure\//,
   /^\.github\/workflows\/(?!dotnet\.yml$|pr-gate\.yml$)[^/]+\.ya?ml$/,

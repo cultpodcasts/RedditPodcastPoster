@@ -74,6 +74,16 @@ public class EpisodeSearchRecord
     [SimpleField(IsSortable = true, IsFacetable = false, IsFilterable = false)]
     public required DateTimeOffset Release { get; set; }
 
+    /// <summary>
+    /// News report only: <see cref="Release"/> is only a year (it sorts as 1 January), so a reader shows the year
+    /// (#2024). The push omits it unless true, so other documents do not need the field. The news pull query always
+    /// projects true or false, which clears it after a full date is set. The live index must have the field
+    /// (<c>CreateSearchIndex --update-existing</c>) before a year-only report is pushed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
+    public bool? ReleaseYearOnly { get; set; }
+
     [SimpleField(IsSortable = false, IsFacetable = false, IsFilterable = false)]
     public required string Duration { get; set; }
 

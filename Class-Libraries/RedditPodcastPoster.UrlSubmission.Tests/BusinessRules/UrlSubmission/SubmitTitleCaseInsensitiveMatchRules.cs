@@ -13,7 +13,7 @@ namespace RedditPodcastPoster.UrlSubmission.Tests.BusinessRules.UrlSubmission;
 /// <summary>
 /// #1973: a Spotify URL submitted to a podcast whose YouTube-created episode has the same title apart from case
 /// ('The Zizians: Inside a Trans Death Cult' vs 'The Zizians: Inside a trans death cult') filed a second episode.
-/// Title equality and containment are case-insensitive and culture-invariant; the bars are otherwise unchanged.
+/// Title equality is case-insensitive (containment stays case-sensitive, #1888) and culture-invariant; the bars are otherwise unchanged.
 /// </summary>
 public class SubmitTitleCaseInsensitiveMatchRules
 {

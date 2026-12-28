@@ -69,6 +69,18 @@ public sealed class XDailyPostSpendStore(Container lookUpsContainer) : IXDailyPo
         return false;
     }
 
+    public async Task<int> GetPostsAsync(DateOnly utcDay, CancellationToken cancellationToken = default)
+    {
+        var (doc, _) = await Read(cancellationToken);
+        if (doc == null)
+        {
+            return 0;
+        }
+
+        var comparison = string.CompareOrdinal(doc.Day, utcDay.ToString(DayFormat, CultureInfo.InvariantCulture));
+        return comparison > 0 ? int.MaxValue : comparison == 0 ? doc.Posts : 0;
+    }
+
     public async Task ReleaseAsync(DateOnly utcDay, CancellationToken cancellationToken = default)
     {
         var day = utcDay.ToString(DayFormat, CultureInfo.InvariantCulture);

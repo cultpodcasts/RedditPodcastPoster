@@ -26,7 +26,7 @@
 # "Changes requested on head <sha>" withdraws (changes-requested beats acceptable inside
 # one body). Any of:
 #   - Visible verdict for the head SHA + label `review-acceptable` (the workflow auto-adds
-#     the label when the visible verdict arrives in a PR review).
+#     the label on the next run after the visible verdict arrives in a PR review).
 #   - Carry (#1555): a head with no verdict of its own also passes when it is a
 #     chain of PURE merge-from-base commits (two parents, second parent on the base
 #     branch, merge delta a subset of the base side, tip matches main on every
@@ -42,10 +42,17 @@
 # The label is removed on a new push (synchronize) unless it is carried, and on any run
 # where it is present without an acceptable verdict for the head SHA and nothing is carried.
 #
+# Review threads (#2091): green also needs every review thread answered and resolved, or, with
+# no threads, "No findings on head <full sha>" on its own line in the verdict. A schedule
+# re-evaluates open PRs because resolving a thread raises no event.
+#
 # Triggers run this file and the script from the default branch only (checkout ref is
 # the default branch; persist-credentials is false), so a PR cannot edit the gate to
-# change its own result. pull_request_review is safe here for that reason — it does NOT
-# run the PR's workflow copy. GitHub's default public-repo event policy currently warns
+# change its own result. pull_request_review and pull_request_review_comment are NOT
+# triggers: they run the workflow file from the PR's merge commit, which would let a PR
+# publish its own status. A review verdict or thread change is therefore picked up by the next
+# scheduled sweep (about 15 minutes, sometimes later) or by any PR comment, label or push.
+# GitHub's default public-repo event policy currently warns
 # (evaluate mode) and, from 2 December 2026, will block pull_request_target unless an
 # Actions event policy explicitly allows it
 # (https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/).
@@ -68,8 +75,8 @@
 # This is a process interlock, not a security boundary: every agent and Jon post as the
 # same OWNER account, and anyone with write access can label or post statuses.
 # Not the same thing as RPP's "PR gate / gate" CI check: both should be required.
-# Mirrored byte-identical across RedditPodcastPoster, Api and website (with review-gate.cjs and
-# merge-only-tip.cjs).
+# merge-only-tip.cjs is mirrored byte-identical across RedditPodcastPoster, Api and website. Api
+# and website carry an earlier copy of this file and review-gate.cjs until #2094 is done.
 # Tests: .github/scripts/review-gate.test.cjs, .github/scripts/merge-only-tip.test.cjs.
 
 name: Review gate
@@ -79,8 +86,10 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
-  pull_request_review:
-    types: [submitted, edited, dismissed]
+  # Review verdicts, replies and thread resolution are picked up here (or by the next
+  # pull_request_target / issue_comment run): re-evaluate open PRs.
+  schedule:
+    - cron: '*/15 * * * *'
 
 permissions:
   contents: read
@@ -112,5 +121,5 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const { run } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/review-gate.cjs`);
-            await run({ github, context, core });
+            const { run, sweep } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/review-gate.cjs`);
+            await (context.eventName === 'schedule' ? sweep : run)({ github, context, core });

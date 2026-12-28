@@ -2,7 +2,6 @@ using Api.Models;
 using Api.Services.Podcasts;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
-using Microsoft.Extensions.Options;
 using Moq.AutoMock;
 using RedditPodcastPoster.EntitySearchIndexer.Models;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
@@ -29,7 +28,6 @@ internal sealed class BacklogConfirmHarness
     public InMemoryBacklogConfirmJobStore Jobs { get; } = new();
     public InMemoryIndexPreviewHandoffStore Handoffs { get; } = new();
     public BudgetedBatchIndexer Indexer { get; }
-    public BacklogConfirmSyncShimOptions ShimOptions { get; } = new();
     public InMemoryBacklogConfirmQueue Queue { get; } = new();
     public List<Guid[]> SearchPushes { get; } = [];
     public Exception? SearchPushError { get; set; }
@@ -43,7 +41,6 @@ internal sealed class BacklogConfirmHarness
         Indexer = new BudgetedBatchIndexer(PodcastId, Handoffs, Time);
         Mocker.Use<TimeProvider>(Time);
         Mocker.Use<IIndexer>(Indexer);
-        Mocker.Use<IOptions<BacklogConfirmSyncShimOptions>>(Options.Create(ShimOptions));
         Mocker.Use<IBacklogConfirmJobStore>(Jobs);
         Mocker.Use<IIndexPreviewHandoffStore>(Handoffs);
         Mocker.Use<IPodcastBacklogConfirmQueue>(Queue);
@@ -80,13 +77,6 @@ internal sealed class BacklogConfirmHarness
     /// <summary>The preview a curator ran just now: keeps <paramref name="episodes"/> for the confirm.</summary>
     public Task<DateTime> Preview(IReadOnlyList<Episode> episodes) =>
         Handoffs.Save(PodcastId, episodes, episodes.Count, 0, Now);
-
-    public PodcastBacklogConfirmSyncShim Shim => Mocker.CreateInstance<PodcastBacklogConfirmSyncShim>();
-
-    public Task<PodcastIndexResult?> Inline(
-        bool requirePreview = true, bool preferRespondAsync = false) =>
-        Shim.TryRunAsync(
-            new PodcastBacklogIndexRequest(PodcastName, requirePreview, preferRespondAsync), CancellationToken.None);
 
     public Task<PodcastBacklogConfirmEnqueueResult> Confirm(bool requirePreview) =>
         Enqueuer.EnqueueAsync(new PodcastBacklogIndexRequest(PodcastName, requirePreview), CancellationToken.None);
@@ -151,17 +141,9 @@ internal sealed class BudgetedBatchIndexer(
     public int Previews { get; private set; }
     public int NewEpisodesSaved => Saved.Count;
 
-    /// <summary>Set to make a run throw (a store or provider error) instead of answering.</summary>
-    public Exception? Failure { get; set; }
-
     public async Task<IndexResponse> Index(Guid id, IndexingContext indexingContext, bool forceIndex = false)
     {
         Contexts.Add(indexingContext);
-        if (Failure is not null)
-        {
-            throw Failure;
-        }
-
         // Like the real indexer: a context that uses the preview hand-off takes the kept episodes (and discards them on
         // success); a required hand-off that is gone is PreviewExpired, never a catalogue walk.
         IndexPreviewHandoffSnapshot? taken = null;
@@ -220,11 +202,6 @@ internal sealed class BudgetedBatchIndexer(
         return new IndexPreviewResponse(IndexStatus.Performed, Discoverable.Count, 0, expires);
     }
 
-    /// <summary>When set, the name resolves to no indexable podcast (NotFound or NotPerformed).</summary>
-    public IndexStatus? ResolveFailure { get; set; }
-
     public Task<IndexTargetResolution> ResolveTarget(string podcastName) =>
-        Task.FromResult(ResolveFailure is { } failure
-            ? new IndexTargetResolution(failure, null)
-            : new IndexTargetResolution(null, podcastId));
+        Task.FromResult(new IndexTargetResolution(null, podcastId));
 }

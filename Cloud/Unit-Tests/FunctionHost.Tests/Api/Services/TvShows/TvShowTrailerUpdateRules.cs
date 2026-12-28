@@ -7,6 +7,7 @@ using Api.Models;
 using Api.Services.TvShows;
 using RedditPodcastPoster.Catalogue.Identity;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Tmdb.Models;
@@ -339,4 +340,40 @@ public class TvShowTrailerUpdateRules
 
     private static string CatalogueDtoMappingDuration(TvShowTrailer trailer) =>
         global::Api.Dtos.Extensions.CatalogueDtoMapping.FormatDuration(trailer.Length);
+
+    [Theory(DisplayName =
+        "A TV show edit keeps a service link written while the show was open, whether or not the edit sends links of " +
+        "its own, because the save starts from the stored links (#2010).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task edit_keeps_a_link_written_while_the_show_was_open(bool editSendsLinks)
+    {
+        // Arrange
+        var show = CreateShow();
+        var adopted = new ServiceLink { Url = new Uri($"https://www.bbc.co.uk/iplayer/episode/{_fixture.CreateGuid():N}") };
+        var adoptedKey = StreamingServiceWire.ToKey(StreamingService.BbcIplayer);
+        var latest = new TvShow(show.Name)
+        {
+            Id = show.Id,
+            Services = new Dictionary<string, ServiceLink>(StringComparer.Ordinal) { [adoptedKey] = adopted }
+        };
+        _latestOnRead.Enqueue(latest);
+        var change = new TvShowChangeRequest { Description = _fixture.CreateTitle() };
+        if (editSendsLinks)
+        {
+            change.Services = new Dictionary<string, ServiceLink>(StringComparer.Ordinal)
+            {
+                [StreamingServiceWire.ToKey(StreamingService.Netflix)] =
+                    new() { Url = new Uri($"https://www.netflix.com/title/{_fixture.CreateAppleId()}") }
+            };
+        }
+
+        // Act
+        var result = await Update(show, change);
+
+        // Assert
+        result.Status.Should().Be(TvShowUpdateStatus.Accepted);
+        _saved!.Services.Should().ContainKey(adoptedKey).WhoseValue.Url.Should().Be(adopted.Url);
+        _saved.Services.Should().HaveCount(editSendsLinks ? 2 : 1);
+    }
 }

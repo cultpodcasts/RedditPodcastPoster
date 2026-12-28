@@ -15,6 +15,13 @@ public interface IUrlMembershipLookup
     Task<CatalogueServiceUrlOwner?> FindCatalogueServiceUrlOwner(Uri url, CancellationToken cancellationToken);
 
     /// <summary>
+    /// True when anything already stores this URL under a recognised service key, streaming services included: a film
+    /// (or film or TV show trailer), TV episode, news report or podcast episode. Not gated by submit content types.
+    /// Used by the signed-out queue promote (#2019). An unrecognised URL is false without a query.
+    /// </summary>
+    Task<bool> IsStored(Uri url, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The first catalogue item that already holds this YouTube id as a primary, an alternate, or a film
     /// trailer, excluding <paramref name="exceptIds"/> (RPP #1411 curator uniqueness). Exclusions are
     /// applied in the queries so a later holder is not missed when the first match is the source episode

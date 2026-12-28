@@ -21,7 +21,7 @@ public class SitemapBuilderRules
     private static string[] AllHubLocs(SitemapFiles files) => files.Chunks.SelectMany(Locs).ToArray();
 
     [Fact(DisplayName =
-        "The sitemap lists only podcast hub pages: no item page and no TV, film, news or subject hub, because no metadata of those types is published to R2 ahead of D1 search.")]
+        "The sitemap lists only podcast hub pages: no item page and no TV, film, news or subject hub, because the sitemap carries no metadata of those types ahead of D1 search.")]
     public void PodcastHubsOnly()
     {
         // Arrange

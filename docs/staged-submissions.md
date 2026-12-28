@@ -1,7 +1,7 @@
 # Staged submissions (entry doc)
 
 Epic #1211 (option A, phase 1), rollout docs #1687 (flag flip #1954). Decision record: [ADR 0007](adr/0007-staged-submissions-container-and-lifecycle.md).
-Staging sits behind the Function app setting `submitStaging__Enabled` (config key `submitStaging:Enabled`), **off by default**. With it off, staging itself does not run and the read routes (GET, list) and supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404, as does a supervised curator's Add (#1849). A full curator's **commit** and **discard** of an already-pending item are flag-independent (#1844). Nothing else, including reads of one's own items, works with the flag off.
+Staging sits behind the Function app setting `submitStaging__Enabled` (config key `submitStaging:Enabled`), **off by default**. With it off, staging itself does not run and the read routes (GET, list), `promote` and supervisor routes (`approve`, `return`, `bulk-approve`, `commit-high-confidence`) answer 404, as does a supervised curator's Add (#1849). A full curator's **commit** and **discard** of an already-pending item are flag-independent (#1844). Nothing else, including reads of one's own items, works with the flag off.
 This page describes what is on `main`; items still open are listed under [Rollout status](#rollout-status-20-dec-2026) and are not described as shipped.
 
 ## What it is
@@ -9,7 +9,7 @@ This page describes what is on `main`; items still open are listed under [Rollou
 A submit used to write to the catalogue immediately, which created unwanted podcasts and episodes. With staging on, a submit is **held** in the
 `StagedSubmissions` Cosmos container until a curator confirms Add (kind and parent). Nothing touches the catalogue while an item is staged.
 
-- Model: `StagedSubmission` (`RedditPodcastPoster.Models/StagedSubmissions`). Sources: `Website`, `Discovery`.
+- Model: `StagedSubmission` (`RedditPodcastPoster.Models/StagedSubmissions`). Sources: `Website`, `Discovery`, `SignedOutQueue` ([promote](#promote-a-signed-out-queue-url-2019)).
 - States: `Staged`, `AwaitingSupervisorReview` (a SupervisedCurator's Add), `Committing` (a five-minute lease), `Committed`, `Discarded`.
   A supervisor return sends the item back to `Staged` and is kept as a `returns[]` history entry (not a state).
 - Expiry is Cosmos per-item `ttl`, recomputed from the state on every write (`StagedSubmissionTtl`): pending (Staged, AwaitingSupervisorReview, Committing)
@@ -29,16 +29,27 @@ After a command the client GETs the item. With the flag off the **read** routes 
 | --- | --- | --- | --- |
 | `GET StagedSubmissions/{id}` | Query | `curate`, `curate:supervised`, `submit`, `supervise` | `StagedSubmissionDto`. A submitter reads only their own item; another subject's item is 404 (never 403). Also sets the `ETag` response header. |
 | `GET StagedSubmissions?state=&mine=` | Query | as above | A submitter's list is always their own; a curator's or a `supervise` caller's defaults to every item (`mine=true` narrows). Unknown `state` is 400. |
-| `POST StagedSubmissions/{id}/commit` | Command | `curate`, `curate:supervised` | Needs `If-Match` (428 without) and a body (`kind`, `parent` as `existing` + id or `new` + draft name, optional `edits`, `languageDecision`, `identityDecision`). `curate` commits; a caller with only `curate:supervised` moves the item to `AwaitingSupervisorReview`. |
+| `POST StagedSubmissions/{id}/commit` | Command | `curate`, `curate:supervised` | Needs `If-Match` (428 without) and a body (`kind`, `parent` as `existing` + id or `new` + draft name, optional `edits`, `languageDecision`, `identityDecision`). `curate` commits; a caller with `curate:supervised` (with or without `curate`) never commits: their own item moves to `AwaitingSupervisorReview`, anyone else's is 403. |
 | `POST StagedSubmissions/{id}/discard` | Command | `curate`, `curate:supervised`, `submit` | Body `reason` required. A submitter discards only their own item. 202 empty. |
 | `POST StagedSubmissions/{id}/approve` | Command | `supervise`, `admin` | Needs `If-Match`. Runs the normal commit with the stored decision. |
 | `POST StagedSubmissions/{id}/return` | Command | `supervise`, `admin` | Needs `If-Match` and a non-blank `reason`. Back to `Staged`, decision cleared. |
 | `POST StagedSubmissions/bulk-approve` | Command | `supervise`, `admin` | Up to 50 distinct items, each with its own ETag; 200 with one outcome per item. See [staged-submission-bulk-approve.md](staged-submission-bulk-approve.md). |
+| `POST StagedSubmissions/promote` | Command | `curate` (supervised curators included) | Body `url`. See [promote](#promote-a-signed-out-queue-url-2019). |
+| `POST StagedSubmissions/promote/preview` | Query | `curate` | Body `url`. What the link is and what a promote would do; writes nothing. See [preview](#preview-a-promote-2172). |
 | `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. 200 with one outcome per item. |
 
-Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`) Add goes to review;
+Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`, which decides even alongside `curate`) never commits ([below](#supervised-curators-never-commit-2021));
 **Supervisor** is `supervise` or `admin` (admin implies supervise, Jon 12 Dec 2026), and a caller holding `curate:supervised` is never a supervisor, even with `supervise`.
 `supervise` is a read scope (#1867): a supervisor holding only `supervise` can GET and list any item (and receives `submittedBy`); it widens no write. Scopes are read from the `permissions` claim or the space-delimited OAuth `scope` claim. Permissions: [Auth0 map](../../website/cultpodcasts/docs/auth0-roles-and-permissions.md).
+
+### Supervised curators never commit (#2021)
+
+Jon, 23 Dec 2026. A supervised curator also holds `curate`, so every write below tests `curate:supervised` first.
+
+- **Add** (`commit`): goes to supervisor review, and only for an item they staged themselves (403 otherwise). With staging off: 404 `Disabled`.
+- **Submit URL**: always staged and recorded as supervised. It is refused with 400 `{ rejected: true, message }`, writing nothing, when staging is off, or when the submit would not be staged (the link is already in the catalogue or would enrich an item).
+- **Add all high-confidence**: 403.
+- Out of scope: direct episode, podcast and catalogue edits and creates, which `curate` still allows.
 
 ### Read model: `etag` (#1817 / #1829)
 
@@ -106,6 +117,34 @@ Tests: `FunctionHost.Tests/BusinessRules/SubmitUrl/SubmitUrlLookupStagedOwnerRul
 
 **Submitter privacy choice (#1867).** The stored submitter holds only the Auth0 subject (an opaque id such as `auth0|...`, no name or email) and the permission. `submittedBy` exposes exactly those two: the least that lets a curator tell submitters apart and look one up in Auth0. It is sent only when the caller reads any subject's items (`curate`, `curate:supervised`, `supervise`); `submittedBy.permission` is exactly one of `curate` (submit URL by a curator, or a discovery hold), `curate:supervised` (a supervised curator's review item) or `submit` (any other token on submit URL); it is never `admin` or `supervise`. A `submit`-only caller sees just their own items and receives no `submittedBy`, so no other user's submitter data reaches a Submitter. `supervise` already reads the list and GET; write and approve scopes are unchanged. Bulk-approve for supervisors is out of scope.
 
+## Promote a signed-out queue URL (#2019)
+
+A signed-out submit lands in the Worker's D1 `submissions` queue. `POST api/StagedSubmissions/promote` with `{ "url": "..." }` (absolute http or https; nothing else from the row is sent) stages it with `source: SignedOutQueue`, under the curator's subject with `permission: curate` (a supervised curator's is recorded as supervised, below). The plan, guess and language and identity holds are those of a website submit.
+
+Jon's decisions, 23 Dec 2026: a dedicated route that is 404 with the flag off and never submits immediately; a link already in the catalogue writes nothing, even where a submit would enrich it; anyone with `curate` may promote, supervised curators included.
+
+**Supervised curators are staged for a supervisor** (Jon, 23 Dec 2026). A caller who also holds `curate:supervised` is recorded as `permission: curate:supervised`, supervised, so no direct commit takes the item, by them or anyone else; only a supervisor's approval of a reviewed item commits it. Promote itself only stages. Their Add sends the item to supervisor review ([below](#supervised-curators-never-commit-2021)).
+
+The answer is a command outcome `{ outcome, staged?, message? }`, never the document:
+
+| `outcome` | HTTP | `staged` | Meaning for the queue row |
+| --- | --- | --- | --- |
+| `Staged` | 200 | `{ id, kind, confidence }` | Staged now: mark it promoted. |
+| `AlreadyStaged` | 200 | `{ id, kind, confidence }` | An active item (anyone's) holds the URL: mark it promoted. |
+| `AlreadyInCatalogue` | 200 | omitted | Already stored, or its owner is removed: mark it promoted. |
+| `Rejected` | 422 | omitted | Refused (BBC News and other refusals), an ambiguous parent name, a link that can never be resolved (unsupported site, a show or channel link, a YouTube video or Spotify episode the platform says it does not have; an Apple episode that cannot be found still fails and can be retried, as Apple's lookup does not say whether it was asked), or nothing found to add: keep it; `message` says why. |
+| `InProgress` | 409 | omitted | Another request holds the staging claim: keep it and retry. |
+
+A lookup that could not be made (provider error, quota) is not `Rejected`: the request fails and can be retried.
+
+A body without a usable `url`, or a token without a subject, is 400 `{ message }`. Marking the row is the Worker's job (Api#353). Stored links are checked under every recognised service key, streaming services included, on films (and film and TV show trailers), TV episodes, news reports and podcast episodes, whether or not `submitContentTypes:Enabled` is on.
+
+## Preview a promote (#2172)
+
+`POST api/StagedSubmissions/promote/preview` takes the body of a promote and runs the same checks, plan-only: nothing is claimed, staged or saved. It is 404 with the flag off.
+
+It answers 200 with `outcome` (`NewItem`, `AlreadyInCatalogue`, `AlreadyAwaitingReview`, `Rejected`, `Unknown`), `readable`, `title`, `publisher`, `thumbnail`, `contentKind`, `existing` (the stored item), `submitWouldAddLink` (a direct submit would add the link to it; a promote never does), `parent` (where a new item would be filed), `stagedSubmissionId`, `needsAnswers` (`language`, `identity`) and `message`. A link whose details cannot be read has `readable: false` and a message. Each call may spend platform lookups, so a client should ask once per distinct URL.
+
 ## Flag-flip monitoring
 
 Jon decided (#1864/#1866) to keep the fail-closed 400 for a non-`curate` token with no subject when `submitStaging:Enabled` is on, and to "see what fails". After the flag is turned on, watch App Insights Warning-level logs and 400 responses on `POST submit` and record what fails (which callers, which tokens), then decide whether the fail-closed rule needs changing.
@@ -131,15 +170,15 @@ Only the **Api host** reads the flag in production: `UrlSubmission` (`AddUrlSubm
 
 ## Submit with staging (`POST api/SubmitUrl`, #1813)
 
-`POST api/SubmitUrl` (scopes `curate`, `submit`) stages the submit when the request carries the header **`X-Submit-Staging: 1`** (exactly `1`; `0`, `true`, blank or no header leave a `curate` caller's staging off) **and** `submitStaging:Enabled` is on.
-The controller reads the header and sets a server-only `StageRequested` on the domain request; a body field can never request staging. With the flag off, or for a `curate` caller without the header, the submit is exactly the immediate submit and no `staged` key is returned. A caller without `curate` is staged regardless (below).
+`POST api/SubmitUrl` (scopes `curate`, `submit`) stages the submit when the request carries the header **`X-Submit-Staging: 1`** (exactly `1`; `0`, `true`, blank or no header leave a `curate` caller's staging off; `curate:supervised` is always staged, below) **and** `submitStaging:Enabled` is on.
+The controller reads the header and sets a server-only `StageRequested` on the domain request; a body field can never request staging. With the flag off (except for a supervised curator, who is then refused), or for an unsupervised `curate` caller without the header, the submit is exactly the immediate submit and no `staged` key is returned. A caller without `curate`, or holding `curate:supervised`, is staged regardless (below).
 
 - **Outcome** (HTTP 200): `{ "staged": { "id": "<guid>", "kind": "Episode|TvShowEpisode|Film|NewsReport", "confidence": "Low|Medium|High" } }` and nothing else. It is a command acknowledgement (CQRS): the client GETs `StagedSubmissions/{id}` for the item. `kind` and `confidence` are the stored guess (`StageOutcome.Guess`). An unrecognised Spotify or Apple owner stages as `Episode` with `Medium`; no signals stage as `Episode` with `Low`.
-- **Attribution.** The staged item is attributed to the caller's subject with `permission: curate` when the token holds `curate`, otherwise `submit`. A token with no subject is refused with 400 (never an immediate submit).
+- **Attribution.** The staged item is attributed to the caller's subject with `permission: curate:supervised` when the token holds `curate:supervised` (whatever else it holds), `curate` when it holds `curate`, otherwise `submit`. A token with no subject is refused with 400 (never an immediate submit).
 - **Duplicates.** The same subject staging an already-staged link gets the same `staged` body (idempotent). Another subject's active item: a curator gets that item's id; a `submit`-only caller cannot read it, so it gets 409 `{ "message": "This link is already awaiting review." }` with no id. A lost staging claim (another request is staging the link) stays the existing 400 rejected disposition for now.
 - **Immediate outcomes.** Enrich, already-exists and removed (no plan to stage) run the identical post-submit path as the flag-off submit: the normal success body, search indexing and the same refusals. A BBC News page answers the flag-off 400 `{ contentKind: "NewsReport", rejected: true, message }`.
 - **Decisions are not applied at stage time.** `languageDecision`, `identityDecision`, `selectedIdentityKey` and `serviceLinkConflict*` on a header-on request are ignored (the answers are given when the item is committed); a `cancel` answer still short-circuits to `cancelled` with nothing staged.
-- **Forced for non-curate callers (#1864, Jon 17 Dec 2026).** With `submitStaging:Enabled` on, the server stages every `POST api/SubmitUrl` from a caller **without the `curate` scope** (a `submit`-only caller, or `curate:supervised`), whatever the header says (absent, `0` or `1`): `PostSubmitUrlHandler` sets `StageRequested` for them, so the header is never trusted to opt a non-curator out. A caller holding `curate` keeps the opt-in: header `1` stages, no header is the immediate submit. A forced caller whose token has no subject is refused with the existing 400 ("Staging a submit needs the submitting caller's subject."), never submitted immediately. With the flag off nothing is forced and the submit is as before. The staged `{ staged }` response and the 409 shapes are unchanged. Other direct-ingest entries: `POST DiscoveryCuration` needs `curate` and already stages when the flag is on (a supervised curator's call is held, not ingested); `SubmitUrl/prepare`, `SubmitUrl/extract` and the lookup `GET` write nothing to the catalogue. Nothing else is left bypassing staging.
+- **Forced for non-curate callers (#1864, Jon 17 Dec 2026).** With `submitStaging:Enabled` on, the server stages every `POST api/SubmitUrl` from a caller **without the `curate` scope** (a `submit`-only caller, or `curate:supervised`), whatever the header says (absent, `0` or `1`): `PostSubmitUrlHandler` sets `StageRequested` for them, so the header is never trusted to opt a non-curator out. A caller holding `curate` and not `curate:supervised` keeps the opt-in: header `1` stages, no header is the immediate submit. A forced caller whose token has no subject is refused with the existing 400 ("Staging a submit needs the submitting caller's subject."), never submitted immediately. With the flag off nothing is forced and the submit is as before, except that a `curate:supervised` caller is refused with 400 rather than submitted immediately. The staged `{ staged }` response and the 409 shapes are unchanged. Other direct-ingest entries: `POST DiscoveryCuration` needs `curate` and already stages when the flag is on (a supervised curator's call is held, not ingested); `SubmitUrl/prepare`, `SubmitUrl/extract` and the lookup `GET` write nothing to the catalogue. Nothing else is left bypassing staging.
 - Pre-submit validation (parent target, podcast name lookup and its 409 candidates, BBC rejection) runs before staging, exactly as for an immediate submit.
 
 ## Rollout status (20 Dec 2026)
@@ -153,7 +192,7 @@ Jon, 20 Dec 2026 (option A on #1687): #1687 delivers the docs; the flag flip is 
 | Worker `POST /submit` header passthrough and lookup `staged`/`owner` | Api#352 (PR 391) | Merged. |
 | Website Add dialog, pending page, discovery links | website #756, #757 (and #755) | Merged. |
 | Flag flip `submitStaging__Enabled` | #1954 | Open. `submitStaging` is not in `Infrastructure/functions.bicep` yet, so the flag is off everywhere. |
-| Phase 2: signed-out D1 queue promote | Api#353 | Open (not part of this rollout). |
+| Phase 2: signed-out D1 queue promote | #2019 (RPP), Api#353 (Worker), website | RPP route `POST StagedSubmissions/promote`; Api proxy `POST /signed-out-submissions/:id/promote` on Api `main`; website not checked (not part of this rollout). |
 
 "Merged" is the state of `main`. Whether each repo is **deployed** was not checked for these docs; the deploy order is RPP, then Api, then website ([deployment.md](deployment.md#submit-staging-rollout-1687)).
 

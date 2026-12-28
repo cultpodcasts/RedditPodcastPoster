@@ -190,6 +190,8 @@ internal static class FunctionHostTestSupport
         mockContainerFactory.Setup(x => x.CreateStagedSubmissionsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateStagedSubmissionClaimsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateBacklogConfirmJobsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateParentMergeJobsContainer()).Returns(mockContainer.Object);
+        mockContainerFactory.Setup(x => x.CreateParentMergeBackupsContainer()).Returns(mockContainer.Object);
         mockContainerFactory.Setup(x => x.CreateDiscoveryIdentityHoldsContainer()).Returns(mockContainer.Object);
 
         services.AddSingleton(mockContainerFactory.Object);

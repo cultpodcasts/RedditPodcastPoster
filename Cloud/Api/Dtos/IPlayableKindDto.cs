@@ -12,6 +12,9 @@ public interface IPlayableKindDto
     string? Slug { get; set; }
     string? Path { get; set; }
 
+    /// <summary>News report only: the release is only a year (#2024). Omitted unless true.</summary>
+    bool? ReleaseYearOnly { get; set; }
+
     /// <summary>Identity image (TMDB) used only when the DTO has no streaming-service image (RPP #1430).</summary>
     Uri? Image { get; set; }
 
@@ -37,6 +40,7 @@ public static class PlayableKindDtoExtensions
         dto.ParentName = kind.ParentName;
         dto.Slug = kind.Slug;
         dto.Path = kind.Path;
+        dto.ReleaseYearOnly = kind.ReleaseYearOnly ? true : null;
         if (dto.Image is null && kind.IdentityImage is not null)
         {
             dto.Image = kind.IdentityImage;

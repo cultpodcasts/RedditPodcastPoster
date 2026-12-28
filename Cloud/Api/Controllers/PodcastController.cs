@@ -21,9 +21,12 @@ public class PodcastController(
     IPostPodcastHandler postPodcastHandler,
     IPostPodcastKindTransferHandler postPodcastKindTransferHandler,
     IGetPodcastKindTransferStatusHandler getPodcastKindTransferStatusHandler,
+    IGetPodcastMergePreviewHandler getPodcastMergePreviewHandler,
+    IGetPodcastMergeStatusHandler getPodcastMergeStatusHandler,
     IIndexPodcastHandler indexPodcastHandler,
     IRenamePodcastHandler renamePodcastHandler,
     IPostPodcastNewsMoveHandler postPodcastNewsMoveHandler,
+    IPostPodcastKindTransferPreviewHandler kindPreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<PodcastController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -95,9 +98,7 @@ public class PodcastController(
                     ctx,
                     new PodcastBacklogIndexRequest(
                         PodcastRouteNameNormalizer.Normalize(podcastName),
-                        body.Request.RequirePreview,
-                        PreferRespondAsync: req.Headers.TryGetValues(PreferHeader.HeaderName, out var prefer) &&
-                                            PreferHeader.WantsRespondAsync(prefer)),
+                        body.Request.RequirePreview),
                     token);
             },
             Unauthorised,
@@ -200,6 +201,25 @@ public class PodcastController(
             return GetIndexBacklogStatus(req, resolution.HandlerRequest.PodcastName!, ct);
         }
 
+        if (resolution.ContinuesAs == PodcastGetContinuation.MergePreview)
+        {
+            // Typed PodcastMergePreview sorts after this catch-all (#2067). Same admin gate as that route.
+            return HandleRequest(req, [PodcastMergeController.PreviewRole], resolution.HandlerRequest.PodcastId!.Value,
+                getPodcastMergePreviewHandler.Handle, Unauthorised, ct);
+        }
+
+        if (resolution.ContinuesAs == PodcastGetContinuation.MergeStatus)
+        {
+            // Typed PodcastMergeStatus sorts after this catch-all (#1921). Same admin gate as that route.
+            return HandleRequest(req, [PodcastMergeController.PreviewRole], resolution.MergeStatusQuery!,
+                getPodcastMergeStatusHandler.Handle, Unauthorised, ct);
+        }
+
+        if (resolution.ContinuesAs == PodcastGetContinuation.KindTransferStatus)
+        {
+            return GetKindTransferStatus(req, resolution.HandlerRequest.PodcastId!.Value, ct);
+        }
+
         if (resolution.ContinuesAs == PodcastGetContinuation.GetWithEpisodeId)
         {
             return GetWithEpisodeId(
@@ -270,4 +290,14 @@ public class PodcastController(
             postPodcastHandler.Handle,
             Unauthorised,
             ct);
+
+    /// <summary>Look-only trial run of <see cref="TransferKind"/> (#2167); changes nothing.</summary>
+    [Function("PodcastKindTransferPreview")]
+    public Task<HttpResponseData> PreviewTransferKind(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "podcast/{podcastId:guid}/kind/preview")]
+        HttpRequestData req,
+        Guid podcastId,
+        [FromBody] Dtos.PodcastKindTransferRequest request,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate", "read:mcp"], new PodcastKindTransferCommand(podcastId, request.ToModel()), kindPreviewHandler.Handle, Unauthorised, ct);
 }

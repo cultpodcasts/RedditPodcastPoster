@@ -51,6 +51,11 @@ public class PodcastChangeRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CarriesFilms { get; set; }
 
+    /// <summary>Films not offered to this podcast (#1938): replaces the list; empty clears it. Omit to leave unchanged.</summary>
+    [JsonPropertyName("declinedFilmIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid[]? DeclinedFilmIds { get; set; }
+
     /// <summary>
     /// When true with <c>removed</c>, hourly Index still includes this podcast (#1606). False clears to null.
     /// </summary>

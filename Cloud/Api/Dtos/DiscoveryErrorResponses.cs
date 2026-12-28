@@ -20,6 +20,12 @@ public class DiscoveryUnavailableReportsResponse
     [JsonPropertyName("documentIds")]
     [JsonPropertyOrder(20)]
     public Guid[] DocumentIds { get; set; } = [];
+
+    /// <summary>The caller's own submissions over those reports; absent when there are none.</summary>
+    [JsonPropertyName("submissionIds")]
+    [JsonPropertyOrder(30)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid[]? SubmissionIds { get; set; }
 }
 
 /// <summary>400 body from a supervised POST DiscoveryCuration: result ids not in the submitted reports.</summary>

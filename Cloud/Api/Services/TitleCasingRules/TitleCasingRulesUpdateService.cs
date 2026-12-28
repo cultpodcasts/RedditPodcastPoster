@@ -174,6 +174,57 @@ public class TitleCasingRulesUpdateService(
         }
     }
 
+    public Task<KnownTermPreview> PreviewUpsertKnownTermAsync(
+        string language,
+        KnownTermUpdate body,
+        CancellationToken cancellationToken) =>
+        PreviewKnownTermAsync(
+            language,
+            body.Literal,
+            terms => TitleCasingRulesMutationRules.TryUpsertKnownTerm(terms, body.Literal, body.Pattern, body.Options));
+
+    public Task<KnownTermPreview> PreviewDeleteKnownTermAsync(
+        string language,
+        string literal,
+        CancellationToken cancellationToken) =>
+        PreviewKnownTermAsync(
+            language,
+            literal,
+            terms => TitleCasingRulesMutationRules.TryRemoveKnownTerm(terms, literal));
+
+    /// <summary>Reads the document the write would change and runs the write's own rule on it, without saving.</summary>
+    private async Task<KnownTermPreview> PreviewKnownTermAsync(
+        string language,
+        string literal,
+        Func<IReadOnlyList<KnownTermEntry>, TitleCasingRulesKnownTermsMutationResult> mutate)
+    {
+        try
+        {
+            var normalisedResult = TryNormalise(language);
+            if (normalisedResult.Error is not null)
+            {
+                return new KnownTermPreview(normalisedResult.Error.Status, Error: normalisedResult.Error.Error);
+            }
+
+            var normalised = normalisedResult.Language!;
+            var document = await GetOrMaterializeAsync(normalised);
+            var trimmed = literal?.Trim() ?? string.Empty;
+            KnownTermEntry? Find(IReadOnlyList<KnownTermEntry> terms) =>
+                terms.FirstOrDefault(x => x.Literal.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+            var before = Find(document.KnownTerms);
+            var mutation = mutate(document.KnownTerms);
+            return mutation.IsValid
+                ? new KnownTermPreview(TitleCasingRulesUpdateStatus.Ok, normalised, before, Find(mutation.Terms))
+                : new KnownTermPreview(
+                    TitleCasingRulesUpdateStatus.BadRequest, normalised, before, before, mutation.Error);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failure to preview a known term change for language {Language}.", language);
+            return new KnownTermPreview(TitleCasingRulesUpdateStatus.Failed);
+        }
+    }
+
     public async Task<TitleCasingRulesUpdateResult> AddIgnoredSubjectAsync(
         string language,
         TitleCasingRulesAddIgnoredSubjectRequest body,

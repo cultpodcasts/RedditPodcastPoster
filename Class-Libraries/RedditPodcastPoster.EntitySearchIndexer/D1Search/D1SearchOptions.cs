@@ -16,6 +16,16 @@ public sealed class D1SearchOptions
     /// </summary>
     public bool Enabled { get; set; }
 
+    /// <summary>
+    /// #1706: send the parent podcast's <c>podcastSpotifyId</c> and <c>podcastYouTubeId</c> on episode documents.
+    /// <b>Default true</b> (Jon, 23 Dec 2026): Api migration <c>0007_podcast_ids.sql</c> is applied and the Worker that
+    /// accepts the keys is live (Api PR #384). The Worker's upsert writes every column, so a writer that leaves the keys
+    /// out writes NULL over them: the default is on so that no console needs its own setting. Off leaves both keys out
+    /// of every request body (Functions, the <c>D1SearchReconcile</c> console and the rebuild load alike). Functions:
+    /// bicep <c>d1SearchSendPodcastIds</c>; console: <c>d1Search:SendPodcastIds</c>.
+    /// </summary>
+    public bool SendPodcastIds { get; set; } = true;
+
     public string ClientId { get; set; } = string.Empty;
     public string ClientSecret { get; set; } = string.Empty;
 

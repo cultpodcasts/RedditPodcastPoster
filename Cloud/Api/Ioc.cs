@@ -109,7 +109,6 @@ public static class Ioc
             .BindConfiguration<HostingOptions>("hosting")
             .AddApiDiscoveryReviewNotifications()
             .BindConfiguration<IndexerOptions>("indexer")
-            .BindConfiguration<BacklogConfirmSyncShimOptions>(BacklogConfirmSyncShimOptions.Section)
             .BindConfiguration<MemoryProbeOptions>("memoryProbe")
             .AddSingleton<IValidateOptions<HostingOptions>, HostingOptionsValidator>()
             .AddSingleton<IMemoryProbeOrchestrator, MemoryProbeOrchestrator>()

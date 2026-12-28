@@ -24,6 +24,8 @@ param searchIndexWriterClientId string
 param searchIndexWriterClientSecret string
 @description('D1 search sync (SP-2.1) to the production search index (api Worker POST /search/admin/docs). Off until Jon switches it on.')
 param d1SearchProductionEnabled bool = false
+@description('Send the parent podcast ids on D1 episode documents (RPP #1706). Needs Api migration 0007 (Api PR #384) applied and its Worker live: the Worker rejects unknown keys. Production passes true in functions.bicepparam; off writes NULL over stored ids as documents are re-sent.')
+param d1SearchSendPodcastIds bool = false
 @secure()
 @description('Entra scope (api://{appId}/.default) of the api Worker app registration, for the api and indexer managed identity (RPP #1918). Key Vault secret Entra-ApiScope. A value not starting with api:// (for example off) keeps the D1 search writer and hero curation on Auth0.')
 param entraApiScope string
@@ -169,8 +171,9 @@ resource discoverySubmissionApplyPoisonQueue 'Microsoft.Storage/storageAccounts/
 // controller calls GetProperties on each trigger queue on every host start, and the
 // producers only CreateIfNotExists on first enqueue, so a missing queue logs
 // "Error querying for queue scale status" (404). Names mirror
-// DiscoverySubmissionApplyQueueMessage.QueueName, PodcastBacklogConfirmQueueMessage.QueueName
-// and PodcastKindTransferQueueMessage.QueueName; a FunctionHost.Tests business rule
+// DiscoverySubmissionApplyQueueMessage.QueueName, PodcastBacklogConfirmQueueMessage.QueueName,
+// PodcastKindTransferQueueMessage.QueueName
+// and EliminationTermSweepQueueMessage.QueueName; a FunctionHost.Tests business rule
 // (QueueTriggerDeclarationRules) fails when a trigger queue is not declared here.
 // The -poison queues are declared too so the host never meets a 404 on them.
 resource discoverySubmissionApplyQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
@@ -196,6 +199,27 @@ resource podcastKindTransferQueue 'Microsoft.Storage/storageAccounts/queueServic
 resource podcastKindTransferPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
   parent: storageQueueService
   name: 'podcast-kind-transfer-poison'
+}
+
+// PodcastMergeQueueMessage.QueueName (#1921)
+resource podcastMergeQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-merge'
+}
+
+resource podcastMergePoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-merge-poison'
+}
+
+resource eliminationTermSweepQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'elimination-term-sweep'
+}
+
+resource eliminationTermSweepPoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'elimination-term-sweep-poison'
 }
 
 resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing = {
@@ -241,6 +265,12 @@ var memoryProbe = {
     memoryProbe__Enabled: 'false'
 }
 
+// RPP #1949: the probe is on for the api app only while its memory use is collected. It logs two Warning records per
+// HTTP request against the workspace's daily cap, so remove this override once there is enough data.
+var apiMemoryProbe = {
+    memoryProbe__Enabled: 'true'
+}
+
 var api= {
     api__Endpoint: apiEndpoint
 }
@@ -272,6 +302,7 @@ var auth0Client= {
 // Key Vault (SearchIndex-Writer-ClientId / -ClientSecret) like the other Auth0 secrets.
 var d1Search= {
     d1Search__Enabled: string(d1SearchProductionEnabled)
+    d1Search__SendPodcastIds: string(d1SearchSendPodcastIds)
     d1Search__ClientId: searchIndexWriterClientId
     d1Search__ClientSecret: searchIndexWriterClientSecret
 }
@@ -337,6 +368,8 @@ var cosmosdb= {
     cosmosdb__ParentKindTransferJobsContainer: 'ParentKindTransferJobs'
     cosmosdb__IndexPreviewHandoffsContainer: 'IndexPreviewHandoffs'
     cosmosdb__BacklogConfirmJobsContainer: 'BacklogConfirmJobs'
+    cosmosdb__ParentMergeJobsContainer: 'ParentMergeJobs'
+    cosmosdb__ParentMergeBackupsContainer: 'ParentMergeBackups'
     cosmosdb__DiscoveryIdentityHoldsContainer: 'DiscoveryIdentityHolds'
     cosmosdb__StagedSubmissionsContainer: 'StagedSubmissions'
     cosmosdb__StagedSubmissionClaimsContainer: 'StagedSubmissionClaims'
@@ -424,11 +457,11 @@ var pushSubscriptions= {
     pushSubscriptions__Subject: 'mailto:vapid@cultpodcasts.com'
 }
 
-// Push to admin subscribers when a new AI discovery review arrives (#1777). ON in production (#1783). The Api host reads Enabled; the Discovery host reads OverdueEnabled (off). To turn off set 'false' (code default is off).
+// Push to admin subscribers when a new AI discovery review arrives (#1777). ON in production (#1783). The Api host reads Enabled; the Discovery host reads OverdueEnabled. To turn off set 'false' (code default is off).
 var discoveryReviewNotifications= {
     discoveryReviewNotifications__Enabled: 'true'
-    // Overdue-review sweep (#1782, Discovery host) has its OWN switch: Enabled above never turns it on. Switch on after review: 'true'.
-    discoveryReviewNotifications__OverdueEnabled: 'false'
+    // Overdue-review sweep (#1782, Discovery host) has its OWN switch: Enabled above never turns it on. ON in production (#1777).
+    discoveryReviewNotifications__OverdueEnabled: 'true'
 }
 
 var reddit= {
@@ -515,7 +548,8 @@ var twitter= {
     twitter__AuthMode: twitterAuthMode
     twitter__OAuth2ClientId: twitterOAuth2ClientId
     twitter__OAuth2ClientSecret: twitterOAuth2ClientSecret
-    twitter__MaxPosts: 2
+    twitter__MaxPosts: 1
+    twitter__DailyBudgetDollars: '1.00'
     twitter__MaxFailures: 5
 }
 
@@ -631,6 +665,7 @@ var entra= {
 
 var apiSettings= union(
     coreSettings,
+    apiMemoryProbe,
     auth0,
     d1Search,
     entra,
@@ -914,6 +949,49 @@ resource indexerHourlyAppRequestsMissAlert 'Microsoft.Insights/scheduledQueryRul
       ]
       customProperties: {
         category: 'HourlyAppRequestsMiss'
+      }
+    }
+  }
+}
+
+// The daily cap stops billable ingestion until the workspace's reset hour. The over-quota record is still written, so
+// this rule can see it (#2125). One email per stop: the record leaves the window after an hour, the mute covers repeats,
+// and there is no "resolved" message, because the rule going quiet does not mean logging has resumed.
+resource dailyCapReachedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts) {
+  name: 'functions-daily-cap-alert-${suffix}'
+  location: location
+  properties: {
+    displayName: 'Logging stopped: daily cap reached'
+    description: 'The Log Analytics workspace reached its daily cap. No logs are collected until the workspace reset hour, and the other log alerts cannot fire until then.'
+    enabled: true
+    scopes: [
+      logAnalyticsWorkspace.id
+    ]
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT1H'
+    severity: 2
+    autoMitigate: false
+    muteActionsDuration: 'PT6H'
+    criteria: {
+      allOf: [
+        {
+          query: '_LogOperation | where Category =~ "Ingestion" | where Detail contains "OverQuota"'
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        monitoringActionGroup.id
+      ]
+      customProperties: {
+        category: 'DailyCapReached'
       }
     }
   }

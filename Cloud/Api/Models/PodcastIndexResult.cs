@@ -23,13 +23,11 @@ public enum PodcastIndexStatus
 /// <summary>
 /// Command input for <c>POST podcast/index/{name}/backlog</c>. When <paramref name="RequirePreview"/> is true,
 /// the confirm expects a live preview hand-off and returns <see cref="PodcastIndexStatus.PreviewExpired"/> rather
-/// than falling back to a slow full catalogue walk (#1656). <paramref name="PreferRespondAsync"/> is the
-/// <c>Prefer: respond-async</c> header (#1842): the caller wants the 202 job and never the TEMPORARY inline path.
+/// than falling back to a slow full catalogue walk (#1656).
 /// </summary>
 public sealed record PodcastBacklogIndexRequest(
     string PodcastName,
-    bool RequirePreview = false,
-    bool PreferRespondAsync = false);
+    bool RequirePreview = false);
 
 public record PodcastIndexResult(
     PodcastIndexStatus Status,

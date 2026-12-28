@@ -111,17 +111,15 @@ public class Tweeter(
     /// </summary>
     private int NonHeroDailyCap()
     {
-        var cap = _options.DailyUrlPostCap;
         var reserve = _options.HeroReserveSlots;
         if (reserve < 0)
         {
             logger.LogWarning(
                 "{Prefix}: HeroReserveSlots is {HeroReserveSlots}, which is negative; treating it as 0 (no hero reserve).",
                 BudgetLogPrefix, reserve);
-            return cap;
         }
 
-        return Math.Max(0, cap - reserve);
+        return XPostDailyCaps.NonHero(_options);
     }
 
     private async Task<IReadOnlySet<Guid>> ReadHeroEpisodeIds()
@@ -206,7 +204,8 @@ public class Tweeter(
         {
             // A non-hero stopped at the reserve line (or the day is full): the rest of the ranked list is non-hero too,
             // because heroes rank first, so the run stops. The item stays untweeted and carries over (D4).
-            logger.LogInformation(
+            // Warning: the hosts filter this category below Warning, and this also stands for a full day.
+            logger.LogWarning(
                 "{Prefix}: non-hero limit of {NonHeroCap} URL posts reached for UTC day {UtcDay} ({HeroReserveSlots} of {DailyUrlPostCap} slots are reserved for heroes); stopping tweet run. {ContentKind} with id '{EpisodeId}' is left untweeted and retried when the budget allows.",
                 BudgetLogPrefix, dailyCap, utcDay.ToString("yyyy-MM-dd"), _options.HeroReserveSlots,
                 _options.DailyUrlPostCap, podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id);

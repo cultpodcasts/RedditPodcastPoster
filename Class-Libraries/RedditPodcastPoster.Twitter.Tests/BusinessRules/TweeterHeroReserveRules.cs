@@ -112,12 +112,11 @@ public class TweeterHeroReserveRules
         var expected = new[] { items[11] }.Concat(items.Take(9)).ToArray();
         _posted.Should().Equal(expected);
         _capsRequested.Should().OnlyContain(cap => cap == 10);
-        VerifyLog(LogLevel.Information, Tweeter.BudgetLogPrefix, Times.Never());
         VerifyLog(LogLevel.Warning, Tweeter.BudgetLogPrefix, Times.Never());
     }
 
     [Fact(DisplayName =
-        "When K is 3 and 7 slots are already spent, then a non-hero is refused at the reserve line and logged at Information with the 'X post budget' prefix, and the run stops with the item left untweeted, because the last K slots are for heroes only.")]
+        "When K is 3 and 7 slots are already spent, then a non-hero is refused at the reserve line and logged as a Warning with the 'X post budget' prefix, so the hosts keep it, and the run stops with the item left untweeted, because the last K slots are for heroes only.")]
     public async Task non_hero_is_blocked_at_the_reserve_line()
     {
         // Arrange
@@ -133,7 +132,7 @@ public class TweeterHeroReserveRules
         // Assert
         _posted.Should().BeEmpty();
         _capsRequested.Should().Equal(7);
-        VerifyLog(LogLevel.Information, Tweeter.BudgetLogPrefix, Times.Once());
+        VerifyLog(LogLevel.Warning, Tweeter.BudgetLogPrefix, Times.Once());
     }
 
     [Fact(DisplayName =
@@ -194,7 +193,7 @@ public class TweeterHeroReserveRules
 
         // Assert
         _posted.Should().Equal(hero);
-        VerifyLog(LogLevel.Information, Tweeter.BudgetLogPrefix, Times.Once());
+        VerifyLog(LogLevel.Warning, Tweeter.BudgetLogPrefix, Times.Once());
     }
 
     [Fact(DisplayName =

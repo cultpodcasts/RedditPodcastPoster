@@ -15,6 +15,12 @@ public interface IXDailyPostSpendStore
     Task<bool> TryReserveAsync(DateOnly utcDay, int cap, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The posts counted for <paramref name="utcDay"/>, changing nothing. 0 when nothing is stored or the stored day is
+    /// earlier; <see cref="int.MaxValue"/> when the stored day is later (a reservation would be refused).
+    /// </summary>
+    Task<int> GetPostsAsync(DateOnly utcDay, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gives back a slot taken by <see cref="TryReserveAsync"/> for a post that did not go out. Does nothing when
     /// the stored day is not <paramref name="utcDay"/> or the count is already zero.
     /// </summary>

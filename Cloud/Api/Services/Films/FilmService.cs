@@ -139,6 +139,7 @@ public class FilmService(
                 BlueskyPostDeleted = await socialRetraction.RemoveBlueskyPost(postStatus, saved, target)
             };
             outcome.RecordTweet(await socialRetraction.RemoveTweet(postStatus, saved, target));
+            outcome.RecordUnchanged(persisted.FieldsUnchanged);
             if (outcome.TweetDeleted == true || outcome.BlueskyPostDeleted == true)
             {
                 var cleared = await filmRepository.Update(saved.Id, stored =>
@@ -350,7 +351,7 @@ public class FilmService(
     /// <summary>
     /// The film this replace wrote, or a result and no film when the edit was not saved.
     /// </summary>
-    private readonly record struct FilmPersist(FilmUpdateResult Result, Film? Film);
+    private readonly record struct FilmPersist(FilmUpdateResult Result, Film? Film, bool FieldsUnchanged = false);
 
     /// <summary>
     /// Re-reads the film and applies this request onto that instance, then replaces it with that instance's ETag.
@@ -424,6 +425,7 @@ public class FilmService(
                 return new FilmPersist(new FilmUpdateResult(FilmUpdateStatus.Conflict, heldYouTube), null);
             }
 
+            var before = EditSnapshot.Of(latest.Film);
             if (!TryApply(latest.Film, change, out _, out var applyError))
             {
                 return new FilmPersist(new FilmUpdateResult(FilmUpdateStatus.BadRequest, applyError), null);
@@ -434,9 +436,11 @@ public class FilmService(
                 IdentityMetadataFill.Fill(latest.Film, metadata, skip, refillEmptyAlternativeTitles);
             }
 
+            var fieldsUnchanged = before == EditSnapshot.Of(latest.Film);
             if (await filmRepository.TryReplace(latest.Film, latest.ETag))
             {
-                return new FilmPersist(new FilmUpdateResult(FilmUpdateStatus.Accepted), latest.Film);
+                return new FilmPersist(
+                    new FilmUpdateResult(FilmUpdateStatus.Accepted), latest.Film, fieldsUnchanged);
             }
         }
 

@@ -263,7 +263,7 @@ test('workflow: dotnet.yml skips the coverage gate step only when skip_coverage 
 });
 
 test('workflow: gate waits for detect and accepts a skipped build only when skip_heavy=true', () => {
-  assert.match(code, /needs: \[ detect, build, actionlint, bicep \]/);
+  assert.match(code, /needs: \[ detect, build, actionlint, bicep, scripts \]/);
   assert.match(code, /SKIP_HEAVY: \$\{\{ needs\.detect\.outputs\.skip_heavy \}\}/);
   assert.match(code, /DETECT_RESULT: \$\{\{ needs\.detect\.result \}\}/);
   // The verdict logic is unit tested in pr-gate-verdict.test.cjs; the workflow must call it, not re-implement it.
@@ -380,7 +380,36 @@ test('workflow: detect may read pull requests (file list) and nothing else is ad
 
 // Drift guard: any C# test that reads a repo file from disk must be on the deny side, or a PR that
 // only edits that file would skip the build that checks it.
-test('drift: every Infrastructure / docs file a C# test source reads from disk is not skippable', () => {
+// Repo-relative paths a C# source names, in either form: "docs", "x.md" or "docs/x.md", for every
+// root that holds skippable files, plus root markdown files.
+const ROOTS = '(?:Infrastructure|docs|\\.cursor|\\.github)';
+function pathsReadByCSharp(text) {
+  const found = new Set();
+  for (const m of text.matchAll(new RegExp(`"(${ROOTS})"((?:\\s*,\\s*"[^"\\\\]+")+)`, 'g'))) {
+    found.add([m[1], ...[...m[2].matchAll(/"([^"]+)"/g)].map((p) => p[1])].join('/'));
+  }
+  for (const m of text.matchAll(new RegExp(`"(${ROOTS}/[^"\\s*]+\\.[A-Za-z0-9]+)"`, 'g'))) found.add(m[1]);
+  // A root markdown file: the only segment after a root variable, or a bare File.Read* argument.
+  for (const m of text.matchAll(/(?:Path\.(?:Combine|Join)\(\s*[A-Za-z_]\w*\s*,\s*|File\.ReadAll\w+\(\s*)"([A-Za-z0-9_-]+\.md)"/g)) found.add(m[1]);
+  return [...found];
+}
+
+test('drift: the scan sees pair, multi-segment, slash-joined and root markdown reads', () => {
+  const source = [
+    'Path.Combine(root, "docs", "a.md")',
+    'Path.Combine(root, ".cursor", "rules", "b.mdc")',
+    'File.ReadAllText("docs/c/d.md")',
+    'File.ReadAllText(".github/workflows/e.yml")',
+    'Path.Combine(root, "AGENTS.md")',
+    'var url = "https://example.test/docs/page.html"; var note = "see docs/f.md for detail";',
+  ].join(';\n');
+  assert.deepEqual(pathsReadByCSharp(source).sort(),
+    ['.cursor/rules/b.mdc', '.github/workflows/e.yml', 'AGENTS.md', 'docs/a.md', 'docs/c/d.md']);
+});
+
+// Drift guard: any C# test that reads a repo file from disk must be on the deny side, or a PR that
+// only edits that file would skip the build that checks it.
+test('drift: every allow-listed file a C# test source reads from disk is not skippable', () => {
   const root = path.join(__dirname, '..', '..');
   const found = new Set();
   const walkDir = (dir) => {
@@ -389,12 +418,20 @@ test('drift: every Infrastructure / docs file a C# test source reads from disk i
       const full = path.join(dir, e.name);
       if (e.isDirectory()) walkDir(full);
       else if (e.name.endsWith('.cs') && /Tests/.test(path.relative(root, full))) {
-        const text = fs.readFileSync(full, 'utf8');
-        for (const m of text.matchAll(/"(Infrastructure|docs)"\s*,\s*"([^"]+)"/g)) found.add(`${m[1]}/${m[2]}`);
+        // Only paths that exist: test data also names made-up files.
+        for (const p of pathsReadByCSharp(fs.readFileSync(full, 'utf8'))) if (fs.existsSync(path.join(root, p))) found.add(p);
       }
     }
   };
   walkDir(root);
   for (const p of found) assert.equal(d.isPrNonBuildPath(p), false, `${p} is read by C# but is skippable`);
   assert.ok(found.has('Infrastructure/functions.bicep') && found.has('Infrastructure/cosmos-db.bicep'), 'scan found the known readers');
+});
+
+const prGateVerdict = require('./pr-gate-verdict.cjs');
+
+test('workflow: the script tests run in the required gate, on every PR', () => {
+  assert.match(code, /^  scripts:\s*\n    runs-on:[\s\S]*?run: node --test '\.github\/scripts\/\*\.test\.cjs'/m);
+  assert.match(code, /^  gate:\s*\n    if: always\(\)\s*\n    needs: \[ detect, build, actionlint, bicep, scripts \]/m);
+  assert.ok(prGateVerdict.REQUIRED_JOBS.includes('scripts'));
 });

@@ -17,6 +17,7 @@ public class PodcastKindTransferEnqueueService(
     IParentKindTransferLockStore lockStore,
     IParentKindTransferJobStore jobStore,
     IPodcastKindTransferQueue queue,
+    IParentMergeLockStore mergeLocks,
     TimeProvider timeProvider,
     ILogger<PodcastKindTransferEnqueueService> logger) : IPodcastKindTransferEnqueueService
 {
@@ -41,24 +42,18 @@ public class PodcastKindTransferEnqueueService(
         cancellationToken.ThrowIfCancellationRequested();
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var marker = await lockStore.TryGet(podcastId);
-        if (marker is not null && now - marker.LastAliveUtc < PodcastKindTransferService.LockStaleAfter)
+        // Refuse a second POST while one is queued or running. A stuck job older than the lock window, or an absent one
+        // (never written, or expired by its Cosmos TTL), lets the enqueue proceed.
+        if (await PodcastKindTransferInProgress.Find(lockStore, jobStore, podcastId, now) is { } running)
         {
             return new PodcastKindTransferEnqueueResult(
-                PodcastKindTransferEnqueueStatus.AlreadyRunning, podcastId, marker.TargetKind);
+                PodcastKindTransferEnqueueStatus.AlreadyRunning, podcastId, running.TargetKind, running.EnqueuedUtc);
         }
 
-        // Refuse a second POST while a fresh Queued job is waiting. A Queued job older than the
-        // transfer lock window never reached the worker (the host poisoned the message). Stuck
-        // Running with no fresh lock is the same recovery: curators can re-enqueue. An absent job (never written,
-        // or expired by its Cosmos TTL) is no queued job, so the enqueue proceeds.
-        var existingJob = await jobStore.Get(podcastId);
-        if (existingJob is { Phase: ParentKindTransferJobPhase.Queued } &&
-            now - existingJob.EnqueuedUtc < PodcastKindTransferService.LockStaleAfter)
+        if (await PodcastMergeClaim.IsHeld(mergeLocks, podcastId, now))
         {
             return new PodcastKindTransferEnqueueResult(
-                PodcastKindTransferEnqueueStatus.AlreadyRunning, podcastId, existingJob.TargetKind,
-                existingJob.EnqueuedUtc);
+                PodcastKindTransferEnqueueStatus.AlreadyRunning, podcastId, targetKind);
         }
 
         var job = new ParentKindTransferJob

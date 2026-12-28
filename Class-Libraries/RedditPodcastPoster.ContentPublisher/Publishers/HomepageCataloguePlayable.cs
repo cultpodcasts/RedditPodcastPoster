@@ -22,6 +22,9 @@ public sealed record HomepageCataloguePlayable
     public string Title { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
     public DateTime Release { get; init; }
+
+    /// <summary>News report only: true when <see cref="Release"/> is only a year (#2024); otherwise null.</summary>
+    public bool? ReleaseYearOnly { get; init; }
     public TimeSpan Length { get; init; }
     public Dictionary<string, ServiceLink>? Services { get; init; }
     public EpisodeIds? Ids { get; init; }

@@ -296,7 +296,8 @@ public class CatalogueParentSubmitter(
         target.Description = merged.Description;
         target.Length = merged.Length;
         target.Explicit = merged.Explicit;
-        target.SetRelease(merged.Release);
+        target.SetEnrichedRelease(merged.Release);
+
         target.Services = ServiceLinkMap.CloneWithoutNulls(merged.Services);
         if (target is ICatalogueYouTubeItem catalogueYouTube)
         {

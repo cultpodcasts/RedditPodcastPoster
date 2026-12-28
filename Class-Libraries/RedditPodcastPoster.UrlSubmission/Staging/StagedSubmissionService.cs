@@ -1,3 +1,6 @@
+using RedditPodcastPoster.PodcastServices.Spotify;
+using RedditPodcastPoster.UrlSubmission.Exceptions;
+using RedditPodcastPoster.PodcastServices.Abstractions.Exceptions;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -23,7 +26,7 @@ namespace RedditPodcastPoster.UrlSubmission.Staging;
 /// removed results have no plan and stay immediate.
 /// </para>
 /// </summary>
-public sealed class StagedSubmissionService(
+public sealed partial class StagedSubmissionService(
     IStagedSubmissionRepository repository,
     IUrlSubmitter urlSubmitter,
     IUrlCategoriser urlCategoriser,
@@ -32,8 +35,23 @@ public sealed class StagedSubmissionService(
     ITvShowRepository tvShows,
     INewsOrganisationRepository newsOrganisations,
     IStagedSubmissionClaimStore claimStore,
+    IUrlMembershipLookup urlMembershipLookup,
     IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
 {
+    private const string NothingToStageMessage =
+        "This link could not be staged: nothing was found to add. Submit it as a curator to see why.";
+
+    public Task<StageOutcome> StagePromoted(
+        Uri url,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default) =>
+        options.Value.Enabled
+            ? StageCore(url, [url], StagedSubmissionSource.SignedOutQueue, null, submitter, indexingContext,
+                submitOptions, cancellationToken)
+            : Task.FromResult(new StageOutcome(StageOutcomeKind.Disabled));
+
     public Task<StageOutcome> Stage(
         Uri url,
         StagedSubmissionSubmitter submitter,
@@ -62,6 +80,14 @@ public sealed class StagedSubmissionService(
             indexingContext, submitOptions, cancellationToken);
     }
 
+    /// <summary>A supervised curator's submit that cannot be staged: nothing is written (#2021).</summary>
+    public const string SupervisedNotStagedMessage =
+        "Nothing was submitted: this link is already in the catalogue or would change it, and a supervised curator cannot.";
+
+    /// <summary>A supervised curator's link that only a full curator can submit.</summary>
+    public const string SupervisedNeedsCuratorMessage =
+        "Nothing was submitted: a curator must submit this link.";
+
     private async Task<StageOutcome> StageCore(
         Uri url,
         IReadOnlyList<Uri> allUrls,
@@ -70,15 +96,22 @@ public sealed class StagedSubmissionService(
         StagedSubmissionSubmitter submitter,
         IndexingContext indexingContext,
         SubmitOptions submitOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PromoteTrace? trace = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(submitter);
         ArgumentNullException.ThrowIfNull(submitOptions);
 
+        // #2021: a supervised curator's website submit never runs the persisting submit. A discovery stage is left as
+        // it is: with a supervised submitter it only runs when a supervisor applies their submission.
+        var mayNotPersist = submitter.Supervised && source == StagedSubmissionSource.Website;
+
         if (!options.Value.Enabled)
         {
-            return StageOutcome.Immediate(await urlSubmitter.Submit(url, indexingContext, submitOptions));
+            return mayNotPersist
+                ? StageOutcome.Rejected(SupervisedNotStagedMessage)
+                : StageOutcome.Immediate(await urlSubmitter.Submit(url, indexingContext, submitOptions));
         }
 
         if (BbcNewsSubmitRejection.Applies(url))
@@ -98,24 +131,68 @@ public sealed class StagedSubmissionService(
             }
         }
 
-        if (existing != null)
+        // A preview looks past an existing item or a stored link, so it can still say what the link is.
+        if (existing != null && trace != null)
+        {
+            trace.Existing = existing;
+        }
+        else if (existing != null)
         {
             return string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
                 ? StageOutcome.AlreadyStaged(existing.Id, existing.Guess)
                 : StageOutcome.ByOther(existing.Id, existing.Guess);
         }
 
+        // A promote only ever creates a pending item (#2019), so it stops at anything the catalogue already stores.
+        var promoting = source == StagedSubmissionSource.SignedOutQueue;
+        if (promoting)
+        {
+            // A promote and its preview write nothing to the catalogue, so lookups must not repair stored rows.
+            indexingContext = indexingContext with { SaveNothing = true };
+        }
+
+        if (promoting && await urlMembershipLookup.IsStored(url, cancellationToken))
+        {
+            if (trace == null)
+            {
+                return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
+            }
+
+            trace.Stored = true;
+        }
+
         // Route and categorise once for an owner-routed submit (#1697). Only that submit takes its podcast from the
         // owner route, so only that case passes the route on; every other submit routes and categorises in the submitter.
         var ownerRouted = IsOwnerRouted(submitOptions);
-        var route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
-        var categorised = await urlCategoriser.Categorise(
-            ownerRouted ? route.Podcast : null,
-            url,
-            indexingContext,
-            submitOptions.MatchOtherServices,
-            submitOptions.PrefetchedMeta,
-            forceMetaExtract: submitOptions.RefreshMeta);
+        EpisodeUrlRoute route;
+        CategorisedItem categorised;
+        try
+        {
+            route = await episodeUrlRouter.RouteByOwner(url, indexingContext);
+            categorised = await urlCategoriser.Categorise(
+                ownerRouted ? route.Podcast : null,
+                url,
+                indexingContext,
+                submitOptions.MatchOtherServices,
+                submitOptions.PrefetchedMeta,
+                forceMetaExtract: submitOptions.RefreshMeta);
+        }
+        // A promoted link nobody can ever resolve is an answer, not a failure (#2066). Anything that might pass
+        // on a retry is left to fail.
+        catch (Exception ex) when (promoting && (ex is IUnresolvableLink ||
+                                   ex is EpisodeNotFoundException && SpotifyPodcastServiceMatcher.IsMatch(url)))
+        {
+            return StageOutcome.Rejected(ex is IUnresolvableLink link
+                ? link.UserMessage
+                : "Spotify has no episode at this link. It may have been removed.");
+        }
+
+        if (trace != null)
+        {
+            trace.Route = route;
+            trace.Categorised = categorised;
+        }
+
         var precomputed = ownerRouted
             ? new SubmitPrecomputed(
                 url,
@@ -126,6 +203,12 @@ public sealed class StagedSubmissionService(
                 route,
                 categorised)
             : null;
+        if (promoting && categorised.MatchingEpisode != null && trace == null)
+        {
+            // Before the gates: a language hold would otherwise stage an episode that is already stored.
+            return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
+        }
+
         var signals = SubmitContentClassifier.FromSubmission(url, categorised);
         var resolved = categorised.ResolvedNonPodcastServiceItem;
 
@@ -153,6 +236,11 @@ public sealed class StagedSubmissionService(
             url,
             indexingContext,
             submitOptions with { PlanOnly = true, Precomputed = precomputed });
+        if (trace != null)
+        {
+            trace.Planned = planned;
+        }
+
         if (planned.Rejected)
         {
             return StageOutcome.Rejected(planned.RejectionMessage);
@@ -160,7 +248,49 @@ public sealed class StagedSubmissionService(
 
         var hasPlan = planned.Plan is { IsEmpty: false };
         var hasGateHold = planned.LanguageHold != null || planned.IdentityHold != null;
-        if (!hasPlan && !hasGateHold)
+        if (mayNotPersist && planned.RequiresCurator)
+        {
+            return StageOutcome.Rejected(SupervisedNeedsCuratorMessage);
+        }
+
+        if (promoting || mayNotPersist)
+        {
+            // An enrich has a plan but changes a stored item, so the result state decides, not the plan.
+            var stored = planned;
+            if (planned.LanguageHold != null)
+            {
+                // A TV show or news parent gates the language before it matches its stored items, so look again without
+                // the gate (still plan-only) to see whether the link matches one on another platform.
+                stored = await urlSubmitter.Submit(
+                    url,
+                    indexingContext,
+                    submitOptions with { PlanOnly = true, Precomputed = precomputed, EnforceLanguageGate = false });
+            }
+
+            if (stored.EpisodeResult is SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists
+                || stored.PodcastResult == SubmitResultState.PodcastRemoved)
+            {
+                return promoting
+                    ? new StageOutcome(StageOutcomeKind.AlreadyInCatalogue)
+                    : StageOutcome.Rejected(SupervisedNotStagedMessage);
+            }
+
+            // No new item and no question to answer (a swallowed lookup error, or one that needs a curator): never
+            // reported as in the catalogue, so the queue row is kept.
+            if (!hasGateHold && (!hasPlan || planned.EpisodeResult != SubmitResultState.Created))
+            {
+                if (promoting)
+                {
+                    return StageOutcome.Rejected(NothingToStageMessage);
+                }
+
+                if (!hasPlan)
+                {
+                    return StageOutcome.Rejected(SupervisedNotStagedMessage);
+                }
+            }
+        }
+        else if (!hasPlan && !hasGateHold)
         {
             // Enrich, already-exists or removed: no plan, so the persisting submit runs as today.
             return StageOutcome.Immediate(await urlSubmitter.Submit(
@@ -183,11 +313,21 @@ public sealed class StagedSubmissionService(
             ProposedParent = proposedParent is null ? null : ToParent(proposedParent),
             Owner = ToOwner(route.Owner)
         };
+        if (trace != null)
+        {
+            // A preview stops here: everything a promote decides is decided, and nothing has been written.
+            trace.WouldStage = submission;
+            return StageOutcome.Staged(submission.Id, submission.Guess);
+        }
+
         // Atomic against a concurrent stage of the same link (#1698): claim every normalised URL with a conditional
         // create, then look again. A call that lost the claim, or finds an active item now, returns that item.
         if (!await claimStore.TryClaim(normalisedUrls, submission.Id, cancellationToken))
         {
-            return await ExistingOrBusy(normalisedUrls, submitter, cancellationToken);
+            var outcome = await ExistingOrBusy(normalisedUrls, submitter, cancellationToken);
+            return promoting && outcome.Kind == StageOutcomeKind.Rejected
+                ? new StageOutcome(StageOutcomeKind.Busy, RejectionMessage: outcome.RejectionMessage)
+                : outcome;
         }
 
         try

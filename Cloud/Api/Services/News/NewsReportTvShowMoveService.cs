@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using Api.Models;
 using Api.Services.Catalogue;
 using Api.Services.Episodes;
@@ -41,6 +42,7 @@ public class NewsReportTvShowMoveService(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     ICatalogueIdentityEnricher identityEnricher,
     IFileKeyAllocator fileKeyAllocator,
@@ -84,6 +86,12 @@ public class NewsReportTvShowMoveService(
             if (report.Removed)
             {
                 return TvShowMoveTarget.BadRequest("A removed news report cannot be moved to a TV show");
+            }
+
+            if (existing is null && report.Release?.Precision == CatalogueReleasePrecision.Year)
+            {
+                return TvShowMoveTarget.BadRequest(
+                    "A TV episode needs a full release date: give the news report one before moving it to a TV show");
             }
 
             if (existing is not null && !TvShowMoveTarget.Targets(request, existing, existingShow))
@@ -142,6 +150,7 @@ public class NewsReportTvShowMoveService(
 
             // Same document shape as the TV episode PATCH and the tv-show-episode pull indexer, so the next pull run
             // does not rewrite it.
+            await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(MoveAsync), [D1SearchDocuments.For(tvEpisode)]);
             if (!await searchSwap.UploadAsync([CataloguePlayableSearchDocument.For(tvEpisode)], cancellationToken))
             {
                 logger.LogError(

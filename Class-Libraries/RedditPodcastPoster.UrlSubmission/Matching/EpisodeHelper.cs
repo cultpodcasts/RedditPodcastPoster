@@ -305,7 +305,7 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
     /// #1888: a submitted Spotify or Apple item published long after the stored YouTube-only episode of the same
     /// recording. The reverse of <see cref="IsLateYouTubeUploadMatch"/>; the release windows cannot hold, so an equal
     /// title stem (leading ordinal and case ignored) and a tight duration decide (<see cref="RepublishedAudioMatch"/>;
-    /// URL submit only, the indexer deliberately does not use it, #1889). Only an audio authority against a stored
+    /// the indexer uses the same definition, #1889). Only an audio authority against a stored
     /// episode that holds YouTube and lacks that platform qualifies (<see cref="IsYouTubeAudioPair"/>), and a podcast
     /// episode-match regex that says the numbers differ wins, as in <see cref="IsLateYouTubeUploadMatch"/>.
     /// </summary>

@@ -29,6 +29,8 @@ public class DiscoverySubmissionsController(
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
+    protected override LogLevel RequestLineLevel => LogLevel.Debug;
+
     private const string Route = "DiscoverySubmissions";
     private const string ItemRoute = Route + "/{submissionId:guid}";
 

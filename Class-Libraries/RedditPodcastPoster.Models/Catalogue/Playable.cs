@@ -226,9 +226,30 @@ public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IP
     [JsonPropertyOrder(160)]
     public string[]? Guests { get; set; }
 
+    /// <summary>
+    /// The history of changes (#1937). Empty until a writer exists, omitted from the document while null, and never
+    /// published.
+    /// </summary>
+    [JsonPropertyName("auditLog")]
+    [JsonPropertyOrder(900)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AuditRecord>? AuditLog { get; set; }
+
     public bool IsRemoved() => Removed == true;
 
     public void SetRelease(CatalogueRelease? release) => Release = release;
+
+    /// <summary>
+    /// The release an enrichment found. A year-only release is a curator's statement that the day is unknown, so an
+    /// upload time never fills it (#2024).
+    /// </summary>
+    public void SetEnrichedRelease(CatalogueRelease? release)
+    {
+        if (Release?.Precision != CatalogueReleasePrecision.Year)
+        {
+            Release = release;
+        }
+    }
 
     public void ClearBlueskyPostState()
     {

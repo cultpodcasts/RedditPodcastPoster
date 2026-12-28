@@ -12,9 +12,17 @@ public class CatalogueIdentityLookupRequest
     [JsonPropertyName("kind")]
     public required string Kind { get; set; }
 
-    /// <summary>Film / TV show name, or episode title.</summary>
+    /// <summary>Film / TV show name, or episode title. Required, except for a film looked up by id.</summary>
     [JsonPropertyName("title")]
-    public required string Title { get; set; }
+    public string? Title { get; set; }
+
+    /// <summary>Film only: look the title up by this IMDb title id. Send this or <see cref="TmdbId"/>, not both.</summary>
+    [JsonPropertyName("imdbId")]
+    public string? ImdbId { get; set; }
+
+    /// <summary>Film only: look the title up by this TMDB movie id.</summary>
+    [JsonPropertyName("tmdbId")]
+    public int? TmdbId { get; set; }
 
     /// <summary>
     /// Optional film year from the release field. Narrows ambiguous TMDB hits;

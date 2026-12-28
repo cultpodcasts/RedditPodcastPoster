@@ -40,20 +40,22 @@ $settings = @(
     'OTEL_TRACES_SAMPLER=microsoft.fixed_percentage'
     'OTEL_TRACES_SAMPLER_ARG=0.25'
     'APPLICATIONINSIGHTS_SAMPLING_PERCENTAGE=25'
-    'memoryProbe__Enabled=false'
 )
 
 Write-Host "Azure subscription: $account"
 Write-Host "Resource group: $ResourceGroup"
-Write-Host "Applying $($settings.Count) telemetry app settings to each function app..."
+Write-Host "Applying $($settings.Count + 1) telemetry app settings to each function app..."
 
 foreach ($app in $FunctionApps) {
     Write-Host "`n=== $app ==="
+    # RPP #1949: the probe is on for the api app only.
+    $memoryProbeEnabled = if ($app -like 'api-*') { 'true' } else { 'false' }
+    $appSettings = $settings + "memoryProbe__Enabled=$memoryProbeEnabled"
     if ($PSCmdlet.ShouldProcess($app, 'Apply telemetry app settings')) {
         az functionapp config appsettings set `
             --resource-group $ResourceGroup `
             --name $app `
-            --settings $settings `
+            --settings $appSettings `
             -o none
         if ($LASTEXITCODE -ne 0) {
             throw "Failed to update app settings for '$app' (exit code $LASTEXITCODE)."

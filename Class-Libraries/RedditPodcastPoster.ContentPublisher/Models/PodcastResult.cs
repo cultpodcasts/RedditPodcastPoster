@@ -28,6 +28,9 @@ public class PodcastResult
     [JsonPropertyName("release")]
     public DateTime Release { get; set; }
 
+    /// <summary>News report only: the release is only a year (#2024).</summary>
+    public bool? ReleaseYearOnly { get; set; }
+
     [JsonPropertyName("ids")]
     public EpisodeIds? Ids { get; set; }
 

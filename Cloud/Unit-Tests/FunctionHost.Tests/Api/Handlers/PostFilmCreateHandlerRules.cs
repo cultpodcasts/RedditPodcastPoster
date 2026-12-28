@@ -1,3 +1,4 @@
+using System.Net;
 using Api.Dtos;
 using Api.Handlers;
 using Api.Handlers.Films;
@@ -138,6 +139,23 @@ public class PostFilmCreateHandlerRules
 
         // Assert
         _ctx.Verify(x => x.NotFound(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "PostFilmCreateHandler: when TMDB could not be read, then Handle responds 503 with retryable true, because nothing was written and the same request can be sent again (#2118).")]
+    public async Task tmdb_unavailable_returns_503_retryable()
+    {
+        // Arrange
+        var error = _fixture.CreateTitle();
+
+        // Act
+        await Handle(new FilmCreateResult(FilmCreateStatus.IdentityUnavailable, Error: error) { Retryable = true });
+
+        // Assert
+        _ctx.Verify(x => x.Json(
+            HttpStatusCode.ServiceUnavailable,
+            It.Is<FilmCreateResponse>(r => r.Error == error && r.Retryable == true),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact(DisplayName =

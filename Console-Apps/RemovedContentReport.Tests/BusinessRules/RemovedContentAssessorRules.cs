@@ -31,6 +31,22 @@ public class RemovedContentAssessorRules
 
     private EpisodeSignals StillOnYouTube() => Episode([Upload(YouTubeUploadState.Available)]);
 
+    [Fact(DisplayName =
+        "A gone YouTube video is only partially unavailable when the item also holds a link on another service, " +
+        "because that service is not checked and may still play it.")]
+    public void a_link_on_another_service_is_held_and_unchecked()
+    {
+        // Arrange
+        var episode = GoneOnYouTube() with { OtherServices = [_fixture.Create<string>()] };
+
+        // Act
+        var assessment = Single(RemovedContentAssessor.Assess([episode]));
+
+        // Assert
+        assessment.Verdict.Should().Be(RemovalVerdict.PartiallyUnavailable);
+        assessment.Evidence.Should().Contain(e => e.Signal == episode.OtherServices![0]);
+    }
+
     private static EpisodeAssessment Single(SeriesAssessment series) => series.Episodes.Should().ContainSingle().Subject;
 
     [Fact(DisplayName =

@@ -67,6 +67,18 @@ public class TwitterOptionsValidator : IValidateOptions<TwitterOptions>
                 $"(config key: {TwitterOptions.SectionName}__{nameof(TwitterOptions.DailyBudgetDollars)}).");
         }
 
+        // Each limit alone lets a mistyped price (0.02 for 0.20) multiply the posts a day, each billed at the real one.
+        if (options.DailyBudgetDollars is >= 0 and <= TwitterOptions.DailyBudgetDollarsLimit &&
+            options.UrlPostCostDollars > 0 &&
+            options.DailyBudgetDollars / options.UrlPostCostDollars >= TwitterOptions.DailyUrlPostCapLimit + 1)
+        {
+            failures.Add(
+                $"{nameof(TwitterOptions)}.{nameof(TwitterOptions.DailyBudgetDollars)} / " +
+                $"{nameof(TwitterOptions.UrlPostCostDollars)} must allow at most {TwitterOptions.DailyUrlPostCapLimit} " +
+                $"URL posts a day (config keys: {TwitterOptions.SectionName}__{nameof(TwitterOptions.DailyBudgetDollars)}, " +
+                $"{TwitterOptions.SectionName}__{nameof(TwitterOptions.UrlPostCostDollars)}).");
+        }
+
         if (options.ApiBaseAddress is not { IsAbsoluteUri: true })
         {
             failures.Add(

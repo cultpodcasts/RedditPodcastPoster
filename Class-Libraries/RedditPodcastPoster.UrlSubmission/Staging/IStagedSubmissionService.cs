@@ -32,6 +32,30 @@ public interface IStagedSubmissionService
         SubmitOptions submitOptions,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Promotes one signed-out queue URL (#2019): the same plan, guess and gates as <see cref="Stage"/>, with
+    /// <c>source: SignedOutQueue</c>. It never runs the persisting submit: a link already in the catalogue, including one
+    /// a submit would enrich, is <see cref="StageOutcomeKind.AlreadyInCatalogue"/>. With the flag off it is
+    /// <see cref="StageOutcomeKind.Disabled"/> and nothing is called.
+    /// </summary>
+    Task<StageOutcome> StagePromoted(
+        Uri url,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What <see cref="StagePromoted"/> would do with this URL, and what the link is (#2172). The same checks, plan-only:
+    /// it writes nothing. A link whose details cannot be read says so; it never throws for one.
+    /// </summary>
+    Task<PromotePreview> PreviewPromoted(
+        Uri url,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default);
+
     Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default);
 
     /// <param name="state">When set, only items in this state.</param>
@@ -65,7 +89,16 @@ public enum StageOutcomeKind
     Immediate,
 
     /// <summary>Rejected on the stage path (BBC news page, Netflix series hub, or a rejecting guess). Nothing was staged.</summary>
-    Rejected
+    Rejected,
+
+    /// <summary>Promote only: the link is already in the catalogue, or its owner is removed. Nothing was written.</summary>
+    AlreadyInCatalogue,
+
+    /// <summary>Promote only: another request holds the staging claim. Nothing was staged; try again.</summary>
+    Busy,
+
+    /// <summary>Promote only: submitStaging is off. Nothing was called or written.</summary>
+    Disabled
 }
 
 /// <param name="Kind">What happened.</param>

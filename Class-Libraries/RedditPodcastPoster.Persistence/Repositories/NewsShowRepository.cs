@@ -7,6 +7,8 @@ using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class NewsShowRepository(
@@ -31,9 +33,13 @@ public class NewsShowRepository(
 
     public async Task Save(NewsShow show)
     {
-        await newsShowsContainer.UpsertItemAsync(
-            show,
-            new PartitionKey(show.Id.ToString()));
+        var partitionKey = new PartitionKey(show.Id.ToString());
+        var stored = await StoredDocument.Read(newsShowsContainer, show.Id.ToString(), partitionKey);
+        if (!StoredDocument.Matches(stored, show))
+        {
+            await newsShowsContainer.UpsertItemAsync(show, partitionKey);
+        }
+
         await fileKeyClaims.Acknowledge(show.FileKey);
     }
 

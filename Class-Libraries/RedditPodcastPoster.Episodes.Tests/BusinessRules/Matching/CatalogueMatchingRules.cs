@@ -1462,7 +1462,7 @@ public class CatalogueMatchingRules
     }
 
     [Fact(DisplayName =
-        "When the probe episode has no release date, " +
+        "When the probe episode has no release date and no candidate title matches, " +
         "FindCatalogueMatchByDate returns no catalogue match.")]
     public void date_match_returns_null_when_probe_has_no_release()
     {
@@ -1474,7 +1474,8 @@ public class CatalogueMatchingRules
         });
         var candidate = _fixture.CreateEpisode(e =>
         {
-            e.Title = _fixture.CreateTitle();
+            // Random titles can contain one another, which is a title match.
+            e.Title = _fixture.CreateTitleWithNoCatalogueTitleEvidenceAgainst(probe.Title);
             e.ReleaseUtc = DomainTestFixture.UtcDateDaysAgo(3);
             e.SpotifyId = _fixture.CreateSpotifyId();
         });
@@ -1489,6 +1490,36 @@ public class CatalogueMatchingRules
 
         // Assert
         result.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "When the probe episode has no release date, a candidate whose title contains the probe title " +
+        "is still matched by FindCatalogueMatchByDate.")]
+    public void date_match_uses_title_containment_when_probe_has_no_release()
+    {
+        // Arrange
+        var probe = _fixture.CreateEpisode(e =>
+        {
+            e.Title = _fixture.CreateTitle();
+            e.ReleaseUtc = DateTime.MinValue;
+        });
+        var candidate = _fixture.CreateEpisode(e =>
+        {
+            e.Title = $"{probe.Title} {_fixture.CreateTitle()}";
+            e.ReleaseUtc = DomainTestFixture.UtcDateDaysAgo(3);
+            e.SpotifyId = _fixture.CreateSpotifyId();
+        });
+        var podcast = _fixture.CreatePodcast();
+
+        // Act
+        var result = _matcher.FindCatalogueMatchByDate(
+            probe,
+            [candidate],
+            podcast,
+            episodeMatchRegex: null);
+
+        // Assert
+        result.Should().BeSameAs(candidate);
     }
 
     [Fact(DisplayName =

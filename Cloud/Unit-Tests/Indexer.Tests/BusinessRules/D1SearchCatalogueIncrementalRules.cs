@@ -149,6 +149,52 @@ public class D1SearchCatalogueIncrementalRules
         candidate.Document!.ModifiedAt.Should().Be(50_000);
     }
 
+    [Theory(DisplayName =
+        "An episode re-emitted because its podcast changed is marked ParentChanged only when the podcast's Spotify " +
+        "show id or main YouTube channel id differs from the episode's projection, because D1 carries both ids on every " +
+        "episode document and a podcast saved with the same ids must not make its episodes stale (#1706).")]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task changed_podcast_marks_episodes_only_when_podcast_ids_differ(
+        bool spotifyIdChanged, bool youTubeChannelIdChanged, bool expected)
+    {
+        // Arrange
+        const long since = 100;
+        var podcast = _fixture.CreatePodcast(p =>
+        {
+            p.SpotifyId = "4mhwtKjyV3b5JgS2Ck7yqB";
+            p.YouTubeChannelId = "UCabcdefghijklmnopqrstuv";
+        });
+        podcast.Timestamp = 150;
+        var episode = _fixture.CreateStoredEpisode(podcast, e => e.Timestamp = 50);
+        episode.SetPodcastProperties(podcast);
+        if (spotifyIdChanged)
+        {
+            podcast.SpotifyId = "1abcdefghijklmnopqrstu";
+        }
+
+        if (youTubeChannelIdChanged)
+        {
+            podcast.YouTubeChannelId = "UCzyxwvutsrqponmlkjihgfe";
+        }
+
+        _mocker.GetMock<IEpisodeRepository>()
+            .Setup(r => r.GetByPodcastId(podcast.Id))
+            .Returns(new[] { episode }.ToAsyncEnumerable());
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
+            .Returns(new[] { podcast }.ToAsyncEnumerable());
+        var sut = _mocker.CreateInstance<D1SearchCatalogue>();
+
+        // Act
+        var candidate = (await sut.ReadIncremental(since, CancellationToken.None).ToListAsync()).Single();
+
+        // Assert
+        candidate.ParentChanged.Should().Be(expected);
+        candidate.Document!.ModifiedAt.Should().Be(50_000);
+    }
+
     [Fact(DisplayName =
         "An episode read in its own _ts window is never marked ParentChanged, even when its projection is behind, " +
         "because only the incremental podcast expansion checks the projection and a full compare stays a pure " +

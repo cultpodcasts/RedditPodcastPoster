@@ -1,3 +1,5 @@
+using Api.Services.Catalogue;
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Api.Models;
@@ -57,6 +59,7 @@ public class NewsReportOrganisationMoveService(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     IFilmRepository filmRepository,
     IPlayableSearchDocumentSwap searchSwap,
+    ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
     IParentIndexingLockStore indexingLockStore,
     TimeProvider timeProvider,
@@ -96,23 +99,14 @@ public class NewsReportOrganisationMoveService(
         MovePlan? plan = null;
         try
         {
-            var source = await newsOrganisationRepository.GetNewsOrganisation(command.SourceNewsOrganisationId);
-            if (source is null)
+            var (source, found, refusal) = await ResolveOrganisations(
+                command.SourceNewsOrganisationId, command.TargetNewsOrganisationId);
+            if (refusal is not null)
             {
-                return NotFound("Source news organisation not found");
+                return refusal;
             }
 
-            target = await newsOrganisationRepository.GetNewsOrganisation(command.TargetNewsOrganisationId);
-            if (target is null)
-            {
-                return NotFound("Target news organisation not found");
-            }
-
-            if (target.Removed == true)
-            {
-                return BadRequest("A removed news organisation cannot take reports");
-            }
-
+            target = found;
             await using var sourceLease = await TryLease(source.Id);
             if (sourceLease is null)
             {
@@ -269,6 +263,42 @@ public class NewsReportOrganisationMoveService(
                     Error: "Unable to move the reports. Reports not yet moved are still in the source; re-send to resume")
                 : Failed(command.SourceNewsOrganisationId, target, [], plan?.AlreadyMoved ?? [], indexing: false);
         }
+    }
+
+    public async Task<(IReadOnlyList<Guid> NotFound, IReadOnlyList<Guid> Conflicts)> CheckAsync(
+        Guid sourceId,
+        Guid targetId,
+        IReadOnlyList<Guid> reportIds,
+        CancellationToken cancellationToken)
+    {
+        var (_, _, refusal) = await ResolveOrganisations(sourceId, targetId);
+        if (refusal is not null)
+        {
+            return refusal.Status == NewsReportOrganisationMoveStatus.NotFound ? (reportIds, []) : ([], reportIds);
+        }
+
+        var plan = await Plan(sourceId, targetId, reportIds, cancellationToken);
+        return (plan.NotFound, plan.Conflicts);
+    }
+
+    /// <summary>The two organisations, both set unless there is a refusal. Reads only; the move and its check share it.</summary>
+    private async Task<(NewsOrganisation Source, NewsOrganisation Target, NewsReportOrganisationMoveResult? Refusal)>
+        ResolveOrganisations(Guid sourceId, Guid targetId)
+    {
+        var source = await newsOrganisationRepository.GetNewsOrganisation(sourceId);
+        if (source is null)
+        {
+            return (null!, null!, NotFound("Source news organisation not found"));
+        }
+
+        var target = await newsOrganisationRepository.GetNewsOrganisation(targetId);
+        if (target is null)
+        {
+            return (source, null!, NotFound("Target news organisation not found"));
+        }
+
+        return (source, target,
+            target.Removed == true ? BadRequest("A removed news organisation cannot take reports") : null);
     }
 
     private sealed record MovePlan(
@@ -494,6 +524,9 @@ public class NewsReportOrganisationMoveService(
             .ToList();
         var uploaded = documents.Count == 0 || await searchSwap.UploadAsync(documents, cancellationToken);
         var deleted = excluded.Count == 0 || await searchSwap.DeleteAsync(excluded, cancellationToken);
+        await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, "SwapSearch",
+            reports.Where(report => !excluded.Contains(report.Id)).Select(D1SearchDocuments.For).ToList());
+        await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, "SwapSearch", excluded);
         return uploaded && deleted;
     }
 

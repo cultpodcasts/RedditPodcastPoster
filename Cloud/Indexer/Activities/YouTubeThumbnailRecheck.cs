@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Azure.Diagnostics;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.PodcastServices.Thumbnails;
+using RedditPodcastPoster.Persistence.Diagnostics;
 
 namespace Indexer.Activities;
 
@@ -22,6 +23,7 @@ public class YouTubeThumbnailRecheck(
         FunctionContext functionContext)
     {
         var memoryProbe = memoryProbeOrchestrator.Start(nameof(YouTubeThumbnailRecheck));
+        using var writes = PlayableWriteProbe.Begin(nameof(YouTubeThumbnailRecheck), logger);
         logger.LogInformation(
             "{YouTubeThumbnailRecheckName} initiated. task-activity-context-instance-id: '{ContextInstanceId}'.",
             nameof(YouTubeThumbnailRecheck), functionContext.InvocationId);

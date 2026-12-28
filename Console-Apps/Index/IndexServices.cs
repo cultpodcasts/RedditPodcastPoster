@@ -42,6 +42,7 @@ public static class IndexServices
             .AddPodcastServices()
             .AddNonPodcastScrapers()
             .AddEdgeApiClient(bypassCertificateValidation: false)
+            .AddHeroCurationAzureCliSignIn()
             .AddAppleServices()
             .AddYouTubeServices(ApplicationUsage.Cli)
             .AddSpotifyServices()

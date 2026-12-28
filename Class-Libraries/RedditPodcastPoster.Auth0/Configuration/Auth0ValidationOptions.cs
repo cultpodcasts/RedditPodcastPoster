@@ -23,6 +23,12 @@ public class Auth0ValidationOptions
     public required string Domain { get; set; }
     public required string Issuer { get; set; }
 
+    /// <summary>
+    /// Audience of the MCP resource (<c>&lt;api audience&gt;/mcp</c>), accepted on the MCP read routes only
+    /// (cultpodcasts/Api#455). Derived, so there is no setting for it.
+    /// </summary>
+    public string McpAudience => Audience.TrimEnd('/') + "/mcp";
+
     /// <summary>Staging Auth0 settings (<c>auth0__Staging__Domain</c>, etc.).</summary>
     public Auth0StagingValidationOptions? Staging { get; set; }
 

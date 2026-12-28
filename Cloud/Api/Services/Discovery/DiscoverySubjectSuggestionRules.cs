@@ -10,7 +10,7 @@ namespace Api.Services.Discovery;
 public static class DiscoverySubjectSuggestionRules
 {
     public const int MaxSuggestionsPerSubmission = 100;
-    public const int MaxSuggestionsPerResult = 10;
+    public const int MaxSuggestionsPerResult = 15;
     public const int MaxSubjectLength = 200;
     public const int MaxReasonLength = 1000;
     public const int MaxMatchedTerms = 20;
@@ -35,6 +35,12 @@ public static class DiscoverySubjectSuggestionRules
         {
             var s = suggestions[i];
             var at = $"subjectSuggestions[{i}]";
+            if (s is null)
+            {
+                errors.Add($"{at}: entry is required.");
+                continue;
+            }
+
             if (!knownResultIds.Contains(s.ResultId))
             {
                 errors.Add($"{at}: resultId is not in the submitted reports.");
@@ -80,7 +86,7 @@ public static class DiscoverySubjectSuggestionRules
             }
         }
 
-        foreach (var group in suggestions.GroupBy(s => s.ResultId))
+        foreach (var group in suggestions.Where(s => s is not null).GroupBy(s => s.ResultId))
         {
             if (group.Count() > MaxSuggestionsPerResult)
             {

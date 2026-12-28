@@ -61,6 +61,7 @@ public static class RequestModelExtensions
         BypassShortEpisodeChecking = request.BypassShortEpisodeChecking,
         AlwaysPromoteAsHero = request.AlwaysPromoteAsHero,
         CarriesFilms = request.CarriesFilms,
+        DeclinedFilmIds = request.DeclinedFilmIds,
         IndexRemoved = request.IndexRemoved,
         ReleaseAuthority = request.ReleaseAuthority.ToDomain(),
         UnsetReleaseAuthority = request.UnsetReleaseAuthority,
@@ -279,8 +280,14 @@ public static class RequestModelExtensions
         KindDecisions = request.KindDecisions,
         SelectedKindKeys = request.SelectedKindKeys,
         SubjectSuggestions = request.SubjectSuggestions?
-            .Select(s => new Models.DiscoverySubjectSuggestionInput(s.ResultId, s.Subject, s.Reason, s.MatchedTerms))
-            .ToArray()
+            // A null entry stays null, so validation reports it instead of this mapping throwing.
+            .Select(s => s is null
+                ? null!
+                : new Models.DiscoverySubjectSuggestionInput(s.ResultId, s.Subject, s.Reason, s.MatchedTerms))
+            .ToArray(),
+        SubmissionNote = request.SubmissionNote,
+        SubmitterItems = request.SubmitterItems,
+        IdempotencyKey = request.IdempotencyKey
     };
 
     public static Models.DiscoverySubmitOutcomeRequest ToModel(this DiscoverySubmitOutcomeRequest request) => new()

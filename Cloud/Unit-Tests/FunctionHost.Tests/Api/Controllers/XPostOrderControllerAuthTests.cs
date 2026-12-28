@@ -90,6 +90,28 @@ public class XPostOrderControllerAuthTests
         result.StatusCode.Should().Be(HttpStatusCode.Accepted);
     }
 
+    [Theory(DisplayName =
+        "INTEGRITY: X post queue GET requires admin permission, because it shows what paid X posting will post, like the order route (not curate).")]
+    [InlineData("curate", 0)]
+    [InlineData("admin", 1)]
+    public async Task queue_get_requires_admin(string permission, int handled)
+    {
+        // Arrange
+        UsePermission(permission);
+        _mocker.GetMock<IGetXPostQueueHandler>()
+            .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IHandlerContext ctx, CancellationToken _) => ctx.Accepted());
+        var sut = _mocker.CreateInstance<global::Api.Controllers.XPostOrderController>();
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
+
+        // Act
+        await sut.GetQueue(req.Object, null!, CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<IGetXPostQueueHandler>().Verify(
+            h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<CancellationToken>()), Times.Exactly(handled));
+    }
+
     private void UsePermission(string permission) =>
         _principal = new ClientPrincipal
         {

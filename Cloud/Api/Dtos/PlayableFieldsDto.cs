@@ -18,7 +18,7 @@ public abstract class PlayableFieldsDto : IPlayableGuestFieldsDto
     /// <summary>
     /// Driven by <c>CatalogueReleasePrecision</c>: <c>yyyy-MM-dd</c> for Date,
     /// or UTC <c>yyyy-MM-ddTHH:mm:ssZ</c> for DateTimeUtc (including midnight).
-    /// Year precision is a film concern — see <see cref="FilmDto"/>.
+    /// Year precision (<c>yyyy</c>) is used by films (see <see cref="FilmDto"/>) and by news reports.
     /// </summary>
     [JsonPropertyName("release")]
     public string? Release { get; set; }

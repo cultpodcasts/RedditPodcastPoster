@@ -234,7 +234,7 @@ jobs:
         subscription-id: ${{ secrets.AZURE_Subscription_ID }}
         resource-group-name: ${{ env.DATABASE_RESOURCEGROUP_NAME }}
         template-file: ./Infrastructure/cosmos-db-diagnostics.bicep
-        parameters: '{"cosmosAccountName":"${{ secrets.COSMOS_ACCOUNT_NAME }}", "logAnalyticsWorkspaceName":"loganalytics-${{ env.suffix }}", "enableDiagnostics":true}'
+        parameters: '{"cosmosAccountName":"${{ secrets.COSMOS_ACCOUNT_NAME }}", "logAnalyticsWorkspaceName":"loganalytics-${{ env.suffix }}", "enableDiagnostics":false}'
     - name: Storage (Deploy Bicep)
       id: bicepstoragedeploy
       uses: azure/bicep-deploy@v2.5.0

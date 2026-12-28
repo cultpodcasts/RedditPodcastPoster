@@ -62,6 +62,15 @@ public class PublicEpisodeDto : IPlayableKindDto
     [JsonPropertyOrder(70)]
     public DateTime Release { get; set; }
 
+    /// <summary>
+    /// #2024: true when a news report's release is only a year (<see cref="Release"/> is then 1 January of it), so a
+    /// client shows the year alone. Omitted otherwise (never <c>false</c>).
+    /// </summary>
+    [JsonPropertyName("releaseYearOnly")]
+    [JsonPropertyOrder(305)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReleaseYearOnly { get; set; }
+
     [JsonPropertyName("duration")]
     [JsonPropertyOrder(71)]
     public TimeSpan Length { get; set; }

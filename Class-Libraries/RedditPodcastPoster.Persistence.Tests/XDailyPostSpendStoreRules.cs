@@ -46,6 +46,25 @@ public class XDailyPostSpendStoreRules
             It.Is<ItemRequestOptions>(o => o != null && o.IfMatchEtag == "\"e1\""),
             It.IsAny<CancellationToken>()), times);
 
+    [Theory(DisplayName =
+        "Reading the day's post count writes nothing: today's count is returned, an earlier day counts as none, and a later stored day counts as full.")]
+    [InlineData(0, 4)]
+    [InlineData(-1, 0)]
+    [InlineData(1, int.MaxValue)]
+    public async Task reading_the_count_changes_nothing(int storedDayOffset, int expected)
+    {
+        // Arrange
+        StoredDoc(new XDailyPostSpend { Day = Today.AddDays(storedDayOffset).ToString("yyyy-MM-dd"), Posts = 4 });
+        var sut = _mocker.CreateInstance<XDailyPostSpendStore>();
+
+        // Act
+        var posts = await sut.GetPostsAsync(Today);
+
+        // Assert
+        posts.Should().Be(expected);
+        VerifyReplaced(_ => true, Times.Never());
+    }
+
     [Fact(DisplayName =
         "When the day already holds the cap, then the reservation is refused and nothing is written, because the daily budget is a hard stop.")]
     public async Task cap_reached_refuses_without_writing()

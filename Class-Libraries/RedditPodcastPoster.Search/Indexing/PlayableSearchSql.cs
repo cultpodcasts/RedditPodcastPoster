@@ -20,7 +20,8 @@ public static class PlayableSearchSql
         string? SeriesNameExpression,
         bool IncludeSeries,
         string? NewsShowIdExpression = null,
-        string? NewsShowNameExpression = null);
+        string? NewsShowNameExpression = null,
+        bool IncludeReleaseYearOnly = false);
 
     /// <summary>
     /// Replacement columns for the rebuilt index. <c>title</c> replaces
@@ -157,6 +158,10 @@ public static class PlayableSearchSql
                 ? $"{projection.NewsShowIdExpression} as newsShowId, {projection.NewsShowNameExpression} as newsShowName,"
                 : string.Empty;
         var release = SearchIndexCosmosSql.ReleaseSort(documentAlias);
+        // #2024: a year-only release is stored as a number. Always true or false, so a merge clears it.
+        var releaseYearOnlySelect = projection.IncludeReleaseYearOnly
+            ? $"IIF(IS_DEFINED({documentAlias}.release) AND IS_NUMBER({documentAlias}.release), true, false) as releaseYearOnly,"
+            : string.Empty;
         // RPP #1430: a TV episode's identity image (c.image, the TMDB still) when no service has an image.
         var image =
             $"(({SearchIndexCosmosSql.CoalescedImageFallback(imageCoalesceOrder, documentAlias)} ?? {documentAlias}.image) ?? \"\")";
@@ -173,6 +178,7 @@ public static class PlayableSearchSql
                 {newsShowSelect}
                 {truncated} as description,
                 {release} as release,
+                {releaseYearOnlySelect}
                 IIF(ENDSWITH({documentAlias}.duration, ".0000000"), SUBSTRING({documentAlias}.duration, 0, LENGTH({documentAlias}.duration) - 8), {documentAlias}.duration) as duration,
                 "" as bbc,
                 "" as internetArchive,

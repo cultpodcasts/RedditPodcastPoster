@@ -4,7 +4,7 @@
   "logging": {
     "logLevel": {
       "default": "None",
-      "Host.Startup": "Information",
+      "Host.Startup": "Warning",
       "Host.Results": "Warning",
       "Function": "Warning",
       "Azure": "Warning",

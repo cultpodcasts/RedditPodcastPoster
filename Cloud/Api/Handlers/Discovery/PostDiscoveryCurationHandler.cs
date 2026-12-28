@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
 using Api.Dtos;
@@ -21,6 +22,16 @@ public class PostDiscoveryCurationHandler(
         if (ctx.HasScope(DiscoveryPermissions.CurateSupervised))
         {
             return await Hold(ctx, model, c);
+        }
+
+        if (DiscoverySubmitterNotesRules.Present(model))
+        {
+            // #2215: notes and retry keys are kept only on a held submission, so an applied submit is refused
+            // rather than applied with them dropped. It also keeps the MCP submit to supervised accounts (#2213).
+            return await ctx.Json(HttpStatusCode.Forbidden, new DiscoveryErrorResponse
+            {
+                Message = "submissionNote, submitterItems and idempotencyKey need a supervised account."
+            }, c);
         }
 
         // With submitStaging on, the staged documents are attributed to the curating caller (S9, #1686).
@@ -81,7 +92,14 @@ public class PostDiscoveryCurationHandler(
                 new DiscoveryUnavailableReportsResponse
                 {
                     Message = "One or more reports are not available for curation.",
-                    DocumentIds = (held.UnavailableDocumentIds ?? []).ToArray()
+                    DocumentIds = (held.UnavailableDocumentIds ?? []).ToArray(),
+                    SubmissionIds = held.ExistingSubmissionIds is { Count: > 0 } existing ? existing.ToArray() : null
+                }, c),
+            DiscoverySubmissionHoldStatus.IdempotencyKeyReused => await ctx.Conflict(
+                new DiscoveryUnavailableReportsResponse
+                {
+                    Message = "The idempotencyKey was already used for a different set of reports.",
+                    SubmissionIds = held.ExistingSubmissionIds?.ToArray()
                 }, c),
             DiscoverySubmissionHoldStatus.InvalidResultIds => await ctx.BadRequest(
                 new DiscoveryUnknownResultIdsResponse
@@ -93,6 +111,11 @@ public class PostDiscoveryCurationHandler(
                 new DiscoveryErrorResponse
                 {
                     Message = "Invalid subject suggestions: " + string.Join(" ", held.SubjectSuggestionErrors ?? [])
+                }, c),
+            DiscoverySubmissionHoldStatus.InvalidSubmitterNotes => await ctx.BadRequest(
+                new DiscoveryErrorResponse
+                {
+                    Message = "Invalid submitter notes: " + string.Join(" ", held.SubmitterNoteErrors ?? [])
                 }, c),
             _ => await ctx.InternalError(new DiscoveryErrorResponse { Message = "Failure" }, c)
         };

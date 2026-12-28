@@ -6,6 +6,7 @@ using Api.Configuration;
 using Api.Factories;
 using Api.Handlers;
 using RedditPodcastPoster.Auth0.Models;
+using RedditPodcastPoster.Persistence.Abstractions.Auditing;
 
 namespace Api;
 
@@ -17,6 +18,12 @@ public abstract class BaseHttpFunction(
 {
     private readonly HostingOptions _hostingOptions = hostingOptions.Value;
 
+    /// <summary>
+    /// The level of the line naming a request's url and method. A controller whose routes are polled lowers it,
+    /// because logs are not sampled and count against the workspace's daily cap (#2115).
+    /// </summary>
+    protected virtual LogLevel RequestLineLevel => LogLevel.Information;
+
     protected virtual async Task<HttpResponseData> HandleRequest(
         HttpRequestData req,
         string[] roles,
@@ -24,12 +31,13 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandleRequest), req.Url, req.Method);
         var isAuthorised = false;
         var roleCtr = 0;
         var clientPrincipal = await clientPrincipalFactory.CreateAsync(req);
         var ctx = new HandlerContext(req, clientPrincipal);
+        using var actor = BeginAuditActor(clientPrincipal);
 
         if (!_hostingOptions.TestMode)
         {
@@ -45,9 +53,9 @@ public abstract class BaseHttpFunction(
 
         if (isAuthorised || roles.Contains("*"))
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandleRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandleRequest));
             var response = await authorised(ctx, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandleRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandleRequest));
             return response;
         }
 
@@ -63,12 +71,13 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandleRequest), req.Url, req.Method);
         var isAuthorised = false;
         var roleCtr = 0;
         var clientPrincipal = await clientPrincipalFactory.CreateAsync(req);
         var ctx = new HandlerContext(req, clientPrincipal);
+        using var actor = BeginAuditActor(clientPrincipal);
 
         while (!isAuthorised && roleCtr < roles.Length)
         {
@@ -81,9 +90,9 @@ public abstract class BaseHttpFunction(
 
         if (isAuthorised)
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandleRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandleRequest));
             var response = await authorised(ctx, model, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandleRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandleRequest));
             return response;
         }
 
@@ -98,22 +107,89 @@ public abstract class BaseHttpFunction(
         Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
         CancellationToken ct)
     {
-        logger.LogInformation("{method} initiated for '{url}' / '{httpMethod}'.",
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
             nameof(HandlePublicRequest), req.Url, req.Method);
         var clientPrincipal = await clientPrincipalFactory.CreateAsync(req);
         var ctx = new HandlerContext(req, clientPrincipal);
+        using var actor = BeginAuditActor(clientPrincipal);
         var isAuthorised = clientPrincipal != null;
 
         if (isAuthorised)
         {
-            logger.LogInformation("{method} Authorised.", nameof(HandlePublicRequest));
+            logger.LogDebug("{method} Authorised.", nameof(HandlePublicRequest));
             var response = await authorised(ctx, model, ct);
-            logger.LogInformation("{method} Response Gathered.", nameof(HandlePublicRequest));
+            logger.LogDebug("{method} Response Gathered.", nameof(HandlePublicRequest));
             return response;
         }
 
         logger.LogWarning("{method} Unauthorised.", nameof(HandlePublicRequest));
         return await unauthorised(ctx, model, ct);
+    }
+
+    protected Task<HttpResponseData> HandleMcpReadRequest(
+        HttpRequestData req,
+        string apiRole,
+        Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct) =>
+        HandleMcpReadRequest(
+            req,
+            apiRole,
+            0,
+            (ctx, _, token) => authorised(ctx, token),
+            (ctx, _, token) => unauthorised(ctx, token),
+            ct);
+
+    /// <summary>
+    /// A query that MCP may also read (cultpodcasts/Api#455, #2142). An Api-audience caller needs
+    /// <paramref name="apiRole"/> (the role the query otherwise asks for) or <c>read:mcp</c>; an MCP-resource token
+    /// needs <c>use:mcp</c> and <c>admin</c>. No caller is authorised in <c>TestMode</c>. Never use it for a command.
+    /// </summary>
+    protected virtual async Task<HttpResponseData> HandleMcpReadRequest<T>(
+        HttpRequestData req,
+        string apiRole,
+        T model,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct)
+    {
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
+            nameof(HandleMcpReadRequest), req.Url, req.Method);
+        var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
+        var ctx = new HandlerContext(req, caller?.Principal);
+
+        if (!_hostingOptions.TestMode && caller != null && MayRead(caller, apiRole))
+        {
+            return await authorised(ctx, model, ct);
+        }
+
+        logger.LogWarning("{method} Unauthorised.", nameof(HandleMcpReadRequest));
+        return await unauthorised(ctx, model, ct);
+    }
+
+    private bool MayRead(McpReadPrincipal caller, string apiRole)
+    {
+        var principal = caller.Principal;
+        if (caller.IsMcpResource)
+        {
+            return principal.HasScope("use:mcp") && principal.HasScope("admin");
+        }
+
+        return principal.HasScope(apiRole) || _hostingOptions.UserRoles.Contains(apiRole) ||
+               principal.HasScope("read:mcp");
+    }
+
+    /// <summary>The caller, for the audit log (#1937). A caller with no subject leaves the host's own task.</summary>
+    private static IDisposable? BeginAuditActor(ClientPrincipal? principal)
+    {
+        if (principal?.Subject is not { Length: > 0 } subject)
+        {
+            return null;
+        }
+
+        return AuditActorAccessor.Begin(principal.IsMachine
+            ? AuditActor.System(AuditTaskNames.ApiInternalJob, principal.ClientId)
+            : AuditActor.Person(subject));
     }
 
     protected static Task<HttpResponseData> Unauthorised(IHandlerContext ctx, CancellationToken ct)

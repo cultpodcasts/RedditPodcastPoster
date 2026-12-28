@@ -45,6 +45,9 @@ public class LanguageRedetectReportRules
     // Synthetic Swahili function words, so real evidence scoring (#1972) sees strong evidence for a mocked "sw" detection.
     private const string StrongSwahili = "kwa katika hiyo yake lakini hii";
 
+    // Setswana list words, for the same reason for a mocked "tn" detection (#1797).
+    private const string StrongSetswana = "jwa jaaka kgotsa gagwe morago gonne";
+
     private static EpisodeLanguageRow Row(string? language, string description = StrongSwahili) =>
         new() { Id = Guid.NewGuid(), Title = "Title " + Guid.NewGuid(), Description = description, Language = language };
 
@@ -141,7 +144,7 @@ public class LanguageRedetectReportRules
     public async Task unreviewed_set_is_parameterised()
     {
         // Arrange
-        GivenEpisodes(Row(null));
+        GivenEpisodes(Row(null, StrongSetswana));
         GivenDetection("tn");
 
         // Act
@@ -341,5 +344,19 @@ public class LanguageRedetectReportRules
         agreement.Should().Be(PodcastAgreement.Lone);
         EvidenceGrading.Final(LanguageEvidenceStrength.Strong, PodcastAgreement.Lone).Should().Be(LanguageEvidenceStrength.Moderate);
         EvidenceGrading.Final(LanguageEvidenceStrength.Weak, PodcastAgreement.Corroborated).Should().Be(LanguageEvidenceStrength.Weak);
+    }
+
+    [Fact(DisplayName = "A removed podcast is left out of a report over all podcasts, so no language write is approved for it unawares.")]
+    public async Task removed_podcasts_are_left_out()
+    {
+        // Arrange
+        _podcast.Removed = true;
+        GivenEpisodes(Row(null));
+
+        // Act
+        var (_, report) = await Run();
+
+        // Assert
+        report.Should().NotContain(_podcast.Name);
     }
 }

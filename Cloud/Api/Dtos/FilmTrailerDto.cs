@@ -26,4 +26,12 @@ public sealed class FilmTrailerDto
 
     [JsonPropertyName("duration")]
     public string Duration { get; set; } = string.Empty;
+
+    /// <summary>The trailer's video was posted to X before it became a trailer. Nothing posts trailers.</summary>
+    [JsonPropertyName("tweeted")]
+    public bool Tweeted { get; set; }
+
+    /// <summary>The trailer's video was posted to Bluesky before it became a trailer.</summary>
+    [JsonPropertyName("blueskyPosted")]
+    public bool BlueskyPosted { get; set; }
 }

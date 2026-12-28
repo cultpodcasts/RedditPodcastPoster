@@ -1,8 +1,9 @@
 namespace RedditPodcastPoster.EdgeApi.Identity;
 
 /// <summary>
-/// The Microsoft Entra token the Functions send to the api Worker in place of an Auth0 M2M token (RPP #1918).
-/// The D1 search writer and the hero-curation calls (promotion POST and list GET) use it.
+/// A Microsoft Entra token for the api Worker, in place of an Auth0 M2M token: the Functions' managed identity
+/// (RPP #1918), used by the D1 search writer and the hero-curation calls (promotion POST and list GET), or a console
+/// developer's Azure CLI sign-in (RPP #2023), used by the hero promotion only.
 /// </summary>
 public interface IApiWorkerIdentityToken
 {
@@ -11,15 +12,15 @@ public interface IApiWorkerIdentityToken
     /// </summary>
     bool IsEnabled { get; }
 
-    /// <summary>A token for <c>entra:Scope</c>. Azure.Identity caches it; nothing is persisted.</summary>
+    /// <summary>A token for <c>entra:Scope</c>, cached in memory; nothing is persisted.</summary>
     Task<string> GetToken(CancellationToken cancellationToken);
 }
 
-/// <summary>The default, for consoles and any host without managed identity: callers stay on Auth0.</summary>
+/// <summary>The default, for a host with neither managed identity nor console sign-in: callers stay on Auth0.</summary>
 public sealed class NoApiWorkerIdentityToken : IApiWorkerIdentityToken
 {
     public bool IsEnabled => false;
 
     public Task<string> GetToken(CancellationToken cancellationToken) =>
-        throw new InvalidOperationException("Managed identity is not used in this host.");
+        throw new InvalidOperationException("No Entra sign-in is used in this host.");
 }

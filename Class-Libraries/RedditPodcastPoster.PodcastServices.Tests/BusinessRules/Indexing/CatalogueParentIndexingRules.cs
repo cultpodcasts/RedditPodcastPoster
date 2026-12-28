@@ -1633,4 +1633,33 @@ public class CatalogueParentIndexingRules
 
         public Task<ParentIndexingLock?> TryGet(Guid parentId) => Inner.TryGet(parentId);
     }
+
+
+    [Fact(DisplayName =
+        "Catalogue parent indexing never replaces a news report's year-only release, even when enrichment brings " +
+        "the upload time of the video (#2024).")]
+    public async Task merged_news_report_keeps_its_year_only_release()
+    {
+        // Arrange
+        var podcast = AutoIndexedYouTubePodcast();
+        var organisation = SeedOrganisation(podcast);
+        var storedEpisode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast, release: DomainTestFixture.UtcDateDaysAgo(5));
+        var stored = CatalogueParentKindMapper.ToNewsReport(storedEpisode, organisation);
+        var year = DomainTestFixture.UtcDateDaysAgo(3650).Year;
+        stored.SetRelease(CatalogueRelease.FromYear(year));
+        _storedReports = [stored];
+        _merge = (existing, _) =>
+        {
+            existing[0].ReleaseUtc = DomainTestFixture.UtcDateDaysAgo(5).AddHours(9);
+            return new EpisodeMergeResult(existing, [], [(existing[0], existing[0])], []);
+        };
+
+        // Act
+        await Sut.UpdateParents([organisation.Id], Context());
+
+        // Assert
+        var saved = _savedReports.Should().ContainSingle().Subject;
+        saved.Release!.Precision.Should().Be(CatalogueReleasePrecision.Year);
+        saved.Release.Year.Should().Be(year);
+    }
 }

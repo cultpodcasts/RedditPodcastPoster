@@ -7,7 +7,8 @@ Read-only console `EpisodeLanguageRedetectReport` (see [Console-Apps/README.md](
 - `Episode.Language` null is English ([episode-language.md](episode-language.md)). The report shows null as `en (null = English)` and never reads it as the podcast default.
 - The detector is `CatalogueLanguageDetector` run on the episode title and description only (the parent's text would pull every episode toward the parent's language). YouTube's declared language (#1926) is not used.
 - A null detection (English or not confident) is `undetected`, never a mismatch.
-- A disagreement on a language whose function-word list has no native review is `disagree, unreviewed` and is not authoritative. Default set: `nr st tn ts ve nso` (#1797), plus `ss` (#1796) and `da`, `no` (agent-authored). Override with `--unreviewed-language` (repeatable) when a list is reviewed.
+- A disagreement on a language whose function-word list has no native review is `disagree, unreviewed` and is not authoritative. Default set: `nr st tn ts ve nso` (#1797), plus `ss` (#1796) and `da`, `no` (agent-authored). `--unreviewed-language` (repeatable) replaces the whole set: after a list is reviewed, pass every language that is still unreviewed. The apply tool ignores the option and changes only when `LanguageComparison.DefaultUnreviewed` is edited.
+- Removed podcasts are left out, unless one is named with `--podcast`.
 - Scope is all podcasts unless `--podcast <name or file key>` is given (repeatable). There is no built-in "African" list.
 - Counts only: no podcast-level majority or default recommendation.
 
@@ -24,7 +25,7 @@ The detector (`CatalogueLanguageDetector`) is unchanged, so submit and staged-co
 - Strength: Strong needs at least 2 weighted words and score 4 or more; Moderate 2 or more; otherwise Weak. A script detection or a language with no word list is Strong (nothing to weigh).
 - **Podcast agreement:** among a podcast's episodes stored in the same language, one flagged episode of at least three is `lone` (drops one tier); two or more flagged to the same language, at least half of them, is `corroborated` (Moderate rises to Strong). Fewer than three episodes is `not applicable`.
 
-Output changes (additive): the per-podcast line ends with `; disagree-weak N`; a Weak final disagreement on a reviewed language is `[disagree, weak evidence]` (not counted under `disagree`, not authoritative; unreviewed languages stay `unreviewed`); every disagreement row and sample row ends with `evidence <strength> (score, words, title match); podcast agreement <x>; final <strength>`. Slice B should apply only `[disagree]` rows, never weak or unreviewed ones.
+Output changes (additive): the per-podcast line ends with `; disagree-weak N`; a Weak final disagreement on a reviewed language is `[disagree, weak evidence]` (not counted under `disagree`, not authoritative; unreviewed languages stay `unreviewed`); every disagreement row and sample row ends with `evidence <strength> (score, words, title match); podcast agreement <x>; final <strength>`. Slice B ([apply](episode-language-redetect-apply.md)) takes only `[disagree]` rows, never weak or unreviewed ones.
 
 Tuning check against the first full run (counts only, estimated from its matched-word lists, before the lone-flag rule): of 138 en to pt flags 134 grade Weak, all 7 cs to fil, 2 of 3 fr to pt and 10 of 11 fr to es, and 9 of 49 en to es; Agora Quantica BCN, BILD Promis, AFP, AFP Deutsch and BLAST rows grade Strong or Moderate, Soli rows are Strong or Moderate apart from one Weak row. About 168 of 370 disagreement rows grade Weak.
 

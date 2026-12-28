@@ -104,4 +104,24 @@ public class EdgeApiClientHeroReadRules
             });
         }
     }
+
+    [Fact(DisplayName =
+        "When the token is still being minted and the caller's time runs out, the hero read gives up, because the " +
+        "caller's limit covers the token too (#2001).")]
+    public async Task token_wait_honours_the_read_timeout()
+    {
+        // Arrange
+        var mint = new TaskCompletionSource<string>();
+        _mocker.GetMock<IAuth0Client>().Setup(a => a.GetClientToken()).Returns(mint.Task);
+        var sut = _mocker.CreateInstance<ApiClient>();
+        using var cancellation = new CancellationTokenSource();
+
+        // Act
+        var read = sut.GetHeroEpisodeIds(cancellation.Token);
+        await cancellation.CancelAsync();
+
+        // Assert
+        await FluentActions.Awaiting(() => read.WaitAsync(TimeSpan.FromSeconds(5)))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
 }

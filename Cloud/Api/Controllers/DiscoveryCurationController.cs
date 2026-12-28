@@ -22,12 +22,15 @@ public class DiscoveryCurationController(
     IGetDiscoveryIdentityHoldsHandler getDiscoveryIdentityHoldsHandler,
     IPostDiscoveryIdentityHoldResolveHandler postDiscoveryIdentityHoldResolveHandler,
     IPostDiscoveryIdentityHoldDismissHandler postDiscoveryIdentityHoldDismissHandler,
+    IGetDiscoveryFilmCandidatesHandler getDiscoveryFilmCandidatesHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<DiscoveryCurationController> logger,
     IOptions<HostingOptions> hostingOptions,
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
+    protected override LogLevel RequestLineLevel => LogLevel.Debug;
+
     private const string? Route = "DiscoveryCuration";
 
     [Function("DiscoveryCurationGet")]
@@ -84,6 +87,25 @@ public class DiscoveryCurationController(
             ["curate"],
             resultId,
             postDiscoveryChannelBanHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>
+    /// Existing films ranked for one discovery result (#2058). Query: <c>q</c> (text, or a film, IMDb or TMDB id;
+    /// blank uses the result's title) and <c>limit</c> (default 10, at most 200).
+    /// </summary>
+    [Function("DiscoveryCurationFilmCandidates")]
+    public Task<HttpResponseData> FilmCandidates(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get",
+            Route = "DiscoveryCuration/{resultId:guid}/film-candidates")]
+        HttpRequestData req,
+        Guid resultId,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            new DiscoveryFilmCandidatesQuery(resultId),
+            getDiscoveryFilmCandidatesHandler.Handle,
             Unauthorised,
             ct);
 
