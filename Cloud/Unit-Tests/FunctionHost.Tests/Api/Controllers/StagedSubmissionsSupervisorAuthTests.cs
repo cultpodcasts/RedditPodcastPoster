@@ -30,7 +30,7 @@ public class StagedSubmissionsSupervisorAuthTests
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(
             NullLogger<StagedSubmissionsController>.Instance);
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.Use(Options.Create(new SubmitStagingOptions { Enabled = enabled }));
         _mocker.Use(Options.Create(new IndexerOptions { ReleasedDaysAgo = 7 }));
         var claims = scopes.Select(s => new ClientPrincipalClaim { Type = "permissions", Value = s }).ToList();

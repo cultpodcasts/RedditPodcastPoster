@@ -400,7 +400,7 @@ public class DiscoverySubjectSuggestionBusinessRules
     public async Task route_permissions(string permission, bool admitted)
     {
         // Arrange
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(new ClientPrincipal

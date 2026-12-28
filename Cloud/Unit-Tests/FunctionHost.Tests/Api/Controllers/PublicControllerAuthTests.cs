@@ -7,6 +7,7 @@ using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using Moq.AutoMock;
 using Api.Configuration;
 using Api.Factories;
 using Api.Handlers;
@@ -38,10 +39,10 @@ public class PublicControllerAuthTests
         {
             Claims = [new ClientPrincipalClaim { Type = "permissions", Value = "submit" }]
         };
-        var factory = new Mock<IClientPrincipalFactory>();
+        var factory = new AutoMocker().GetMock<IClientPrincipalFactory>();
         factory.Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>())).ReturnsAsync(principal);
 
-        var handler = new Mock<IGetPublicEpisodeHandler>();
+        var handler = new AutoMocker().GetMock<IGetPublicEpisodeHandler>();
         handler.Setup(h => h.Handle(
                 It.IsAny<IHandlerContext>(),
                 It.IsAny<PodcastEpisodeRequestWrapper>(),
@@ -53,7 +54,7 @@ public class PublicControllerAuthTests
             handler.Object,
             NullLogger<global::Api.Controllers.EpisodeController>.Instance,
             factory.Object,
-            Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }),
+            Options.Create(new HostingOptions { UserRoles = [] }),
             CreateMemoryProbeOrchestrator());
 
         var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
@@ -70,16 +71,16 @@ public class PublicControllerAuthTests
     public async Task Public_get_requires_principal()
     {
         // Arrange
-        var factory = new Mock<IClientPrincipalFactory>();
+        var factory = new AutoMocker().GetMock<IClientPrincipalFactory>();
         factory.Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>())).ReturnsAsync((ClientPrincipal?)null);
 
-        var handler = new Mock<IGetPublicEpisodeHandler>(MockBehavior.Strict);
+        var handler = new AutoMocker(MockBehavior.Strict).GetMock<IGetPublicEpisodeHandler>();
 
         var controller = new global::Api.Controllers.PublicController(
             handler.Object,
             NullLogger<global::Api.Controllers.EpisodeController>.Instance,
             factory.Object,
-            Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }),
+            Options.Create(new HostingOptions { UserRoles = [] }),
             CreateMemoryProbeOrchestrator());
 
         var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
@@ -99,11 +100,11 @@ public class PublicControllerAuthTests
         {
             Claims = [new ClientPrincipalClaim { Type = "permissions", Value = "submit" }]
         };
-        var factory = new Mock<IClientPrincipalFactory>();
+        var factory = new AutoMocker().GetMock<IClientPrincipalFactory>();
         factory.Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>())).ReturnsAsync(principal);
 
         PodcastEpisodeRequestWrapper? received = null;
-        var handler = new Mock<IGetPublicEpisodeHandler>();
+        var handler = new AutoMocker().GetMock<IGetPublicEpisodeHandler>();
         handler.Setup(h => h.Handle(
                 It.IsAny<IHandlerContext>(),
                 It.IsAny<PodcastEpisodeRequestWrapper>(),
@@ -116,7 +117,7 @@ public class PublicControllerAuthTests
             handler.Object,
             NullLogger<global::Api.Controllers.EpisodeController>.Instance,
             factory.Object,
-            Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }),
+            Options.Create(new HostingOptions { UserRoles = [] }),
             CreateMemoryProbeOrchestrator());
 
         var (req, _) = HttpTestHelpers.CreateRequestResponse("GET");
@@ -160,7 +161,7 @@ public class PublicControllerAuthTests
 
     private static IMemoryProbeOrchestrator CreateMemoryProbeOrchestrator()
     {
-        var orchestrator = new Mock<IMemoryProbeOrchestrator>();
+        var orchestrator = new AutoMocker().GetMock<IMemoryProbeOrchestrator>();
         orchestrator.Setup(m => m.Start(It.IsAny<string>())).Returns(Mock.Of<IMemoryProbeScope>());
         return orchestrator.Object;
     }

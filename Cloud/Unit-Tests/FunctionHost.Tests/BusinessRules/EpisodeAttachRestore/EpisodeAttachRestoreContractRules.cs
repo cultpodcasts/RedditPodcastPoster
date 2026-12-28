@@ -106,7 +106,7 @@ public class EpisodeAttachRestoreContractRules
     public async Task undo_route_requires_the_admin_scope()
     {
         // Arrange
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.GetMock<IMemoryProbeOrchestrator>()
             .Setup(m => m.Start(It.IsAny<string>()))
             .Returns(Mock.Of<IMemoryProbeScope>());

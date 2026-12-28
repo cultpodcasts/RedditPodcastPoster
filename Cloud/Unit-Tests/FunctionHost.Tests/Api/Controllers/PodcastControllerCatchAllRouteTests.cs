@@ -32,7 +32,7 @@ public class PodcastControllerCatchAllRouteTests
 
     public PodcastControllerCatchAllRouteTests()
     {
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.GetMock<IMemoryProbeOrchestrator>()
             .Setup(m => m.Start(It.IsAny<string>()))
             .Returns(Mock.Of<IMemoryProbeScope>());

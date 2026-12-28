@@ -21,7 +21,7 @@ public class PodcastMergeControllerAuthTests
 
     public PodcastMergeControllerAuthTests()
     {
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(() => _principal);
