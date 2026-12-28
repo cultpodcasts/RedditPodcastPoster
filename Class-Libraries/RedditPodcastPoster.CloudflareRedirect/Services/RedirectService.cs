@@ -40,6 +40,18 @@ public class RedirectService(
         return false;
     }
 
+    public async Task<bool> RemovePodcastRedirect(PodcastRedirect podcastRedirect)
+    {
+        var value = await kVClient.Read(podcastRedirect.OldPodcastName, _redirectOptions.KVRedirectNamespaceId);
+        if (!string.Equals(value, podcastRedirect.NewPodcastName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var result = await kVClient.Delete(podcastRedirect.OldPodcastName, _redirectOptions.KVRedirectNamespaceId);
+        return result.Success;
+    }
+
     public async Task<bool> CreateCatalogueRedirect(CatalogueRedirect redirect)
     {
         if (!await IsCatalogueRedirectSafe(redirect))

@@ -145,4 +145,46 @@ public class KvRefusalRules
         // Assert
         await act.Should().ThrowAsync<InvalidOperationException>();
     }
+
+    [Theory(DisplayName =
+        "An undone merge removes a podcast redirect only while it still points at that merge's target (#2181).")]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task redirect_is_removed_only_while_it_is_the_merges_own(bool own, int deletes)
+    {
+        // Arrange
+        var client = _mocker.GetMock<IKVClient>();
+        client.Setup(x => x.Read(_key, _namespace)).ReturnsAsync(own ? _namespace : _page);
+        client.Setup(x => x.Delete(_key, _namespace)).ReturnsAsync(new DeleteResult(true));
+        _mocker.Use(Options.Create(new RedirectOptions { KVRedirectNamespaceId = _namespace }));
+        var service = _mocker.CreateInstance<RedirectService>();
+
+        // Act
+        var removed = await service.RemovePodcastRedirect(new PodcastRedirect(_key, _namespace));
+
+        // Assert
+        removed.Should().BeTrue();
+        client.Verify(x => x.Delete(_key, _namespace), Times.Exactly(deletes));
+    }
+
+    [Fact(DisplayName = "A key holding '?', '#' or '/' is deleted as that key, not as a shorter one (#2181).")]
+    public async Task deleted_key_is_escaped()
+    {
+        // Arrange
+        var name = $"{_key}? {_page}#1/2";
+        Uri? requested = null;
+        var handler = new Handler(request =>
+        {
+            requested = request.RequestUri;
+            return (HttpStatusCode.OK, "");
+        });
+
+        // Act
+        await Client(handler).Delete(name, _namespace);
+
+        // Assert
+        requested!.AbsoluteUri.Should().EndWith($"/values/{Uri.EscapeDataString(name)}");
+        requested.Query.Should().BeEmpty();
+        requested.Fragment.Should().BeEmpty();
+    }
 }

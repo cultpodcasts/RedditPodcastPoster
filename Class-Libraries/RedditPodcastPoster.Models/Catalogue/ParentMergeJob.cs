@@ -66,6 +66,16 @@ public sealed class ParentMergeJob : CosmosSelector, IFileKeyed
     [JsonPropertyOrder(21)]
     public int? BackedUpRows { get; set; }
 
+    /// <summary>How many episodes the undo put back (#2181).</summary>
+    [JsonPropertyName("restored")]
+    [JsonPropertyOrder(22)]
+    public int Restored { get; set; }
+
+    /// <summary>What the undo left alone, and why.</summary>
+    [JsonPropertyName("skipped")]
+    [JsonPropertyOrder(23)]
+    public List<ParentMergeSkipped> Skipped { get; set; } = [];
+
     /// <summary>Cosmos per-item TTL (seconds from the last write). Must serialise as <c>ttl</c>.</summary>
     [JsonPropertyName("ttl")]
     [JsonPropertyOrder(20)]
@@ -74,6 +84,16 @@ public sealed class ParentMergeJob : CosmosSelector, IFileKeyed
     [JsonPropertyName("fileKey")]
     [JsonPropertyOrder(1000)]
     public string FileKey => nameof(ParentMergeJob);
+}
+
+/// <summary>An item an undo did not restore: the episode on the source, or the source podcast itself.</summary>
+public sealed class ParentMergeSkipped
+{
+    [JsonPropertyName("id")]
+    public Guid Id { get; set; }
+
+    [JsonPropertyName("reason")]
+    public string Reason { get; set; } = string.Empty;
 }
 
 public enum ParentMergeJobPhase
