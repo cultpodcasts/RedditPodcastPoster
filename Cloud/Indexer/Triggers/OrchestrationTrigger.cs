@@ -8,7 +8,7 @@ using Indexer.Orchestrations;
 
 namespace Indexer.Triggers;
 
-public class OrchestrationTrigger(ILogger<OrchestrationTrigger> logger)
+public class OrchestrationTrigger(TimeProvider timeProvider, ILogger<OrchestrationTrigger> logger)
 {
     private static readonly TimeSpan OrchestrationDelay = TimeSpan.FromSeconds(10);
 
@@ -23,7 +23,7 @@ public class OrchestrationTrigger(ILogger<OrchestrationTrigger> logger)
         [DurableClient] DurableTaskClient client,
         CancellationToken cancellationToken)
     {
-        var utcNow = DateTime.UtcNow;
+        var utcNow = timeProvider.GetUtcNow().UtcDateTime;
         var hourUtc = utcNow.Hour;
         logger.LogWarning(
             "OrchestrationTrigger RunHourly initiated hour-utc='{HourUtc}'.",
@@ -34,11 +34,12 @@ public class OrchestrationTrigger(ILogger<OrchestrationTrigger> logger)
 
         await TerminateStalePendingInstancesAsync(client, nameof(RunHourly), utcNow, hourlyInstances, cancellationToken);
 
-        if (HourlyOrchestrationCatchUpEvaluator.HasActiveHourlyOrchestrationInCurrentUtcHour(utcNow, hourlyInstances))
+        // The catch-up timer can run first, so one test decides for both: one run for each UTC hour (#2220).
+        if (!HourlyOrchestrationCatchUpEvaluator.ShouldScheduleCatchUp(utcNow, hourlyInstances, out var skipReason))
         {
             logger.LogWarning(
-                "{OrchestrationTriggerName} {RunHourlyName} skipped. '{HourlyOrchestrationName}' is already active for UTC hour {HourUtc}.",
-                nameof(OrchestrationTrigger), nameof(RunHourly), nameof(HourlyOrchestration), hourUtc);
+                "{OrchestrationTriggerName} {RunHourlyName} skipped. '{HourlyOrchestrationName}' already has a run for UTC hour {HourUtc}. Reason='{SkipReason}'.",
+                nameof(OrchestrationTrigger), nameof(RunHourly), nameof(HourlyOrchestration), hourUtc, skipReason);
             return;
         }
 
@@ -59,7 +60,7 @@ public class OrchestrationTrigger(ILogger<OrchestrationTrigger> logger)
         logger.LogInformation("{OrchestrationTriggerName} {RunHourlyCatchUpName} initiated.",
             nameof(OrchestrationTrigger), nameof(RunHourlyCatchUp));
 
-        var utcNow = DateTime.UtcNow;
+        var utcNow = timeProvider.GetUtcNow().UtcDateTime;
         var hourlyInstances = await GetHourlyOrchestrationInstancesAsync(client, cancellationToken);
         LogHourlyOrchestrationHealthIssues(HourlyOrchestrationHealthChecker.FindPriorHourIssues(utcNow, hourlyInstances));
         LogHourlyOrchestrationHealthIssues(

@@ -125,7 +125,7 @@ Deployed or pending (diagnostic logging work — `HourlyOrchestration`, `Orchest
 |----------------|------------|-----|
 | `OrchestrationTrigger RunHourly initiated` | `OrchestrationTrigger` | Timer fired at top of hour |
 | `OrchestrationTrigger hourly-scheduled` | `OrchestrationTrigger` | Durable instance scheduled (`trigger`, `hour-utc`, `instance-id`) |
-| `RunHourly skipped. Existing 'HourlyOrchestration' instance` | `OrchestrationTrigger` | Overlap — hourly skipped |
+| `RunHourly skipped. 'HourlyOrchestration' already has a run` | `OrchestrationTrigger` | The hour already has a run (`Reason`) — hourly skipped |
 | `HourlyOrchestration pass-selection` | `HourlyOrchestration` | `first-pass`, `last-pass`, `youtube-enabled-hour` |
 | `HourlyOrchestration parallel-passes=` | `HourlyOrchestration` | Soak switch (#1560): `parallel-passes`, `mode` (`Off`/`OddHours`/`All`), `reason` (empty, or `youtube-hour` when YouTube quota flush forces sequential), `hour-utc` |
 | `HourlyOrchestration indexer-operation-ids` | `HourlyOrchestration` | Maps pass 1–4 → `operation_Id` for deep-dive |
@@ -517,8 +517,8 @@ AppTraces
 
 | Function | Schedule | Role |
 |----------|----------|------|
-| `Hourly` (`RunHourly`) | `0 */1 * * *` (top of each UTC hour) | Start `HourlyOrchestration` if none active |
-| `HourlyCatchUp` (`RunHourlyCatchUp`) | `0 5 * * * *` (minute 5 each hour) | Schedule missed hour if no instance for current hour |
+| `Hourly` (`RunHourly`) | `0 3 * * * *` (minute 3 each hour) | Start `HourlyOrchestration` if the hour has no run yet |
+| `HourlyCatchUp` (`RunHourlyCatchUp`) | `0 8 * * * *` (minute 8 each hour) | Schedule missed hour if no instance for current hour |
 | `HalfHourly` | `30 */1 * * *` | Separate half-hourly orchestration |
 
 ### A. RunHourly timeline (today)
@@ -719,7 +719,7 @@ AppTraces
 
 - [ ] `RunHourly initiated hour-utc='6'`
 - [ ] `hourly-scheduled trigger='RunHourly' hour-utc='6'`
-- [ ] No `RunHourly skipped` (unless prior hour still running — then check `HourlyCatchUp` at :05)
+- [ ] No `RunHourly skipped` (unless this hour already had a run — see its `Reason`)
 
 ### Step 2 — Passes 3–4 + YouTube enabled
 
@@ -777,7 +777,7 @@ CS cultpodcasts-db/Episodes> query "SELECT c.id, c.title, c.release, c.urls FROM
 | Symptom | Next query / action |
 |---------|---------------------|
 | No `RunHourly` at 06:00 | Section 5C cold start; check Function App health / deployment |
-| `RunHourly skipped` | Prior orchestration still running — find stuck instance |
+| `RunHourly skipped` | This hour already has a run; `Reason` says which state it is in |
 | `skip-youtube='True'` at 06:00 | Section 4 key rotation / quota exhaustion |
 | Batch 4 ran, no Jakub logs | Section 3A batch membership |
 | Jakub logs, no YouTube URLs | Section 2 on pass-4 `operation_Id`; verify Fix 2 deployed |
