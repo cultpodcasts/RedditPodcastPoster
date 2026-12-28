@@ -7,7 +7,10 @@ public enum DiscoverySubmissionHoldStatus
     InvalidResultIds,
     InvalidSubjectSuggestions,
     InvalidSubmitterNotes,
-    Failed
+    Failed,
+
+    /// <summary>The idempotency key already belongs to a live submission over a different set of reports.</summary>
+    IdempotencyKeyReused
 }
 
 public record DiscoverySubmissionHoldResult(

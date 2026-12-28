@@ -147,6 +147,39 @@ public class DiscoverySubmitterNotesBusinessRules
         _stored.Should().ContainSingle();
     }
 
+    [Fact(DisplayName = "A released submission does not block a new hold under the same idempotency key.")]
+    public async Task released_submission_does_not_block_key()
+    {
+        // Arrange
+        var first = await Hold(Request(key: "round-1"));
+        _stored.Single().Status = DiscoverySubmissionStatus.Released;
+
+        // Act
+        var again = await Hold(Request(key: "round-1"));
+
+        // Assert
+        again.Status.Should().Be(DiscoverySubmissionHoldStatus.Held);
+        again.SubmissionId.Should().NotBe(first.SubmissionId!.Value);
+        _stored.Should().HaveCount(2);
+    }
+
+    [Fact(DisplayName = "An idempotency key reused for a different set of reports is refused and holds nothing.")]
+    public async Task key_reused_for_other_reports_is_refused()
+    {
+        // Arrange
+        var first = await Hold(Request(key: "round-1"));
+        var request = Request(key: "round-1");
+        request.DiscoveryResultsDocumentIds = [_report.Id, Guid.NewGuid()];
+
+        // Act
+        var result = await Hold(request);
+
+        // Assert
+        result.Status.Should().Be(DiscoverySubmissionHoldStatus.IdempotencyKeyReused);
+        result.ExistingSubmissionIds.Should().Equal(first.SubmissionId!.Value);
+        _stored.Should().ContainSingle();
+    }
+
     [Theory(DisplayName = "A submit over held reports is refused, naming only the caller's own submissions over them.")]
     [InlineData("bot", true)]
     [InlineData("someone else", false)]

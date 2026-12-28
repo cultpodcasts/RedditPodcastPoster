@@ -95,6 +95,12 @@ public class PostDiscoveryCurationHandler(
                     DocumentIds = (held.UnavailableDocumentIds ?? []).ToArray(),
                     SubmissionIds = held.ExistingSubmissionIds is { Count: > 0 } existing ? existing.ToArray() : null
                 }, c),
+            DiscoverySubmissionHoldStatus.IdempotencyKeyReused => await ctx.Conflict(
+                new DiscoveryUnavailableReportsResponse
+                {
+                    Message = "The idempotencyKey was already used for a different set of reports.",
+                    SubmissionIds = held.ExistingSubmissionIds?.ToArray()
+                }, c),
             DiscoverySubmissionHoldStatus.InvalidResultIds => await ctx.BadRequest(
                 new DiscoveryUnknownResultIdsResponse
                 {

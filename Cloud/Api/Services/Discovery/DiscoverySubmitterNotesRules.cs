@@ -10,7 +10,7 @@ namespace Api.Services.Discovery;
 /// </summary>
 public static class DiscoverySubmitterNotesRules
 {
-    public const int MaxItems = 100;
+    public const int MaxItems = 200;
     public const int MaxSubmissionNoteLength = 2000;
     public const int MaxNoteLength = 1000;
     public const int MaxLanguageCodeLength = 20;

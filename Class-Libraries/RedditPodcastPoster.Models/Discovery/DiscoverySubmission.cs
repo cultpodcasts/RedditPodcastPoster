@@ -34,12 +34,13 @@ public sealed class DiscoverySubmission : CosmosSelector
     [JsonPropertyOrder(40)]
     public Guid[] DiscoveryResultsDocumentIds { get; set; } = [];
 
-    /// <summary>Result ids the submitter accepted. Every other result in the held reports was not accepted.</summary>
+    /// <summary>The submitter's retry key for this submit; <c>null</c> when none was sent.</summary>
     [JsonPropertyName("idempotencyKey")]
     [JsonPropertyOrder(45)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? IdempotencyKey { get; set; }
 
+    /// <summary>Result ids the submitter accepted. Every other result in the held reports was not accepted.</summary>
     [JsonPropertyName("submitterAcceptedResultIds")]
     [JsonPropertyOrder(50)]
     public Guid[] SubmitterAcceptedResultIds { get; set; } = [];
