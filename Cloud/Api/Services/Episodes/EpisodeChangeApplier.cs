@@ -2,6 +2,7 @@ using Api.Models;
 using Api.Services;
 using Microsoft.Extensions.Logging;
 using Episode = RedditPodcastPoster.Models.Episodes.Episode;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.PodcastServices.Apple;
 using RedditPodcastPoster.PodcastServices.Apple.Extensions;
@@ -46,7 +47,7 @@ public class EpisodeChangeApplier(ILogger<EpisodeChangeApplier> logger)
 
         if (episodeChangeRequest.SearchTerms != null)
         {
-            episode.SearchTerms = episodeChangeRequest.SearchTerms;
+            episode.SearchTerms = SearchTermsCsv.Trim(episodeChangeRequest.SearchTerms);
         }
 
         if (episodeChangeRequest.HashTag != null)
