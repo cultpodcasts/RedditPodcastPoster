@@ -40,6 +40,34 @@ public class PostPodcastMergeHandler(IPodcastMergeEnqueueService enqueueService)
     }
 }
 
+public interface IPostPodcastMergeUndoHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, PodcastMergeUndoCommand command, CancellationToken c);
+}
+
+/// <summary>Command: queues the undo and answers 202 with where to read its state.</summary>
+public class PostPodcastMergeUndoHandler(IPodcastMergeUndoService undoService) : IPostPodcastMergeUndoHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, PodcastMergeUndoCommand command,
+        CancellationToken c)
+    {
+        var result = await undoService.EnqueueAsync(command, c);
+        return result.Status switch
+        {
+            PodcastMergeEnqueueStatus.Queued => await ctx.Accepted(
+                new PodcastMergeUndoAcceptedResponse
+                {
+                    StatusPath = $"podcast/{command.TargetId:D}/merge/{command.MergeId:D}"
+                }, c),
+            PodcastMergeEnqueueStatus.NotFound =>
+                await ctx.NotFound(ApiErrorResponse.Failure(result.Error ?? "Not found"), c),
+            PodcastMergeEnqueueStatus.Conflict =>
+                await ctx.Conflict(ApiErrorResponse.Failure(result.Error ?? "Conflict"), c),
+            _ => await ctx.InternalError(ApiErrorResponse.Failure("Unable to queue the undo"), c)
+        };
+    }
+}
+
 public interface IGetPodcastMergeStatusHandler
 {
     Task<HttpResponseData> Handle(IHandlerContext ctx, PodcastMergeStatusQuery query, CancellationToken c);
