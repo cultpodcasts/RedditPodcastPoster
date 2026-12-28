@@ -48,6 +48,10 @@ at 0.20 dollars) for production, from the next provision run; the code default s
 
 Only Tweeter.TryTweet reserves a slot. Two manual paths post through ITweetPoster.PostTweet directly and are **not** counted: the Api curator publish with the Tweet flag (EpisodePublishService) and the Poster console's targeted tweets (PostProcessor.TweetEpisode). They are never refused for budget and do not shrink the automatic cap, so true daily spend can exceed the budget by 0.20 dollars per manual post; the X console spend cap is the backstop. Counting them is a follow-on ticket. Detail: [budgeted-x-posting.md](budgeted-x-posting.md) section 6.
 
+## Warning when X refuses (#2217)
+
+`functions.bicep` emails the alerts action group when X refuses a post because credits have run out or the account is usage-capped. It looks every hour for the `X credits depleted` log line, which the scheduled run and a manual post both write. One message covers an episode of refusal: the alert stays fired while the line keeps appearing in the last 6 hours, then resolves (with a "resolved" message) and can fire again. It cannot see anything while the workspace is at its daily cap ([appinsights-daily-cap.md](appinsights-daily-cap.md)).
+
 ## Not here
 
 Choosing which items use the day's posts (a ranked daily list / top N) is a separate design ticket (#1947).
