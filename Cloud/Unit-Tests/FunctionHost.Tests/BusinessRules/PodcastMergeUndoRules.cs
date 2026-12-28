@@ -105,6 +105,36 @@ public partial class PodcastMergeCommandRules
         (await _episodes.GetEpisode(_source.Id, from.Id)).Should().BeNull();
     }
 
+    [Fact(DisplayName =
+        "A change to the target's row that lands just before undo deletes it is kept: both copies stay and the " +
+        "episode is listed (#2238).")]
+    public async Task change_before_the_delete_is_kept()
+    {
+        // Arrange
+        var episode = Stored(_source);
+        var merge = await PostAndWork();
+        var title = _fixture.CreateShortTitle();
+        _episodes.BeforeDelete = (podcastId, _) =>
+        {
+            if (podcastId == _target.Id)
+            {
+                Edit(_target.Id, episode.Id, x => x.Title = title).GetAwaiter().GetResult();
+            }
+        };
+
+        // Act
+        var job = await UndoAndWork(merge.Id);
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Undone);
+        job.Restored.Should().Be(0);
+        job.Skipped.Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new ParentMergeSkipped
+                {Id = episode.Id, Reason = PodcastMergeJobRunner.BothCopiesKept});
+        (await _episodes.GetEpisode(_target.Id, episode.Id))!.Title.Should().Be(title);
+        (await _episodes.GetEpisode(_source.Id, episode.Id)).Should().NotBeNull();
+    }
+
     [Fact(DisplayName = "Undo keeps the post state the merge carried, so nothing is posted twice.")]
     public async Task carried_post_state_stays()
     {
