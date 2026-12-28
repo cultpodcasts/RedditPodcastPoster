@@ -34,6 +34,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$DebugPreference = 'SilentlyContinue'
+
 $Question = @'
 This video is in Japanese. Answer in English, as one JSON object and nothing else:
 {"cult": "yes" | "no" | "unsure", "groups": [{"english": "", "japanese": ""}], "basis": "", "summary": ""}
