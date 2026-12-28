@@ -34,7 +34,7 @@ public interface IPodcastMergeJobRunner
 /// and their indexing leases held. Every row it will touch is saved and read back before the first write, and the plan
 /// is saved with the rows, so a restarted job follows the same plan. Every step is safe to run twice.
 /// </summary>
-public class PodcastMergeJobRunner(
+public partial class PodcastMergeJobRunner(
     IParentMergeJobStore jobStore,
     IParentMergeBackupStore backupStore,
     IParentMergeLockStore mergeLocks,
@@ -59,12 +59,15 @@ public class PodcastMergeJobRunner(
     public async Task RunAsync(Guid mergeId, CancellationToken cancellationToken)
     {
         var job = await jobStore.Get(mergeId);
-        if (job is not {Phase: ParentMergeJobPhase.Queued or ParentMergeJobPhase.Running})
+        if (job is not
+            {Phase: ParentMergeJobPhase.Queued or ParentMergeJobPhase.Running or ParentMergeJobPhase.Undoing})
         {
             logger.LogWarning("Merge '{mergeId}' has no queued or running job; nothing done.", mergeId);
             return;
         }
 
+        var undo = job.Phase == ParentMergeJobPhase.Undoing;
+        var command = undo ? "undo" : "merge";
         PodcastMergeClaim? claim = null;
         try
         {
@@ -81,12 +84,19 @@ public class PodcastMergeJobRunner(
             if (second is null)
             {
                 await Finish(job, ParentMergeJobPhase.Failed,
-                    "One of these podcasts is being indexed. Send the merge again shortly");
+                    $"One of these podcasts is being indexed. Send the {command} again shortly");
+                return;
+            }
+
+            job.StartedUtc ??= Now();
+            if (undo)
+            {
+                await jobStore.Save(job);
+                await Undo(job, claim, cancellationToken);
                 return;
             }
 
             job.Phase = ParentMergeJobPhase.Running;
-            job.StartedUtc ??= Now();
             await jobStore.Save(job);
 
             if (job.BackedUpRows is null && await PlanAndBackUp(job, cancellationToken) is { } refusal)
@@ -105,7 +115,7 @@ public class PodcastMergeJobRunner(
         catch (Exception ex)
         {
             logger.LogError(ex, "Merge '{mergeId}' failed.", mergeId);
-            await Finish(job, ParentMergeJobPhase.Failed, "The merge failed unexpectedly. Send it again");
+            await Finish(job, ParentMergeJobPhase.Failed, $"The {command} failed unexpectedly. Send it again");
         }
         finally
         {
@@ -296,6 +306,10 @@ public class PodcastMergeJobRunner(
             return;
         }
 
+        // Recorded before the redirect and the save, so that undo can reverse either if a later write fails (#2181).
+        await backupStore.RecordOutcome(job.Id, source.Id,
+            new ParentMergeOutcome {Action = ParentMergeAction.Removed, TargetItemId = target.Id});
+
         // Before the source is marked removed: a removed source cannot be merged again to retry a failed write.
         if (await PageRedirect(target.Id, source.Id) is { } redirect &&
             !await redirectService.CreatePodcastRedirect(redirect))
@@ -308,8 +322,6 @@ public class PodcastMergeJobRunner(
         current.Removed = true;
         current.MergedInto = target.Id;
         await podcastRepository.Save(current);
-        await backupStore.RecordOutcome(job.Id, source.Id,
-            new ParentMergeOutcome {Action = ParentMergeAction.Removed, TargetItemId = target.Id});
         await Finish(job, ParentMergeJobPhase.Completed, null);
         logger.LogInformation(
             "Merge '{mergeId}' of podcast '{sourceId}' into '{targetId}' completed: {moved} moved, {merged} merged, {leftBehind} left behind.",
@@ -447,7 +459,7 @@ public class PodcastMergeJobRunner(
     /// <summary>A removed or held copy is taken out of search; any other is written to it.</summary>
     private async Task<bool> Publish(Podcast target, Episode episode, CancellationToken cancellationToken)
     {
-        if (episode.Removed || episode.IsHeldForApproval())
+        if (target.IsRemoved() || episode.Removed || episode.IsHeldForApproval())
         {
             if (!await searchSwap.DeleteAsync([episode.Id], cancellationToken))
             {

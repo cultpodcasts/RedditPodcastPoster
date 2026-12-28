@@ -1,6 +1,6 @@
 # Podcast merge command: job, lock, backup and undo (#1921, proposed)
 
-**Status: agreed by Jon on 27 Dec 2026 (all proposed answers, recorded on #1921).** Built so far: the two containers and their stores (#2179), and the command and its job (#2180). Undo (#2181) is not built. The preview that exists is in [merge-podcasts.md](merge-podcasts.md).
+**Status: agreed by Jon on 27 Dec 2026 (all proposed answers, recorded on #1921).** Built so far: the two containers and their stores (#2179), and the command and its job (#2180). Undo (#2181) is built. The preview that exists is in [merge-podcasts.md](merge-podcasts.md).
 
 ## In one paragraph
 

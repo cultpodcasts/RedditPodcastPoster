@@ -11,11 +11,12 @@ using Azure.Diagnostics;
 
 namespace Api.Controllers;
 
-/// <summary>Merging one podcast into another (#1921). Admin only. Undo is not built yet (#2181).</summary>
+/// <summary>Merging one podcast into another (#1921). Admin only.</summary>
 public class PodcastMergeController(
     IGetPodcastMergePreviewHandler previewHandler,
     IPostPodcastMergeHandler mergeHandler,
     IGetPodcastMergeStatusHandler statusHandler,
+    IPostPodcastMergeUndoHandler undoHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<PodcastMergeController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -51,6 +52,21 @@ public class PodcastMergeController(
             [PreviewRole],
             new PodcastMergeCommand(targetId, request?.SourceId ?? Guid.Empty),
             mergeHandler.Handle,
+            Unauthorised,
+            ct);
+
+    [Function("PodcastMergeUndo")]
+    public Task<HttpResponseData> Undo(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "podcast/{targetId:guid}/merge/{mergeId:guid}/undo")]
+        HttpRequestData req,
+        Guid targetId,
+        Guid mergeId,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            [PreviewRole],
+            new PodcastMergeUndoCommand(targetId, mergeId),
+            undoHandler.Handle,
             Unauthorised,
             ct);
 

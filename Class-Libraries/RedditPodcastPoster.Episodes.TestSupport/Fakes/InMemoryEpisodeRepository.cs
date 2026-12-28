@@ -61,6 +61,9 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
 
     public string? NextETag { get; set; } = "etag-1";
 
+    /// <summary>The version of one episode, over <see cref="NextETag"/>, to model a row changed since it was read.</summary>
+    public Dictionary<Guid, string> ETags { get; } = new();
+
     /// <summary>When set, the next <see cref="TryReplace"/> returns false and does not write.</summary>
     public bool FailNextReplace { get; set; }
 
@@ -73,7 +76,8 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             return Task.FromResult<ETagged<Episode>?>(null);
         }
 
-        return Task.FromResult<ETagged<Episode>?>(new ETagged<Episode>(Clone(episode), NextETag ?? "etag-1"));
+        return Task.FromResult<ETagged<Episode>?>(new ETagged<Episode>(Clone(episode),
+            ETags.GetValueOrDefault(episodeId) ?? NextETag ?? "etag-1"));
     }
 
     public Task<bool> TryReplace(Episode episode, string etag)

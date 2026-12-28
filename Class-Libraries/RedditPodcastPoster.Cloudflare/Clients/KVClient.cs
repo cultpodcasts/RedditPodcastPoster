@@ -243,7 +243,7 @@ public class KVClient(
     private Uri GetKeyDeleteUrl(string accountId, string namespaceId, string keyName)
     {
         return new Uri(
-            $"https://api.cloudflare.com/client/v4/accounts/{accountId}/storage/kv/namespaces/{namespaceId}/values/{keyName}");
+            $"https://api.cloudflare.com/client/v4/accounts/{accountId}/storage/kv/namespaces/{namespaceId}/values/{Uri.EscapeDataString(keyName)}");
     }
 
 
