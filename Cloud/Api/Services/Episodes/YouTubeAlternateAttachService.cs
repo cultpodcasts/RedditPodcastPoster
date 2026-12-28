@@ -426,7 +426,14 @@ public partial class YouTubeAlternateAttachService(
         // #1898: the episode's posted / tweeted / Bluesky state goes with the item, in this same write.
         var carried = target is RedditPodcastPoster.Models.Catalogue.IPromotable promotable &&
                       RedditPodcastPoster.Models.Catalogue.PostStateCarry.Carry(episode, promotable);
-        if (!plan.HasWork && addedSubjects.Count == 0 && !carried)
+        // A "keep as podcast" answer goes with the item too (#2195).
+        var answered = target is Episode {KeepAsPodcast: false} && episode.KeepAsPodcast;
+        if (answered)
+        {
+            ((Episode) target).KeepAsPodcast = true;
+        }
+
+        if (!plan.HasWork && addedSubjects.Count == 0 && !carried && !answered)
         {
             return null;
         }

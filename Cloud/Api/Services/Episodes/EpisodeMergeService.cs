@@ -144,6 +144,7 @@ public class EpisodeMergeService(
             foreach (var source in sources)
             {
                 PostStateCarry.Carry(source, target);
+                target.KeepAsPodcast |= source.KeepAsPodcast;
             }
 
             if (!await episodeRepository.TryReplace(target, targetVersion.ETag))

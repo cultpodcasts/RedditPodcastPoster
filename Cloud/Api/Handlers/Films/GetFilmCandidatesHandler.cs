@@ -36,7 +36,8 @@ public class GetFilmCandidatesHandler(
                         episode.Subjects,
                         episode.Length,
                         episode.Release == default ? null : episode.Release.Year),
-                    c),
+                    c,
+                    keepAsPodcast: episode.KeepAsPodcast),
                 c);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
