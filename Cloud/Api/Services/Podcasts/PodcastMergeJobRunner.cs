@@ -6,6 +6,8 @@ using Api.Dtos;
 using Api.Models;
 using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
+using RedditPodcastPoster.CloudflareRedirect.Models;
+using RedditPodcastPoster.CloudflareRedirect.Services;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
@@ -45,6 +47,7 @@ public class PodcastMergeJobRunner(
     IPlayableSearchDocumentSwap searchSwap,
     ID1SearchSyncClient d1SearchSync,
     IShortnerService shortnerService,
+    IRedirectService redirectService,
     IEpisodeServiceMaterialiser materialiser,
     TimeProvider timeProvider,
     ILogger<PodcastMergeJobRunner> logger) : IPodcastMergeJobRunner
@@ -172,6 +175,12 @@ public class PodcastMergeJobRunner(
             rows.Add(Row(job, podcastId, ParentMergeBackupKind.Podcast, podcastId, podcast));
         }
 
+        if (await PageRedirect(job.TargetId, job.SourceId) is { } redirect &&
+            !await redirectService.IsPodcastRedirectSafe(redirect))
+        {
+            return RedirectRefused;
+        }
+
         foreach (var planned in episodes.Where(x =>
                      x.Action is PodcastMergeActionDto.Move or PodcastMergeActionDto.Merge))
         {
@@ -287,6 +296,14 @@ public class PodcastMergeJobRunner(
             return;
         }
 
+        // Before the source is marked removed: a removed source cannot be merged again to retry a failed write.
+        if (await PageRedirect(target.Id, source.Id) is { } redirect &&
+            !await redirectService.CreatePodcastRedirect(redirect))
+        {
+            await Finish(job, ParentMergeJobPhase.Failed, RedirectRefused);
+            return;
+        }
+
         var current = await podcastRepository.GetPodcast(source.Id) ?? source;
         current.Removed = true;
         current.MergedInto = target.Id;
@@ -316,6 +333,33 @@ public class PodcastMergeJobRunner(
             : null;
     }
 
+    /// <summary>
+    /// The redirect of the source's pages to the target's (#2206). The website looks pages up by podcast name, so
+    /// there is none when both have the same name, or when another podcast keeps the source's name.
+    /// </summary>
+    private async Task<PodcastRedirect?> PageRedirect(Guid targetId, Guid sourceId)
+    {
+        var target = (await podcastRepository.GetPodcast(targetId))!;
+        var source = (await podcastRepository.GetPodcast(sourceId))!;
+        var oldName = source.Name.Trim();
+        var newName = target.Name.Trim();
+        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var sameName = await podcastRepository.GetAllBy(x => x.Name == source.Name && x.Id != sourceId).ToListAsync();
+        if (sameName.Any(x => !x.IsRemoved()))
+        {
+            logger.LogWarning(
+                "Another podcast is also named '{name}': its pages are not redirected to '{target}'.",
+                oldName, newName);
+            return null;
+        }
+
+        return new PodcastRedirect(oldName, newName);
+    }
+
     private async Task Hold(PodcastMergeClaim claim)
     {
         if (!await claim.Renew(Now()))
@@ -326,6 +370,9 @@ public class PodcastMergeJobRunner(
 
     private const string ChangedSincePlanned =
         "An episode changed since the merge was planned. Send the merge again";
+
+    private const string RedirectRefused =
+        "The target podcast's name already redirects elsewhere. Remove that redirect, then send the merge again";
 
     private const string SearchFailed = "Search could not be updated. Nothing further was changed; send the merge again";
 
