@@ -189,16 +189,69 @@ public class RedirectStoreRules
         await act.Should().ThrowAsync<TimeoutException>();
     }
 
-    [Fact(DisplayName = "A write that fails is noted too, because part of it may have landed, " +
-                        "and still fails.")]
-    public async Task failed_write_is_noted_and_still_fails()
+    [Fact(DisplayName = "A repoint whose write fails writes the same keys when re-run: an unconfirmed write is " +
+                        "not noted, so it cannot look already done (the TV rows are deleted after a repoint).")]
+    public async Task failed_repoint_is_written_again_on_rerun()
     {
         // Arrange
-        var redirects = new Dictionary<string, string> { [_fixture.Create<string>()] = _fixture.Create<string>() };
+        var oldName = _fixture.Create<string>();
+        var earlier = $"tv/{_fixture.Create<string>()}";
+        var moved = CatalogueRedirect.TvShowToNewsShow(oldName, _fixture.Create<string>(), _fixture.Create<string>());
+        var stored = new Dictionary<string, string> { [earlier] = oldName };
+        var noted = new Dictionary<string, string>();
+        var writes = new List<IReadOnlyDictionary<string, string>>();
         _mocker.Use(TimeProvider.System);
         _mocker.GetMock<IRedirectStore>()
-            .Setup(x => x.Write(redirects))
-            .ThrowsAsync(new HttpRequestException(_fixture.Create<string>(), null, HttpStatusCode.BadGateway));
+            .Setup(x => x.ReadAll())
+            .ReturnsAsync(() => new Dictionary<string, string>(stored));
+        _mocker.GetMock<IRedirectStore>()
+            .Setup(x => x.Write(It.IsAny<IReadOnlyDictionary<string, string>>()))
+            .Returns((IReadOnlyDictionary<string, string> redirects) =>
+            {
+                writes.Add(redirects);
+                return writes.Count == 1
+                    ? Task.FromException(new HttpRequestException(_fixture.Create<string>()))
+                    : Task.CompletedTask;
+            });
+        _mocker.GetMock<IRecentRedirectStore>()
+            .Setup(x => x.Record(It.IsAny<IReadOnlyDictionary<string, string>>(), It.IsAny<DateTime>(),
+                It.IsAny<DateTime>()))
+            .Callback((IReadOnlyDictionary<string, string> written, DateTime _, DateTime _) =>
+            {
+                foreach (var write in written)
+                {
+                    noted[write.Key] = write.Value;
+                }
+            });
+        _mocker.GetMock<IRecentRedirectStore>()
+            .Setup(x => x.GetSince(It.IsAny<DateTime>()))
+            .ReturnsAsync(noted);
+        var service = new RedirectService(
+            _mocker.CreateInstance<RecentWritesRedirectStore>(), NullLogger<RedirectService>.Instance);
+        var first = () => service.RepointTvRedirects(moved);
+        await first.Should().ThrowAsync<HttpRequestException>();
+
+        // Act
+        var again = await service.RepointTvRedirects(moved);
+
+        // Assert
+        again.Should().Equal(earlier);
+        writes.Should().HaveCount(2);
+        writes[1].Should().BeEquivalentTo(writes[0]);
+    }
+
+    [Fact(DisplayName = "When a later batch of a write fails, the batches already written are noted and the failed " +
+                        "one is not.")]
+    public async Task batches_before_a_failure_are_noted()
+    {
+        // Arrange
+        var redirects = Enumerable.Range(0, ApiWorkerRedirectStore.MaxWritesPerRequest + 1)
+            .ToDictionary(x => $"tv/{x}", _ => _fixture.Create<string>());
+        _mocker.Use(TimeProvider.System);
+        _mocker.GetMock<IRedirectStore>()
+            .SetupSequence(x => x.Write(It.IsAny<IReadOnlyDictionary<string, string>>()))
+            .Returns(Task.CompletedTask)
+            .ThrowsAsync(new HttpRequestException(_fixture.Create<string>()));
 
         // Act
         var act = () => _mocker.CreateInstance<RecentWritesRedirectStore>().Write(redirects);
@@ -206,7 +259,10 @@ public class RedirectStoreRules
         // Assert
         await act.Should().ThrowAsync<HttpRequestException>();
         _mocker.GetMock<IRecentRedirectStore>().Verify(
-            x => x.Record(redirects, It.IsAny<DateTime>(), It.IsAny<DateTime>()), Times.Once);
+            x => x.Record(
+                It.Is<IReadOnlyDictionary<string, string>>(w => w.Count == ApiWorkerRedirectStore.MaxWritesPerRequest),
+                It.IsAny<DateTime>(), It.IsAny<DateTime>()),
+            Times.Once);
     }
 
     [Fact(DisplayName = "A redirect that was written is not reported as failed because noting it failed.")]
@@ -225,6 +281,7 @@ public class RedirectStoreRules
 
         // Assert
         await act.Should().NotThrowAsync();
-        _mocker.GetMock<IRedirectStore>().Verify(x => x.Write(redirects), Times.Once);
+        _mocker.GetMock<IRedirectStore>()
+            .Verify(x => x.Write(It.IsAny<IReadOnlyDictionary<string, string>>()), Times.Once);
     }
 }

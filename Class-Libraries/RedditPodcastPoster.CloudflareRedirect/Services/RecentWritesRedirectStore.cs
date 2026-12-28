@@ -29,17 +29,19 @@ public sealed class RecentWritesRedirectStore(
         return all;
     }
 
+    /// <summary>
+    /// Only writes the store accepted are noted. An unconfirmed one must not show in <see cref="ReadAll"/>: a re-sent
+    /// move would take the redirect as already repointed, write nothing and go on to delete the old rows. Written in
+    /// the store's batches so that the batches before a failed one are noted. Part of a failed batch may still have
+    /// landed; it is not noted, so for about a minute it can be missed, and writing it again is safe.
+    /// </summary>
     public async Task Write(IReadOnlyDictionary<string, string> redirects)
     {
-        try
+        foreach (var batch in redirects.Chunk(ApiWorkerRedirectStore.MaxWritesPerRequest))
         {
-            await store.Write(redirects);
-        }
-        finally
-        {
-            // Also after a failure: part of a write may have landed (a 502, or a later batch), and an entry that did
-            // not land only makes the guard more cautious for the length of the window.
-            await Note(redirects);
+            var written = batch.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+            await store.Write(written);
+            await Note(written);
         }
     }
 
@@ -52,7 +54,7 @@ public sealed class RecentWritesRedirectStore(
         }
         catch (Exception ex)
         {
-            // Never turns a written redirect into a failure, nor hides the failure of the write.
+            // The redirects are written; failing now would report them as not written.
             logger.LogError(ex, "Failure noting recently written redirects: {Keys}.",
                 string.Join(", ", redirects.Keys));
         }
