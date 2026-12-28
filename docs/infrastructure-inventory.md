@@ -32,7 +32,7 @@ databases, buckets or namespaces they name, so those are listed below.
 | D1 `cultpodcasts-api` | By hand; schema in `Api/migrations` | **Yes**: URL submissions, including IP, country and user agent | Submissions lost (D1 Time Travel does not cover a deleted database); `api` and `api-preview` share it | **Import** (first wave) |
 | R2 bucket `content` | By hand; written by the RPP publishers, read by `api` and the website | **Yes**: published objects (`homepage`, `homepage-ssr`, `subjects`, `people`, `flairs`, `languages`, `discovery-info`, `search-suggestions`, sitemap files) | Site loses its published data until the publishers run again; which objects cannot be regenerated is unverified | **Import** (first wave) |
 | KV `shortner` | By hand; written by `api` and by RPP (`ShortnerService`), read by `api` and `Shortner` | **Yes**: short links | Published short links stop working; rebuild not verified | **Import** (first wave) |
-| KV `redirects` | By hand; written by RPP (`RedirectService`), read by the website | **Yes**: renamed series and moved items | Old URLs stop redirecting | **Import** (first wave) |
+| KV `redirects` | By hand; written by RPP (`RedirectService`, through the api Worker, #2193), read by the website | **Yes**: renamed series and moved items | Old URLs stop redirecting | **Import** (first wave) |
 | KV `Curated` | By hand | **Yes**: hero curation (also held by a Durable Object) | Fallback copy lost | **Import** (first wave) |
 | KV `StreamMeta` and its preview namespace | By hand | Cache of streaming metadata | Re-fetched on demand | **Import** (first wave) |
 | Durable Objects (profile, hero curation, discovery curation) | Wrangler migrations | **Yes**: profiles, curation | Lost with the class or Worker | **Leave** (wrangler owns class migrations) |
@@ -57,7 +57,7 @@ scope, is unverified.
 
 | Name | Kind | Kept in | Used by | Recommendation |
 |------|------|---------|---------|----------------|
-| `Cloudflare-KVApiToken` (app setting `cloudflare__KVApiToken`) | API token for KV | Azure Key Vault | RPP Functions and console apps: short links and redirects | **Leave**; record scope and expiry |
+| `Cloudflare-KVApiToken` (app setting `cloudflare__KVApiToken`) | API token for KV | Azure Key Vault | RPP Functions and console apps: short links | **Leave**; record scope and expiry |
 | `Cloudflare-R2AccessKey`, `Cloudflare-R2SecretKey` | R2 access key pair | Azure Key Vault | RPP publishers writing to R2 | **Leave**; record which buckets it can write |
 | `TF_PLAN_CLOUDFLARE_API_TOKEN` | API token, D1 and Workers Scripts read | `Api` repository secret | Terraform plan | **Leave** (bootstrap) |
 | `TF_APPLY_CLOUDFLARE_API_TOKEN` | API token, D1 and Workers Scripts edit | `Api` environment `cloudflare-production` | Terraform apply and deploy | **Leave** (bootstrap); new stacks need wider scope |

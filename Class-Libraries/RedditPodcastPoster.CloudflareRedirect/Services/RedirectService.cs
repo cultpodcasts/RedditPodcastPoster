@@ -1,35 +1,17 @@
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-using RedditPodcastPoster.Cloudflare.Clients;
-using RedditPodcastPoster.Cloudflare.Models;
-using RedditPodcastPoster.CloudflareRedirect.Configuration;
 using RedditPodcastPoster.CloudflareRedirect.Models;
 
 namespace RedditPodcastPoster.CloudflareRedirect.Services;
 
 public class RedirectService(
-    IKVClient kVClient,
-    IOptions<RedirectOptions> redirectOptions,
+    IRedirectStore store,
     ILogger<RedirectService> logger) : IRedirectService
 {
-    private readonly RedirectOptions _redirectOptions = redirectOptions.Value;
-
     public async Task<bool> CreatePodcastRedirect(PodcastRedirect podcastRedirect)
     {
         if (await IsPodcastRedirectSafe(podcastRedirect))
         {
-            var record = new KVRecord()
-            {
-                Key = podcastRedirect.OldPodcastName,
-                Value = podcastRedirect.NewPodcastName
-            };
-            var result = await kVClient.Write(record, _redirectOptions.KVRedirectNamespaceId);
-            if (!result.Success)
-            {
-                throw new InvalidOperationException(
-                    $"Failed to write podcast-redirect '{podcastRedirect.OldPodcastName}'.");
-            }
-
+            await Write(podcastRedirect.OldPodcastName, podcastRedirect.NewPodcastName);
             return true;
         }
         else
@@ -47,13 +29,7 @@ public class RedirectService(
             return false;
         }
 
-        var result = await kVClient.Write(new KVRecord { Key = redirect.Key, Value = redirect.NewName },
-            _redirectOptions.KVRedirectNamespaceId);
-        if (!result.Success)
-        {
-            throw new InvalidOperationException($"Failed to write catalogue-redirect '{redirect.Key}'.");
-        }
-
+        await Write(redirect.Key, redirect.NewName);
         return true;
     }
 
@@ -81,12 +57,7 @@ public class RedirectService(
     /// </summary>
     private async Task<LiveCatalogueRedirect?> FindRedirectByKey(string key)
     {
-        var redirects = await kVClient.GetAll(_redirectOptions.KVRedirectNamespaceId);
-        if (redirects == null)
-        {
-            throw new InvalidOperationException("Null response when requesting all keys");
-        }
-
+        var redirects = await store.ReadAll();
         var keyLower = key.ToLowerInvariant();
         foreach (var (existingKey, value) in redirects)
         {
@@ -106,11 +77,7 @@ public class RedirectService(
             throw new ArgumentException("Only a TV show moved to a news show repoints tv redirects.", nameof(moved));
         }
 
-        var redirects = await kVClient.GetAll(_redirectOptions.KVRedirectNamespaceId);
-        if (redirects == null)
-        {
-            throw new InvalidOperationException("Null response when requesting all keys");
-        }
+        var redirects = await store.ReadAll();
 
         // Fixed point over one snapshot: a key joins when its value names the old TV show or a key already joined (a
         // longer chain tv/X -> A -> B). Each key joins once, so the pass is bounded by the snapshot size and a cycle
@@ -119,7 +86,7 @@ public class RedirectService(
         var tvPrefix = CatalogueRedirect.KeyFor(CatalogueRedirectKind.TvShow, string.Empty);
         var names = new HashSet<string>([moved.OldName], StringComparer.OrdinalIgnoreCase);
         var joined = new HashSet<string>(StringComparer.Ordinal);
-        var stale = new List<KVRecord>();
+        var stale = new Dictionary<string, string>(StringComparer.Ordinal);
         bool grew;
         do
         {
@@ -135,7 +102,7 @@ public class RedirectService(
                     continue;
                 }
 
-                stale.Add(new KVRecord { Key = key, Value = moved.NewName });
+                stale.Add(key, moved.NewName);
                 names.Add(key[tvPrefix.Length..]);
                 grew = true;
             }
@@ -146,17 +113,12 @@ public class RedirectService(
             return [];
         }
 
-        var result = await kVClient.Write(stale, _redirectOptions.KVRedirectNamespaceId);
-        if (!result.Success)
-        {
-            throw new InvalidOperationException(
-                $"Failed to repoint {stale.Count} tv redirect(s) to '{moved.NewName}'.");
-        }
+        await store.Write(stale);
 
         logger.LogInformation(
             "Repointed {Count} tv redirect(s) from '{OldName}' to '{NewName}': {Keys}.",
-            stale.Count, moved.OldName, moved.NewName, string.Join(", ", stale.Select(record => record.Key)));
-        return stale.Select(record => record.Key).ToList();
+            stale.Count, moved.OldName, moved.NewName, string.Join(", ", stale.Keys));
+        return stale.Keys.ToList();
     }
 
     public async Task<bool> IsPodcastRedirectSafe(PodcastRedirect podcastRedirect)
@@ -179,13 +141,12 @@ public class RedirectService(
         return true;
     }
 
+    private Task Write(string key, string value) =>
+        store.Write(new Dictionary<string, string> { [key] = value });
+
     private async Task<List<PodcastRedirect>> GetAllPodcastRedirects()
     {
-        var redirects = await kVClient.GetAll(_redirectOptions.KVRedirectNamespaceId);
-        if (redirects == null)
-        {
-            throw new InvalidOperationException($"Null response when requesting all keys");
-        }
+        var redirects = await store.ReadAll();
         return redirects.Select(x => new PodcastRedirect(x.Key, x.Value)).ToList();
     }
 }

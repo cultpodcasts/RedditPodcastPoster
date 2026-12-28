@@ -37,7 +37,7 @@ The website reads `newsshow/{old}` to redirect `/news/{org}/{old}[/...]` (cultpo
 renaming A to B (writes `newsshow/A` -> `B`) and later creating a new show named A would send the new show's URLs to B.
 
 - Same read and rule as the rename loop guard: `IRedirectService.FindLiveCatalogueRedirect(NewsShow, name)` shares
-  `FindRedirectByKey` with `IsCatalogueRedirectSafe` (key compared ignoring case, invariant lower-casing, over `IKVClient.GetAll`).
+  `FindRedirectByKey` with `IsCatalogueRedirectSafe` (key compared ignoring case, invariant lower-casing, over `IRedirectStore.ReadAll`).
   Only `newsshow/` keys block: a podcast key, `news/`, `tv/` or `film/` key of the same name does not.
 - Refused: **409** `{ message, retryable: false, redirectKey, redirectTarget }` naming the blocking key and where it points. Nothing is
   saved and no file key is allocated. Remove the stale key from KV by hand to free the name (no automatic clean-up).
@@ -145,8 +145,17 @@ whose bare value is the old TV show name to the same `news/{org}/{show}` value, 
 
 - One KV list pass (`IKVClient.GetAll`, the same list the loop guard reads) and one bulk write; nothing is written when no key matches.
 - The match is on the value, ignoring case (the loop guard also lower-cases), and only on keys under the `tv/` prefix. It is a fixed point over the one snapshot: a key whose value names the old TV show, or names a key already being repointed, is repointed, so a longer chain `tv/X` -> `A` -> `B` resolves in one hop too. Each key is repointed once, so a cycle cannot loop.
-- Inherited limits: `GetAll` has no cursor handling (it reads one page of keys) and the write is a single bulk call against Cloudflare KV's 10,000-pair cap, as for every other redirect operation. The namespace is far below both. Podcast, `news/`, `film/` and `newsshow/` keys, and `tv/*` keys with another value, are never touched.
+- The read returns every key or fails; a write is sent in batches of up to 500. Podcast, `news/`, `film/` and `newsshow/` keys, and `tv/*` keys with another value, are never touched.
 - Idempotent: after a repoint the value is no longer the old name, so a re-send writes nothing more. The moved key `tv/{old}` and any key that would point at itself are skipped.
 - A KV failure returns Failed with the TV rows kept (the earlier writes are idempotent, so a re-send resumes); cancellation propagates.
 
 No per-show-in-organisation keys are written, and nothing is added to Azure.
+
+## How the Api reaches the redirects (#2193)
+
+The Api reads and writes redirects through the api Worker's `GET` / `PUT /private/redirects` (cultpodcasts/Api#541),
+with the managed identity token and the `Redirects.ReadWrite` app role (Api `docs/entra-machine-writers.md`). There
+is no Auth0 fallback and no call to `api.cloudflare.com`. A failed call throws; it is never an empty list.
+
+The Worker reads KV through a binding, which can lag a write by about a minute. So each write is also noted in one
+`LookUps` item (`RecentRedirectWrites`), and every read lays the last 10 minutes of writes over the Worker's list.

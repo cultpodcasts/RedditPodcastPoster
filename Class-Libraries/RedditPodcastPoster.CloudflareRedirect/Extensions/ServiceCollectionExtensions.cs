@@ -1,18 +1,27 @@
 using Microsoft.Extensions.DependencyInjection;
-using RedditPodcastPoster.CloudflareRedirect.Configuration;
-using RedditPodcastPoster.CloudflareRedirect.Extensions;
-using RedditPodcastPoster.CloudflareRedirect.Models;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.CloudflareRedirect.Services;
-using RedditPodcastPoster.Configuration.Extensions;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace RedditPodcastPoster.CloudflareRedirect.Extensions;
 
 public static class ServiceCollectionExtensions
 {
+    /// <summary>
+    /// Needs the api Worker options and identity (<c>AddEdgeApiClient</c>, <c>AddApiWorkerManagedIdentity</c>) and
+    /// the repositories.
+    /// </summary>
     public static IServiceCollection AddRedirectServices(this IServiceCollection services)
     {
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddHttpClient<ApiWorkerRedirectStore>();
         return services
-            .AddScoped<IRedirectService, RedirectService>()
-            .BindConfiguration<RedirectOptions>("redirect");
+            .AddScoped<IRedirectStore>(s => new RecentWritesRedirectStore(
+                s.GetRequiredService<ApiWorkerRedirectStore>(),
+                s.GetRequiredService<IRecentRedirectStore>(),
+                s.GetRequiredService<TimeProvider>(),
+                s.GetRequiredService<ILogger<RecentWritesRedirectStore>>()))
+            .AddScoped<IRedirectService, RedirectService>();
     }
 }
