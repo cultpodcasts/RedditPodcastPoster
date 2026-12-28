@@ -308,6 +308,10 @@ public class EpisodeRepository(
         {
             audit?.Append(document, episode);
         }
+        else if (episode.MovedFrom is not null)
+        {
+            audit?.AppendMovedIn(episode);
+        }
         else if (restore)
         {
             audit?.AppendRestored(episode);

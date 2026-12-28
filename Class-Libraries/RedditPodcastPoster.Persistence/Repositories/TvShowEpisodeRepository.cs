@@ -164,6 +164,10 @@ public class TvShowEpisodeRepository(
         {
             audit?.Append(document, episode);
         }
+        else
+        {
+            audit?.AppendMovedIn(episode);
+        }
 
         var response = await container.UpsertItemAsync(episode, ToPartitionKey(episode.TvShowId));
         PlayableWriteProbe.Record(episode.Id, response?.RequestCharge ?? 0);

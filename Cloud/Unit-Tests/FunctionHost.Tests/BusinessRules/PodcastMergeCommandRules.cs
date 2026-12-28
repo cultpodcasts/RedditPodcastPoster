@@ -838,6 +838,44 @@ public partial class PodcastMergeCommandRules
         resolution.MergeStatusQuery.Should().Be(new PodcastMergeStatusQuery(_target.Id, mergeId));
     }
 
+    [Fact(DisplayName =
+        "A merged episode takes its audit log to the target (#2194).")]
+    public async Task moved_episode_keeps_its_audit_log()
+    {
+        // Arrange
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        var episode = Stored(_source, e => e.AuditLog = earlier);
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        var moved = _episodes.GetStored(episode.Id);
+        moved.MovedFrom.Should().NotBeNull();
+        moved.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        moved.MovedFrom.FromParentId.Should().Be(_source.Id);
+    }
+
+    [Fact(DisplayName =
+        "With the audit writer on the two copies\u0027 logs differ; sending a stopped merge again still finishes it (#2194).")]
+    public async Task differing_logs_do_not_stop_a_resend()
+    {
+        // Arrange
+        var episode = Stored(_source, e => e.AuditLog = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }]);
+        await StoppedMerge();
+        await Edit(_target.Id, episode.Id, e => e.AuditLog =
+            [..e.AuditLog!, new AuditRecord { At = DateTime.UtcNow, Op = "moved-in" }]);
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        (await _episodes.GetEpisode(_source.Id, episode.Id)).Should().BeNull();
+        _episodes.GetStored(episode.Id).AuditLog.Should().HaveCount(2);
+    }
+
     [Fact(DisplayName = "Merging keeps a 'keep as podcast' answer on the episode that survives (#2195).")]
     public async Task keep_as_podcast_goes_with_the_episode()
     {

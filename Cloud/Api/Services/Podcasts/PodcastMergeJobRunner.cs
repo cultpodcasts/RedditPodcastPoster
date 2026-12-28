@@ -403,6 +403,7 @@ public partial class PodcastMergeJobRunner(
             }
 
             var moved = await episodeRepository.GetEpisode(source.Id, row.Id);
+            PlayableAuditCarry.Carry(moved!, moved!);
             moved!.SetPodcastProperties(target);
             await episodeRepository.Save(moved);
             ownCopy = (await episodeRepository.GetEpisodeWithETag(target.Id, row.Id))?.ETag;

@@ -1138,4 +1138,23 @@ public class EpisodeNewsMoveServiceRules
         _mocker.GetMock<ICatalogueNameRedirectGuard>()
             .Verify(g => g.Check(It.IsAny<CatalogueRedirectKind>(), It.IsAny<string>()), Times.Never);
     }
+
+    [Fact(DisplayName =
+        "Moving an episode to news hands its audit log to the report (#2194).")]
+    public async Task move_to_news_carries_audit_log()
+    {
+        // Arrange
+        var podcast = SeedChannelScopedPodcast();
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        var episode = SeedEpisode(podcast, item => item.AuditLog = earlier);
+
+        // Act
+        await MoveOne(podcast.Id, episode.Id, CreateByName(podcast.Name));
+
+        // Assert
+        var report = _savedReports.Should().ContainSingle().Subject;
+        report.MovedFrom.Should().NotBeNull();
+        report.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        report.MovedFrom.FromParentId.Should().Be(podcast.Id);
+    }
 }

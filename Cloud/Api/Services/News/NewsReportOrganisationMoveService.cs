@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Catalogue;
 using Api.Services.Catalogue;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Collections.Concurrent;
@@ -159,6 +160,7 @@ public class NewsReportOrganisationMoveService(
                         report.SetNewsShowProperties(null);
                     }
 
+                    PlayableAuditCarry.Carry(report, report);
                     report.SetNewsOrganisationProperties(target);
                 }
 

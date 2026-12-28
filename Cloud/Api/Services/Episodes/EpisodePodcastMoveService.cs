@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Catalogue;
 using Api.Models;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
@@ -144,6 +145,7 @@ public class EpisodePodcastMoveService(
             else
             {
                 episode = sourceEpisode;
+                PlayableAuditCarry.Carry(episode, episode);
                 episode.SetPodcastProperties(target);
                 await episodeRepository.Save(episode);
             }
