@@ -1,3 +1,4 @@
+using Api.Dtos;
 using RedditPodcastPoster.Models.StagedSubmissions;
 namespace Api.Models;
 
@@ -38,4 +39,10 @@ public class DiscoverySubmitRequest
     /// nothing can be staged for this request.
     /// </summary>
     public StagedSubmissionSubmitter? StagingSubmitter { get; set; }
+
+    public string? SubmissionNote { get; set; }
+
+    public IReadOnlyList<DiscoverySubmitterItemRequest?>? SubmitterItems { get; set; }
+
+    public string? IdempotencyKey { get; set; }
 }

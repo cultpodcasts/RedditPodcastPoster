@@ -15,7 +15,9 @@ public record DiscoveryPodcastInfo(
     bool IsVisible,
     int VisibleEpisodes,
     string? Kind = null,
-    string? DescriptionRegex = null);
+    string? DescriptionRegex = null,
+    string? DefaultSubject = null,
+    string? Language = null);
 
 public record DiscoveryCurationData(
     IEnumerable<Guid> Ids,
