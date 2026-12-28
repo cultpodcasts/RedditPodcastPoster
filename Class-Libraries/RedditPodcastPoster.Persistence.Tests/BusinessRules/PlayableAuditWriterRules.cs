@@ -326,7 +326,7 @@ public class PlayableAuditWriterRules
         var episode = MovedEpisode(out _);
         ArrangeStored(episode);
         episode.Title = _fixture.CreateTitle(5);
-        episode.MovedFrom = new AuditCarry([Earlier(), Earlier()], _fixture.CreatePodcast().Id);
+        episode.SetMovedFrom(new AuditCarry([Earlier(), Earlier()], _fixture.CreatePodcast().Id));
 
         // Act
         await Repository(false, Person()).Save(episode);

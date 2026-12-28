@@ -17,7 +17,7 @@ public static class PlayableAuditCarry
     /// its parent is changed.
     /// </summary>
     public static void Carry(IPlayable from, IPlayable into) =>
-        into.MovedFrom = new AuditCarry(from.AuditLog?.ToList(), ParentId(from));
+        into.SetMovedFrom(new AuditCarry(from.AuditLog?.ToList(), ParentId(from)));
 
     public static Guid? ParentId(IPlayable playable) => playable switch
     {

@@ -236,7 +236,10 @@ public abstract class Playable : CosmosSelector, IMediaProduction, IPlayable, IP
     public List<AuditRecord>? AuditLog { get; set; }
 
     [JsonIgnore]
-    public AuditCarry? MovedFrom { get; set; }
+    public AuditCarry? MovedFrom { get; private set; }
+
+    /// <summary>A method rather than a setter, so no mapper or test fixture fills it in by itself.</summary>
+    public void SetMovedFrom(AuditCarry? carry) => MovedFrom = carry;
 
     public bool IsRemoved() => Removed == true;
 

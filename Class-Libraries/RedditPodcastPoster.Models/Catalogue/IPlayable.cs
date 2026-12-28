@@ -18,7 +18,9 @@ public interface IPlayable
     List<AuditRecord>? AuditLog { get; set; }
 
     /// <summary>Set by <see cref="PlayableAuditCarry"/> on a move; never stored.</summary>
-    AuditCarry? MovedFrom { get; set; }
+    AuditCarry? MovedFrom { get; }
+
+    void SetMovedFrom(AuditCarry? carry);
 
     /// <summary>UTC creation stamp (#1929); null on rows created before it existed. See <see cref="CatalogueCreated"/>.</summary>
     DateTime? Created { get; set; }

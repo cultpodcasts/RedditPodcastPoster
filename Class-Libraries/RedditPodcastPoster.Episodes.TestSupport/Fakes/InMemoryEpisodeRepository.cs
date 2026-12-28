@@ -314,13 +314,13 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             ? _episodes.Values.Single(x => x.Id == episodeId)
             : _episodes[(Guid.Empty, episodeId)]);
 
-    private static Episode Clone(Episode episode) =>
-        new()
+    private static Episode Clone(Episode episode) 
+    {
+        var clone = new Episode
         {
             Id = episode.Id,
             PodcastId = episode.PodcastId,
             AuditLog = episode.AuditLog?.ToList(),
-            MovedFrom = episode.MovedFrom,
             Title = episode.Title,
             Description = episode.Description,
             ReleaseUtc = episode.ReleaseUtc,
@@ -376,4 +376,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
                 }).ToList()
                 : null
         };
+        clone.SetMovedFrom(episode.MovedFrom);
+        return clone;
+    }
 }
