@@ -28,7 +28,7 @@ public class TitleCasingRulesControllerKnownTermRouteTests
     {
         _mocker.GetMock<IOptions<HostingOptions>>()
             .Setup(o => o.Value)
-            .Returns(new HostingOptions { TestMode = false });
+            .Returns(new HostingOptions());
         _mocker.GetMock<IMemoryProbeOrchestrator>()
             .Setup(m => m.Start(It.IsAny<string>()))
             .Returns(Mock.Of<IMemoryProbeScope>());

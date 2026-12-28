@@ -39,15 +39,12 @@ public abstract class BaseHttpFunction(
         var ctx = new HandlerContext(req, clientPrincipal);
         using var actor = BeginAuditActor(clientPrincipal);
 
-        if (!_hostingOptions.TestMode)
+        while (!isAuthorised && roleCtr < roles.Length)
         {
-            while (!isAuthorised && roleCtr < roles.Length)
+            var scope = roles[roleCtr++];
+            if (clientPrincipal != null)
             {
-                var scope = roles[roleCtr++];
-                if (clientPrincipal != null)
-                {
-                    isAuthorised = clientPrincipal.HasScope(scope) || _hostingOptions.UserRoles.Contains(scope);
-                }
+                isAuthorised = clientPrincipal.HasScope(scope) || _hostingOptions.UserRoles.Contains(scope);
             }
         }
 
@@ -143,7 +140,7 @@ public abstract class BaseHttpFunction(
     /// <summary>
     /// A query that MCP may also read (cultpodcasts/Api#455, #2142). An Api-audience caller needs
     /// <paramref name="apiRole"/> (the role the query otherwise asks for) or <c>read:mcp</c>; an MCP-resource token
-    /// needs <c>use:mcp</c> and <c>admin</c>. No caller is authorised in <c>TestMode</c>. Never use it for a command.
+    /// needs <c>use:mcp</c> and <c>admin</c>. Never use it for a command.
     /// </summary>
     protected virtual async Task<HttpResponseData> HandleMcpReadRequest<T>(
         HttpRequestData req,
@@ -158,7 +155,7 @@ public abstract class BaseHttpFunction(
         var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
         var ctx = new HandlerContext(req, caller?.Principal);
 
-        if (!_hostingOptions.TestMode && caller != null && MayRead(caller, apiRole))
+        if (caller != null && MayRead(caller, apiRole))
         {
             return await authorised(ctx, model, ct);
         }

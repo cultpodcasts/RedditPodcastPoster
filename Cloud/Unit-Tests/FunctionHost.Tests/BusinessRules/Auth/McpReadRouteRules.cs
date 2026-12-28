@@ -49,7 +49,7 @@ public class McpReadRouteRules
 
     private readonly AutoMocker _mocker = new();
     private readonly RsaSecurityKey _key = new(RSA.Create(2048));
-    private readonly HostingOptions _hosting = new() { TestMode = false, UserRoles = [] };
+    private readonly HostingOptions _hosting = new() { UserRoles = [] };
 
     public McpReadRouteRules()
     {
@@ -315,22 +315,6 @@ public class McpReadRouteRules
 
         // Assert
         status.Should().Be(expected);
-    }
-
-    [Theory(DisplayName = "In test mode the MCP read GETs authorise no caller, as the other role-gated routes.")]
-    [InlineData(Route.EliminationTerms)]
-    [InlineData(Route.TitleCasingRules)]
-    public async Task test_mode_authorises_no_caller(Route route)
-    {
-        // Arrange
-        _hosting.TestMode = true;
-        var token = Token(ApiAudience, "admin");
-
-        // Act
-        var status = await Get(route, token);
-
-        // Assert
-        status.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Theory(DisplayName = "The MCP read GETs still refuse no token, another signing key and another issuer.")]
