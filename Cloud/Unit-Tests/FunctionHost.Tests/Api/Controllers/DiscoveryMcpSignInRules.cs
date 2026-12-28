@@ -115,6 +115,24 @@ public class DiscoveryMcpSignInRules
         reached.Should().Equal(AnonymousFunction);
     }
 
+    [Theory(DisplayName =
+        "The supervised MCP sign-in is for a person: a machine (client-credentials) token for the MCP resource " +
+        "reaches no route, even with every supervised discovery permission (#2242).")]
+    [InlineData(true, "")]
+    [InlineData(false, "@clients")]
+    public async Task machine_mcp_token_reaches_nothing(bool grantType, string subjectSuffix)
+    {
+        // Arrange
+        var token = TokenFor(_fixture.Create<string>() + subjectSuffix, McpAudience, grantType,
+            UseMcp, Curate, Supervised);
+
+        // Act
+        var reached = await Reached(token);
+
+        // Assert
+        reached.Should().Equal(AnonymousFunction);
+    }
+
     [Theory(DisplayName = "An MCP sign-in that also carries supervise or admin reaches no route, even with every " +
                           "supervised discovery permission.")]
     [InlineData("supervise")]
