@@ -370,6 +370,26 @@ public class StagedSubmissionsControllerAuthTests
             s => s.Get(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact(DisplayName =
+        "A caller with curate and curate:supervised discards as their own subject only, not as a curator.")]
+    public async Task supervised_curator_discards_without_curator_reach()
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        var sut = Build(enabled: true, scopes: ["curate", "curate:supervised"], subject: Curator, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        await sut.Discard(req.Object, id, new StagedSubmissionDiscardRequest { Reason = "no" },
+            req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            x => x.Discard(id, "no", It.Is<StagedSubmissionActor>(actor => actor.Subject == Curator && !actor.IsCurator),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
     private StagedSubmissionsController Build(bool enabled, string[] scopes, string? subject, bool principalPresent)
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(
