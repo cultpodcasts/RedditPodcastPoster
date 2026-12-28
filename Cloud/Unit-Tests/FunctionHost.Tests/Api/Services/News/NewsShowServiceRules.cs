@@ -142,7 +142,7 @@ public class NewsShowServiceRules
     }
 
     [Theory(DisplayName = "Creating a news show trims each comma-separated search term and drops empty items.")]
-    [InlineData(" alpha , ,beta gamma ,", "alpha,beta gamma")]
+    [InlineData(" alpha , ,beta gamma ,", "alpha, beta gamma")]
     [InlineData(" , ", "")]
     [InlineData(null, "")]
     public async Task create_trims_search_terms(string? sent, string saved)

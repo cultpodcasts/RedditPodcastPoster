@@ -20,11 +20,27 @@ namespace FunctionHost.Tests.BusinessRules;
 public class SearchTermsSaveRules
 {
     private const string Untidy = "  alpha , ,beta gamma ,  ";
-    private const string Tidy = "alpha,beta gamma";
+    private const string Tidy = "alpha, beta gamma";
     private const string OnlyEmpty = " , ,  ";
 
     private readonly Fixture _fixture = new();
     private readonly AutoMocker _mocker = new();
+
+    [Fact(DisplayName = "Terms ending and starting with digits are saved with a comma and a space, so they stay two words.")]
+    public void numeric_terms_stay_apart()
+    {
+        // Arrange
+        var episode = new Episode { Id = Guid.NewGuid() };
+        var year = _fixture.Create<int>();
+        var number = _fixture.Create<int>();
+
+        // Act
+        _mocker.CreateInstance<EpisodeChangeApplier>()
+            .Apply(episode, new EpisodeChangeRequest { SearchTerms = $"{year} ,{number}" });
+
+        // Assert
+        episode.SearchTerms.Should().Be($"{year}, {number}");
+    }
 
     [Theory(DisplayName = "An episode edit saves each search term trimmed; only empty items clear the field.")]
     [InlineData(Untidy, Tidy)]

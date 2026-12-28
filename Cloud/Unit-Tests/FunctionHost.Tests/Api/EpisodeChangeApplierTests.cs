@@ -111,7 +111,7 @@ public class EpisodeChangeApplierTests
         sut.Apply(episode, new EpisodeChangeRequest { SearchTerms = "cults, documentaries" });
 
         // Assert
-        episode.SearchTerms.Should().Be("cults,documentaries");
+        episode.SearchTerms.Should().Be("cults, documentaries");
     }
 
     [Fact(DisplayName = "Apply sets HashTag when provided")]
