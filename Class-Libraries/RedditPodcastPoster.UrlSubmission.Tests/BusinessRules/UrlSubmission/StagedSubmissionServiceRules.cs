@@ -898,6 +898,53 @@ public class StagedSubmissionServiceRules
         _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
     }
 
+    private static SubmitOptions StageOnly(StagedSubmitterNotes? notes = null) =>
+        new(null, true, StageOnly: true, SubmitterNotes: notes);
+
+    private StagedSubmissionSubmitter SupervisedSubmitter() => new()
+    {
+        Subject = _fixture.Create<string>(), Permission = "curate:supervised", Supervised = true
+    };
+
+    [Fact(DisplayName =
+        "a stage-only discovery pick whose link would only enrich a stored episode stages nothing and never runs the persisting submit")]
+    public async Task StageOnlyPickNeverEnrichesTheCatalogue()
+    {
+        // Arrange
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, SupervisedSubmitter(),
+            new IndexingContext(), StageOnly());
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.AlreadyInCatalogue);
+        _submitCalls.Should().OnlyContain(x => x.PlanOnly);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(x => x.Save(It.IsAny<StagedSubmission>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "a stage-only discovery pick is staged with the submitter's notes and marked for its supervisor to create")]
+    public async Task StageOnlyPickCarriesNotesAndSupervisorMarker()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var stored = CaptureSaved();
+        var notes = new StagedSubmitterNotes { SubmissionNote = _fixture.Create<string>() };
+        var sut = Sut();
+
+        // Act
+        var outcome = await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, SupervisedSubmitter(),
+            new IndexingContext(), StageOnly(notes));
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.Staged);
+        stored().SupervisorCreates.Should().BeTrue();
+        stored().SubmitterNotes.Should().BeSameAs(notes);
+    }
+
     [Fact(DisplayName =
         "with submitStaging off, staging a discovery result is the immediate submit of its first URL and stages nothing")]
     public async Task StageDiscoveryWithFlagOffIsTheImmediateSubmit()

@@ -635,7 +635,11 @@ public class StagedSubmissionsController(
         // Only a full curator (curate) commits directly; a supervised-only curator's Add goes to supervisor review.
         // A supervised curator also holds curate, so curate:supervised decides: their Add only goes to review (#2021).
         var outcome = ctx.HasScope(CuratorScope) && !ctx.HasScope(SupervisedCuratorScope)
-            ? await stagedSubmissionCommitter.Commit(stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
+            ? IsSupervisor(ctx)
+                ? await stagedSubmissionCommitter.CommitAsSupervisor(
+                    stagedSubmissionId, ifMatch, decision, ctx.Subject, IsAdmin(ctx), indexingContext, ct)
+                : await stagedSubmissionCommitter.Commit(
+                    stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
             : await stagedSubmissionCommitter.SubmitForSupervisorReview(
                 stagedSubmissionId, ifMatch, ctx.Subject, decision,
                 ctx.ClaimValues(DiscoveryPermissions.SupervisorsClaim), ct);

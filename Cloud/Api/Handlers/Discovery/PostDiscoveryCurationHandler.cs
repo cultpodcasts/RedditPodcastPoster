@@ -5,13 +5,16 @@ using Api.Dtos;
 using Api.Dtos.Extensions;
 using Api.Models;
 using Api.Services.Discovery;
+using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.StagedSubmissions;
+using RedditPodcastPoster.UrlSubmission.Staging;
 
 namespace Api.Handlers.Discovery;
 
 public class PostDiscoveryCurationHandler(
     IDiscoveryCurationSubmitService discoveryCurationSubmitService,
     IDiscoverySubmissionHoldService discoverySubmissionHoldService,
+    IOptions<SubmitStagingOptions> submitStagingOptions,
     ILogger<PostDiscoveryCurationHandler> logger) : IPostDiscoveryCurationHandler
 {
     public async Task<HttpResponseData> HandleFromMcpSignIn(
@@ -38,7 +41,10 @@ public class PostDiscoveryCurationHandler(
     {
         if (ctx.HasScope(DiscoveryPermissions.CurateSupervised))
         {
-            return await Hold(ctx, model, c);
+            // With submitStaging on, a supervised submit goes straight to staging (#2253).
+            return submitStagingOptions.Value.Enabled
+                ? await Stage(ctx, model, c)
+                : await Hold(ctx, model, c);
         }
 
         if (DiscoverySubmitterNotesRules.Present(model))
@@ -56,10 +62,47 @@ public class PostDiscoveryCurationHandler(
             ? null
             : new StagedSubmissionSubmitter { Subject = ctx.Subject, Permission = DiscoveryPermissions.Curate };
 
-        var result = await discoveryCurationSubmitService.SubmitAsync(model, c);
+        return await Answer(ctx, await discoveryCurationSubmitService.SubmitAsync(model, c), c);
+    }
 
+    private async Task<HttpResponseData> Stage(
+        IHandlerContext ctx,
+        Api.Models.DiscoverySubmitRequest model,
+        CancellationToken c)
+    {
+        if (string.IsNullOrWhiteSpace(ctx.Subject))
+        {
+            logger.LogError("Supervised discovery submit has no subject claim.");
+            return await ctx.BadRequest(new DiscoveryErrorResponse { Message = "Missing subject." }, c);
+        }
+
+        var supervisors = ctx.ClaimValues(DiscoveryPermissions.SupervisorsClaim);
+        model.StagingSubmitter = new StagedSubmissionSubmitter
+        {
+            Subject = ctx.Subject,
+            Permission = DiscoveryPermissions.CurateSupervised,
+            Supervised = true,
+            SupervisorSubjects = supervisors.Count > 0 ? supervisors.ToArray() : null
+        };
+
+        return await Answer(ctx, await discoveryCurationSubmitService.StageSupervisedAsync(model, c), c);
+    }
+
+    private async Task<HttpResponseData> Answer(
+        IHandlerContext ctx,
+        DiscoveryCurationSubmitResult result,
+        CancellationToken c)
+    {
         return result.Status switch
         {
+            DiscoveryCurationSubmitStatus.InvalidRequest when result.UnknownResultIds is { } ids =>
+                await ctx.BadRequest(new DiscoveryUnknownResultIdsResponse
+                {
+                    Message = result.Message!,
+                    ResultIds = ids.ToArray()
+                }, c),
+            DiscoveryCurationSubmitStatus.InvalidRequest =>
+                await ctx.BadRequest(new DiscoveryErrorResponse { Message = result.Message! }, c),
             DiscoveryCurationSubmitStatus.Ok =>
                 await ctx.Ok(result.Outcome!.ToDto(), c),
             DiscoveryCurationSubmitStatus.LanguageDecisionRequired =>

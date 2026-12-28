@@ -103,9 +103,10 @@ public sealed partial class StagedSubmissionService(
         ArgumentNullException.ThrowIfNull(submitter);
         ArgumentNullException.ThrowIfNull(submitOptions);
 
-        // #2021: a supervised curator's website submit never runs the persisting submit. A discovery stage is left as
-        // it is: with a supervised submitter it only runs when a supervisor applies their submission.
-        var mayNotPersist = submitter.Supervised && source == StagedSubmissionSource.Website;
+        // #2021: a supervised curator's website submit never runs the persisting submit, and nor does their Discovery
+        // pick (#2253, StageOnly). A supervisor applying a held submission still may.
+        var mayNotPersist = submitOptions.StageOnly ||
+                            (submitter.Supervised && source == StagedSubmissionSource.Website);
 
         if (!options.Value.Enabled)
         {
@@ -145,13 +146,15 @@ public sealed partial class StagedSubmissionService(
 
         // A promote only ever creates a pending item (#2019), so it stops at anything the catalogue already stores.
         var promoting = source == StagedSubmissionSource.SignedOutQueue;
-        if (promoting)
+        var stageOnly = promoting || submitOptions.StageOnly;
+        if (stageOnly)
         {
-            // A promote and its preview write nothing to the catalogue, so lookups must not repair stored rows.
+            // A promote, its preview and a stage-only pick write nothing to the catalogue, so lookups must not repair
+            // stored rows.
             indexingContext = indexingContext with { SaveNothing = true };
         }
 
-        if (promoting && await urlMembershipLookup.IsStored(url, cancellationToken))
+        if (stageOnly && await IsAnyStored(submitOptions.StageOnly ? allUrls : [url], cancellationToken))
         {
             if (trace == null)
             {
@@ -203,7 +206,7 @@ public sealed partial class StagedSubmissionService(
                 route,
                 categorised)
             : null;
-        if (promoting && categorised.MatchingEpisode != null && trace == null)
+        if (stageOnly && categorised.MatchingEpisode != null && trace == null)
         {
             // Before the gates: a language hold would otherwise stage an episode that is already stored.
             return new StageOutcome(StageOutcomeKind.AlreadyInCatalogue);
@@ -270,7 +273,7 @@ public sealed partial class StagedSubmissionService(
             if (stored.EpisodeResult is SubmitResultState.Enriched or SubmitResultState.EpisodeAlreadyExists
                 || stored.PodcastResult == SubmitResultState.PodcastRemoved)
             {
-                return promoting
+                return stageOnly
                     ? new StageOutcome(StageOutcomeKind.AlreadyInCatalogue)
                     : StageOutcome.Rejected(SupervisedNotStagedMessage);
             }
@@ -311,7 +314,9 @@ public sealed partial class StagedSubmissionService(
             Scraped = BuildScraped(planned, signals.MadeAsFilm),
             Guess = ToGuess(guess),
             ProposedParent = proposedParent is null ? null : ToParent(proposedParent),
-            Owner = ToOwner(route.Owner)
+            Owner = ToOwner(route.Owner),
+            SupervisorCreates = submitOptions.StageOnly ? true : null,
+            SubmitterNotes = submitOptions.StageOnly ? submitOptions.SubmitterNotes : null
         };
         if (trace != null)
         {
@@ -325,7 +330,7 @@ public sealed partial class StagedSubmissionService(
         if (!await claimStore.TryClaim(normalisedUrls, submission.Id, cancellationToken))
         {
             var outcome = await ExistingOrBusy(normalisedUrls, submitter, cancellationToken);
-            return promoting && outcome.Kind == StageOutcomeKind.Rejected
+            return stageOnly && outcome.Kind == StageOutcomeKind.Rejected
                 ? new StageOutcome(StageOutcomeKind.Busy, RejectionMessage: outcome.RejectionMessage)
                 : outcome;
         }
@@ -349,6 +354,19 @@ public sealed partial class StagedSubmissionService(
             // refused for the rest of the lease.
             await claimStore.Release(normalisedUrls, submission.Id, cancellationToken);
         }
+    }
+
+    private async Task<bool> IsAnyStored(IReadOnlyList<Uri> urls, CancellationToken cancellationToken)
+    {
+        foreach (var candidate in urls)
+        {
+            if (await urlMembershipLookup.IsStored(candidate, cancellationToken))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default) =>

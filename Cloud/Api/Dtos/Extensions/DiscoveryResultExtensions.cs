@@ -88,6 +88,7 @@ public static class DiscoveryResultExtensions
             .ToArray();
         result.AcceptProbability = item.AcceptProbability;
         result.AutoHidden = item.AutoHidden;
+        result.NeedsCurator = item.NeedsCurator;
         return result;
     }
 }

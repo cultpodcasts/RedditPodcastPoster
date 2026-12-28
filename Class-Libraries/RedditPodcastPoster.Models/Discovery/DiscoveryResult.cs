@@ -154,4 +154,17 @@ public class DiscoveryResult
     [JsonPropertyOrder(230)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? AcceptedStagedSubmissionId { get; set; }
+
+    /// <summary>
+    /// A supervised submitter picked the card but it was not staged, for example because the link matches an episode
+    /// already in the catalogue (#2253). The card stays open for a curator. Omitted otherwise.
+    /// </summary>
+    [JsonPropertyName("needsCurator")]
+    [JsonPropertyOrder(240)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? NeedsCurator { get; set; }
+
+    /// <summary>Already a staged submission, so no longer a card in the room.</summary>
+    [JsonIgnore]
+    public bool IsStaged => AcceptedStagedSubmissionId != null;
 }

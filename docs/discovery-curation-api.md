@@ -35,7 +35,7 @@ Permissions are Auth0 API permissions (JWT `permissions` / OAuth `scope`, checke
 | Permission | Meaning |
 |------------|---------|
 | `curate` | Normal curator. POST applies the submit immediately. |
-| `curate:supervised` | Discovery submits are **held for a supervisor** instead of applied (see [Supervised submit](#supervised-submit-curatesupervised)). Takes precedence over `curate` / `admin` on POST. |
+| `curate:supervised` | Discovery submits are **held for a supervisor** instead of applied (see [Supervised submit](#supervised-submit-curatesupervised); with `submitStaging` on they are [staged](#supervised-submit-with-staging-on) instead). Takes precedence over `curate` / `admin` on POST. |
 | `supervise` | May review and apply held submissions (endpoints arrive in a follow-up PR; `admin` may also supervise). |
 
 Setting up supervised curators, their supervisors and bots: [supervised-curators-and-bots.md](supervised-curators-and-bots.md).
@@ -55,11 +55,11 @@ A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` 
 | Function | Why |
 | --- | --- |
 | `GET DiscoveryCuration` | the discovery room |
-| `POST DiscoveryCuration` | supervised submit: always held for a supervisor |
+| `POST DiscoveryCuration` | supervised submit: held for a supervisor, or staged with `submitStaging` on |
 | `GET DiscoverySubmissions` | the caller's own submissions |
 | `GET DiscoverySubmissions/{submissionId}` | one of the caller's own submissions (403 for another's) |
 
-A submit is always held for a supervisor and only the caller's own submissions are shown. There is no review, apply or merge. One submit carries at most **50 reports** (`ids`); a larger request is refused with **400** `{ message }` and nothing is held (#2241). Api-audience callers (web and machine clients) are unchanged.
+A submit is never applied (held, or staged with `submitStaging` on) and only the caller's own submissions are shown. There is no review, apply or merge. One submit carries at most **50 reports** (`ids`); a larger request is refused with **400** `{ message }` and nothing is held (#2241). Api-audience callers (web and machine clients) are unchanged.
 
 ## Endpoints
 
@@ -318,7 +318,8 @@ The API first claims **every** report in `ids` by moving it `Unprocessed → Pro
 
 #### Supervised submit (`curate:supervised`)
 
-The same request body is **held, not applied**:
+With `submitStaging` on, the submit goes [straight to staging](#supervised-submit-with-staging-on) instead. With it off,
+the same request body is **held, not applied**:
 
 1. Every report in `ids` must be `Unprocessed`, else **409** `{ message, documentIds }`.
 2. Every id in `resultIds` must belong to those reports, else **400** `{ message, resultIds }` naming the unknown ids. Nothing is held.
@@ -331,6 +332,22 @@ The same request body is **held, not applied**:
 ```
 
 **Nothing is ingested**: no episode/podcast creation, no search indexing, no result states. Only a supervisor applying the submission moves held reports to `Processed` and ingests.
+
+#### Supervised submit with staging on
+
+With `submitStaging` on, a `curate:supervised` submit is not held and needs no apply (#2253). Each id in `resultIds`
+becomes a [staged submission](staged-submissions.md#supervised-discovery-picks-2253) carrying the submitter's notes, or
+changes nothing. Nothing is written to the catalogue.
+
+- **200** with the outcome shape of a curator submit. `results[].message` is `Staged` or `AlreadyStaged` (both with
+  `stagedSubmissionId`), `NeedsCurator` (reason in `error`; the card stays open with `needsCurator: true`) or `Error`.
+- Cards not picked stay open. Staged cards leave `GET DiscoveryCuration`. A report closes when all its results are staged.
+- An existing item's notes are not changed by a later submit (`AlreadyStaged`).
+- A repeat of a submit answers `AlreadyStaged` with the same ids. `idempotencyKey` is validated but not stored. An
+  expired or discarded item is gone: its card does not return.
+- **400** for unknown result ids, invalid notes or suggestions, or notes on a result that was not picked (they are kept
+  only on staged items). **409** when a report is not `Unprocessed`.
+- Curator answers in the request (language, identity, kind, podcast) are ignored.
 
 #### Subject suggestions (advisory, supervised submit only; #1995 / #1984)
 

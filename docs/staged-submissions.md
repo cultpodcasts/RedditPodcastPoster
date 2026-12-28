@@ -46,6 +46,18 @@ Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curato
 
 When a supervised curator sends an item for review, the item records the supervisors named on their sign-in (the `https://api.cultpodcasts.com/supervisors` claim), as a held Discovery submission does. Only those supervisors, or an `admin`, may `approve`, `bulk-approve` or `return` it; anyone else gets 403. With none recorded, any supervisor may.
 
+### Supervised Discovery picks (#2253)
+
+With the flag on, a supervised submitter's Discovery picks are staged directly
+([request and outcomes](discovery-curation-api.md#supervised-submit-with-staging-on)). Each item is
+`source: Discovery`, `permission: curate:supervised`, and carries:
+
+- `supervisorCreates: true`. There is no supervised curator's Add to approve, so the item is created with an ordinary
+  `commit` by a `supervise` or `admin` caller who also holds `curate`: one of the submitter's
+  [recorded supervisors](#recorded-supervisors), an admin, or any supervisor when none is recorded. Anyone else gets 403.
+- `submitterNotes`: `submissionNote`, `confidence`, `note`, `languageCode`, `languageNote`, `nonCanonicalSubjects`,
+  `suggestedSearchTerms`, `flaggedWrongSubjects` and `subjectSuggestions`. Advisory only; nothing in it is applied yet.
+
 ### Supervised curators never commit (#2021)
 
 Jon, 23 Dec 2026. A supervised curator also holds `curate`, so every write below tests `curate:supervised` first.
@@ -182,7 +194,7 @@ The controller reads the header and sets a server-only `StageRequested` on the d
 - **Duplicates.** The same subject staging an already-staged link gets the same `staged` body (idempotent). Another subject's active item: a curator gets that item's id; a `submit`-only caller cannot read it, so it gets 409 `{ "message": "This link is already awaiting review." }` with no id. A lost staging claim (another request is staging the link) stays the existing 400 rejected disposition for now.
 - **Immediate outcomes.** Enrich, already-exists and removed (no plan to stage) run the identical post-submit path as the flag-off submit: the normal success body, search indexing and the same refusals. A BBC News page answers the flag-off 400 `{ contentKind: "NewsReport", rejected: true, message }`.
 - **Decisions are not applied at stage time.** `languageDecision`, `identityDecision`, `selectedIdentityKey` and `serviceLinkConflict*` on a header-on request are ignored (the answers are given when the item is committed); a `cancel` answer still short-circuits to `cancelled` with nothing staged.
-- **Forced for non-curate callers (#1864, Jon 17 Dec 2026).** With `submitStaging:Enabled` on, the server stages every `POST api/SubmitUrl` from a caller **without the `curate` scope** (a `submit`-only caller, or `curate:supervised`), whatever the header says (absent, `0` or `1`): `PostSubmitUrlHandler` sets `StageRequested` for them, so the header is never trusted to opt a non-curator out. A caller holding `curate` and not `curate:supervised` keeps the opt-in: header `1` stages, no header is the immediate submit. A forced caller whose token has no subject is refused with the existing 400 ("Staging a submit needs the submitting caller's subject."), never submitted immediately. With the flag off nothing is forced and the submit is as before, except that a `curate:supervised` caller is refused with 400 rather than submitted immediately. The staged `{ staged }` response and the 409 shapes are unchanged. Other direct-ingest entries: `POST DiscoveryCuration` needs `curate` and already stages when the flag is on (a supervised curator's call is held, not ingested); `SubmitUrl/prepare`, `SubmitUrl/extract` and the lookup `GET` write nothing to the catalogue. Nothing else is left bypassing staging.
+- **Forced for non-curate callers (#1864, Jon 17 Dec 2026).** With `submitStaging:Enabled` on, the server stages every `POST api/SubmitUrl` from a caller **without the `curate` scope** (a `submit`-only caller, or `curate:supervised`), whatever the header says (absent, `0` or `1`): `PostSubmitUrlHandler` sets `StageRequested` for them, so the header is never trusted to opt a non-curator out. A caller holding `curate` and not `curate:supervised` keeps the opt-in: header `1` stages, no header is the immediate submit. A forced caller whose token has no subject is refused with the existing 400 ("Staging a submit needs the submitting caller's subject."), never submitted immediately. With the flag off nothing is forced and the submit is as before, except that a `curate:supervised` caller is refused with 400 rather than submitted immediately. The staged `{ staged }` response and the 409 shapes are unchanged. Other direct-ingest entries: `POST DiscoveryCuration` needs `curate` and already stages when the flag is on (a supervised curator's call is [staged](#supervised-discovery-picks-2253), not ingested); `SubmitUrl/prepare`, `SubmitUrl/extract` and the lookup `GET` write nothing to the catalogue. Nothing else is left bypassing staging.
 - Pre-submit validation (parent target, podcast name lookup and its 409 candidates, BBC rejection) runs before staging, exactly as for an immediate submit.
 
 ## Rollout status (20 Dec 2026)

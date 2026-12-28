@@ -251,6 +251,8 @@ public class DiscoveryMcpSignInRules
             ? McpToken(UseMcp, Curate, Supervised)
             : Token(_audience, true, Curate, Supervised);
         var mocker = Mocker(new HostingOptions { UserRoles = [] });
+        // Off, so a supervised submit is held; with staging on it is staged instead (#2253).
+        mocker.Use(Options.Create(new SubmitStagingOptions()));
         var hold = mocker.GetMock<IDiscoverySubmissionHoldService>();
         hold.Setup(x => x.HoldAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<string>(),
                 It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
