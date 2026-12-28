@@ -40,7 +40,7 @@ public class AuditActorRequestRules
             Audience = Audience, Domain = "tenant.example.test", Issuer = Issuer
         }));
         _mocker.Use<IAuth0TokenValidator>(_mocker.CreateInstance<Auth0TokenValidator>());
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.Use<IClientPrincipalFactory>(_mocker.CreateInstance<ClientPrincipalFactory>());
         _mocker.GetMock<IMemoryProbeOrchestrator>()
             .Setup(m => m.Start(It.IsAny<string>())).Returns(Mock.Of<IMemoryProbeScope>());

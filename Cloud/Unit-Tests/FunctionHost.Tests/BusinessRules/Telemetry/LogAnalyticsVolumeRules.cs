@@ -28,7 +28,7 @@ public class LogAnalyticsVolumeRules
     public async Task the_authorization_header_line_is_debug()
     {
         // Arrange
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         var logger = _mocker.GetMock<ILogger<ClientPrincipalFactory>>();
         var lines = Capture(logger.As<ILogger>());
         var (request, _) = HttpTestHelpers.CreateRequestResponse("GET");

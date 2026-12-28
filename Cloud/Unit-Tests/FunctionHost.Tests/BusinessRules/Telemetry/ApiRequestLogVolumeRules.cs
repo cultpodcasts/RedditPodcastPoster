@@ -46,7 +46,7 @@ public class ApiRequestLogVolumeRules
 
     private sealed class TestFunction(IClientPrincipalFactory factory, ILogger logger)
         : global::Api.BaseHttpFunction(
-            factory, Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }), logger)
+            factory, Options.Create(new HostingOptions { UserRoles = [] }), logger)
     {
         public Task<HttpResponseData> Invoke(string path, HttpRequestData request)
         {

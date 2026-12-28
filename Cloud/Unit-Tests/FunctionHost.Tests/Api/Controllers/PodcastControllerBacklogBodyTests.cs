@@ -40,7 +40,7 @@ public class PodcastControllerBacklogBodyTests
         {
             Claims = [new ClientPrincipalClaim { Type = "permissions", Value = "admin" }]
         };
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(() => _principal);

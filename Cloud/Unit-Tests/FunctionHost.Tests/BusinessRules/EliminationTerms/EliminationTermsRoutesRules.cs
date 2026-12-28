@@ -345,7 +345,7 @@ public class EliminationTermsRoutesRules
     {
         // Arrange
         var mocker = new AutoMocker();
-        mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(permission is null

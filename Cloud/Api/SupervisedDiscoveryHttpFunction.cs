@@ -23,7 +23,6 @@ public abstract class SupervisedDiscoveryHttpFunction(
 {
     private readonly IClientPrincipalFactory _clientPrincipalFactory = clientPrincipalFactory;
     private readonly ILogger _logger = logger;
-    private readonly bool _testMode = hostingOptions.Value.TestMode;
 
     /// <summary>
     /// The only routes where an MCP-resource token may do more than read what <see cref="HandleMcpReadRequest{T}"/>
@@ -69,7 +68,7 @@ public abstract class SupervisedDiscoveryHttpFunction(
 
     /// <summary>
     /// An MCP-resource token on a supervised discovery route. Only the token's own permissions count:
-    /// <c>hosting:UserRoles</c> is not applied, and no caller is authorised in <c>TestMode</c>.
+    /// <c>hosting:UserRoles</c> is not applied.
     /// </summary>
     private async Task<HttpResponseData> HandleMcpSupervisedRequest<T>(
         HttpRequestData req,
@@ -86,8 +85,7 @@ public abstract class SupervisedDiscoveryHttpFunction(
             var ctx = new HandlerContext(req, principal);
             using var actor = BeginAuditActor(principal);
 
-            if (!_testMode &&
-                principal.HasScope("use:mcp") &&
+            if (principal.HasScope("use:mcp") &&
                 principal.HasScope(DiscoveryPermissions.Curate) &&
                 principal.HasScope(DiscoveryPermissions.CurateSupervised) &&
                 !principal.HasScope(DiscoveryPermissions.Supervise) &&

@@ -129,16 +129,12 @@ public class DiscoveryMcpSignInRules
         reached.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "An MCP sign-in gets no permission from hosting:UserRoles, and nothing in TestMode.")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task mcp_token_is_not_topped_up(bool testMode)
+    [Fact(DisplayName = "An MCP sign-in gets no permission from hosting:UserRoles.")]
+    public async Task mcp_token_is_not_topped_up()
     {
         // Arrange
-        var token = testMode ? McpToken(UseMcp, Curate, Supervised) : McpToken(UseMcp);
-        var hosting = testMode
-            ? new HostingOptions { TestMode = true, UserRoles = [] }
-            : new HostingOptions { TestMode = false, UserRoles = [Curate, Supervised] };
+        var token = McpToken(UseMcp);
+        var hosting = new HostingOptions { UserRoles = [Curate, Supervised] };
 
         // Act
         var reached = await Reached(token, hosting, SupervisedDiscoveryFunctions);
@@ -268,7 +264,7 @@ public class DiscoveryMcpSignInRules
 
     private (global::Api.Controllers.DiscoverySubmissionsController, AutoMocker) SubmissionsWithRealHandlers()
     {
-        var mocker = Mocker(new HostingOptions { TestMode = false, UserRoles = [] });
+        var mocker = Mocker(new HostingOptions { UserRoles = [] });
         mocker.Use(TimeProvider.System);
         var service = mocker.CreateInstance<DiscoverySubmissionReviewService>();
         mocker.Use<IGetDiscoverySubmissionsHandler>(new GetDiscoverySubmissionsHandler(service));
@@ -289,7 +285,7 @@ public class DiscoveryMcpSignInRules
     /// <summary>The HTTP functions that did not answer 401 to <paramref name="token"/>.</summary>
     private async Task<string[]> Reached(string token, HostingOptions? hosting = null, string[]? only = null)
     {
-        hosting ??= new HostingOptions { TestMode = false, UserRoles = [] };
+        hosting ??= new HostingOptions { UserRoles = [] };
         var routes = typeof(BaseHttpFunction).Assembly.GetTypes()
             .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance))
             .Where(method => method.GetParameters()

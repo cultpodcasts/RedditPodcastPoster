@@ -27,7 +27,7 @@ public class NewsOrganisationControllerShowsRouteTests
 
     public NewsOrganisationControllerShowsRouteTests()
     {
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(new ClientPrincipal { Claims = [new ClientPrincipalClaim { Type = "permissions", Value = "curate" }] });

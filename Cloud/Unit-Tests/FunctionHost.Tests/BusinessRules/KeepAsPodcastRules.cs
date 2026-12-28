@@ -128,7 +128,7 @@ public class KeepAsPodcastRules
     public async Task routes_require_curate(string permission, int handled)
     {
         // Arrange
-        _mocker.Use(Options.Create(new HostingOptions {TestMode = false, UserRoles = []}));
+        _mocker.Use(Options.Create(new HostingOptions {UserRoles = []}));
         _mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(new ClientPrincipal
