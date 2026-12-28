@@ -166,4 +166,25 @@ public class KvRefusalRules
         removed.Should().BeTrue();
         client.Verify(x => x.Delete(_key, _namespace), Times.Exactly(deletes));
     }
+
+    [Fact(DisplayName = "A key holding '?', '#' or '/' is deleted as that key, not as a shorter one (#2181).")]
+    public async Task deleted_key_is_escaped()
+    {
+        // Arrange
+        var name = $"{_key}? {_page}#1/2";
+        Uri? requested = null;
+        var handler = new Handler(request =>
+        {
+            requested = request.RequestUri;
+            return (HttpStatusCode.OK, "");
+        });
+
+        // Act
+        await Client(handler).Delete(name, _namespace);
+
+        // Assert
+        requested!.AbsoluteUri.Should().EndWith($"/values/{Uri.EscapeDataString(name)}");
+        requested.Query.Should().BeEmpty();
+        requested.Fragment.Should().BeEmpty();
+    }
 }

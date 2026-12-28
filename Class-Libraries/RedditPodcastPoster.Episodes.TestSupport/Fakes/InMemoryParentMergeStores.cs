@@ -105,8 +105,16 @@ public sealed class InMemoryParentMergeBackupStore : IParentMergeBackupStore
         await Task.CompletedTask;
     }
 
+    /// <summary>Makes recording an outcome fail for the items it matches.</summary>
+    public Func<Guid, bool>? FailRecordOutcome { get; set; }
+
     public Task RecordOutcome(Guid mergeId, Guid itemId, ParentMergeOutcome outcome)
     {
+        if (FailRecordOutcome?.Invoke(itemId) == true)
+        {
+            throw new InvalidOperationException("The outcome was not recorded.");
+        }
+
         var row = JsonSerializer.Deserialize<ParentMergeBackup>(_rows[(mergeId, itemId)])!;
         row.Outcome = outcome;
         _rows[(mergeId, itemId)] = JsonSerializer.Serialize(row);

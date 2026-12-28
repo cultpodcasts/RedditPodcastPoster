@@ -110,7 +110,7 @@ public partial class PodcastMergeJobRunner
                       ?? throw new InvalidOperationException($"Source podcast '{job.SourceId}' is gone.");
         if (sourceRow.Outcome is not {Action: ParentMergeAction.Removed} outcome)
         {
-            // This merge never removed the source, so a later one did: its rows cannot come back before that is undone.
+            // This merge never reached the removal, so a later one did it: its rows cannot come back before that is undone.
             return current.MergedInto == target.Id
                 ? "A later merge removed the source podcast. Undo that merge first"
                 : null;

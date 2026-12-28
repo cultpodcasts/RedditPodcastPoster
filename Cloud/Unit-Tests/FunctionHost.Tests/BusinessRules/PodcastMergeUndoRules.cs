@@ -160,6 +160,44 @@ public partial class PodcastMergeCommandRules
         (await _episodes.GetEpisode(_source.Id, episode.Id)).Should().NotBeNull();
     }
 
+    [Theory(DisplayName =
+        "A merge that fails at any write of its last step can be undone: the source is live and the episode is back under it.")]
+    [InlineData("outcome")]
+    [InlineData("redirect")]
+    [InlineData("save")]
+    public async Task merge_failed_at_the_last_step_is_undone(string failure)
+    {
+        // Arrange
+        var episode = Stored(_source);
+        _backups.FailRecordOutcome = id => failure == "outcome" && id == _source.Id;
+        _podcasts.FailSave = podcast => failure == "save" && podcast.MergedInto != null;
+        if (failure == "redirect")
+        {
+            _redirects.Setup(x => x.CreatePodcastRedirect(It.IsAny<PodcastRedirect>()))
+                .ThrowsAsync(new InvalidOperationException(_fixture.CreateShortTitle()));
+        }
+
+        var merge = await PostAndWork();
+        _backups.FailRecordOutcome = null;
+        _podcasts.FailSave = null;
+
+        // Act
+        var job = await UndoAndWork(merge.Id);
+
+        // Assert
+        merge.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        job.Phase.Should().Be(ParentMergeJobPhase.Undone);
+        var source = (await _podcasts.GetPodcast(_source.Id))!;
+        source.IsRemoved().Should().BeFalse();
+        source.MergedInto.Should().BeNull();
+        (await _episodes.GetEpisode(_source.Id, episode.Id)).Should().NotBeNull();
+        (await _episodes.GetEpisode(_target.Id, episode.Id)).Should().BeNull();
+        // The redirect may have been written only when the failure came after it.
+        _redirects.Verify(
+            x => x.RemovePodcastRedirect(new PodcastRedirect(_source.Name, _target.Name)),
+            failure == "outcome" ? Times.Never() : Times.Once());
+    }
+
     [Fact(DisplayName = "An undo is still possible after the merge's status has expired, from its backup.")]
     public async Task expired_status_is_rebuilt_from_the_backup()
     {

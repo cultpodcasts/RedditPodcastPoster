@@ -306,6 +306,10 @@ public partial class PodcastMergeJobRunner(
             return;
         }
 
+        // Recorded before the redirect and the save, so that undo can reverse either if a later write fails (#2181).
+        await backupStore.RecordOutcome(job.Id, source.Id,
+            new ParentMergeOutcome {Action = ParentMergeAction.Removed, TargetItemId = target.Id});
+
         // Before the source is marked removed: a removed source cannot be merged again to retry a failed write.
         if (await PageRedirect(target.Id, source.Id) is { } redirect &&
             !await redirectService.CreatePodcastRedirect(redirect))
@@ -318,8 +322,6 @@ public partial class PodcastMergeJobRunner(
         current.Removed = true;
         current.MergedInto = target.Id;
         await podcastRepository.Save(current);
-        await backupStore.RecordOutcome(job.Id, source.Id,
-            new ParentMergeOutcome {Action = ParentMergeAction.Removed, TargetItemId = target.Id});
         await Finish(job, ParentMergeJobPhase.Completed, null);
         logger.LogInformation(
             "Merge '{mergeId}' of podcast '{sourceId}' into '{targetId}' completed: {moved} moved, {merged} merged, {leftBehind} left behind.",
