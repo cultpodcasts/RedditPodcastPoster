@@ -1,4 +1,5 @@
 using Api.Models;
+using Api.Services.Episodes;
 using Api.Services.SubmitUrl;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
@@ -40,6 +41,7 @@ public class DiscoveryCurationSubmitService(
     ISubmitResultAdaptor submitResultAdaptor,
     IOptions<SubmitStagingOptions> submitStagingOptions,
     IDiscoveryIdentityHoldRecorder identityHoldRecorder,
+    IEpisodeKeepAsPodcastService keepAsPodcast,
     ILogger<DiscoveryCurationSubmitService> logger) : IDiscoveryCurationSubmitService
 {
     public async Task<DiscoveryCurationSubmitResult> SubmitAsync(
@@ -322,7 +324,39 @@ public class DiscoveryCurationSubmitService(
             }
         }
 
+        await RememberKeptEpisodes(submitResults, request);
         return erroredResults.ToArray();
+    }
+
+    /// <summary>
+    /// "Keep as podcast" is saved onto the episode the accept created or attached to (#2195). A failure is logged and
+    /// leaves the accept as it was.
+    /// </summary>
+    private async Task RememberKeptEpisodes(
+        IEnumerable<DiscoverySubmitItemOutcome> outcomes, DiscoverySubmitRequest request)
+    {
+        foreach (var outcome in outcomes)
+        {
+            if (outcome is not {EpisodeId: { } episodeId, PodcastId: { } podcastId, ContentKind: null, Error: null} ||
+                KindChoiceFor(request, outcome.DiscoveryItemId) is not DiscoveryKindChoice.Continue)
+            {
+                continue;
+            }
+
+            try
+            {
+                var result = await keepAsPodcast.SetAsync(podcastId, episodeId, true);
+                if (result != EpisodeKeepAsPodcastStatus.Accepted)
+                {
+                    logger.LogWarning("Could not save 'Keep as podcast' on episode '{EpisodeId}': {Status}.",
+                        episodeId, result);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not save 'Keep as podcast' on episode '{EpisodeId}'.", episodeId);
+            }
+        }
     }
 
     private static string? NothingAdded(DiscoverySubmitResultState state) => state switch
