@@ -537,6 +537,9 @@ The Manic Cult Leader" vs film "Manic") is **not** solved by #1873 (see the next
 or reaction episode that shares a film's exact title, has a film-length runtime and writes no year is still offered;
 the curator picks `continue` to decline.
 
+A TV show or news report name that only sits inside the other title needs two words there (a leading article does not
+count), so a one-word name such as "Explained" is offered only when it is the item title or its show name (#2204).
+
 **Podcast-owned shows that carry films (#1872).** #1873 / PR #1907 covered **only** results owned by a news
 organisation, news show or TV show. It did **not** cover a podcast-owned show such as Real Stories, so a film like
 "Manic" still became an ordinary episode. #1872 adds the missing half: the podcast PATCH takes `carriesFilms`
