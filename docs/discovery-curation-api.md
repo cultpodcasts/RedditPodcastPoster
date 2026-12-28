@@ -48,7 +48,7 @@ Base URL is your deployed API host (production: `api-infra` function app). Exact
 
 ### MCP sign-in of a supervised curator (#2224)
 
-A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` **and** `curate:supervised` and neither `supervise` nor `admin`, is accepted on four functions and no others:
+A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` **and** `curate:supervised` and neither `supervise` nor `admin`, is accepted on four functions and no others. It must be a person's sign-in: a machine (client-credentials) token for the MCP resource is refused (#2242), and machine clients use the Api audience:
 
 | Function | Why |
 | --- | --- |
