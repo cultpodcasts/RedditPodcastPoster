@@ -15,6 +15,12 @@ public interface IDiscoveryResultsService
         IReadOnlyList<DiscoverySubmitItemOutcome> outcomes);
 
     Task<IEnumerable<DiscoveryResult>> GetDiscoveryResult(DiscoverySubmitRequest discoverySubmitRequest);
+    /// <summary>
+    /// Stamps a supervised submitter's staged picks on claimed reports (#2253). A report with a card still open goes
+    /// back to Unprocessed; one with every result staged stays Processed.
+    /// </summary>
+    Task MarkStaged(Guid[] documentIds, IReadOnlyList<DiscoverySubmitItemOutcome> outcomes);
+
     Task UpdateDiscoveryInfoContent();
 
     /// <summary>

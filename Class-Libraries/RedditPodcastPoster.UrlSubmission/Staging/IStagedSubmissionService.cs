@@ -142,8 +142,15 @@ public enum DiscardOutcome
     ReasonRequired,
 
     /// <summary>The item changed while it was being discarded; read it again.</summary>
-    Conflict
+    Conflict,
+
+    /// <summary>The caller sees the item but it is for the submitter's supervisor or an admin to discard.</summary>
+    NotPermitted
 }
 
-/// <summary>Who is acting on a staged item: their Auth0 subject, and whether they hold a curator scope.</summary>
-public sealed record StagedSubmissionActor(string Subject, bool IsCurator);
+/// <summary>
+/// Who is acting on a staged item: their Auth0 subject, whether they act on any subject's items as a curator, and
+/// whether they are a supervisor or admin.
+/// </summary>
+public sealed record StagedSubmissionActor(
+    string Subject, bool IsCurator, bool IsSupervisor = false, bool IsAdmin = false);

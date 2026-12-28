@@ -427,7 +427,7 @@ public class StagedSubmissionsController(
             return ctx.NotFound();
         }
 
-        var response = await ctx.Ok(StagedSubmissionDto.From(submission, includeSubmittedBy: CanReadAny(ctx)), ct);
+        var response = await ctx.Ok(StagedSubmissionDto.From(submission, includeSubmittedBy: SeesSubmittedBy(ctx)), ct);
         if (!string.IsNullOrWhiteSpace(submission.ETag))
         {
             // Same value as the body's etag (#1817): what approve, return and commit validate as If-Match.
@@ -468,7 +468,7 @@ public class StagedSubmissionsController(
         }
 
         var items = await stagedSubmissionService.List(state, subjectFilter, ct);
-        return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false, includeSubmittedBy: readsAny)).ToArray(), ct);
+        return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false, includeSubmittedBy: SeesSubmittedBy(ctx))).ToArray(), ct);
     }
 
     private async Task<HttpResponseData> HandlePromote(
@@ -635,7 +635,11 @@ public class StagedSubmissionsController(
         // Only a full curator (curate) commits directly; a supervised-only curator's Add goes to supervisor review.
         // A supervised curator also holds curate, so curate:supervised decides: their Add only goes to review (#2021).
         var outcome = ctx.HasScope(CuratorScope) && !ctx.HasScope(SupervisedCuratorScope)
-            ? await stagedSubmissionCommitter.Commit(stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
+            ? IsSupervisor(ctx)
+                ? await stagedSubmissionCommitter.CommitAsSupervisor(
+                    stagedSubmissionId, ifMatch, decision, ctx.Subject, IsAdmin(ctx), indexingContext, ct)
+                : await stagedSubmissionCommitter.Commit(
+                    stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
             : await stagedSubmissionCommitter.SubmitForSupervisorReview(
                 stagedSubmissionId, ifMatch, ctx.Subject, decision,
                 ctx.ClaimValues(DiscoveryPermissions.SupervisorsClaim), ct);
@@ -660,13 +664,16 @@ public class StagedSubmissionsController(
             return ctx.NotFound();
         }
 
-        var actor = new StagedSubmissionActor(ctx.Subject, IsCurator(ctx));
+        var actor = new StagedSubmissionActor(
+            ctx.Subject, IsCurator(ctx) && !ctx.HasScope(SupervisedCuratorScope), IsSupervisor(ctx), IsAdmin(ctx));
         var outcome = await stagedSubmissionService.Discard(
             stagedSubmissionId, body?.Reason ?? string.Empty, actor, ct);
         return outcome switch
         {
             DiscardOutcome.Discarded => ctx.Accepted(),
             DiscardOutcome.NotFound => ctx.NotFound(),
+            DiscardOutcome.NotPermitted => await ctx.Json(HttpStatusCode.Forbidden,
+                new { Message = "This item is discarded by one of the submitter's supervisors, or an admin." }, ct),
             DiscardOutcome.AlreadyFinished => await ctx.Conflict(
                 new { Message = "The staged submission is already committed or discarded." }, ct),
             DiscardOutcome.ReasonRequired => await ctx.BadRequest(
@@ -817,9 +824,16 @@ public class StagedSubmissionsController(
     /// <summary>An admin may approve or return an item whoever its recorded supervisors are, as in Discovery.</summary>
     private static bool IsAdmin(IHandlerContext ctx) => ctx.HasScope("admin");
 
-    /// <summary>Reads any subject's item: a curator, or a supervisor (supervise, #1844) who reviews other people's Adds.</summary>
-    private static bool CanReadAny(IHandlerContext ctx) =>
+    /// <summary>A curator or supervisor is told who submitted an item (#1867).</summary>
+    private static bool SeesSubmittedBy(IHandlerContext ctx) =>
         IsCurator(ctx) || ctx.HasScope(SuperviseScope);
+
+    /// <summary>
+    /// Reads any subject's item: a curator, or a supervisor (supervise, #1844) who reviews other people's Adds. A
+    /// curate:supervised caller reads their own only, whatever else they hold.
+    /// </summary>
+    private static bool CanReadAny(IHandlerContext ctx) =>
+        !ctx.HasScope(SupervisedCuratorScope) && (IsCurator(ctx) || ctx.HasScope(SuperviseScope));
 
     private static bool IsCurator(IHandlerContext ctx) =>
         ctx.HasScope(CuratorScope) || ctx.HasScope(SupervisedCuratorScope);

@@ -24,10 +24,15 @@ public enum DiscoveryCurationSubmitStatus
     KindTargetConflict,
 
     /// <summary>At least one item's authority search is ambiguous; nothing was claimed or created.</summary>
-    IdentityDecisionRequired
+    IdentityDecisionRequired,
+
+    /// <summary>A supervised stage request is refused (#2253); <c>Message</c> says why. Nothing was claimed.</summary>
+    InvalidRequest
 }
 
 public record DiscoveryCurationSubmitResult(
     DiscoveryCurationSubmitStatus Status,
     DiscoverySubmitOutcome? Outcome = null,
-    IReadOnlyList<Guid>? UnavailableDocumentIds = null);
+    IReadOnlyList<Guid>? UnavailableDocumentIds = null,
+    string? Message = null,
+    IReadOnlyList<Guid>? UnknownResultIds = null);

@@ -58,6 +58,20 @@ public sealed class StagedSubmissionCommitter(
         return CommitCore(id, etag, decision, actorSubject, indexingContext, fromApproval: false, cancellationToken);
     }
 
+    public Task<StagedCommitOutcome> CommitAsSupervisor(
+        Guid id,
+        string? etag,
+        StagedSubmissionDecision? decision,
+        string actorSubject,
+        bool actorIsAdmin,
+        IndexingContext indexingContext,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(indexingContext);
+        return CommitCore(id, etag, decision, actorSubject, indexingContext, fromApproval: false, cancellationToken,
+            supervisorIsAdmin: actorIsAdmin);
+    }
+
     public async Task<StagedCommitOutcome> SubmitForSupervisorReview(
         Guid id,
         string? etag,
@@ -214,7 +228,8 @@ public sealed class StagedSubmissionCommitter(
         string actorSubject,
         IndexingContext indexingContext,
         bool fromApproval,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool? supervisorIsAdmin = null)
     {
         var current = await repository.GetById(id, cancellationToken);
         if (current is null)
@@ -246,7 +261,10 @@ public sealed class StagedSubmissionCommitter(
         }
 
         // A supervised submission is committed only by its supervisor's approval, never by a direct commit (#1211).
-        if (!fromApproval && current.Submitter.Supervised)
+        // A stage-only Discovery pick (#2253) has no Add to approve: its supervisor commits it directly.
+        var supervisorCreates = current.SupervisorCreates == true && supervisorIsAdmin is { } isAdmin &&
+                                IsSupervisorAllowed(current, actorSubject, isAdmin);
+        if (!fromApproval && current.Submitter.Supervised && !supervisorCreates)
         {
             return StagedCommitOutcome.Of(
                 StagedCommitOutcomeKind.NotPermitted,
@@ -724,7 +742,7 @@ public sealed class StagedSubmissionCommitter(
     private static bool IsLeaseExpired(StagedSubmissionCommit? commit) =>
         commit is null || DateTime.UtcNow - UtcDateTimes.ToUtc(commit.StartedAt) > CommitLease;
 
-    private static bool IsSupervisorAllowed(StagedSubmission current, string approverSubject, bool approverIsAdmin)
+    internal static bool IsSupervisorAllowed(StagedSubmission current, string approverSubject, bool approverIsAdmin)
     {
         var subjects = current.Submitter.SupervisorSubjects;
         return approverIsAdmin || subjects is null || subjects.Length == 0 || subjects.Contains(approverSubject, StringComparer.Ordinal);

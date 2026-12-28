@@ -122,7 +122,7 @@ public class SubmitUrlLookupStagedOwnerRules
     }
 
     [Fact(DisplayName =
-        "With the flag on, a curator (curate or curate:supervised) sees another submitter's active staged item.")]
+        "With the flag on, a curator sees another submitter's active staged item; a supervised curator does not.")]
     public async Task staged_is_shown_to_a_curator()
     {
         // Arrange
@@ -139,7 +139,7 @@ public class SubmitUrlLookupStagedOwnerRules
         var (_, supervised) = await Lookup(url, Unknown(), true, OtherSubject, "curate:supervised");
 
         curate.GetProperty("staged").GetProperty("id").GetGuid().Should().Be(item.Id);
-        supervised.GetProperty("staged").GetProperty("id").GetGuid().Should().Be(item.Id);
+        supervised.TryGetProperty("staged", out _).Should().BeFalse();
     }
 
     [Fact(DisplayName =

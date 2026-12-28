@@ -5,6 +5,8 @@ using AutoFixture;
 using FluentAssertions;
 using Moq;
 using Moq.AutoMock;
+using Microsoft.Extensions.Options;
+using RedditPodcastPoster.UrlSubmission.Staging;
 using Api.Handlers;
 using Api.Handlers.Discovery;
 using Api.Models;
@@ -23,6 +25,7 @@ public class PostDiscoveryCurationHandlerTests
 
     public PostDiscoveryCurationHandlerTests()
     {
+        _mocker.Use(Options.Create(new SubmitStagingOptions()));
         _mocker.GetMock<IDiscoverySubmissionHoldService>()
             .Setup(s => s.HoldAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _holdResult);
@@ -54,6 +57,32 @@ public class PostDiscoveryCurationHandlerTests
             s => s.HoldAsync(It.IsAny<DiscoverySubmitRequest>(), subject, It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()), Times.Once);
         _mocker.GetMock<IDiscoveryCurationSubmitService>().Verify(
             s => s.SubmitAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "With submitStaging on, a curate:supervised submit goes straight to staging with the submitter's named supervisors, and no held submission is made.")]
+    public async Task supervised_submit_with_staging_on_is_staged()
+    {
+        // Arrange
+        _mocker.Use(Options.Create(new SubmitStagingOptions { Enabled = true }));
+        var subject = _fixture.Create<string>();
+        DiscoverySubmitRequest? seen = null;
+        _mocker.GetMock<IDiscoveryCurationSubmitService>()
+            .Setup(s => s.StageSupervisedAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<DiscoverySubmitRequest, CancellationToken>((request, _) => seen = request)
+            .ReturnsAsync(new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Failed));
+        var sut = _mocker.CreateInstance<PostDiscoveryCurationHandler>();
+
+        // Act
+        await sut.Handle(Context(subject, "curate", "curate:supervised"), new DiscoverySubmitRequest(),
+            CancellationToken.None);
+
+        // Assert
+        seen!.StagingSubmitter!.Subject.Should().Be(subject);
+        seen.StagingSubmitter.Supervised.Should().BeTrue();
+        _mocker.GetMock<IDiscoverySubmissionHoldService>().Verify(
+            s => s.HoldAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =

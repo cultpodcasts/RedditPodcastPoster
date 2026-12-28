@@ -128,6 +128,20 @@ public sealed class StagedSubmission : CosmosSelector
     public string? DiscardedBy { get; set; }
 
     /// <summary>
+    /// True for a supervised submitter's Discovery pick staged directly (#2253): it has no supervised curator's Add to
+    /// approve, so a supervisor the submitter has, or an admin, creates it with an ordinary commit. Omitted otherwise.
+    /// </summary>
+    [JsonPropertyName("supervisorCreates")]
+    [JsonPropertyOrder(162)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupervisorCreates { get; set; }
+
+    [JsonPropertyName("submitterNotes")]
+    [JsonPropertyOrder(163)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmitterNotes? SubmitterNotes { get; set; }
+
+    /// <summary>
     /// Cosmos per-item TTL in seconds from the last write. Must serialise as <c>ttl</c>, the only name Cosmos honours.
     /// The container has <c>defaultTtl: -1</c>, so only items that set it expire.
     /// </summary>
