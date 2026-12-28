@@ -65,7 +65,6 @@ const NON_BUILD_PATTERNS = [
 const INFRA_READ_BY_TESTS = [
   /^Infrastructure\/functions\.bicep$/,
   /^Infrastructure\/cosmos-db\.bicep$/,
-  /^Infrastructure\/cosmos-db-diagnostics\.bicep$/,
   /^Infrastructure\/function-application-insights\.bicep$/,
   /^Infrastructure\/log-analytics-workspace-transforms\.bicep$/,
 ];
