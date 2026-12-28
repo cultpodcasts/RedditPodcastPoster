@@ -275,6 +275,57 @@ public class DiscoveryKindSuggesterRules
         hold.Should().BeNull();
     }
 
+    [Theory(DisplayName =
+        "A TV show is offered for a title it only sits inside when its name has two words or more; a one-word name " +
+        "such as Explained is offered only when it is the item's title or its show name (#2204).")]
+    [InlineData("Explained", "Cults Explained: Why Nobody Walks Out | video essay | Cinemosophy", "Cinemosophy", false)]
+    [InlineData("Explained", "Cults Explained: Why Nobody Walks Out | video essay | Cinemosophy", null, false)]
+    [InlineData("Explained", "Why nobody walks out", "Explained", true)]
+    [InlineData("Explained", "Explained", "Cinemosophy", true)]
+    [InlineData("Explained", "Why nobody walks out", "The Explained", true)]
+    [InlineData("Explained", "Why nobody walks out", "Cults Explained", false)]
+    [InlineData("The Explained", "Cults Explained tonight", null, false)]
+    [InlineData("Dateline NBC", "A later Dateline NBC exclusive", null, true)]
+    [InlineData("Dateline NBC", "Why nobody walks out", "Dateline NBC Presents", true)]
+    public async Task tv_show_inside_a_title_needs_two_words(
+        string name, string title, string? showName, bool offered)
+    {
+        // Arrange
+        var mocker = SetupUnmapped(out _, out _, out var shows, out _, out _);
+        var show = new TvShow(name) { Id = Guid.NewGuid() };
+        shows.Setup(x => x.GetAll()).Returns(new[] { show }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(UnmappedResult(title, TimeSpan.FromMinutes(42), showName));
+
+        // Assert
+        (hold?.Candidates.Any(c => c.Key == DiscoveryKindKeys.TvShow(show.Id)) ?? false).Should().Be(offered);
+    }
+
+    [Theory(DisplayName =
+        "A news report is offered for a title it only sits inside when its own title has two words or more (#2204).")]
+    [InlineData("Explained", "Cults Explained: Why Nobody Walks Out", false)]
+    [InlineData("Explained", "Explained", true)]
+    [InlineData("Paradise Lost", "Watching Paradise Lost tonight", true)]
+    public async Task news_report_inside_a_title_needs_two_words(string reportTitle, string title, bool offered)
+    {
+        // Arrange
+        var mocker = SetupUnmapped(out _, out _, out _, out var orgs, out var reports);
+        var org = new NewsOrganisation("Court TV") { Id = Guid.NewGuid() };
+        var report = new NewsReport { Id = Guid.NewGuid(), Title = reportTitle };
+        orgs.Setup(x => x.GetAll()).Returns(new[] { org }.ToAsyncEnumerable());
+        reports.Setup(x => x.GetByNewsOrganisationId(org.Id)).Returns(new[] { report }.ToAsyncEnumerable());
+        var suggester = mocker.CreateInstance<DiscoveryKindSuggester>();
+
+        // Act
+        var hold = await suggester.SuggestAsync(UnmappedResult(title, TimeSpan.FromMinutes(42)));
+
+        // Assert
+        (hold?.Candidates.Any(c => c.Key == DiscoveryKindKeys.NewsReport(org.Id, report.Id)) ?? false)
+            .Should().Be(offered);
+    }
+
     [Fact(DisplayName =
         "SuggestAsync does not offer a catalogue film for an episode title that only ends in the film's short article-padded AKA, because The Manson Massacre's AKA The Cult must not flag Escaping Rama (Part 3): Life After The Cult (#1457).")]
     public async Task article_padded_short_alternative_title_is_not_suggested()
