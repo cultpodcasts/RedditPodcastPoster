@@ -92,4 +92,19 @@ public class FilmCandidatesHandlerRules
             .Verify(x => x.NotFound(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
         _mocker.GetMock<IFilmRepository>().Verify(x => x.GetAll(), Times.Never);
     }
+
+    [Theory(DisplayName = "The film search says whether the curator already answered 'keep as podcast' (#2195).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task response_carries_the_answer(bool kept)
+    {
+        // Arrange
+        _episode.KeepAsPodcast = kept;
+
+        // Act
+        await Get(_episode.Id);
+
+        // Assert
+        _body.Should().BeOfType<FilmCandidatesResponse>().Which.KeepAsPodcast.Should().Be(kept);
+    }
 }

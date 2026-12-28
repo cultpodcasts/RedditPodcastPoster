@@ -1,3 +1,5 @@
+using RedditPodcastPoster.Models.Episodes;
+using Api.Services.Episodes;
 using System.Linq.Expressions;
 using AutoFixture;
 using FluentAssertions;
@@ -391,5 +393,28 @@ public class DiscoveryCurationSubmitServiceKindGateTests
             yield return item;
             await Task.Yield();
         }
+    }
+
+    [Theory(DisplayName =
+        "Accepting with 'keep as podcast' saves the answer on the episode the accept created; without it nothing is saved (#2195).")]
+    [InlineData("continue", 1)]
+    [InlineData(null, 0)]
+    public async Task continue_is_saved_on_the_created_episode(string? decision, int saves)
+    {
+        // Arrange
+        var result = Result();
+        ArrangeResults(result);
+        var episode = _fixture.Create<Episode>();
+        _mocker.GetMock<IDiscoveryUrlSubmitter>()
+            .Setup(s => s.Submit(It.IsAny<DiscoveryResult>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(new DiscoverySubmitResult(DiscoverySubmitResultState.CreatedPodcastAndEpisode, episode));
+        var sut = _mocker.CreateDiscoveryCurationSubmitService();
+
+        // Act
+        await sut.SubmitAsync(Request(result, decision), CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<IEpisodeKeepAsPodcastService>().Verify(
+            s => s.SetAsync(episode.PodcastId, episode.Id, true), Times.Exactly(saves));
     }
 }

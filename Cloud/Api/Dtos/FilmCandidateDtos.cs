@@ -32,6 +32,15 @@ public sealed class FilmCandidatesResponse
     [JsonPropertyOrder(40)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CarriesFilms { get; init; }
+
+    /// <summary>
+    /// Only for an episode: whether a curator already answered that it stays a podcast episode, so it is not asked
+    /// again (#2195).
+    /// </summary>
+    [JsonPropertyName("keepAsPodcast")]
+    [JsonPropertyOrder(50)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? KeepAsPodcast { get; init; }
 }
 
 [ExportContract]
