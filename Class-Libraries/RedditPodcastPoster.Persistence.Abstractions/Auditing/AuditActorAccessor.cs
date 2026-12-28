@@ -37,7 +37,7 @@ public sealed class AuditActorAccessor(string? hostAssemblyName) : IAuditActorAc
         var scope = new Scope(Ambient.Value);
         if (Ambient.Value is { Kind: AuditActorKind.System } current && from.Contains(current.Task))
         {
-            Ambient.Value = AuditActor.System(task, current.ClientId);
+            Ambient.Value = AuditActor.System(task, current.ClientId, current.Reference);
         }
 
         return scope;

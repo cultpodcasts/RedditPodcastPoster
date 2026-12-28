@@ -126,6 +126,42 @@ public abstract class BaseHttpFunction(
         return await unauthorised(ctx, model, ct);
     }
 
+    /// <summary>
+    /// A command an agent may also make, through the api Worker (#2200). An Api-audience caller needs
+    /// <paramref name="apiRole"/>, or <c>write:mcp</c> together with the Worker's proof; the second writes as the
+    /// agent task, carrying the Worker's audit id.
+    /// </summary>
+    protected virtual async Task<HttpResponseData> HandleMcpWriteRequest<T>(
+        HttpRequestData req,
+        string apiRole,
+        string? workerProof,
+        T model,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct)
+    {
+        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
+            nameof(HandleMcpWriteRequest), req.Url, req.Method);
+        var principal = await clientPrincipalFactory.CreateAsync(req);
+        var ctx = new HandlerContext(req, principal);
+
+        if (principal != null && (principal.HasScope(apiRole) || _hostingOptions.UserRoles.Contains(apiRole)))
+        {
+            using var actor = BeginAuditActor(principal);
+            return await authorised(ctx, model, ct);
+        }
+
+        if (principal != null && principal.HasScope("write:mcp") && McpWriteRequest.HasProof(req, workerProof))
+        {
+            using var agent = AuditActorAccessor.Begin(AuditActor.System(
+                AuditTaskNames.McpCuratorData, principal.ClientId, McpWriteRequest.AuditId(req)));
+            return await authorised(ctx, model, ct);
+        }
+
+        logger.LogWarning("{method} Unauthorised.", nameof(HandleMcpWriteRequest));
+        return await unauthorised(ctx, model, ct);
+    }
+
     protected Task<HttpResponseData> HandleMcpReadRequest(
         HttpRequestData req,
         string apiRole,

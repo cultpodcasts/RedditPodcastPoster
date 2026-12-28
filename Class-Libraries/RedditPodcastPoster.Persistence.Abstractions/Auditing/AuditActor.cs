@@ -12,12 +12,14 @@ public enum AuditActorKind
 /// </summary>
 public sealed record AuditActor
 {
-    private AuditActor(AuditActorKind kind, string? subject, string? task, string? clientId)
+    private AuditActor(
+        AuditActorKind kind, string? subject, string? task, string? clientId, string? reference = null)
     {
         Kind = kind;
         Subject = subject;
         Task = task;
         ClientId = clientId;
+        Reference = reference;
     }
 
     public AuditActorKind Kind { get; }
@@ -25,15 +27,18 @@ public sealed record AuditActor
     public string? Task { get; }
     public string? ClientId { get; }
 
+    /// <summary>The agent audit id of the call that made the change (#2200).</summary>
+    public string? Reference { get; }
+
     public static AuditActor Person(string subject)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         return new AuditActor(AuditActorKind.Person, subject, null, null);
     }
 
-    public static AuditActor System(string task, string? clientId = null)
+    public static AuditActor System(string task, string? clientId = null, string? reference = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(task);
-        return new AuditActor(AuditActorKind.System, null, task, clientId);
+        return new AuditActor(AuditActorKind.System, null, task, clientId, reference);
     }
 }

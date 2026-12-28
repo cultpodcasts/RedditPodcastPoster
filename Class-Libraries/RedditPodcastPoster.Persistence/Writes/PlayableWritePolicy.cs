@@ -123,6 +123,7 @@ public sealed class PlayableWritePolicy(
     {
         At = time.GetUtcNow().UtcDateTime,
         Actor = Actor(),
+        Ref = actors.Current?.Reference,
         Op = op
     };
 

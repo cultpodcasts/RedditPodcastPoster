@@ -250,7 +250,7 @@ Api#412 plans MCP tools through which agents change curator data, with its own a
 How they meet:
 
 - **Actor.** An agent write reaches Azure with `write:mcp` plus the Worker-only proof (Api#412 D1). The playable record is `kind: system`, task `McpCuratorData`, with the M2M `clientId`. It is never recorded as a person, although the agent log names who approved it.
-- **Link.** The Worker sends its audit id with the write and the record keeps it in `ref`, so "who asked for this?" is one lookup. Accept `ref` only on the proven `write:mcp` path.
+- **Link.** The Worker sends its audit id with the write and the record keeps it in `ref`, so "who asked for this?" is one lookup. Accept `ref` only on the proven `write:mcp` path. Built for `POST newsshow/reports/clear` (#2200): the Worker sends `x-mcp-write-proof` (app setting `mcpWrite__Proof`, Key Vault `Mcp-WriteProof`; unset, empty or `off` refuses) and `x-mcp-audit-id` (kept when at most 128 characters).
 - **Undo.** A playable log entry is not an undo source: its values are cut at 256 chars and a delete leaves no record. Undo uses the agent log's copy (Api#412 D7) or a 7-day point-in-time restore. A restored playable appends `restored` to whatever history came back with it (O3).
 - **Preview routes** (Api#412 D2) cannot write, so they add no record. An apply that changes nothing also adds none; the agent log records the call.
 - **Deletes** of a playable remove its history. Who deleted it is known from the agent log for agent deletes only.

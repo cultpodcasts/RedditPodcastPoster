@@ -26,6 +26,7 @@ public class NewsShowController(
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsShowController> logger,
     IOptions<HostingOptions> hostingOptions,
+    IOptions<McpWriteOptions> mcpWriteOptions,
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
@@ -166,7 +167,7 @@ public class NewsShowController(
 
     /// <summary>
     /// Clears the news show on news reports (moves them back to the desk, keeping their ids and restoring
-    /// the owning organisation's projection, #1644): curate.
+    /// the owning organisation's projection, #1644): curate, or an agent's write through the api Worker (#2200).
     /// </summary>
     [Function("NewsShowReportsClear")]
     public Task<HttpResponseData> ClearReports(
@@ -174,9 +175,10 @@ public class NewsShowController(
         HttpRequestData req,
         [FromBody] Dtos.NewsReportNewsShowMoveRequest? request,
         CancellationToken ct) =>
-        HandleRequest(
+        HandleMcpWriteRequest(
             req,
-            ["curate"],
+            "curate",
+            mcpWriteOptions.Value?.Proof,
             request.ToClearCommand(),
             postNewsReportNewsShowMoveHandler.Handle,
             Unauthorised,
