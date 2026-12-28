@@ -73,7 +73,7 @@ also removes the orphan rows from D1. Each apply needs Jon; run the reconcile dr
 | P8 | SP-4.1 ([Api#318](https://github.com/cultpodcasts/Api/pull/318)) and SP-4.3 | Met |
 | P9 | This runbook approved | **Unmet** (draft) |
 | P10 | Jon's approval of the flip merge | **Unmet** (by design) |
-| P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Unmet.** Code merged 26 Dec 14:11Z ([Api#505](https://github.com/cultpodcasts/Api/pull/505)); the Cloudflare monitor is not created or tested |
+| P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Met** (28 Dec). Monitor **D1 search: visitor searches failing** (threshold above 0.05) is created, enabled and emails Jon; its query runs without error, and it cannot fire until D1 is primary. Email delivery was proven with a temporary monitor on the same `Analytics` dataset (not the query of the real monitor), since deleted ([Api#503](https://github.com/cultpodcasts/Api/issues/503) comments) |
 | P12 | The burst overload is fixed ([Api#525](https://github.com/cultpodcasts/Api/issues/525)): a burst like 26 Dec's no longer gets a D1 overload error or a D1 timeout, with figures on the ticket (the limit's own busy 503 is by design; how many are acceptable is Jon's decision, section 12; Api#525's done-when still says no 503); the fix is deployed together with the waiting search changes; then **one green day** on that Worker (section 5) | **Unmet.** Api#540 passed a preview load test but is not merged or deployed; the preview test predates the 3-word threshold; the reproduction has not been run after a deploy (needs Jon's approval) |
 
 Api#231 records the unblock condition as: the green days, #2018 done, and Jon's approval. Jon added on
@@ -126,8 +126,8 @@ Every "agent" step is read-only or a pull request that is not merged.
    change time. The hourly Publisher looks back 180 minutes, so about three runs would each try to push
    them all to D1, and Azure's indexer is expected to re-read them, while Azure is still the fallback.
    Whether either finishes in its time limit is UNVERIFIED. Watch both before going on.
-6. **Jon:** create the alert's Cloudflare monitor and check the test email arrives (P11). The code is
-   merged (Api#505); follow "Outage alert" in Api
+6. **Done (28 Dec):** the alert's monitor, **D1 search: visitor searches failing**, is created and email delivery
+   to Jon is proven (P11). What it checks is under "Outage alert" in Api
    [`docs/search-post-flip-monitoring.md`](https://github.com/cultpodcasts/Api/blob/main/docs/search-post-flip-monitoring.md).
 7. **Jon:** approve and merge this runbook.
 8. **Jon:** pick the window (avoid the Sunday 07:37Z sitemap publisher), name a rollback owner, type
@@ -386,7 +386,7 @@ ready for review, and have a reviewer who did not make it post the verdict on th
 **Triggers (Jon decides; nothing fires automatically):**
 
 0. **Roll back at once:** more than 5% of searches unavailable for 15 minutes in a row. The alert
-   (Api#503, precondition P11, monitor not created yet) notifies Jon and rolls nothing back; queries S6
+   (monitor **D1 search: visitor searches failing**, Api#503, precondition P11) emails Jon and rolls nothing back; queries S6
    and S7 show the figures. The alert can fire on an outage of little more than 5 minutes (at least 10
    searches in 15 minutes, a failure in each 5-minute slice; Jon, 26 Dec: keep it), so **check search is
    still failing before rolling back**. Quiet hours are not covered.
