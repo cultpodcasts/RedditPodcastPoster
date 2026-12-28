@@ -52,4 +52,12 @@ public static class DiscoverySubmitItemOutcomeMessages
     /// recorded and <c>GET DiscoveryCuration/holds</c> lists it.
     /// </summary>
     public const string IdentityHoldOpen = "IdentityHoldOpen";
+
+    /// <summary>A supervised pick whose link is already on a staged item (#2253); its id is returned.</summary>
+    public const string AlreadyStaged = "AlreadyStaged";
+
+    /// <summary>
+    /// A supervised pick that was not staged and changed nothing (#2253): the card stays open, marked for a curator.
+    /// </summary>
+    public const string NeedsCurator = "NeedsCurator";
 }

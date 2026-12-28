@@ -31,7 +31,7 @@ public class DiscoveryResultsService(
         // deduplicator so a plain-titled twin of the same release is the one that survives).
         var allResults = discoveryResultDeduplicator.Deduplicate(
             documents.SelectMany(x => x.DiscoveryResults)
-                .Where(x => !MobileVersionTitle.AppliesTo(x)));
+                .Where(x => !x.IsStaged && !MobileVersionTitle.AppliesTo(x)));
         var hiddenCount = allResults.Count(x => x.AutoHidden);
         var visibleResults = includeHidden
             ? allResults
@@ -333,6 +333,55 @@ public class DiscoveryResultsService(
         result.AcceptError = null;
     }
 
+    public async Task MarkStaged(Guid[] documentIds, IReadOnlyList<DiscoverySubmitItemOutcome> outcomes)
+    {
+        var byId = OutcomeIndex(outcomes);
+        var documents = await discoveryResultsRepository.GetByIds(documentIds.Distinct()).ToListAsync();
+        var results = documents.SelectMany(x => x.DiscoveryResults).ToArray();
+        foreach (var result in results)
+        {
+            if (!byId.TryGetValue(result.Id, out var outcome))
+            {
+                continue;
+            }
+
+            if (outcome.StagedSubmissionId != null)
+            {
+                StampAccepted(result, outcome, logger);
+                result.NeedsCurator = null;
+            }
+            else if (outcome.Message == DiscoverySubmitItemOutcomeMessages.NeedsCurator)
+            {
+                result.NeedsCurator = true;
+            }
+        }
+
+        // Copies of a staged card in the same reports are the same card: the room shows them as one.
+        var staged = results.Where(x => x.IsStaged && byId.ContainsKey(x.Id)).ToArray();
+        foreach (var result in results.Where(x => !x.IsStaged))
+        {
+            if (staged.FirstOrDefault(x => SharesAUrl(x, result)) is { } twin)
+            {
+                StampAccepted(result, byId[twin.Id], logger);
+                result.NeedsCurator = null;
+            }
+        }
+
+        foreach (var document in documents)
+        {
+            // Cards the submitter did not pick stay open in the room.
+            document.State = document.DiscoveryResults.All(x => x.IsStaged)
+                ? DiscoveryResultsDocumentState.Processed
+                : DiscoveryResultsDocumentState.Unprocessed;
+            await discoveryResultsRepository.Save(document);
+        }
+    }
+
+    private static bool SharesAUrl(DiscoveryResult left, DiscoveryResult right) =>
+        (left.Urls.Spotify != null && left.Urls.Spotify == right.Urls.Spotify) ||
+        (left.Urls.Apple != null && left.Urls.Apple == right.Urls.Apple) ||
+        (left.Urls.YouTube != null && left.Urls.YouTube == right.Urls.YouTube);
+
     public async Task ReleaseHeldClaim(Guid[] documentIds)
     {
         foreach (var id in documentIds.Distinct())
@@ -408,8 +457,9 @@ public class DiscoveryResultsService(
                         StampAccepted(documentDiscoveryResult, byId.GetValueOrDefault(documentDiscoveryResult.Id),
                             logger);
                     }
-                    else
+                    else if (!documentDiscoveryResult.IsStaged)
                     {
+                        // A card a supervised submitter already staged (#2253) keeps its staged id.
                         StampRejected(documentDiscoveryResult);
                     }
                 }

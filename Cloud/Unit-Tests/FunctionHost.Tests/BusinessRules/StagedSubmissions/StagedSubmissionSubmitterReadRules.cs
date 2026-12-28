@@ -103,9 +103,8 @@ public class StagedSubmissionSubmitterReadRules
     }
 
     [Theory(DisplayName =
-        "A curator, supervised curator or supervisor reading a staged item (GET and list) sees submittedBy { subject, permission }, the opaque Auth0 subject and the permission it submitted under, and nothing else about the submitter.")]
+        "A curator or supervisor reading a staged item (GET and list) sees submittedBy { subject, permission }, the opaque Auth0 subject and the permission it submitted under, and nothing else about the submitter.")]
     [InlineData("curate")]
-    [InlineData("curate:supervised")]
     [InlineData("supervise")]
     public async Task privileged_readers_see_submitted_by(string scope)
     {
@@ -130,6 +129,43 @@ public class StagedSubmissionSubmitterReadRules
             by.EnumerateObject().Select(p => p.Name).Should().Equal("subject", "permission");
             element.GetRawText().Should().NotContain("auth0|sup-1");
         }
+    }
+
+    [Theory(DisplayName =
+        "A supervised curator, whatever else they hold, gets 404 for another subject's item and lists only their own.")]
+    [InlineData("curate:supervised")]
+    [InlineData("curate curate:supervised")]
+    [InlineData("curate:supervised supervise")]
+    public async Task supervised_curator_reads_only_their_own(string scopes)
+    {
+        // Arrange
+        var item = Item();
+        var sut = Build(scopes, "reader|1");
+
+        // Act
+        var got = await Get(sut, item.Id);
+        await List(sut);
+
+        // Assert
+        got.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.List(It.IsAny<StagedSubmissionState?>(), "reader|1", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A supervised curator reading their own staged item sees submittedBy.")]
+    public async Task supervised_curator_sees_submitted_by_on_their_own_item()
+    {
+        // Arrange
+        var item = Item();
+        var sut = Build("curate:supervised", Submitter);
+
+        // Act
+        var got = await Get(sut, item.Id);
+
+        // Assert
+        using var single = await Body(got);
+        single.RootElement.GetProperty("submittedBy").GetProperty("subject").GetString().Should().Be(Submitter);
     }
 
     [Fact(DisplayName =
@@ -209,9 +245,8 @@ public class StagedSubmissionSubmitterReadRules
     }
 
     [Theory(DisplayName =
-        "Scope combinations decide the staged read: submit+supervise and curate:supervised+supervise read any subject's item and see submittedBy (supervise is a read scope whatever else is held), and a caller with no read scope at all is refused without any submitter data.")]
+        "Scope combinations decide the staged read: submit+supervise reads any subject's item and see submittedBy (supervise is a read scope whatever else is held), and a caller with no read scope at all is refused without any submitter data.")]
     [InlineData("submit supervise", HttpStatusCode.OK, true)]
-    [InlineData("curate:supervised supervise", HttpStatusCode.OK, true)]
     [InlineData("admin", HttpStatusCode.Unauthorized, false)]
     [InlineData("", HttpStatusCode.Unauthorized, false)]
     public async Task scope_combinations_for_get(string scopes, HttpStatusCode expected, bool seesSubmittedBy)

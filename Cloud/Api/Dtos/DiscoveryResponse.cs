@@ -145,6 +145,12 @@ public class DiscoveryResponse
         [JsonPropertyOrder(170)]
         public bool AutoHidden { get; set; }
 
+        /// <summary>A supervised submitter picked the card but it was not staged (#2253). Omitted otherwise.</summary>
+        [JsonPropertyName("needsCurator")]
+        [JsonPropertyOrder(175)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? NeedsCurator { get; set; }
+
         public enum DiscoverService
         {
             Spotify = 1,

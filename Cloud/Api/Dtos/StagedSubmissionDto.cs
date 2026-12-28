@@ -86,6 +86,19 @@ public sealed class StagedSubmissionDto
     public StagedSubmissionSubmittedByDto? SubmittedBy { get; init; }
 
     /// <summary>
+    /// True when a supervisor the submitter has, or an admin, creates the item with an ordinary commit (#2253).
+    /// Omitted otherwise.
+    /// </summary>
+    [JsonPropertyName("supervisorCreates")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SupervisorCreates { get; init; }
+
+    /// <summary>The submitter's advisory notes on a supervised Discovery pick (#2253). Omitted when none.</summary>
+    [JsonPropertyName("submitterNotes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionSubmitterNotesDto? SubmitterNotes { get; init; }
+
+    /// <summary>
     /// Maps a stored item. List items pass <c>includeScrapedDescription: false</c> (full text stays on the single GET).
     /// <c>includeSubmittedBy</c> is true only for a caller who reads any subject's items (curator or supervisor).
     /// </summary>
@@ -94,6 +107,8 @@ public sealed class StagedSubmissionDto
         bool includeScrapedDescription = true,
         bool includeSubmittedBy = false) => new()
     {
+        SupervisorCreates = submission.SupervisorCreates,
+        SubmitterNotes = StagedSubmissionSubmitterNotesDto.From(submission.SubmitterNotes),
         SubmittedBy = includeSubmittedBy
             ? new StagedSubmissionSubmittedByDto
             {
@@ -126,6 +141,94 @@ public sealed class StagedSubmissionDto
             })
             .ToArray()
     };
+}
+
+/// <summary>The submitter's notes on a supervised Discovery pick (#2253). Advisory; nothing is applied.</summary>
+[ExportContract]
+public sealed class StagedSubmissionSubmitterNotesDto
+{
+    [JsonPropertyName("submissionNote")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SubmissionNote { get; init; }
+
+    [JsonPropertyName("confidence")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Confidence { get; init; }
+
+    [JsonPropertyName("note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Note { get; init; }
+
+    [JsonPropertyName("languageCode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LanguageCode { get; init; }
+
+    [JsonPropertyName("languageNote")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LanguageNote { get; init; }
+
+    [JsonPropertyName("nonCanonicalSubjects")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? NonCanonicalSubjects { get; init; }
+
+    [JsonPropertyName("suggestedSearchTerms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? SuggestedSearchTerms { get; init; }
+
+    [JsonPropertyName("flaggedWrongSubjects")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionFlaggedSubjectDto[]? FlaggedWrongSubjects { get; init; }
+
+    [JsonPropertyName("subjectSuggestions")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionSubjectSuggestionDto[]? SubjectSuggestions { get; init; }
+
+    public static StagedSubmissionSubmitterNotesDto? From(StagedSubmitterNotes? notes) =>
+        notes is null
+            ? null
+            : new StagedSubmissionSubmitterNotesDto
+            {
+                SubmissionNote = notes.SubmissionNote,
+                Confidence = notes.Item?.Confidence,
+                Note = notes.Item?.Note,
+                LanguageCode = notes.Item?.LanguageCode,
+                LanguageNote = notes.Item?.LanguageNote,
+                NonCanonicalSubjects = notes.Item?.NonCanonicalSubjects,
+                SuggestedSearchTerms = notes.Item?.SuggestedSearchTerms,
+                FlaggedWrongSubjects = notes.Item?.FlaggedWrongSubjects?
+                    .Select(x => new StagedSubmissionFlaggedSubjectDto { Subject = x.Subject, Reason = x.Reason })
+                    .ToArray(),
+                SubjectSuggestions = notes.SubjectSuggestions?
+                    .Select(x => new StagedSubmissionSubjectSuggestionDto
+                    {
+                        Subject = x.Subject, Reason = x.Reason, MatchedTerms = x.MatchedTerms
+                    })
+                    .ToArray()
+            };
+}
+
+[ExportContract]
+public sealed class StagedSubmissionFlaggedSubjectDto
+{
+    [JsonPropertyName("subject")]
+    public required string Subject { get; init; }
+
+    [JsonPropertyName("reason")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; init; }
+}
+
+[ExportContract]
+public sealed class StagedSubmissionSubjectSuggestionDto
+{
+    [JsonPropertyName("subject")]
+    public required string Subject { get; init; }
+
+    [JsonPropertyName("reason")]
+    public required string Reason { get; init; }
+
+    [JsonPropertyName("matchedTerms")]
+    public required string[] MatchedTerms { get; init; }
 }
 
 [ExportContract]

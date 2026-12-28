@@ -1,6 +1,7 @@
 using RedditPodcastPoster.Catalogue.Authority;
 using RedditPodcastPoster.Episodes;
 using RedditPodcastPoster.Episodes.Logging;
+using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Languages;
@@ -43,6 +44,11 @@ namespace RedditPodcastPoster.UrlSubmission.Models;
 /// With <paramref name="PlanOnly"/>, for a plan that is shown and thrown away (#2172): a new podcast takes no file key,
 /// so nothing at all is written. Never set it for a plan that may be committed.
 /// </param>
+/// <param name="StageOnly">
+/// Staging only (#2253): the link becomes a staged item or nothing is written at all, whatever the catalogue already
+/// holds. Set for a supervised submitter's Discovery picks.
+/// </param>
+/// <param name="SubmitterNotes">Stored on the staged item. Only read with <paramref name="StageOnly"/>.</param>
 public record SubmitOptions(
     Guid? PodcastId,
     bool MatchOtherServices,
@@ -70,4 +76,6 @@ public record SubmitOptions(
     Guid? ServiceLinkConflictEpisodeId = null,
     bool PlanOnly = false,
     SubmitPrecomputed? Precomputed = null,
-    bool Preview = false);
+    bool Preview = false,
+    bool StageOnly = false,
+    StagedSubmitterNotes? SubmitterNotes = null);

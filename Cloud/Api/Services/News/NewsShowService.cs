@@ -94,7 +94,7 @@ public partial class NewsShowService(
                 NewsOrganisationName = organisation.Name,
                 Description = request.Description?.Trim() ?? string.Empty,
                 Language = string.IsNullOrWhiteSpace(request.Language) ? null : request.Language.Trim(),
-                SearchTerms = string.IsNullOrWhiteSpace(request.SearchTerms) ? string.Empty : request.SearchTerms.Trim(),
+                SearchTerms = SearchTermsCsv.Trim(request.SearchTerms ?? string.Empty),
                 Removed = request.Removed,
                 IndexRemoved = request.IndexRemoved,
                 KnownTerms = request.KnownTerms?.ToArray(),
