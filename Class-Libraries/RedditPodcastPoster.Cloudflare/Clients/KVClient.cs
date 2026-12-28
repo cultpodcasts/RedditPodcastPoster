@@ -23,6 +23,9 @@ public class KVClient(
     };
 
     private const int LoggedBodyLength = 300;
+
+    /// <summary>The most keys one <c>bulk/get</c> call takes.</summary>
+    private const int BulkGetBatchSize = 100;
     private readonly CloudFlareOptions _cloudFlareOptions = cloudFlareOptions.Value;
 
     public async Task<KVRecord?> ReadWithMetaData(string key, string namespaceId)
@@ -47,31 +50,34 @@ public class KVClient(
 
     public async Task<string?> Read(string key, string namespaceId)
     {
-        logger.LogInformation("{ReadWithMetaDataName}. Reading from KV. Key '{Key}'.", nameof(ReadWithMetaData), key);
-        var url = GetReadUrl(_cloudFlareOptions.AccountId, namespaceId, key);
-        var urlS = url.ToString();
-        using var request = new HttpRequestMessage();
-        request.Method = HttpMethod.Get;
-        request.RequestUri = url;
-        request.Headers.Add("Authorization", $"Bearer {_cloudFlareOptions.KVApiToken}");
-        var result = await httpClient.SendAsync(request);
-        if (result.StatusCode == HttpStatusCode.NotFound)
-        {
-            return null;
-        }
+        logger.LogInformation("{ReadName}. Reading from KV. Key '{Key}'.", nameof(Read), key);
+        var values = await ReadValues([key], namespaceId);
+        return values.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value) ? value : null;
+    }
 
+    /// <summary>
+    /// Values by key. The keys travel in the body, never in the URL: the edge refuses some keys as part of a path, for
+    /// example one ending in dots (#2258). A key that does not exist has no entry, or a null one.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, string?>> ReadValues(
+        IReadOnlyCollection<string> keys, string namespaceId)
+    {
+        using var request = new HttpRequestMessage();
+        request.Method = HttpMethod.Post;
+        request.RequestUri = GetBulkReadUrl(_cloudFlareOptions.AccountId, namespaceId);
+        request.Headers.Add("Authorization", $"Bearer {_cloudFlareOptions.KVApiToken}");
+        request.Content = new StringContent(JsonSerializer.Serialize(new { keys }), Encoding.UTF8, "application/json");
+        var result = await httpClient.SendAsync(request);
         if (result.StatusCode != HttpStatusCode.OK)
         {
-            throw await Refused(result, "read-value");
+            throw await Refused(result, "read-values");
         }
 
-        var text = await result.Content.ReadAsStringAsync();
-        if (string.IsNullOrEmpty(text))
-        {
-            return null;
-        }
-
-        return text;
+        var response = JsonSerializer.Deserialize<CloudflareApiResponse<KVValues>>(
+            await result.Content.ReadAsStringAsync());
+        return response is { Success: true, Result.Values: { } values }
+            ? values
+            : throw new InvalidOperationException("Unable to parse kv-bulk-get response");
     }
 
     public async Task<WriteResult> Write(IEnumerable<KVRecord> records, string namespaceId)
@@ -97,6 +103,12 @@ public class KVClient(
 
     public async Task<WriteResult> Write(KVRecord record, string namespaceId)
     {
+        // A record without metadata is written through the bulk route, which carries the key in the body (#2258).
+        if (record.Metadata == null)
+        {
+            return await Write([record], namespaceId);
+        }
+
         var url = GetWriteUrl(_cloudFlareOptions.AccountId, namespaceId, record.Key);
         using var request = new HttpRequestMessage();
         request.Method = HttpMethod.Put;
@@ -120,69 +132,62 @@ public class KVClient(
 
     public async Task<IDictionary<string, string>> GetAll(string namespaceId)
     {
-        var url = GetAllKeysUrl(_cloudFlareOptions.AccountId, namespaceId);
-        using var request = new HttpRequestMessage();
-        request.Method = HttpMethod.Get;
-        request.RequestUri = url;
-        request.Headers.Add("Authorization", $"Bearer {_cloudFlareOptions.KVApiToken}");
-        var result = await httpClient.SendAsync(request);
-        if (result.StatusCode != HttpStatusCode.OK)
+        var records = new Dictionary<string, string>();
+        foreach (var batch in (await ListKeys(namespaceId)).Chunk(BulkGetBatchSize))
         {
-            throw await Refused(result, "list-keys");
-        }
-
-        var json = await result.Content.ReadAsStringAsync();
-        var list = JsonSerializer.Deserialize<KVList>(json);
-
-        if (list != null)
-        {
-            var records = new Dictionary<string, string>();
-            foreach (var key in list.Result)
+            var values = await ReadValues(batch, namespaceId);
+            foreach (var key in batch)
             {
-                var value = await Read(key.Name, namespaceId);
-                if (value == null)
+                // Never a partial list: callers take an absent key to mean there is no redirect.
+                if (!values.TryGetValue(key, out var value) || string.IsNullOrEmpty(value))
                 {
-                    throw new InvalidOperationException($"Unable to parse kv-record with key '{key.Name}'.");
+                    throw new InvalidOperationException($"Unable to parse kv-record with key '{key}'.");
                 }
 
-                records.Add(key.Name, value);
+                records.Add(key, value);
             }
+        }
 
-            return records;
-        }
-        else
-        {
-            throw new InvalidOperationException("Unable to parse kv-key-list response");
-        }
+        return records;
     }
 
-    public async Task<DeleteResult> Delete(string keyName, string namespaceId)
+    private async Task<IReadOnlyList<string>> ListKeys(string namespaceId)
     {
-        var url = GetKeyDeleteUrl(_cloudFlareOptions.AccountId, namespaceId, keyName);
-        using var request = new HttpRequestMessage();
-        request.Method = HttpMethod.Delete;
-        request.RequestUri = url;
-        request.Headers.Add("Authorization", $"Bearer {_cloudFlareOptions.KVApiToken}");
-        try
+        var keys = new List<string>();
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal);
+        string? cursor = null;
+        do
         {
+            using var request = new HttpRequestMessage();
+            request.Method = HttpMethod.Get;
+            request.RequestUri = GetAllKeysUrl(_cloudFlareOptions.AccountId, namespaceId, cursor);
+            request.Headers.Add("Authorization", $"Bearer {_cloudFlareOptions.KVApiToken}");
             var result = await httpClient.SendAsync(request);
             if (result.StatusCode != HttpStatusCode.OK)
             {
-                logger.LogError(
-                    "{method} KV-delete unsuccessful. Delete-Key '{KeyName}'. Status-code: {ResultStatusCode}. Response-body '{ReadAsStringAsync}'.",
-                    nameof(Delete), keyName, result.StatusCode, Shortened(await result.Content.ReadAsStringAsync()));
+                throw await Refused(result, "list-keys");
             }
 
-            return new DeleteResult(result.StatusCode == HttpStatusCode.OK);
-        } catch (Exception ex)
-        {
-            logger.LogError(
-                ex,
-                "{method} KV-delete unsuccessful. Delete-Key '{KeyName}'. Exception occurred.",
-                nameof(Delete), keyName);
-            return new DeleteResult(false);
-        }
+            var page = JsonSerializer.Deserialize<KVList>(await result.Content.ReadAsStringAsync());
+            if (page?.Result == null)
+            {
+                throw new InvalidOperationException("Unable to parse kv-key-list response");
+            }
+
+            keys.AddRange(page.Result.Select(x => x.Name));
+            cursor = page.ResultInfo?.Cursor;
+            if (!string.IsNullOrEmpty(cursor) && !seenCursors.Add(cursor))
+            {
+                throw new InvalidOperationException("The kv-key-list cursor repeated.");
+            }
+        } while (!string.IsNullOrEmpty(cursor));
+
+        return keys;
     }
+
+    public async Task<DeleteResult> Delete(string keyName, string namespaceId) =>
+        // The bulk route carries the key in the body (#2258).
+        await Delete([keyName], namespaceId);
 
     public async Task<DeleteResult> Delete(IEnumerable<string> keys, string namespaceId)
     {
@@ -240,10 +245,10 @@ public class KVClient(
             $"https://api.cloudflare.com/client/v4/accounts/{accountId}/storage/kv/namespaces/{namespaceId}/bulk/delete");
     }
 
-    private Uri GetKeyDeleteUrl(string accountId, string namespaceId, string keyName)
+    private Uri GetBulkReadUrl(string accountId, string namespaceId)
     {
         return new Uri(
-            $"https://api.cloudflare.com/client/v4/accounts/{accountId}/storage/kv/namespaces/{namespaceId}/values/{Uri.EscapeDataString(keyName)}");
+            $"https://api.cloudflare.com/client/v4/accounts/{accountId}/storage/kv/namespaces/{namespaceId}/bulk/get");
     }
 
 
@@ -268,18 +273,10 @@ public class KVClient(
         return uri;
     }
 
-    private Uri GetReadUrl(string accountId, string namespaceId, string keyName)
+    private Uri GetAllKeysUrl(string accountId, string namespaceId, string? cursor)
     {
-        var keyArg = Uri.EscapeDataString(keyName);
-        var uriString =
-            $"https://api.cloudflare.com/client/v4/accounts/{accountId}/storage/kv/namespaces/{namespaceId}/values/{keyArg}";
-        var uri = new Uri(uriString);
-        return uri;
-    }
-
-    private Uri GetAllKeysUrl(string accountId, string namespaceId)
-    {
+        var query = string.IsNullOrEmpty(cursor) ? string.Empty : $"?cursor={Uri.EscapeDataString(cursor)}";
         return new Uri(
-            $"https://api.cloudflare.com/client/v4/accounts/{accountId}/storage/kv/namespaces/{namespaceId}/keys");
+            $"https://api.cloudflare.com/client/v4/accounts/{accountId}/storage/kv/namespaces/{namespaceId}/keys{query}");
     }
 }

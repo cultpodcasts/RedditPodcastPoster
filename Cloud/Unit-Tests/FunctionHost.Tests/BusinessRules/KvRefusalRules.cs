@@ -1,6 +1,7 @@
 using RedditPodcastPoster.Cloudflare.Models;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -85,7 +86,7 @@ public class KvRefusalRules
     public async Task missing_key_reads_as_nothing()
     {
         // Arrange
-        var client = Client(new Handler(_ => (HttpStatusCode.NotFound, "{\"success\":false}")));
+        var client = Client(new Handler(_ => (HttpStatusCode.OK, Values())));
 
         // Act
         var value = await client.Read(_key, _namespace);
@@ -96,7 +97,7 @@ public class KvRefusalRules
 
     [Theory(DisplayName = "A refusal is logged as the operation that was refused, with a shortened response body.")]
     [InlineData(true, "list-keys")]
-    [InlineData(false, "read-value")]
+    [InlineData(false, "read-values")]
     public async Task log_names_the_operation(bool listing, string operation)
     {
         // Arrange
@@ -167,24 +168,123 @@ public class KvRefusalRules
         client.Verify(x => x.Delete(_key, _namespace), Times.Exactly(deletes));
     }
 
-    [Fact(DisplayName = "A key holding '?', '#' or '/' is deleted as that key, not as a shorter one (#2181).")]
-    public async Task deleted_key_is_escaped()
+    private static string Values(params (string Key, string? Value)[] values) => JsonSerializer.Serialize(new
+    {
+        success = true,
+        result = new { values = values.ToDictionary(x => x.Key, x => x.Value) }
+    });
+
+    private static string Keys(IEnumerable<string> names, string? cursor = null) => JsonSerializer.Serialize(new
+    {
+        success = true,
+        result = names.Select(name => new { name }),
+        result_info = new { cursor }
+    });
+
+    /// <summary>A store that, as the edge did, refuses any request with a key in its path (#2258).</summary>
+    private sealed class Store(IReadOnlyDictionary<string, string> records, int pageSize)
+    {
+        public List<int> BatchSizes { get; } = [];
+
+        public (HttpStatusCode, string) Answer(HttpRequestMessage request)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.Contains("/values/"))
+            {
+                return (HttpStatusCode.Forbidden, "<!DOCTYPE html>");
+            }
+
+            if (path.EndsWith("/keys"))
+            {
+                var query = request.RequestUri.Query;
+                var from = query.Length == 0 ? 0 : int.Parse(query["?cursor=".Length..]);
+                var next = from + pageSize < records.Count ? (from + pageSize).ToString() : "";
+                return (HttpStatusCode.OK, Keys(records.Keys.Skip(from).Take(pageSize), next));
+            }
+
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().Result);
+            var keys = body.RootElement.GetProperty("keys").EnumerateArray().Select(x => x.GetString()!).ToArray();
+            BatchSizes.Add(keys.Length);
+            return (HttpStatusCode.OK,
+                Values(keys.Select(key => (key, records.GetValueOrDefault(key))).ToArray()));
+        }
+    }
+
+    [Fact(DisplayName = "A redirect key ending in dots does not block creation.")]
+    public async Task key_ending_in_dots_does_not_block_creation()
     {
         // Arrange
-        var name = $"{_key}? {_page}#1/2";
+        var store = new Store(new Dictionary<string, string> { [$"{_key}..."] = _namespace }, 1000);
+        _mocker.Use<IKVClient>(Client(new Handler(store.Answer)));
+        _mocker.Use(Options.Create(new RedirectOptions { KVRedirectNamespaceId = _namespace }));
+        var service = _mocker.CreateInstance<RedirectService>();
+
+        // Act
+        var found = await service.FindLiveCatalogueRedirect(CatalogueRedirectKind.TvShow, Guid.NewGuid().ToString("N"));
+
+        // Assert
+        found.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "Every listed key is read, across list pages, at most 100 keys a call.")]
+    public async Task all_keys_are_read_in_batches()
+    {
+        // Arrange
+        var records = Enumerable.Range(0, 250).ToDictionary(i => $"{_key}-{i}", i => $"{_namespace}-{i}");
+        var store = new Store(records, 150);
+
+        // Act
+        var all = await Client(new Handler(store.Answer)).GetAll(_namespace);
+
+        // Assert
+        all.Should().BeEquivalentTo(records);
+        store.BatchSizes.Should().Equal(100, 100, 50);
+    }
+
+    [Fact(DisplayName = "A listed key with no value fails the read: a partial list is never returned.")]
+    public async Task listed_key_without_a_value_fails()
+    {
+        // Arrange
+        var client = Client(new Handler(request => request.RequestUri!.AbsolutePath.EndsWith("/keys")
+            ? (HttpStatusCode.OK, Keys([_key]))
+            : (HttpStatusCode.OK, Values())));
+
+        // Act
+        var act = () => client.GetAll(_namespace);
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Theory(DisplayName = "Deleting or writing a redirect sends its key in the body, not in the path (#2258).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task key_travels_in_the_body(bool delete)
+    {
+        // Arrange
+        var name = $"{_key}? #1/2...";
         Uri? requested = null;
+        var sent = "";
         var handler = new Handler(request =>
         {
             requested = request.RequestUri;
+            sent = request.Content!.ReadAsStringAsync().Result;
             return (HttpStatusCode.OK, "");
         });
+        var client = Client(handler);
 
         // Act
-        await Client(handler).Delete(name, _namespace);
+        if (delete)
+        {
+            await client.Delete(name, _namespace);
+        }
+        else
+        {
+            await client.Write(new KVRecord { Key = name, Value = _namespace }, _namespace);
+        }
 
         // Assert
-        requested!.AbsoluteUri.Should().EndWith($"/values/{Uri.EscapeDataString(name)}");
-        requested.Query.Should().BeEmpty();
-        requested.Fragment.Should().BeEmpty();
+        requested!.AbsoluteUri.Should().NotContain(_key);
+        sent.Should().Contain(_key).And.Contain("#1/2...");
     }
 }

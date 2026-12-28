@@ -7,4 +7,7 @@ public class KVList
     [JsonPropertyName("result")]
     public IEnumerable<KVListResult> Result { get; set; } = null!;
 
+    [JsonPropertyName("result_info")]
+    public KVListResultInfo? ResultInfo { get; set; }
+
 }
