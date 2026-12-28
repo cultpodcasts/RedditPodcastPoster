@@ -4,6 +4,7 @@ using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Catalogue;
+using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
 using Xunit;
 
@@ -38,6 +39,43 @@ public class YearOnlyNewsReportSearchRules
         // Assert
         azure.ReleaseYearOnly.Should().BeTrue();
         d1.ReleaseYearOnly.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "A year-only film's Azure and D1 search documents say the release is only a year, so it is not shown as " +
+        "1 January (#2131).")]
+    public void year_only_film_is_marked()
+    {
+        // Arrange
+        var film = new Film(_fixture.CreateTitle()) { Release = CatalogueRelease.FromYear(DateTime.UtcNow.Year - 9) };
+
+        // Act
+        var azure = CataloguePlayableSearchDocument.For(film);
+        var d1 = D1SearchDocuments.For(film);
+
+        // Assert
+        azure.ReleaseYearOnly.Should().BeTrue();
+        d1.ReleaseYearOnly.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "A film with a full date sends no year-only mark at all, so it can be indexed before the index has the " +
+        "field (#2131).")]
+    public void dated_film_omits_the_mark()
+    {
+        // Arrange
+        var film = new Film(_fixture.CreateTitle())
+        {
+            Release = CatalogueRelease.FromDate(DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-30)))
+        };
+
+        // Act
+        var azure = CataloguePlayableSearchDocument.For(film);
+        var d1 = D1SearchDocuments.For(film);
+
+        // Assert
+        JsonSerializer.Serialize(azure).Should().NotContainEquivalentOf("releaseYearOnly");
+        JsonSerializer.Serialize(d1).Should().NotContainEquivalentOf("releaseYearOnly");
     }
 
     [Fact(DisplayName =

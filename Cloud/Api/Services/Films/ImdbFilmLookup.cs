@@ -21,7 +21,7 @@ public static class ImdbFilmLookup
     public static bool IsFilmType(ImdbSuggestion match) =>
         match.IsFilm || match.Type is "tvSpecial" or "short" or "video";
 
-    /// <summary>What IMDb gives: title and year, with no TMDB id.</summary>
+    /// <summary>What IMDb gives: title, year and sometimes a poster, with no TMDB id.</summary>
     public static TmdbMovieMetadata ToMetadata(ImdbSuggestion match) =>
-        new(0, match.Title, null, null, null, null, null, [], ReleaseYear: match.Year);
+        new(0, match.Title, null, null, null, null, match.ImageUrl, [], ReleaseYear: match.Year);
 }
