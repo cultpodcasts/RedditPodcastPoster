@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Xunit;
 
@@ -24,6 +25,7 @@ public class XAutomaticPostCadenceSettingRules
 
         // Assert
         bicep.Should().MatchRegex(@"twitter__MaxPosts: 1\n");
+        Regex.Matches(bicep, "twitter__MaxPosts").Should().ContainSingle();
         bicep.Should().MatchRegex(@"var coreSettings\s*=\s*union\([^)]*\btwitter\b");
         bicep.Should().MatchRegex(@"var indexerSettings\s*=\s*union\([^)]*\bcoreSettings\b");
     }

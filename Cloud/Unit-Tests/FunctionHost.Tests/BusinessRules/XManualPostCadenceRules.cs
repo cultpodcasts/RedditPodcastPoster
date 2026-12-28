@@ -41,7 +41,7 @@ public class XManualPostCadenceRules
             .ReturnsAsync(() => _fixture.CreateGuid().ToString());
         _posterMocker.GetMock<ITwitterClient>()
             .Setup(x => x.Send(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PostTweetResponse(TweetSendStatus.Sent));
+            .ReturnsAsync(() => new PostTweetResponse(TweetSendStatus.Sent, TweetId: _fixture.CreateGuid().ToString()));
         _mocker.Use<ITweetPoster>(_posterMocker.CreateInstance<TweetPoster>());
         _mocker.Use(NullLogger<EpisodePublishService>.Instance);
         _mocker.GetMock<IShortnerService>()

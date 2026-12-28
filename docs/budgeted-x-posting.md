@@ -10,13 +10,13 @@ Inputs from Jon (20 Dec 2026, relayed on #1947, binding): budget **$2/day by def
 | --- | --- |
 | The Indexer `Tweet` activity calls `ITweeter.Tweet` once per hourly orchestration; the orchestration timer is `0 3 * * * *` (hourly at :03 UTC) with a `0 8 * * * *` catch-up. | `Cloud/Indexer/Activities/Tweet.cs`, `Cloud/Indexer/Triggers/OrchestrationTrigger.cs`; `activities__RunTweet: 'true'` in `Infrastructure/functions.bicep` |
 | A run takes podcast candidates first (`IPodcastEpisodeProvider.GetUntweetedPodcastEpisodes`), then catalogue playables (`ICataloguePlayableSocialPosts.GetUntweeted`) only if the run still has capacity. Within each group the order is **newest release first** (`OrderByDescending(x => x.Episode.ReleaseUtc)`). There is no ranking beyond that. | `Class-Libraries/RedditPodcastPoster.Twitter/Posters/Tweeter.cs`; `RedditPodcastPoster.SocialPosting/Episodes/PodcastEpisodeProvider.cs`, `PodcastEpisodeFilter.cs` |
-| `twitter__MaxPosts` is **per run** (prod `1`, #2216); `twitter__MaxFailures` prod `5`. Production `twitter__DailyBudgetDollars` is `1.00`, 5 posts per UTC day (#2169; the code default stays 2.00). | `TwitterOptions.cs`; `Infrastructure/functions.bicep` (`twitter__MaxPosts: 1`) |
+| `twitter__MaxPosts` is **per run** (prod `2` at the time; #2216 later set it to `1`); `twitter__MaxFailures` prod `5`. Production `twitter__DailyBudgetDollars` is `1.00`, 5 posts per UTC day (#2169; the code default stays 2.00). | `TwitterOptions.cs`; `Infrastructure/functions.bicep` (`twitter__MaxPosts: 2` at the time) |
 | The daily guard (#1203, PR #1960) reserves one slot of a persisted per-UTC-day counter before every send in `Tweeter.TryTweet`, releases it when no billed post went out, and stops the run (fail closed) when the day is full or the store is unreadable. | `Tweeter.cs`; [x-daily-spend-guard.md](x-daily-spend-guard.md); `Persistence/Lookups/XDailyPostSpendStore.cs` |
 | The window for candidates is `postingCriteria__TweetDays` = **2** days. | `Infrastructure/functions.bicep` |
 | This repo can **write** to the Worker hero list (`IApiClient.AppendHeroEpisodes`, used by hero auto-promote when `Podcast.AlwaysPromoteAsHero` is true and the episode is in the 7-day window) but has **no read** of it. | `RedditPodcastPoster.EdgeApi/Clients/IApiClient.cs`; `PodcastServices.Abstractions/Heroes/IHeroEpisodePromoter.cs` |
 | There is no stored curator order for X posting. | grep of the repo; none found |
 
-Consequence: with the guard alone, the day's slots go to whatever is newest in the first runs after 00:00 UTC. With prod `MaxPosts` 1 (#2216) and an hourly run, the production 5-post cap can be spent by the 04:03 UTC run (runs at 00:03 to 04:03, 1 post a run) if candidates exist. Anything better that arrives later in the day, a hero for example, finds the day full. That is the problem ranking and pacing must solve.
+Consequence: with the guard alone, the day's slots go to whatever is newest in the first runs after 00:00 UTC. With prod `MaxPosts` 2 at the time and an hourly run, the production 5-post cap could be spent by the 02:03 UTC run (runs at 00:03 to 02:03, up to 2 posts a run) if candidates existed. #2216 later set `MaxPosts` to 1. Anything better that arrives later in the day, a hero for example, finds the day full. That is the problem ranking and pacing must solve.
 
 ## 2. Cost arithmetic (currency: US dollars; unit: URL posts)
 
@@ -33,7 +33,7 @@ Unit price: **$0.20 per URL post**. Source: the #1203 guard defaults, `TwitterOp
 | Largest allowed budget | floor(20.00 / 0.20) | 100 posts, $20.00 per day (`DailyBudgetDollarsLimit`) |
 | Non-multiple budget | $0.50 -> floor(0.50 / 0.20) | 2 posts; $0.10 of the budget is never spendable |
 
-The 24 runs per day comes from the hourly timer (`0 3 * * * *`); the :08 catch-up only runs when the hourly orchestration did not (not verified to be mutually exclusive in every case, so the $9.60 is an upper bound on the normal cadence, not a measured figure). `docs/post-migration/cost-analysis.md` covers the Azure bill in GBP and has no X figures, so nothing there is reused.
+The 24 runs per day comes from the hourly timer (`0 3 * * * *`); the :08 catch-up only runs when the hourly orchestration did not (not verified to be mutually exclusive in every case, so the $4.80 is an upper bound on the normal cadence, not a measured figure). `docs/post-migration/cost-analysis.md` covers the Azure bill in GBP and has no X figures, so nothing there is reused.
 
 ## 3. Design
 
@@ -179,7 +179,7 @@ Each behaviour change ships a `BusinessRules/**` test whose `DisplayName` states
 ## Not verified
 
 - X's current prices (only the repo's $0.20 default and the issue-quoted $0.015 are used).
-- Whether the :03 and :08 orchestration triggers can both run the Tweet activity in one hour (the $9.60 figure is an upper bound).
+- Whether the :03 and :08 orchestration triggers can both run the Tweet activity in one hour (the $4.80 figure is an upper bound).
 - Whether Bluesky posting has any cost.
 
 ## S2 curator order routes (#1990)
