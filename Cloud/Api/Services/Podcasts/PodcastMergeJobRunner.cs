@@ -435,7 +435,12 @@ public partial class PodcastMergeJobRunner(
             }
 
             settled = again with {Wrote = settled.Wrote || again.Wrote, PreviousETag = settled.PreviousETag};
-            await episodeRepository.Delete(source.Id, row.Id);
+            // Only the version just checked is deleted: one that has moved on is kept, and so is the target's copy.
+            if (again.SourceETag is { } checkedVersion &&
+                !await episodeRepository.TryDelete(source.Id, row.Id, checkedVersion))
+            {
+                return ChangedSincePlanned;
+            }
         }
 
         if (row.Outcome is null || ownCopy is not null || settled.Wrote)
@@ -483,7 +488,7 @@ public partial class PodcastMergeJobRunner(
 
     private sealed record Settled(
         string? Error, Episode? Episode = null, string? ETag = null, string? PreviousETag = null,
-        bool Wrote = false, bool Replaced = false);
+        bool Wrote = false, bool Replaced = false, string? SourceETag = null);
 
     /// <summary>
     /// Brings the target's copy of a moved episode up to date with the source row, which is about to be deleted. Post
@@ -499,10 +504,12 @@ public partial class PodcastMergeJobRunner(
         }
 
         var into = version.Item;
-        if (await episodeRepository.GetEpisode(source.Id, id) is not { } latest)
+        if (await episodeRepository.GetEpisodeWithETag(source.Id, id) is not { } sourceVersion)
         {
             return new Settled(null, into, version.ETag, version.ETag);
         }
+
+        var latest = sourceVersion.Item;
 
         var wrote = PostStateCarry.Carry(latest, into);
         var replaced = false;
@@ -528,7 +535,7 @@ public partial class PodcastMergeJobRunner(
         }
 
         var etag = wrote ? (await episodeRepository.GetEpisodeWithETag(target.Id, id))?.ETag : version.ETag;
-        return new Settled(null, into, etag, version.ETag, wrote, replaced);
+        return new Settled(null, into, etag, version.ETag, wrote, replaced, sourceVersion.ETag);
     }
 
     /// <summary>The fields posting writes: they are carried between copies, so they do not make two copies differ.</summary>
@@ -618,9 +625,11 @@ public partial class PodcastMergeJobRunner(
 
         await CatalogueD1Mirror.UpsertAsync(d1SearchSync, logger, nameof(Merge), [D1SearchDocuments.For(target, into)]);
         await CatalogueD1Mirror.DeleteAsync(d1SearchSync, logger, nameof(Merge), [row.Id]);
-        if (original is not null && await episodeRepository.GetEpisode(source.Id, row.Id) is { } latest)
+        if (original is not null &&
+            await episodeRepository.GetEpisodeWithETag(source.Id, row.Id) is { } sourceVersion)
         {
             // Read again immediately before the delete: posting does not take the indexing lease.
+            var latest = sourceVersion.Item;
             if (!SameContent(latest, original, source, ignoreRemoval: false))
             {
                 return ChangedSincePlanned;
@@ -641,7 +650,10 @@ public partial class PodcastMergeJobRunner(
                 await Record(job, target, row, targetRow, current.ETag);
             }
 
-            await episodeRepository.Delete(source.Id, row.Id);
+            if (!await episodeRepository.TryDelete(source.Id, row.Id, sourceVersion.ETag))
+            {
+                return ChangedSincePlanned;
+            }
         }
 
         var saved = original ?? row.Document!.Value.Deserialize<Episode>()!;
