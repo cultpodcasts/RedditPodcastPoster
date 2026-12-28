@@ -63,17 +63,17 @@ public class StagedSubmissionsEtagReadModelTests
     private void SetupEtagCheckingWriteRoutes(Guid id)
     {
         _mocker.GetMock<IStagedSubmissionCommitter>()
-            .Setup(c => c.ApproveSupervisorReview(id, It.IsAny<string?>(), It.IsAny<string>(),
+            .Setup(c => c.ApproveSupervisorReview(id, It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(),
                 It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()))
-            .Returns((Guid _, string? etag, string _, IndexingContext _, CancellationToken _) =>
+            .Returns((Guid _, string? etag, string _, bool _, IndexingContext _, CancellationToken _) =>
                 Task.FromResult(StagedCommitOutcome.Of(etag == _storedEtag
                     ? StagedCommitOutcomeKind.Committed
                     : StagedCommitOutcomeKind.Conflict)));
         _mocker.GetMock<IStagedSubmissionBulkCommitter>()
-            .Setup(b => b.ApproveSupervisorReviews(It.IsAny<string>(),
+            .Setup(b => b.ApproveSupervisorReviews(It.IsAny<string>(), It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<StagedBulkApproveRequestItem>>(), It.IsAny<IndexingContext>(),
                 It.IsAny<CancellationToken>()))
-            .Returns((string _, IReadOnlyList<StagedBulkApproveRequestItem> items, IndexingContext _,
+            .Returns((string _, bool _, IReadOnlyList<StagedBulkApproveRequestItem> items, IndexingContext _,
                 CancellationToken _) => Task.FromResult<IReadOnlyList<StagedBulkApproveItem>>(items
                 .Select(i => new StagedBulkApproveItem(i.Id, StagedCommitOutcome.Of(i.ETag == _storedEtag
                     ? StagedCommitOutcomeKind.Committed
