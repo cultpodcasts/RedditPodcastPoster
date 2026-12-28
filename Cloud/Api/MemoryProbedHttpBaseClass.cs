@@ -7,6 +7,7 @@ using Api.Extensions;
 using Api.Factories;
 using Api.Handlers;
 using Azure.Diagnostics;
+using RedditPodcastPoster.Auth0.Models;
 
 namespace Api;
 
@@ -64,6 +65,18 @@ public abstract class MemoryProbedHttpBaseClass(
     {
         return await HandleWithMemoryProbe(req,
             () => base.HandleMcpReadRequest(req, apiRole, model, authorised, unauthorised, ct));
+    }
+
+    protected override async Task<HttpResponseData> HandleMcpSupervisedRequest<T>(
+        HttpRequestData req,
+        ClientPrincipal principal,
+        T model,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
+        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
+        CancellationToken ct)
+    {
+        return await HandleWithMemoryProbe(req,
+            () => base.HandleMcpSupervisedRequest(req, principal, model, authorised, unauthorised, ct));
     }
 
     private async Task<HttpResponseData> HandleWithMemoryProbe(HttpRequestData req,

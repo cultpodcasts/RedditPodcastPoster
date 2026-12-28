@@ -46,7 +46,7 @@ public class DiscoverySubmissionsController(
         HttpRequestData req,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleRequest(req, ViewRoles, getDiscoverySubmissionsHandler.Handle, Unauthorised, ct);
+        HandleSupervisedDiscoveryRequest(req, ViewRoles, getDiscoverySubmissionsHandler.Handle, Unauthorised, ct);
 
     [Function("DiscoverySubmissionGet")]
     public Task<HttpResponseData> Get(
@@ -55,7 +55,8 @@ public class DiscoverySubmissionsController(
         Guid submissionId,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleRequest(req, ViewRoles, submissionId, getDiscoverySubmissionHandler.Handle, Unauthorised, ct);
+        HandleSupervisedDiscoveryRequest(req, ViewRoles, submissionId, getDiscoverySubmissionHandler.Handle, Unauthorised,
+            ct);
 
     [Function("DiscoverySubmissionReviewPut")]
     public Task<HttpResponseData> PutReview(
