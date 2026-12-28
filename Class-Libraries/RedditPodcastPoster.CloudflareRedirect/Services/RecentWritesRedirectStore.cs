@@ -31,7 +31,20 @@ public sealed class RecentWritesRedirectStore(
 
     public async Task Write(IReadOnlyDictionary<string, string> redirects)
     {
-        await store.Write(redirects);
+        try
+        {
+            await store.Write(redirects);
+        }
+        finally
+        {
+            // Also after a failure: part of a write may have landed (a 502, or a later batch), and an entry that did
+            // not land only makes the guard more cautious for the length of the window.
+            await Note(redirects);
+        }
+    }
+
+    private async Task Note(IReadOnlyDictionary<string, string> redirects)
+    {
         var now = timeProvider.GetUtcNow().UtcDateTime;
         try
         {
@@ -39,7 +52,7 @@ public sealed class RecentWritesRedirectStore(
         }
         catch (Exception ex)
         {
-            // The redirects are written; failing now would report them as not written.
+            // Never turns a written redirect into a failure, nor hides the failure of the write.
             logger.LogError(ex, "Failure noting recently written redirects: {Keys}.",
                 string.Join(", ", redirects.Keys));
         }

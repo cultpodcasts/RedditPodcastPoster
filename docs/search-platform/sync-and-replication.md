@@ -64,8 +64,9 @@ flowchart LR
 When `entra:Scope` starts with `api://`, the api and indexer Functions send a Microsoft Entra token from their
 user-assigned managed identity (`ManagedIdentityCredential`) instead of an Auth0 token: this writer
 (`/search/admin/docs`, inventory, rebuild; app role `SearchIndex.Write`) and hero curation
-(`POST` and `GET hero-curation/episodes`; app role `HeroCuration.Write`). Those are all the api Worker
-calls the Functions make with a machine token. The Worker half is Api#441
+(`POST` and `GET hero-curation/episodes`; app role `HeroCuration.Write`). The third Functions call with a machine
+token, the redirects (`/private/redirects`, app role `Redirects.ReadWrite`, #2193), takes **only** the Entra token:
+it has no Auth0 path. The Worker half is Api#441
 (`docs/entra-machine-writers.md` there). Any other value (`off`, empty, absent) means Auth0, exactly as described
 above. Azure.Identity caches the token in memory; no token is persisted.
 
@@ -116,9 +117,15 @@ token):
 - search pushes are queued and retried, and abandoned after 10 sends (at least 22 h 35 min), leaving the weekly
   reconcile to repair D1;
 - hero promotions made during it are **not queued and are lost**;
-- X posting ranks without the hero list.
+- X posting ranks without the hero list;
+- **redirects stop:** every redirect read and write fails, so renames, merges and moves that write a redirect fail,
+  and creates that check the name against the redirects are refused (#2193).
 
 Roll back by setting `Entra-ApiScope` to `off` and running *Provision and Deploy* with `run_provision`.
+
+**`off` does not roll redirects back.** They have no Auth0 path (#2193), so with the scope off, or the
+`Redirects.ReadWrite` role missing, they stay stopped until the scope and role are restored or the change that moved
+them to the api Worker is reverted.
 
 ### As built (SP-2.1, #1321)
 

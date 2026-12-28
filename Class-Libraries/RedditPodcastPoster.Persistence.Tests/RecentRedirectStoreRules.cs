@@ -102,7 +102,7 @@ public class RecentRedirectStoreRules
         // Assert
         var replaces = _mocker.GetMock<Container>().Invocations
             .Where(x => x.Method.Name == nameof(Container.ReplaceItemAsync))
-            .Select(x => (RecentRedirectWrites) x.Arguments[0])
+            .Select(x => (RecentRedirectWrites) x.Arguments[0]!)
             .ToArray();
         replaces.Should().HaveCount(2);
         replaces[1].Entries.Select(x => x.Key).Should().BeEquivalentTo([_fresh.Key, key]);

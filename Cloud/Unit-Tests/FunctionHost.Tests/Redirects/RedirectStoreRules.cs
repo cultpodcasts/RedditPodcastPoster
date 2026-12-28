@@ -189,6 +189,26 @@ public class RedirectStoreRules
         await act.Should().ThrowAsync<TimeoutException>();
     }
 
+    [Fact(DisplayName = "A write that fails is noted too, because part of it may have landed, " +
+                        "and still fails.")]
+    public async Task failed_write_is_noted_and_still_fails()
+    {
+        // Arrange
+        var redirects = new Dictionary<string, string> { [_fixture.Create<string>()] = _fixture.Create<string>() };
+        _mocker.Use(TimeProvider.System);
+        _mocker.GetMock<IRedirectStore>()
+            .Setup(x => x.Write(redirects))
+            .ThrowsAsync(new HttpRequestException(_fixture.Create<string>(), null, HttpStatusCode.BadGateway));
+
+        // Act
+        var act = () => _mocker.CreateInstance<RecentWritesRedirectStore>().Write(redirects);
+
+        // Assert
+        await act.Should().ThrowAsync<HttpRequestException>();
+        _mocker.GetMock<IRecentRedirectStore>().Verify(
+            x => x.Record(redirects, It.IsAny<DateTime>(), It.IsAny<DateTime>()), Times.Once);
+    }
+
     [Fact(DisplayName = "A redirect that was written is not reported as failed because noting it failed.")]
     public async Task unnoted_write_still_succeeds()
     {

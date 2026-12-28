@@ -53,7 +53,7 @@ public class RedirectService(
     /// <summary>
     /// The one place a "is this key a live redirect source" read is made, so the rename loop guard and the create guard
     /// cannot drift. Keys are compared ignoring case (invariant lower-casing), as the podcast guard does. Throws when
-    /// the KV read fails or returns null.
+    /// the store cannot be read.
     /// </summary>
     private async Task<LiveCatalogueRedirect?> FindRedirectByKey(string key)
     {
@@ -81,8 +81,7 @@ public class RedirectService(
 
         // Fixed point over one snapshot: a key joins when its value names the old TV show or a key already joined (a
         // longer chain tv/X -> A -> B). Each key joins once, so the pass is bounded by the snapshot size and a cycle
-        // cannot spin. Inherited limits (see IRedirectService): GetAll has no cursor handling and the bulk write is one
-        // call against KV's 10,000-pair cap, both far above the size of this namespace.
+        // cannot spin. A write over 500 keys goes in batches (see IRedirectService).
         var tvPrefix = CatalogueRedirect.KeyFor(CatalogueRedirectKind.TvShow, string.Empty);
         var names = new HashSet<string>([moved.OldName], StringComparer.OrdinalIgnoreCase);
         var joined = new HashSet<string>(StringComparer.Ordinal);
