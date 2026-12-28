@@ -13,6 +13,7 @@ A completed merge redirects `/podcast/{source}` pages to the target's (#2206), a
 - `Failed` or `Incomplete`: fix what `failureReason` says and send the command again. Work already done stays, and the new merge takes in the rest. Each merge has its own backup, kept 90 days.
 - A job whose worker dies is delivered again by the queue and follows the plan saved with its backup.
 - Before a source row is deleted it is read again. Post state is carried to the target. If anything else differs from what was copied, the row is kept and the merge fails; where the two copies of a moved episode differ, make them match and send the command again.
+- The delete is conditional on the version just read (#2209). A change that lands in between keeps both rows and fails the merge; send it again.
 - A queued message delivered again writes nothing once either podcast has been removed or merged elsewhere, or a kind transfer holds one.
 - A merged episode's extra YouTube uploads and guests are added to the target episode.
 - A target copy left by a stopped merge is backed up. A removed or held copy is not written to search.
