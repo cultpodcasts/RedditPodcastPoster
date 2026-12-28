@@ -55,12 +55,6 @@ public static class HourlyOrchestrationCatchUpEvaluator
     public static bool IsInProgressStatus(OrchestrationRuntimeStatus status) =>
         InProgressStatuses.Contains(status);
 
-    public static bool HasActiveHourlyOrchestrationInCurrentUtcHour(
-        DateTime utcNow,
-        IEnumerable<HourlyOrchestrationInstance> instances) =>
-        instances.Any(instance =>
-            IsInUtcHour(instance.CreatedAt, utcNow) && InProgressStatuses.Contains(instance.Status));
-
     public static bool ShouldScheduleCatchUp(
         DateTime utcNow,
         IEnumerable<HourlyOrchestrationInstance> instances,
