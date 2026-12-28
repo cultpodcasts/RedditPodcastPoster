@@ -1223,4 +1223,23 @@ public class EpisodeTvShowMoveServiceRules
         upserted.Should().Equal(episode.Id.ToString());
         deleted.Should().Equal();
     }
+
+    [Fact(DisplayName =
+        "Moving an episode to a TV show hands its audit log to the TV episode (#2194).")]
+    public async Task move_to_show_carries_audit_log()
+    {
+        // Arrange
+        var show = SeedShow();
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        var (podcast, episode) = SeedEpisode(item => item.AuditLog = earlier);
+
+        // Act
+        await MoveToShow(podcast.Id, episode.Id, show.Id);
+
+        // Assert
+        var tvEpisode = _savedTvEpisodes.Should().ContainSingle().Subject;
+        tvEpisode.MovedFrom.Should().NotBeNull();
+        tvEpisode.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        tvEpisode.MovedFrom.FromParentId.Should().Be(podcast.Id);
+    }
 }

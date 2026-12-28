@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Catalogue;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -442,5 +443,28 @@ public class EpisodePodcastMoveServiceRules
         // Assert
         result.Status.Should().Be(EpisodePodcastMoveStatus.BadRequest);
         _redirects.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Moving an episode to another podcast takes its audit log to the new row (#2194).")]
+    public async Task move_to_podcast_carries_audit_log()
+    {
+        // Arrange
+        var source = _fixture.CreatePodcast();
+        var target = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(source);
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        episode.AuditLog = earlier;
+        _podcasts.Seed(source, target);
+        _episodes.Seed(episode);
+
+        // Act
+        await Move(source.Id, episode.Id, targetPodcastId: target.Id);
+
+        // Assert
+        var moved = _episodes.GetStored(episode.Id);
+        moved.MovedFrom.Should().NotBeNull();
+        moved.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        moved.MovedFrom.FromParentId.Should().Be(source.Id);
     }
 }

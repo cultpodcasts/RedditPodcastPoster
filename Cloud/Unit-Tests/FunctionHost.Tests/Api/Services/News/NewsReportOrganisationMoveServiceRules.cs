@@ -737,4 +737,29 @@ public class NewsReportOrganisationMoveServiceRules
         result.MovedYouTubeChannelIds.Should().Equal(added);
         target.AdditionalYouTubeChannels.Should().HaveCount(2);
     }
+
+    [Fact(DisplayName =
+        "Moving a report to another news organisation takes its audit log to the new row (#2194).")]
+    public async Task organisation_move_carries_audit_log()
+    {
+        // Arrange
+        var source = CreateOrganisation();
+        var target = CreateOrganisation();
+        var report = SeedReport(source, item => item.AuditLog = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }]);
+        var earlier = StoredReports().Single().AuditLog;
+        var saved = new List<NewsReport>();
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.Save(It.IsAny<NewsReport>()))
+            .Callback<NewsReport>(saved.Add)
+            .Returns(Task.CompletedTask);
+
+        // Act
+        await Move(source, target, [report.Id]);
+
+        // Assert
+        var moved = saved.Should().ContainSingle().Subject;
+        moved.MovedFrom.Should().NotBeNull();
+        moved.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        moved.MovedFrom.FromParentId.Should().Be(source.Id);
+    }
 }

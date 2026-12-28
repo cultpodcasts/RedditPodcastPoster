@@ -35,8 +35,12 @@ public sealed class PlayableWritePolicy(
 
     public bool Enabled => options.Value?.Enabled == true;
 
-    /// <summary>Puts the stored log on the item, replacing whatever the caller holds. No stored item, no log.</summary>
-    internal static void SourceLog(JsonElement? stored, IPlayable item) => item.AuditLog = StoredLog(stored);
+    /// <summary>
+    /// Puts the stored log on the item, replacing whatever the caller holds. With no stored item there is no log,
+    /// except the one a move carries (<see cref="PlayableAuditCarry"/>), whether or not the writer is on.
+    /// </summary>
+    internal static void SourceLog(JsonElement? stored, IPlayable item) =>
+        item.AuditLog = stored is null && item.MovedFrom is { } moved ? moved.Log?.ToList() : StoredLog(stored);
 
     internal static List<AuditRecord>? StoredLog(JsonElement? stored) =>
         stored is { } document && document.TryGetProperty(Log, out var log) && log.ValueKind == JsonValueKind.Array
@@ -66,6 +70,24 @@ public sealed class PlayableWritePolicy(
 
         var after = JsonSerializer.SerializeToNode(item, item.GetType(), Written)!.AsObject();
         item.AuditLog = Add(item.AuditLog, NewRecord("restored"), after, item.GetType().Name, after["id"]?.ToString());
+    }
+
+    public void AppendMovedIn(IPlayable item)
+    {
+        if (!Enabled || item.MovedFrom is not { } moved)
+        {
+            return;
+        }
+
+        var after = JsonSerializer.SerializeToNode(item, item.GetType(), Written)!.AsObject();
+        var record = NewRecord("moved-in");
+        record.Fields.Add(new AuditFieldChange
+        {
+            Field = "parentId",
+            Before = moved.FromParentId,
+            After = PlayableAuditCarry.ParentId(item)
+        });
+        item.AuditLog = Add(item.AuditLog, record, after, item.GetType().Name, after["id"]?.ToString());
     }
 
     public bool TryAppend(

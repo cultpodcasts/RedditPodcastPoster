@@ -1092,4 +1092,29 @@ public class TvShowNewsShowMoveServiceRules
         _shows.Should().ContainSingle();
         _tvEpisodeDeletes.Should().BeEmpty();
     }
+
+    [Fact(DisplayName =
+        "Moving a TV show under a news organisation hands each TV episode\u0027s audit log to its report (#2194).")]
+    public async Task show_move_carries_audit_log()
+    {
+        // Arrange
+        var show = SeedShow();
+        var organisation = CreateOrganisation();
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        SeedEpisode(show, item => item.AuditLog = earlier);
+        var saved = new List<NewsReport>();
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.Save(It.IsAny<IEnumerable<NewsReport>>()))
+            .Callback<IEnumerable<NewsReport>>(saved.AddRange)
+            .Returns(Task.CompletedTask);
+
+        // Act
+        await Move(show.Id, organisation.Id);
+
+        // Assert
+        var report = saved.Should().ContainSingle().Subject;
+        report.MovedFrom.Should().NotBeNull();
+        report.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        report.MovedFrom.FromParentId.Should().Be(show.Id);
+    }
 }

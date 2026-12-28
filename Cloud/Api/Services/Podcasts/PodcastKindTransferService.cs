@@ -694,7 +694,14 @@ public partial class PodcastKindTransferService(
         where TParent : Publisher
         where TPlayable : Playable
     {
-        var playables = episodes.Select(episode => target.MapPlayable(episode, parent)).ToList();
+        var playables = episodes
+            .Select(episode =>
+            {
+                var playable = target.MapPlayable(episode, parent);
+                PlayableAuditCarry.Carry(episode, playable);
+                return playable;
+            })
+            .ToList();
         await Parallel.ForEachAsync(
             playables,
             new ParallelOptions { MaxDegreeOfParallelism = CatalogueBulkWrite.Parallelism },

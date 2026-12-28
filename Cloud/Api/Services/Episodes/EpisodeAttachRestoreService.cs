@@ -174,7 +174,8 @@ public class EpisodeAttachRestoreService(
 
         if (existing is null)
         {
-            await episodeRepository.Save(row);
+            // Restore, not Save: the row's history comes back with it, and <c>restored</c> is appended (#2194).
+            await episodeRepository.Restore(row);
             if (SocialPostState.From(row) is not null)
             {
                 // #1898: the dump row carries its own posted / tweeted / Bluesky state, so the restored episode is not

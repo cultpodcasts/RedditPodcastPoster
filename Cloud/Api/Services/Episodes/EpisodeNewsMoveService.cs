@@ -295,6 +295,7 @@ public class EpisodeNewsMoveService(
             {
                 EpisodeServicePresence.EnsureServiceUrlsFromIds(episode, podcast.AppleId);
                 var report = CatalogueParentKindMapper.ToNewsReport(episode, organisation);
+                PlayableAuditCarry.Carry(episode, report);
                 if (CatalogueShortEpisodeIgnore.IsLengthDerivedIgnored(podcast, episode, _postingMinimumDuration))
                 {
                     report.Ignored = false;

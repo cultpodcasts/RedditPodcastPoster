@@ -184,6 +184,10 @@ public class NewsReportRepository(
         {
             audit?.Append(document, report);
         }
+        else
+        {
+            audit?.AppendMovedIn(report);
+        }
 
         var response = await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
         PlayableWriteProbe.Record(report.Id, response?.RequestCharge ?? 0);

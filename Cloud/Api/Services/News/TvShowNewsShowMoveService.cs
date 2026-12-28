@@ -380,6 +380,7 @@ public class TvShowNewsShowMoveService(
                 }
 
                 var report = CatalogueParentKindMapper.ToNewsReport(episode, newsShow, organisation.Removed);
+                PlayableAuditCarry.Carry(episode, report);
                 reports.Add(report);
                 reportsToSave.Add(report);
             }

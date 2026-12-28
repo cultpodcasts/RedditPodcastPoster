@@ -2488,4 +2488,26 @@ public class PodcastKindTransferServiceRules
                 ? Task.FromException(CosmosStatus(HttpStatusCode.TooManyRequests))
                 : _inner.Delete(fileKey, ownerId, cancellationToken);
     }
+
+    [Fact(DisplayName =
+        "A kind transfer hands each episode\u0027s audit log to the playable it becomes (#2194).")]
+    public async Task kind_transfer_carries_audit_log()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        episode.AuditLog = earlier;
+        _podcasts.Seed(podcast);
+        _episodes.Seed(episode);
+
+        // Act
+        await Transfer(podcast.Id, CatalogueParentKind.NewsOrganisation);
+
+        // Assert
+        var report = _savedReports.Should().ContainSingle().Subject;
+        report.MovedFrom.Should().NotBeNull();
+        report.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        report.MovedFrom.FromParentId.Should().Be(podcast.Id);
+    }
 }

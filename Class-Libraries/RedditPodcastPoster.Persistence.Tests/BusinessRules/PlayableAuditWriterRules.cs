@@ -272,4 +272,66 @@ public class PlayableAuditWriterRules
         _mocker.GetMock<ILogger<PlayableWritePolicy>>().Invocations.Should().Contain(x =>
             x.Method.Name == nameof(ILogger.Log) && $"{x.Arguments[2]}".Contains("PlayableAudit.LogNearLimit"));
     }
+
+    private Episode MovedEpisode(out Guid from)
+    {
+        var episode = Episode();
+        episode.AuditLog = [Earlier()];
+        from = episode.PodcastId;
+        PlayableAuditCarry.Carry(episode, episode);
+        episode.PodcastId = _fixture.CreatePodcast().Id;
+        ArrangeStored(null);
+        return episode;
+    }
+
+    [Fact(DisplayName =
+        "A move creates the new document with the source log and appends moved-in naming both parents (#2194).")]
+    public async Task move_appends_moved_in()
+    {
+        // Arrange
+        var episode = MovedEpisode(out var from);
+
+        // Act
+        await Repository(true, Person()).Save(episode);
+
+        // Assert
+        _upserted!.AuditLog.Should().HaveCount(2);
+        var record = _upserted.AuditLog![1];
+        record.Op.Should().Be("moved-in");
+        var parent = record.Fields.Should().ContainSingle().Subject;
+        parent.Field.Should().Be("parentId");
+        parent.Before.Should().Be(from);
+        parent.After.Should().Be(episode.PodcastId);
+    }
+
+    [Fact(DisplayName =
+        "With the writer off a move still keeps the history, with no record of the move (#2194).")]
+    public async Task move_keeps_history_with_writer_off()
+    {
+        // Arrange
+        var episode = MovedEpisode(out _);
+
+        // Act
+        await Repository(false, Person()).Save(episode);
+
+        // Assert
+        _upserted!.AuditLog.Should().ContainSingle().Which.Op.Should().Be("update");
+    }
+
+    [Fact(DisplayName =
+        "A carried log never replaces the log of a document that already exists (#2194).")]
+    public async Task existing_document_keeps_its_own_log()
+    {
+        // Arrange
+        var episode = MovedEpisode(out _);
+        ArrangeStored(episode);
+        episode.Title = _fixture.CreateTitle(5);
+        episode.SetMovedFrom(new AuditCarry([Earlier(), Earlier()], _fixture.CreatePodcast().Id));
+
+        // Act
+        await Repository(false, Person()).Save(episode);
+
+        // Assert
+        _upserted!.AuditLog.Should().ContainSingle();
+    }
 }
