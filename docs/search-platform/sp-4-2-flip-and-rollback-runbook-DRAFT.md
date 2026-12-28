@@ -22,7 +22,7 @@ and its preview load test. The other rows are as of 27 Dec.
 | D1 search schema | 7 (migrations 0001-0007). `0008_release_year_only.sql` is on Api `main`, not applied. It is applied by the deploy that carries the Api#525 fix (step 2) | Runs and Api `main` |
 | **Queued search deploys** | Run [51606462443](https://github.com/cultpodcasts/Api/actions/runs/51606462443) (`2cacb25`) is **waiting** for `cloudflare-production` approval; run [52153622515](https://github.com/cultpodcasts/Api/actions/runs/52153622515) (`7d4d5ce`, has 0008 and Api#528) is pending behind it. Neither has the rest of the Api#525 fix. **Approve neither.** Jon, 27 Dec: the waiting search changes now ship **with** the Api#525 fix, before the flip, and one green day covers both (this replaces 26 Dec's "after the switch") | `gh`; Jon |
 | Re-soak | **Passed** (Jon, 27 Dec): 24, 25 and 26 Dec green by the agreed rule. 20-26 Dec: 7 unavailable of 59,645 samples (0.01%). The dashboard shows 26 Dec as failed because it judges each day alone | [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) |
-| Burst overload ([Api#525](https://github.com/cultpodcasts/Api/issues/525)) | **Open, required before the flip.** 26 Dec 18:52 UTC: all 7 of that day's unavailable samples (0.11% of 6,338) were D1 overload during a burst of long typed searches. [Api#528](https://github.com/cultpodcasts/Api/pull/528) (merged 27 Dec, not in production) is a partial fix. Jon, 27 Dec: a limit on how many long searches run at once, shared by all copies of the Worker; a held-back search waits its turn, about 15 seconds at most; 28 Dec: "Cap starts". **Built in [Api#540](https://github.com/cultpodcasts/Api/pull/540) (draft, not merged, not in production; head `c832aa8` on 28 Dec):** a search of 4 or more words is long; 2 read D1 at once; 4 start in any 10 s; a held one waits up to 15 s, then gets 503. Preview load test, 90,000 synthetic documents, 28 Dec: no D1 overload; bursts of 7 all answered; a burst of 14 got 8 answers and 6 busy replies ([figures](https://github.com/cultpodcasts/Api/issues/525#issuecomment-8135298343)). **Searches of 1 to 3 words are not limited**, and 7 three-word searches at once all timed out in that test | Api#525, Api#540, #1317 |
+| Burst overload ([Api#525](https://github.com/cultpodcasts/Api/issues/525)) | **Open, required before the flip.** 26 Dec 18:52 UTC: all 7 of that day's unavailable samples (0.11% of 6,338) were D1 overload during a burst of long typed searches. [Api#528](https://github.com/cultpodcasts/Api/pull/528) (merged 27 Dec, not in production) is a partial fix. Jon, 27 Dec: a limit on how many long searches run at once, shared by all copies of the Worker; a held-back search waits its turn, about 15 seconds at most; 28 Dec: "Cap starts". **Built in [Api#540](https://github.com/cultpodcasts/Api/pull/540) (draft, not merged, not in production; head `c4068f5` on 28 Dec):** a search of 3 or more searched words is long; 2 read D1 at once; 4 start in any 10 s; a held one waits up to 15 s, then gets 503. Preview load test, 90,000 synthetic documents, 28 Dec, **run on the earlier head `c832aa8` (long meant 4 or more words), not repeated for 3 words**: no D1 overload; bursts of 7 all answered; a burst of 14 got 8 answers and 6 busy replies ([figures](https://github.com/cultpodcasts/Api/issues/525#issuecomment-8135298343)). In that test 7 three-word searches at once, then not limited, all timed out. Searches of 1 and 2 words are still not limited | Api#525, Api#540, #1317 |
 | Podcast ids ([RPP#1712](https://github.com/cultpodcasts/RedditPodcastPoster/pull/1712)) | Merged 23 Dec | `gh` |
 | Podcast ids backfill ([#2018](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2018)) | Dry runs done 25 Dec (below). **No apply approved.** Jon, 27 Dec: one show first, check it, then the rest | #2018 |
 | D1 timeouts | Hedged read merged ([Api#440](https://github.com/cultpodcasts/Api/pull/440)); arrival and read lines matched (56 and 56, no D1 failures) after the 23 Dec 17:04Z deploy; [#2000](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2000) and [#1863](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1863) closed | Tickets |
@@ -52,9 +52,12 @@ also removes the orphan rows from D1. Each apply needs Jon; run the reconcile dr
   *is* the deploy, within minutes, so the merge needs Jon's explicit approval for that exact merge.
 - For the same reason, **a version rollback is overwritten by the next Api merge** unless `main` is
   reverted or merges are frozen (strongly implied, not tested: UNVERIFIED).
-- With `d1` primary there is **no Azure call and no Azure fallback**. Each D1 attempt has a 3000 ms
-  timeout (`SEARCH_PRIMARY_TIMEOUT_MS`) and one retry, then 504 (timeout) or 502
-  `UpstreamSearchError` with `@search.engine: d1`. The shadow sampler stops.
+- With `d1` primary there is **no Azure call and no Azure fallback**, and the shadow sampler stops. What a
+  caller waits depends on the length of the search, once Api#540 is deployed (step 2, before the flip):
+  - **1 and 2 words:** each D1 attempt has a 3000 ms timeout (`SEARCH_PRIMARY_TIMEOUT_MS`) and one retry, then
+    504 (timeout) or 502 `UpstreamSearchError` with `@search.engine: d1`.
+  - **3 or more words:** one attempt of 20 s; a timeout is not sent again. A search that waits 15 s for its
+    turn is answered **503** with `x-search-busy` and `retry-after`, which is not sent again either.
 
 ## 3. Preconditions
 
@@ -71,7 +74,7 @@ also removes the orphan rows from D1. Each apply needs Jon; run the reconcile dr
 | P9 | This runbook approved | **Unmet** (draft) |
 | P10 | Jon's approval of the flip merge | **Unmet** (by design) |
 | P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Unmet.** Code merged 26 Dec 14:11Z ([Api#505](https://github.com/cultpodcasts/Api/pull/505)); the Cloudflare monitor is not created or tested |
-| P12 | The burst overload is fixed ([Api#525](https://github.com/cultpodcasts/Api/issues/525)): a burst like 26 Dec's no longer returns 503, with figures on the ticket; the fix is deployed together with the waiting search changes; then **one green day** on that Worker (section 5) | **Unmet.** Api#540 passed a preview load test but is not merged or deployed; the reproduction has not been run after a deploy (needs Jon's approval); 3-word searches are still unlimited (section 12) |
+| P12 | The burst overload is fixed ([Api#525](https://github.com/cultpodcasts/Api/issues/525)): a burst like 26 Dec's no longer gets a D1 overload error or a D1 timeout, with figures on the ticket (the limit's own busy 503 is by design; how many are acceptable is Jon's decision, section 12; Api#525's done-when still says no 503); the fix is deployed together with the waiting search changes; then **one green day** on that Worker (section 5) | **Unmet.** Api#540 passed a preview load test but is not merged or deployed; the preview test predates the 3-word threshold; the reproduction has not been run after a deploy (needs Jon's approval) |
 
 Api#231 records the unblock condition as: the green days, #2018 done, and Jon's approval. Jon added on
 26 Dec that drift is its own gate (P7) and that the alert (P11) comes before the flip, and on 27 Dec that
@@ -85,8 +88,8 @@ Every "agent" step is read-only or a pull request that is not merged.
    #2018 applies.
 2. The 3-day soak passed (P4). What is left before the flip is [Api#525](https://github.com/cultpodcasts/Api/issues/525) (P12):
    1. **Agent:** finish [Api#540](https://github.com/cultpodcasts/Api/pull/540) (built; draft on 28 Dec). It also
-      changes the wait in the `api` Worker: once it is deployed, a long search gets one 20 s attempt and a
-      timeout or busy 503 is not sent again. The website has no timeout or retry on `/search`. The shadow
+      changes the wait in the `api` Worker: once it is deployed, a search of 3 or more words gets one 20 s attempt
+      and a timeout or busy 503 is not sent again (section 2). The website has no timeout or retry on `/search`. The shadow
       sampler and MCP `search_docs` are unchanged.
    2. **Jon:** merge it (every Api merge also deploys production `api`). Its search deploy adds a Durable
       Object (`LongSearchGate`, migration `v1`): **after that deploy the search Worker cannot be rolled back to
@@ -98,7 +101,8 @@ Every "agent" step is read-only or a pull request that is not merged.
    4. **Agent:** record the new Worker version and commit on #1317; the proof and replay use them
       (section 6). Then, **only on Jon's approval**, run a bounded burst reproduction against the deployed
       Worker and post the figures on Api#525.
-   5. **Jon:** wait for one complete green day on that Worker (section 5).
+   5. **Jon:** wait for one complete green day on that Worker (section 5). Read the note there on shadow
+      samples of long searches first: the limit itself can turn the day red.
 3. **Jon:** after step 2's deploy, run the phrase-first proof (section 6); post the result on #1317 and Api#225.
 4. **Jon, or an agent on a typed go naming the run:** typed replay (section 6).
 5. #2018, in two approvals (Jon, 27 Dec: one show first, check it, then the rest).
@@ -159,6 +163,13 @@ Every "agent" step is read-only or a pull request that is not merged.
 search changes is required before the flip. This replaces "at least 3 consecutive green days on the new
 search Worker" **for this fix only**. The day is a complete UTC day after the deploy, and the other
 rules below apply to it. The 3-day rule that follows is the one the soak already passed.
+
+**Shadow samples once Api#540 is deployed.** The sampler's code and its 1.5 s and 5 s timeouts are unchanged, but
+its samples of searches of 3 or more words now take turns at the same limit as other long searches. A sample held
+back past a timeout is recorded as unavailable, and each sample that starts uses one of the 4 starts in 10 s. So the
+green day can go red because of the limit, with D1 healthy. As the rule stands those samples count. Before approving
+the deploy, Jon decides how to read them (section 12). On a red day, check whether the unavailable samples are long
+searches with timeouts and no D1 overload error, and report that; do not drop them from the count without Jon's say.
 
 Rule (Jon, 17 and 23 Dec; **passed on 27 Dec**, P4):
 
@@ -315,7 +326,7 @@ The soak dashboard goes blind once D1 is primary; use Api
 | V1 | Browse, `id eq` lookup, typed search, facets, stale-client `podcastName` | All 200, Azure-shaped (`@odata.count`, `@search.facets`, `value[]`) |
 | V2 | `@search.engine` | `d1` |
 | V3 | Exact title, exact AKA, quoted phrase | Exact title/AKA first; phrases still phrases |
-| V4 | 502/504 `UpstreamSearchError` | At most 0.1% over a rolling 7 days |
+| V4 | 502/504 `UpstreamSearchError`, and 503 busy (`x-search-busy`) | 502/504 at most 0.1% over a rolling 7 days. Busy 503 also counts as unavailable (any status of 500 or above); its acceptable rate is Jon's decision (section 12) |
 | V5 | D1 p95 | At most the recorded pre-flip Azure p95 (not like for like, see below) |
 | V6 | `D1SearchReconcile --full` dry run | Drift at most 0.5% |
 | V7 | Browse compared with Azure by hand at +1 h | No systematic mismatch |
@@ -380,7 +391,9 @@ ready for review, and have a reviewer who did not make it post the verdict on th
    searches in 15 minutes, a failure in each 5-minute slice; Jon, 26 Dec: keep it), so **check search is
    still failing before rolling back**. Quiet hours are not covered.
 1. V1, V2 or V3 fails.
-2. 502/504 above 0.1% over 7 days (investigate), or a sustained burst.
+2. 502/504 above 0.1% over 7 days (investigate), or a sustained burst. Busy 503s count too: any status of 500 or
+   above is unavailable in the outcome data, so they feed the alert and the 5% trigger (0) as well. A wave of
+   long searches can fire it with D1 healthy; check the status codes before rolling back.
 3. D1 p95 above the Azure baseline, if Jon enforces it.
 4. Drift above 0.5% that a reconcile cannot clear, or curator edits not reaching D1.
 5. A user-visible regression Jon judges material (empty results where Azure had hits,
@@ -430,14 +443,19 @@ PR; rollback; closing Api#231 and SP-4.x.
 | 27 Dec, soak | The soak passed by the rolling 7-day availability rule (#1317) |
 | 27 Dec, burst overload | [Api#525](https://github.com/cultpodcasts/Api/issues/525) is required before the flip: a shared limit on long searches, held-back searches wait about 15 seconds at most |
 | 28 Dec, burst overload | "Cap starts": also limit how many long searches may start in any 10 seconds, and count 4-word searches as long |
+| 28 Dec, burst overload | "Limit 3-word too": 3-word searches take turns as well (relayed by the Orchestrator; Api#540 `c4068f5`; not yet recorded on Api#525) |
 | 27 Dec, soak for the fix | "B, one green day on the fixed search Worker before the switch" |
 | 27 Dec, search deploys | "A, ship the waiting search changes with the burst fix, one green day covers both" |
 | 27 Dec, #2018 order | One show first, check it, then run the rest; the rest needs a second approval |
 
 ## 12. Open decisions (Jon)
 
-- **Searches of 1 to 3 words** are not limited by Api#540, and 7 three-word searches at once timed out on
-  the preview database: lower the threshold, limit every text search, or accept it for the flip.
+- **Busy 503s:** what rate is acceptable for P12, V4 and the triggers. At most 4 long searches start in any 10 s
+  (24 a minute) across all users, now counting 3-word searches, so more searches can be refused than the preview
+  test showed. Real traffic has not been measured against this.
+- **Shadow samples on the green day** (section 5): count held-back samples as unavailable, leave them out, or give
+  the sampler longer timeouts before the deploy.
+- **Searches of 1 and 2 words** are not limited. They have not been burst-tested on their own.
 - The bounded burst reproduction after Api#540 is deployed (step 2.4).
 - **#2018 applies:** the one-show approval (step 5a), then the approval for the rest.
 - Whether a preview D1 soak is still wanted (Api#230 closed without one).
@@ -449,7 +467,8 @@ PR; rollback; closing Api#231 and SP-4.x.
 ## 13. UNVERIFIED
 
 - That `8a018449` is still the live search Worker, and the live `api` version.
-- That Api#540's limit holds on the production database: it was load-tested on preview only, with synthetic text.
+- That Api#540's limit holds on the production database: it was load-tested on preview only, with synthetic text,
+  and before 3-word searches were limited.
 - Current drift and orphan count after 25 Dec; per-kind and film counts against Cosmos.
 - The version rollback: command, speed, restored vars, and that the next merge overwrites it.
 - That RPP#2134 is deployed.
