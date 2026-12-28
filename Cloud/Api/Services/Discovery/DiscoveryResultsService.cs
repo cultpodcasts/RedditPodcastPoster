@@ -46,7 +46,11 @@ public class DiscoveryResultsService(
             results,
             podcastsLookup,
             hiddenCount,
-            awaitingReview);
+            awaitingReview,
+            // A deduplicated card keeps the surviving copy's id, so this names the report that holds that copy.
+            documents.SelectMany(document => document.DiscoveryResults.Select(x => (x.Id, ReportId: document.Id)))
+                .DistinctBy(x => x.Id)
+                .ToDictionary(x => x.Id, x => x.ReportId));
         logger.LogInformation("{Method} gathered {ResultCount} results ({HiddenCount} auto-hidden).",
             nameof(Get), result.Results.Count, hiddenCount);
         return result;

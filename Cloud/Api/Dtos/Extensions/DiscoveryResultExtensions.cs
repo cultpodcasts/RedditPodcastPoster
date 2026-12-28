@@ -26,7 +26,12 @@ public static class DiscoveryResultExtensions
         {
             Ids = data.Ids,
             Results = data.Results
-                .Select(x => x.ToDiscoveryResponseItem(podcastsLookup, data.Podcasts))
+                .Select(x =>
+                {
+                    var item = x.ToDiscoveryResponseItem(podcastsLookup, data.Podcasts);
+                    item.ReportId = data.ReportIdsByResultId?.TryGetValue(x.Id, out var reportId) == true ? reportId : null;
+                    return item;
+                })
                 .OrderByDescending(x => x.AcceptProbability ?? -1f)
                 .ThenBy(x => x.Released),
             HiddenCount = data.HiddenCount,

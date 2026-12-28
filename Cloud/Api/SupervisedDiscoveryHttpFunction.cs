@@ -27,7 +27,7 @@ public abstract class SupervisedDiscoveryHttpFunction(
     /// <summary>
     /// The only routes where an MCP-resource token may do more than read what <see cref="HandleMcpReadRequest{T}"/>
     /// allows (#2224): the discovery room read, the caller's own submissions (list and one) and the supervised submit.
-    /// Such a token needs <c>use:mcp</c>, <c>curate</c> and <c>curate:supervised</c>, and must carry neither
+    /// Such a token must be a person's sign-in, not a machine (client-credentials) token (#2242). It needs <c>use:mcp</c>, <c>curate</c> and <c>curate:supervised</c>, and must carry neither
     /// <c>supervise</c> nor <c>admin</c>, so a submit is held for a supervisor and only the caller's own submissions
     /// are shown. Every other caller is handled by
     /// <c>HandleRequest</c> with <paramref name="roles"/>. Do not use it on another route.
@@ -97,7 +97,8 @@ public abstract class SupervisedDiscoveryHttpFunction(
             var ctx = new HandlerContext(req, principal);
             using var actor = BeginAuditActor(principal);
 
-            if (principal.HasScope("use:mcp") &&
+            if (!principal.IsMachine &&
+                principal.HasScope("use:mcp") &&
                 principal.HasScope(DiscoveryPermissions.Curate) &&
                 principal.HasScope(DiscoveryPermissions.CurateSupervised) &&
                 !principal.HasScope(DiscoveryPermissions.Supervise) &&
