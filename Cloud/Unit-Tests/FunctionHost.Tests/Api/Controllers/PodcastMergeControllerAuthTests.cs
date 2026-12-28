@@ -2,6 +2,7 @@ using Api.Configuration;
 using Api.Factories;
 using Api.Handlers;
 using Api.Handlers.Podcasts;
+using Api.Models;
 using Azure.Diagnostics;
 using FluentAssertions;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -52,6 +53,33 @@ public class PodcastMergeControllerAuthTests
         // Assert
         _mocker.GetMock<IGetPodcastMergePreviewHandler>().Verify(
             h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(handled));
+    }
+
+    [Theory(DisplayName = "INTEGRITY: undoing a podcast merge requires admin permission.")]
+    [InlineData("curate", 0)]
+    [InlineData("admin", 1)]
+    public async Task undo_requires_admin(string permission, int handled)
+    {
+        // Arrange
+        _principal = new ClientPrincipal
+        {
+            Claims = [new ClientPrincipalClaim { Type = "permissions", Value = permission }]
+        };
+        _mocker.GetMock<IPostPodcastMergeUndoHandler>()
+            .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<PodcastMergeUndoCommand>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IHandlerContext ctx, PodcastMergeUndoCommand _, CancellationToken _) => ctx.Ok());
+        var sut = _mocker.CreateInstance<global::Api.Controllers.PodcastMergeController>();
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        await sut.Undo(req.Object, Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<IPostPodcastMergeUndoHandler>().Verify(
+            h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<PodcastMergeUndoCommand>(),
+                It.IsAny<CancellationToken>()),
             Times.Exactly(handled));
     }
 }
