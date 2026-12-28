@@ -556,6 +556,65 @@ public partial class PodcastMergeCommandRules
         (await _episodes.GetEpisode(_source.Id, from.Id)).Should().NotBeNull();
     }
 
+    [Theory(DisplayName =
+        "A post that lands on a source episode after its last read stops the merge with both rows kept, and the merge " +
+        "sent again carries the post before the source row is deleted.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task post_between_the_last_read_and_the_delete_is_not_lost(bool merged)
+    {
+        // Arrange
+        var (from, into) = merged ? Ids(Duplicate()) : Same(Stored(_source));
+        BeforeTheSourceRowIsDeleted(from, e => e.Posted = true);
+
+        // Act
+        var first = await PostAndWork();
+        var keptSource = await _episodes.GetEpisode(_source.Id, from);
+        var keptTarget = await _episodes.GetEpisode(_target.Id, into);
+        var second = await PostAndWork();
+
+        // Assert
+        first.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        keptSource!.Posted.Should().BeTrue();
+        keptTarget.Should().NotBeNull();
+        second.Phase.Should().Be(ParentMergeJobPhase.Completed);
+        (await _episodes.GetEpisode(_source.Id, from)).Should().BeNull();
+        (await _episodes.GetEpisode(_target.Id, into))!.Posted.Should().BeTrue();
+    }
+
+    [Theory(DisplayName =
+        "An edit that lands on a source episode after its last read is not deleted: the merge stops with both rows kept.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task edit_between_the_last_read_and_the_delete_is_not_lost(bool merged)
+    {
+        // Arrange
+        var (from, into) = merged ? Ids(Duplicate()) : Same(Stored(_source));
+        var title = _fixture.CreateShortTitle();
+        BeforeTheSourceRowIsDeleted(from, e => e.Title = title);
+
+        // Act
+        var job = await PostAndWork();
+
+        // Assert
+        job.Phase.Should().Be(ParentMergeJobPhase.Failed);
+        (await _episodes.GetEpisode(_source.Id, from))!.Title.Should().Be(title);
+        (await _episodes.GetEpisode(_target.Id, into)).Should().NotBeNull();
+    }
+
+    private void BeforeTheSourceRowIsDeleted(Guid episodeId, Action<Episode> happens)
+    {
+        var done = false;
+        _episodes.BeforeDelete = (podcastId, id) =>
+        {
+            if (!done && podcastId == _source.Id && id == episodeId)
+            {
+                done = true;
+                Edit(podcastId, id, happens).GetAwaiter().GetResult();
+            }
+        };
+    }
+
     [Fact(DisplayName =
         "A target copy removed after a merge stopped is backed up and kept out of search, and the source row is deleted.")]
     public async Task removed_target_copy_is_not_put_back_in_search()

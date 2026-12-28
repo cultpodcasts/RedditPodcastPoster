@@ -446,13 +446,31 @@ public sealed class DiscoveryKindSuggester(
     /// #1938: <paramref name="filmTitle"/> has at least two words with a letter in them (a leading article does
     /// not count) and appears as whole words inside <paramref name="paddedResultWords"/>.
     /// </summary>
-    private static bool IsWordMatch(string paddedResultWords, string filmTitle)
-    {
-        var words = FoldWholeWords(TitleQuery(filmTitle));
-        var distinctive = WithoutLeadingArticle(words)
+    private static bool IsWordMatch(string paddedResultWords, string filmTitle) =>
+        HasTwoWords(filmTitle) &&
+        paddedResultWords.Contains($" {FoldWholeWords(TitleQuery(filmTitle))} ", StringComparison.Ordinal);
+
+    /// <summary>At least two words with a letter in them; a leading article does not count.</summary>
+    private static bool HasTwoWords(string? title) =>
+        WithoutLeadingArticle(FoldWholeWords(TitleQuery(title)))
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .Count(word => word.Any(char.IsLetter)) >= 2;
-        return distinctive && paddedResultWords.Contains($" {words} ", StringComparison.Ordinal);
+
+    /// <summary>
+    /// #2204: <see cref="TitlesAgree"/> for the name of a TV show or news report. Unless the two are the same apart
+    /// from a leading article, the one inside the other needs two words, so "Explained" is not found in every title
+    /// with that word.
+    /// </summary>
+    private static bool NameAgrees(string query, string name)
+    {
+        if (!TitlesAgree(query, name))
+        {
+            return false;
+        }
+
+        var left = WithoutLeadingArticle(FoldTitle(TitleQuery(query)));
+        var right = WithoutLeadingArticle(FoldTitle(TitleQuery(name)));
+        return left == right || HasTwoWords(left.Length <= right.Length ? query : name);
     }
 
     /// <summary>
@@ -517,7 +535,7 @@ public sealed class DiscoveryKindSuggester(
         var showQuery = TitleQuery(showName) ?? query;
         foreach (var show in catalogue)
         {
-            if (!TitlesAgree(query, show.Name) && !TitlesAgree(showQuery, show.Name))
+            if (!NameAgrees(query, show.Name) && !NameAgrees(showQuery, show.Name))
             {
                 continue;
             }
@@ -540,7 +558,7 @@ public sealed class DiscoveryKindSuggester(
     {
         foreach (var (org, report) in catalogue)
         {
-            if (!TitlesAgree(query, report.Title))
+            if (!NameAgrees(query, report.Title))
             {
                 continue;
             }
