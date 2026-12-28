@@ -73,6 +73,12 @@ public class DiscoveryResponse
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IEnumerable<DiscoverySubjectSuggestionDto>? SubjectSuggestions { get; set; }
 
+        /// <summary>The submitter's notes, on a held submission only; separate from supervisor comments.</summary>
+        [JsonPropertyName("submitter")]
+        [JsonPropertyOrder(87)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RedditPodcastPoster.Models.Discovery.DiscoverySubmitterItem? Submitter { get; set; }
+
         [JsonPropertyName("youTubeViews")]
         [JsonPropertyOrder(90)]
         public ulong? YouTubeViews { get; set; }
@@ -159,6 +165,14 @@ public class DiscoveryResponse
             [JsonPropertyName("kind")]
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public string? Kind { get; set; }
+
+            [JsonPropertyName("defaultSubject")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string? DefaultSubject { get; set; }
+
+            [JsonPropertyName("language")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string? Language { get; set; }
         }
     }
 }

@@ -35,6 +35,11 @@ public sealed class DiscoverySubmission : CosmosSelector
     public Guid[] DiscoveryResultsDocumentIds { get; set; } = [];
 
     /// <summary>Result ids the submitter accepted. Every other result in the held reports was not accepted.</summary>
+    [JsonPropertyName("idempotencyKey")]
+    [JsonPropertyOrder(45)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? IdempotencyKey { get; set; }
+
     [JsonPropertyName("submitterAcceptedResultIds")]
     [JsonPropertyOrder(50)]
     public Guid[] SubmitterAcceptedResultIds { get; set; } = [];
@@ -71,6 +76,16 @@ public sealed class DiscoverySubmission : CosmosSelector
     [JsonPropertyOrder(105)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DiscoverySubjectSuggestion[]? SubjectSuggestions { get; set; }
+
+    [JsonPropertyName("submissionNote")]
+    [JsonPropertyOrder(106)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SubmissionNote { get; set; }
+
+    [JsonPropertyName("submitterItems")]
+    [JsonPropertyOrder(107)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DiscoverySubmitterItem[]? SubmitterItems { get; set; }
 
     [JsonPropertyName("supervisorSubject")]
     [JsonPropertyOrder(110)]

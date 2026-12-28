@@ -327,12 +327,31 @@ One validator (`DiscoverySubjectSuggestionRules`) runs before anything is held; 
 | `subject` | required, non-blank, max **200** characters (trimmed) |
 | `reason` | required, non-blank, max **1000** characters (trimmed) |
 | `matchedTerms` | required array (`[]` allowed), max **20** terms, each non-blank and max **200** characters; stored trimmed and de-duplicated (case-insensitive) |
-| count | max **10** per result, max **100** per submission |
+| count | max **15** per result, max **100** per submission |
 | duplicates | the same subject (case-insensitive) twice for one result is refused |
 
 Stored on the `DiscoverySubmission` as `subjectSuggestions[]` `{ id, resultId, subject, reason, matchedTerms }` (`id` is assigned by the server). Suggestions are **advisory only**: they are never applied to a result's `subjects` / `subjectMatches`, never reach the subject matcher and never change an episode. They are shown on the held submission and a supervisor can remove one (below). Ignored on a non-supervised submit.
 
 ---
+
+#### Submitter notes (advisory, supervised submit only; #2215 / #2213)
+
+A `curate:supervised` submit may also carry:
+
+```json
+{ "submissionNote": "...", "idempotencyKey": "...",
+  "submitterItems": [{ "resultId": "<guid>", "confidence": "keep", "note": "...",
+    "languageCode": "es", "languageNote": "...", "nonCanonicalSubjects": ["..."],
+    "suggestedSearchTerms": ["..."], "flaggedWrongSubjects": [{ "subject": "...", "reason": "..." }] }] }
+```
+
+Limits: 100 items, one per result; `submissionNote` 2,000 characters; `note` 1,000; `languageNote` 300; `languageCode` 20; non-canonical subjects 10 of 120; search terms 20 of 100; flagged subjects 10 (subject 200, reason 200); `idempotencyKey` 100. A breach refuses the whole submit (400).
+
+- A submit carrying any of these three without `curate:supervised` is refused (403) and nothing is applied.
+- A repeat with the same `idempotencyKey` from the same submitter answers 202 with the submission already made.
+- A 409 for held reports also carries `submissionIds`: the caller's own submissions over them (never anyone else's).
+- They are stored on the submission and returned by the detail read: `submissionNote`, and `submitter` on each result. They are separate from supervisor comments and are never applied to episodes or used to create subjects.
+- Matching podcasts on a result carry `defaultSubject` and `language` when the podcast has them.
 
 ## Supervised discovery (held submissions and supervisor review)
 
