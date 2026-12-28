@@ -1,6 +1,6 @@
 # Merging two podcasts (#1921)
 
-The preview (#2036) has a Worker route and website view. The merge command and its job are built (#2180) but the Worker does not route them yet. Undo (#2181) is not built. Design: [merge-podcasts-command-design.md](merge-podcasts-command-design.md).
+The preview (#2036) has a Worker route and website view. The merge command and its job are built (#2180) but the Worker does not route them yet. Undo (#2181) is built and not routed by the Worker either. Design: [merge-podcasts-command-design.md](merge-podcasts-command-design.md).
 
 A completed merge redirects `/podcast/{source}` pages to the target's (#2206), and moved and merged episodes' short links to the target's episode. No page redirect is written when both podcasts have the same name or another podcast keeps the source's name. A merge is refused when the target's name is itself a redirect source. The website does not yet send a **merged** episode's old page to the episode it was merged into (it shows the target podcast); no merge may be run until it does.
 
@@ -17,6 +17,18 @@ A completed merge redirects `/podcast/{source}` pages to the target's (#2206), a
 - A merged episode's extra YouTube uploads and guests are added to the target episode.
 - A target copy left by a stopped merge is backed up. A removed or held copy is not written to search.
 - `leftBehind` episodes (removed or held) stay on the source podcast, which is marked removed with `mergedInto`.
+
+## Undo
+
+`POST podcast/{targetId}/merge/{mergeId}/undo`, admin. 202 `{ statusPath }`. 404: no such merge under that target. 409: the merge is still running, is already undone or wrote nothing, or a merge or kind transfer holds either podcast. It works for 90 days (the backup), after the status has expired too.
+
+The status then reads `Undoing`, and `Undone` or `Failed` with `restored` and `skipped` (`{ id, reason }`).
+
+- The source podcast is live again and its page redirect is removed. Its other fields are left as they are now.
+- Moved and merged episodes go back under the source. A target episode loses only what the merge added.
+- An episode changed since the merge is not touched; it is listed in `skipped`. Post state the merge carried stays.
+- After `Failed`, send the undo again; finished rows are left alone.
+- A merge whose source was removed by a later merge is refused until that later one is undone.
 
 ## Preview
 
