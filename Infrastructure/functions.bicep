@@ -548,7 +548,7 @@ var twitter= {
     twitter__AuthMode: twitterAuthMode
     twitter__OAuth2ClientId: twitterOAuth2ClientId
     twitter__OAuth2ClientSecret: twitterOAuth2ClientSecret
-    twitter__MaxPosts: 2
+    twitter__MaxPosts: 1
     twitter__DailyBudgetDollars: '1.00'
     twitter__MaxFailures: 5
 }

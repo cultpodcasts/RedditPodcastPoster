@@ -6,7 +6,11 @@ public enum DiscoverySubmissionHoldStatus
     Conflict,
     InvalidResultIds,
     InvalidSubjectSuggestions,
-    Failed
+    InvalidSubmitterNotes,
+    Failed,
+
+    /// <summary>The idempotency key already belongs to a live submission over a different set of reports.</summary>
+    IdempotencyKeyReused
 }
 
 public record DiscoverySubmissionHoldResult(
@@ -14,4 +18,6 @@ public record DiscoverySubmissionHoldResult(
     Guid? SubmissionId = null,
     IReadOnlyList<Guid>? UnavailableDocumentIds = null,
     IReadOnlyList<Guid>? UnknownResultIds = null,
-    IReadOnlyList<string>? SubjectSuggestionErrors = null);
+    IReadOnlyList<string>? SubjectSuggestionErrors = null,
+    IReadOnlyList<string>? SubmitterNoteErrors = null,
+    IReadOnlyList<Guid>? ExistingSubmissionIds = null);

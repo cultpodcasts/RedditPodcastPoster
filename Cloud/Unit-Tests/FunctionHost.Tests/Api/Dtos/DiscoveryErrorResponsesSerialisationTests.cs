@@ -11,7 +11,7 @@ public class DiscoveryErrorResponsesSerialisationTests
     private readonly Fixture _fixture = new();
 
     [Fact(DisplayName =
-        "The discovery curation 409 body serialises as camelCase message/documentIds, because CF-API and the website read those names.")]
+        "The discovery curation 409 body serialises as camelCase message/documentIds/submissionIds, because CF-API and the website read those names.")]
     public void unavailable_reports_body_is_camel_case()
     {
         // Arrange
@@ -21,7 +21,7 @@ public class DiscoveryErrorResponsesSerialisationTests
         var json = JsonDocument.Parse(JsonSerializer.Serialize(dto)).RootElement;
 
         // Assert
-        json.EnumerateObject().Select(p => p.Name).Should().Equal("message", "documentIds");
+        json.EnumerateObject().Select(p => p.Name).Should().Equal("message", "documentIds", "submissionIds");
         json.GetProperty("documentIds").EnumerateArray().Select(x => x.GetGuid()).Should().Equal(dto.DocumentIds);
     }
 
