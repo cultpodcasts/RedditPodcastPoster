@@ -24,8 +24,8 @@ public class Auth0ValidationOptions
     public required string Issuer { get; set; }
 
     /// <summary>
-    /// Audience of the MCP resource (<c>&lt;api audience&gt;/mcp</c>), accepted on the MCP read routes only
-    /// (cultpodcasts/Api#455). Derived, so there is no setting for it.
+    /// Audience of the MCP resource (<c>&lt;api audience&gt;/mcp</c>), accepted only on the MCP read routes
+    /// (cultpodcasts/Api#455) and the supervised discovery routes (#2224). Derived, so there is no setting for it.
     /// </summary>
     public string McpAudience => Audience.TrimEnd('/') + "/mcp";
 

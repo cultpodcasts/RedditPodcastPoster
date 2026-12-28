@@ -180,7 +180,7 @@ public abstract class BaseHttpFunction(
     }
 
     /// <summary>The caller, for the audit log (#1937). A caller with no subject leaves the host's own task.</summary>
-    private static IDisposable? BeginAuditActor(ClientPrincipal? principal)
+    protected static IDisposable? BeginAuditActor(ClientPrincipal? principal)
     {
         if (principal?.Subject is not { Length: > 0 } subject)
         {

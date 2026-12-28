@@ -46,6 +46,19 @@ Base URL is your deployed API host (production: `api-infra` function app). Exact
 
 ---
 
+### MCP sign-in of a supervised curator (#2224)
+
+A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` **and** `curate:supervised` and neither `supervise` nor `admin`, is accepted on four functions and no others:
+
+| Function | Why |
+| --- | --- |
+| `GET DiscoveryCuration` | the discovery room |
+| `POST DiscoveryCuration` | supervised submit: always held for a supervisor |
+| `GET DiscoverySubmissions` | the caller's own submissions |
+| `GET DiscoverySubmissions/{submissionId}` | one of the caller's own submissions (403 for another's) |
+
+A submit is always held for a supervisor and only the caller's own submissions are shown. There is no review, apply or merge. Api-audience callers (web and machine clients) are unchanged.
+
 ## Endpoints
 
 ### GET `DiscoveryCuration`

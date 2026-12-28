@@ -66,7 +66,7 @@ public abstract class MemoryProbedHttpBaseClass(
             () => base.HandleMcpReadRequest(req, apiRole, model, authorised, unauthorised, ct));
     }
 
-    private async Task<HttpResponseData> HandleWithMemoryProbe(HttpRequestData req,
+    protected async Task<HttpResponseData> HandleWithMemoryProbe(HttpRequestData req,
         Func<Task<HttpResponseData>> execute)
     {
         var memoryProbe = _memoryProbeOrchestrator.Start(req.FunctionContext.FunctionDefinition.Name);

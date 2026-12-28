@@ -27,7 +27,7 @@ public class DiscoveryCurationController(
     ILogger<DiscoveryCurationController> logger,
     IOptions<HostingOptions> hostingOptions,
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
-    : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
+    : SupervisedDiscoveryHttpFunction(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
     protected override LogLevel RequestLineLevel => LogLevel.Debug;
 
@@ -39,7 +39,7 @@ public class DiscoveryCurationController(
         HttpRequestData req,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleRequest(
+        HandleSupervisedDiscoveryRequest(
             req,
             ["curate"],
             getDiscoveryCurationHandler.Handle,
@@ -53,7 +53,7 @@ public class DiscoveryCurationController(
         FunctionContext _,
         [FromBody] Dtos.DiscoverySubmitRequest discoverySubmitRequest,
         CancellationToken ct) =>
-        HandleRequest(
+        HandleSupervisedDiscoveryRequest(
             req,
             [DiscoveryPermissions.Curate, DiscoveryPermissions.CurateSupervised],
             discoverySubmitRequest.ToModel(),

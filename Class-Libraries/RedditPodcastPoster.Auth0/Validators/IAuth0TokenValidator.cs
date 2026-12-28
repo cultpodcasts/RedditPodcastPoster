@@ -8,8 +8,8 @@ public interface IAuth0TokenValidator
     Task<ValidatedToken?> GetClaimsPrincipalAsync(string auth0Bearer);
 
     /// <summary>
-    /// Also accepts the MCP resource audience. Only for the MCP read routes: the caller must apply the MCP rule when
-    /// <c>IsMcpResource</c> is true.
+    /// Also accepts the MCP resource audience. Only for the MCP read routes and the supervised discovery routes
+    /// (#2224): the caller must apply the MCP rule when <c>IsMcpResource</c> is true.
     /// </summary>
     Task<(ValidatedToken Token, bool IsMcpResource)?> GetMcpReadClaimsPrincipalAsync(string auth0Bearer);
 }
