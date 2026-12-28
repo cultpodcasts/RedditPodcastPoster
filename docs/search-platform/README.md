@@ -11,6 +11,7 @@ the existing api Worker `/search` proxy (production api Worker `searchPrimaryEng
 | **[sync-and-replication.md](./sync-and-replication.md)** | Drip updates, weekly reset, Durable Objects decision, global read replication |
 | **[parity-evidence.md](./parity-evidence.md)** | Measured Azure↔D1 agreement (harness + production log replay) |
 | **[known-bugs.md](./known-bugs.md)** | Production bugs found during parity (proxy errors, podcastName latch) |
+| **[sp-4-2-flip-and-rollback-runbook-DRAFT.md](./sp-4-2-flip-and-rollback-runbook-DRAFT.md)** | DRAFT, not approved: SP-4.2 production flip + rollback plan (Api#231) |
 | Parent epic (history + decisions) | [../search-platform-epic.md](../search-platform-epic.md) |
 | 2026-07 alternatives survey | [../search-platform-alternatives.md](../search-platform-alternatives.md) |
 

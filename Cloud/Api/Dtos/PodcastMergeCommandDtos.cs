@@ -12,6 +12,29 @@ public sealed class PodcastMergeRequest
     public Guid SourceId { get; init; }
 }
 
+/// <summary>Where to read the state of a queued undo.</summary>
+[ExportContract]
+public sealed class PodcastMergeUndoAcceptedResponse
+{
+    [JsonPropertyName("statusPath")]
+    [JsonPropertyOrder(10)]
+    public required string StatusPath { get; init; }
+}
+
+/// <summary>Something an undo left as it was.</summary>
+[ExportContract]
+public sealed class PodcastMergeSkippedDto
+{
+    /// <summary>The source episode's id, or the source podcast's.</summary>
+    [JsonPropertyName("id")]
+    [JsonPropertyOrder(10)]
+    public required Guid Id { get; init; }
+
+    [JsonPropertyName("reason")]
+    [JsonPropertyOrder(11)]
+    public required string Reason { get; init; }
+}
+
 [ExportContract]
 public sealed class PodcastMergeAcceptedResponse
 {
@@ -72,4 +95,14 @@ public sealed class PodcastMergeStatusResponse
     [JsonPropertyName("completedUtc")]
     [JsonPropertyOrder(20)]
     public DateTimeOffset? CompletedUtc { get; init; }
+
+    /// <summary>Episodes an undo put back.</summary>
+    [JsonPropertyName("restored")]
+    [JsonPropertyOrder(21)]
+    public required int Restored { get; init; }
+
+    /// <summary>What an undo left alone because it had changed since the merge.</summary>
+    [JsonPropertyName("skipped")]
+    [JsonPropertyOrder(22)]
+    public required IReadOnlyList<PodcastMergeSkippedDto> Skipped { get; init; }
 }

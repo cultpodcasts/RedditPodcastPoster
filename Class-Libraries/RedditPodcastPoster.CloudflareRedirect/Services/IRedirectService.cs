@@ -7,6 +7,12 @@ public interface IRedirectService
     public Task<bool> CreatePodcastRedirect(PodcastRedirect podcastRedirect);
 
     /// <summary>
+    /// Removes the redirect only while it still points where <paramref name="podcastRedirect"/> says, for a merge that
+    /// is undone. True when there is nothing left to remove; false when the KV delete failed.
+    /// </summary>
+    public Task<bool> RemovePodcastRedirect(PodcastRedirect podcastRedirect);
+
+    /// <summary>
     /// Read-only form of the <see cref="CreatePodcastRedirect"/> loop rule, so a caller can refuse before writing
     /// anything and write the redirect last.
     /// </summary>
