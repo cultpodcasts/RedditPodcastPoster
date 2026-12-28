@@ -27,7 +27,7 @@ public class DiscoveryCurationController(
     ILogger<DiscoveryCurationController> logger,
     IOptions<HostingOptions> hostingOptions,
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
-    : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
+    : SupervisedDiscoveryHttpFunction(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
     protected override LogLevel RequestLineLevel => LogLevel.Debug;
 

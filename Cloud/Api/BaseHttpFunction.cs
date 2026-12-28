@@ -5,7 +5,6 @@ using Microsoft.Extensions.Options;
 using Api.Configuration;
 using Api.Factories;
 using Api.Handlers;
-using Api.Services.Discovery;
 using RedditPodcastPoster.Auth0.Models;
 using RedditPodcastPoster.Persistence.Abstractions.Auditing;
 
@@ -168,79 +167,6 @@ public abstract class BaseHttpFunction(
         return await unauthorised(ctx, model, ct);
     }
 
-    /// <summary>
-    /// The only routes where an MCP-resource token may do more than read what <see cref="HandleMcpReadRequest{T}"/>
-    /// allows (#2224): the discovery room read, the caller's own submissions (list and one) and the supervised submit.
-    /// Such a token needs <c>use:mcp</c>, <c>curate</c> and <c>curate:supervised</c>, and must carry neither
-    /// <c>supervise</c> nor <c>admin</c>, so a submit is held for a supervisor and only the caller's own submissions
-    /// are shown. Every other caller is handled by
-    /// <c>HandleRequest</c> with <paramref name="roles"/>. Do not use it on another route.
-    /// </summary>
-    protected async Task<HttpResponseData> HandleSupervisedDiscoveryRequest(
-        HttpRequestData req,
-        string[] roles,
-        Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> authorised,
-        Func<IHandlerContext, CancellationToken, Task<HttpResponseData>> unauthorised,
-        CancellationToken ct)
-    {
-        var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
-        return caller is { IsMcpResource: true }
-            ? await HandleMcpSupervisedRequest(
-                req,
-                caller.Principal,
-                0,
-                (ctx, _, token) => authorised(ctx, token),
-                (ctx, _, token) => unauthorised(ctx, token),
-                ct)
-            : await HandleRequest(req, roles, authorised, unauthorised, ct);
-    }
-
-    /// <inheritdoc cref="HandleSupervisedDiscoveryRequest"/>
-    protected async Task<HttpResponseData> HandleSupervisedDiscoveryRequest<T>(
-        HttpRequestData req,
-        string[] roles,
-        T model,
-        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
-        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
-        CancellationToken ct)
-    {
-        var caller = await clientPrincipalFactory.CreateForMcpReadAsync(req);
-        return caller is { IsMcpResource: true }
-            ? await HandleMcpSupervisedRequest(req, caller.Principal, model, authorised, unauthorised, ct)
-            : await HandleRequest(req, roles, model, authorised, unauthorised, ct);
-    }
-
-    /// <summary>
-    /// An MCP-resource token on a supervised discovery route. Only the token's own permissions count:
-    /// <c>hosting:UserRoles</c> is not applied, and no caller is authorised in <c>TestMode</c>.
-    /// </summary>
-    protected virtual async Task<HttpResponseData> HandleMcpSupervisedRequest<T>(
-        HttpRequestData req,
-        ClientPrincipal principal,
-        T model,
-        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> authorised,
-        Func<IHandlerContext, T, CancellationToken, Task<HttpResponseData>> unauthorised,
-        CancellationToken ct)
-    {
-        logger.Log(RequestLineLevel, "{method} initiated for '{url}' / '{httpMethod}'.",
-            nameof(HandleMcpSupervisedRequest), req.Url, req.Method);
-        var ctx = new HandlerContext(req, principal);
-        using var actor = BeginAuditActor(principal);
-
-        if (!_hostingOptions.TestMode &&
-            principal.HasScope("use:mcp") &&
-            principal.HasScope(DiscoveryPermissions.Curate) &&
-            principal.HasScope(DiscoveryPermissions.CurateSupervised) &&
-            !principal.HasScope(DiscoveryPermissions.Supervise) &&
-            !principal.HasScope(DiscoveryPermissions.Admin))
-        {
-            return await authorised(ctx, model, ct);
-        }
-
-        logger.LogWarning("{method} Unauthorised.", nameof(HandleMcpSupervisedRequest));
-        return await unauthorised(ctx, model, ct);
-    }
-
     private bool MayRead(McpReadPrincipal caller, string apiRole)
     {
         var principal = caller.Principal;
@@ -254,7 +180,7 @@ public abstract class BaseHttpFunction(
     }
 
     /// <summary>The caller, for the audit log (#1937). A caller with no subject leaves the host's own task.</summary>
-    private static IDisposable? BeginAuditActor(ClientPrincipal? principal)
+    protected static IDisposable? BeginAuditActor(ClientPrincipal? principal)
     {
         if (principal?.Subject is not { Length: > 0 } subject)
         {

@@ -62,6 +62,25 @@ public class DiscoveryMcpSignInRules
         _fixture.Register(() => JsonSerializer.SerializeToElement(new { }));
     }
 
+    [Fact(DisplayName =
+        "Only the discovery controllers are built on the base that takes a supervised curator's MCP sign-in; the " +
+        "shared bases of every other function do not have it (#2224).")]
+    public void only_the_discovery_controllers_can_take_the_sign_in()
+    {
+        // Arrange
+        var functions = typeof(BaseHttpFunction).Assembly.GetTypes().Where(x => !x.IsAbstract);
+
+        // Act
+        var taking = functions.Where(x => x.IsAssignableTo(typeof(SupervisedDiscoveryHttpFunction))).ToArray();
+
+        // Assert
+        taking.Should().BeEquivalentTo(
+        [
+            typeof(global::Api.Controllers.DiscoveryCurationController),
+            typeof(global::Api.Controllers.DiscoverySubmissionsController)
+        ]);
+    }
+
     [Fact(DisplayName = "A supervised curator's MCP sign-in (use:mcp, curate, curate:supervised) reaches the " +
                         "discovery room, the own-submissions reads and the supervised submit, and no other route.")]
     public async Task supervised_mcp_token_reaches_only_discovery()
