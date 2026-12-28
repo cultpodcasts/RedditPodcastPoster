@@ -5,6 +5,7 @@ using RedditPodcastPoster.PodcastServices.Apple.Extensions;
 using RedditPodcastPoster.PodcastServices.Spotify.Extensions;
 using RedditPodcastPoster.PodcastServices.YouTube.Configuration;
 using RedditPodcastPoster.PodcastServices.YouTube.Extensions;
+using RemovedContentReport.Availability;
 
 namespace RemovedContentReport;
 
@@ -23,5 +24,13 @@ public static class RemovedContentReportServices
             .AddSpotifyEpisodeExistence()
             .AddAppleEpisodeExistence()
             .AddScoped<IYouTubeVideoStatusReader, YouTubeVideoStatusReader>()
-            .AddScoped<RemovedContentReportProcessor>();
+            .AddScoped<RemovedContentReportProcessor>()
+            .AddSingleton<IYouTubeOEmbedClient>(_ =>
+                new YouTubeOEmbedClient(new HttpClient { Timeout = TimeSpan.FromSeconds(20) }))
+            .AddSingleton<IAvailabilityResultsStore, FileAvailabilityResultsStore>()
+            .AddSingleton<Func<TimeSpan, CancellationToken, Task>>(Task.Delay)
+            // Lazy: without --second-check the audit needs no YouTube key.
+            .AddScoped(services => new Lazy<IYouTubeVideoStatusReader>(
+                services.GetRequiredService<IYouTubeVideoStatusReader>))
+            .AddScoped<AvailabilityAuditProcessor>();
 }

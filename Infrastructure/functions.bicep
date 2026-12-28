@@ -201,6 +201,17 @@ resource podcastKindTransferPoisonQueue 'Microsoft.Storage/storageAccounts/queue
   name: 'podcast-kind-transfer-poison'
 }
 
+// PodcastMergeQueueMessage.QueueName (#1921)
+resource podcastMergeQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-merge'
+}
+
+resource podcastMergePoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-merge-poison'
+}
+
 resource eliminationTermSweepQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
   parent: storageQueueService
   name: 'elimination-term-sweep'
@@ -357,6 +368,8 @@ var cosmosdb= {
     cosmosdb__ParentKindTransferJobsContainer: 'ParentKindTransferJobs'
     cosmosdb__IndexPreviewHandoffsContainer: 'IndexPreviewHandoffs'
     cosmosdb__BacklogConfirmJobsContainer: 'BacklogConfirmJobs'
+    cosmosdb__ParentMergeJobsContainer: 'ParentMergeJobs'
+    cosmosdb__ParentMergeBackupsContainer: 'ParentMergeBackups'
     cosmosdb__DiscoveryIdentityHoldsContainer: 'DiscoveryIdentityHolds'
     cosmosdb__StagedSubmissionsContainer: 'StagedSubmissions'
     cosmosdb__StagedSubmissionClaimsContainer: 'StagedSubmissionClaims'
@@ -535,7 +548,8 @@ var twitter= {
     twitter__AuthMode: twitterAuthMode
     twitter__OAuth2ClientId: twitterOAuth2ClientId
     twitter__OAuth2ClientSecret: twitterOAuth2ClientSecret
-    twitter__MaxPosts: 2
+    twitter__MaxPosts: 1
+    twitter__DailyBudgetDollars: '1.00'
     twitter__MaxFailures: 5
 }
 

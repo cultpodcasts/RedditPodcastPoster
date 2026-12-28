@@ -48,6 +48,10 @@ Cross-repo streaming ingest contract (membership `service`, prepare/submit): [`d
 
 HTTP DTO TypeScript, JSON Schema and Zod are generated from `[ExportContract]` types during the build of `Tools/ContractExporter` into gitignored `contracts/src`, `contracts/schemas` and `contracts/typecheck`. CI typechecks that output. `contracts/package.json` stores the release line (`major.minor.0`). The publish workflow assigns the patch and publishes only when a hash of the generated files differs from the latest GitHub Packages version. Install notes: [`docs/typescript-contracts.md`](docs/typescript-contracts.md).
 
+## Public metadata comes from search (HARD)
+
+Film, TV show and news details, links included, reach public pages through search. If search does not have them yet, the feature waits. Do not build another file or web address for them. What already exists stays.
+
 ## CQRS (HARD)
 
 A command changes state and returns an acknowledgement (empty 202) or a command outcome. It does not return the resource read model. A query returns the read model and changes nothing.
@@ -136,6 +140,15 @@ Rules:
 - **Process interlock, not a security boundary.** The reviewer, the implementor and Jon all post as `cultpodcasts` (author association OWNER), and anyone with write access can label or post a status. "Only the reviewer posts the verdict" is enforced by agent rules, not by GitHub. (Possible future hardening: a separate reviewer GitHub App, with verdicts accepted only from its bot login.)
 - The job is named `publish-status`, not `review-gate`, so the only thing called `review-gate` is the commit status. GitHub would otherwise require a check run and a status of the same name.
 - Follow-on after merge (needs Jon's OK): require `review-gate` on `main`, with its source pinned to **GitHub Actions** (the app that posts the status), not "any source".
+
+### When Claude takes part in a review (cultpodcasts/RedditPodcastPoster#2158)
+
+A Claude review run posts two visible comment lines, each on its own line, with the same trust and rendering rules as the verdict:
+
+- `Claude review started on head <full 40-char sha>` before its reviewers start.
+- `Claude review complete on head <full 40-char sha>` once its findings are posted as review threads.
+
+After a start the gate is red until a later completion, and then until the acceptable verdict that counts is no older than that completion. Without these lines the gate behaves as before, so reviews without Claude are unaffected. To release an abandoned run, post the completion line saying it was abandoned, then a fresh verdict. `/ship` and a hand-run `/code-review` do not post these lines; their inline comments are still covered by the review thread rule.
 
 ## Linking PRs to tickets (HARD)
 

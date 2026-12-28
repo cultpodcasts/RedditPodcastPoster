@@ -35,6 +35,7 @@ After a command the client GETs the item. With the flag off the **read** routes 
 | `POST StagedSubmissions/{id}/return` | Command | `supervise`, `admin` | Needs `If-Match` and a non-blank `reason`. Back to `Staged`, decision cleared. |
 | `POST StagedSubmissions/bulk-approve` | Command | `supervise`, `admin` | Up to 50 distinct items, each with its own ETag; 200 with one outcome per item. See [staged-submission-bulk-approve.md](staged-submission-bulk-approve.md). |
 | `POST StagedSubmissions/promote` | Command | `curate` (supervised curators included) | Body `url`. See [promote](#promote-a-signed-out-queue-url-2019). |
+| `POST StagedSubmissions/promote/preview` | Query | `curate` | Body `url`. What the link is and what a promote would do; writes nothing. See [preview](#preview-a-promote-2172). |
 | `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. 200 with one outcome per item. |
 
 Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`, which decides even alongside `curate`) never commits ([below](#supervised-curators-never-commit-2021));
@@ -137,6 +138,12 @@ The answer is a command outcome `{ outcome, staged?, message? }`, never the docu
 A lookup that could not be made (provider error, quota) is not `Rejected`: the request fails and can be retried.
 
 A body without a usable `url`, or a token without a subject, is 400 `{ message }`. Marking the row is the Worker's job (Api#353). Stored links are checked under every recognised service key, streaming services included, on films (and film and TV show trailers), TV episodes, news reports and podcast episodes, whether or not `submitContentTypes:Enabled` is on.
+
+## Preview a promote (#2172)
+
+`POST api/StagedSubmissions/promote/preview` takes the body of a promote and runs the same checks, plan-only: nothing is claimed, staged or saved. It is 404 with the flag off.
+
+It answers 200 with `outcome` (`NewItem`, `AlreadyInCatalogue`, `AlreadyAwaitingReview`, `Rejected`, `Unknown`), `readable`, `title`, `publisher`, `thumbnail`, `contentKind`, `existing` (the stored item), `submitWouldAddLink` (a direct submit would add the link to it; a promote never does), `parent` (where a new item would be filed), `stagedSubmissionId`, `needsAnswers` (`language`, `identity`) and `message`. A link whose details cannot be read has `readable: false` and a message. Each call may spend platform lookups, so a client should ask once per distinct URL.
 
 ## Flag-flip monitoring
 

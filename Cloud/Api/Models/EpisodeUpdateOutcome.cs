@@ -16,6 +16,15 @@ public class EpisodeUpdateOutcome
     public bool? BlueskyPostDeleted { get; set; }
     public EntitySearchIndexerResponse? SearchIndexer { get; set; }
 
+    /// <summary>True when the edit left the item as it was (#1937 D10).</summary>
+    public bool NoChange { get; private set; }
+
+    /// <summary>
+    /// Call after any post delete: an edit that removed a post changed the item, whatever its fields say.
+    /// </summary>
+    public void RecordUnchanged(bool fieldsUnchanged) =>
+        NoChange = fieldsUnchanged && TweetDeleted != true && BlueskyPostDeleted != true;
+
     /// <summary>Records the un-tweet result. Null (nothing was requested) leaves every tweet field unset.</summary>
     public void RecordTweet(TweetRetraction? retraction)
     {

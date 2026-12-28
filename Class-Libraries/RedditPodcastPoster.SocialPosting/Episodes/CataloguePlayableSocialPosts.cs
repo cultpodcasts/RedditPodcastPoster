@@ -11,6 +11,7 @@ using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Persistence.Abstractions.Auditing;
 
 namespace RedditPodcastPoster.SocialPosting.Episodes;
 
@@ -234,6 +235,8 @@ public class CataloguePlayableSocialPosts(
 
     private async Task Update(PodcastEpisode item, Action<Playable> setPlayable, Action<Models.Films.Film> setFilm)
     {
+        using var actor = AuditActorAccessor.Refine(
+            AuditTaskNames.SocialPostCatalogue, AuditTaskNames.SocialPostTweet, AuditTaskNames.SocialPostBluesky);
         ArgumentNullException.ThrowIfNull(item);
         switch (item.ContentKind)
         {

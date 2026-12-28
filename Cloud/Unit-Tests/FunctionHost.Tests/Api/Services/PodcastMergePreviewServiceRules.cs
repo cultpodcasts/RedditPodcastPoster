@@ -331,11 +331,59 @@ public class PodcastMergePreviewServiceRules
             x.Action == PodcastMergeActionDto.Conflict && x.Reason == PodcastMergeReasonDto.SameTargetAsAnother);
     }
 
-    [Fact(DisplayName = "A source episode that was posted or tweeted is flagged, because that state has to be carried.")]
-    public async Task post_state_is_flagged()
+    [Fact(DisplayName =
+        "A source episode that would merge into a target another source is in conflict over is itself a conflict, " +
+        "so the admin sees both.")]
+    public async Task merge_beside_a_conflict_on_the_same_target_is_a_conflict()
     {
         // Arrange
-        var posted = Stored(_sourceEpisodes, _source, e => e.OldTweeted = true);
+        var (clean, kept) = Matched(target: t => EpisodeServicePresence.SetSpotifyIdentity(t, _fixture.CreateSpotifyId()));
+        clean.Ids = null;
+        var other = Stored(_sourceEpisodes, _source,
+            e => EpisodeServicePresence.SetSpotifyIdentity(e, _fixture.CreateSpotifyId()));
+        _matches[other.Id] = new EpisodeMatchLookup(kept, false);
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        var rows = result.Preview!.Episodes.ToDictionary(x => x.EpisodeId);
+        rows[other.Id].Reason.Should().Be(PodcastMergeReasonDto.DifferentSpotifyId);
+        rows[clean.Id].Action.Should().Be(PodcastMergeActionDto.Conflict);
+        rows[clean.Id].Reason.Should().Be(PodcastMergeReasonDto.SameTargetAsAnother);
+    }
+
+    [Theory(DisplayName =
+        "A source episode that was posted to Reddit, X or Bluesky is flagged, because that state has to be carried.")]
+    [InlineData(nameof(Episode.Posted))]
+    [InlineData(nameof(Episode.OldTweeted))]
+    [InlineData(nameof(Episode.TweetPost))]
+    [InlineData(nameof(Episode.OldBlueskyPosted))]
+    [InlineData(nameof(Episode.BlueskyPost))]
+    public async Task post_state_is_flagged(string state)
+    {
+        // Arrange
+        var posted = Stored(_sourceEpisodes, _source, e =>
+        {
+            switch (state)
+            {
+                case nameof(Episode.Posted):
+                    e.Posted = true;
+                    break;
+                case nameof(Episode.OldTweeted):
+                    e.OldTweeted = true;
+                    break;
+                case nameof(Episode.TweetPost):
+                    e.TweetPost = _fixture.CreateTitle();
+                    break;
+                case nameof(Episode.OldBlueskyPosted):
+                    e.OldBlueskyPosted = true;
+                    break;
+                default:
+                    e.BlueskyPost = _fixture.CreateTitle();
+                    break;
+            }
+        });
         var fresh = Stored(_sourceEpisodes, _source);
 
         // Act
@@ -345,6 +393,87 @@ public class PodcastMergePreviewServiceRules
         var rows = result.Preview!.Episodes.ToDictionary(x => x.EpisodeId);
         rows[posted.Id].HasPostState.Should().BeTrue();
         rows[fresh.Id].HasPostState.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "An episode that only has a reason X posting was skipped is not flagged, because nothing was posted and a " +
+        "merge carries nothing for it (#1911).")]
+    public async Task skip_reason_alone_is_not_post_state()
+    {
+        // Arrange
+        Stored(_sourceEpisodes, _source, e => e.TweetSkipReason = _fixture.CreateTitle());
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        result.Preview!.Episodes.Single().HasPostState.Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "A source episode held for approval is left behind, as move-to-podcast refuses it.")]
+    [InlineData(ApprovalStatus.AwaitingApproval)]
+    [InlineData(ApprovalStatus.Rejected)]
+    public async Task held_source_is_left_behind(ApprovalStatus status)
+    {
+        // Arrange
+        Stored(_sourceEpisodes, _source, e => e.ApprovalStatus = status);
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        var row = result.Preview!.Episodes.Single();
+        row.Action.Should().Be(PodcastMergeActionDto.LeftBehind);
+        row.Reason.Should().Be(PodcastMergeReasonDto.HeldForApproval);
+    }
+
+    [Theory(DisplayName =
+        "A match that is held for approval is a conflict, because merging into it would hide the source episode.")]
+    [InlineData(ApprovalStatus.AwaitingApproval)]
+    [InlineData(ApprovalStatus.Rejected)]
+    public async Task held_target_is_a_conflict(ApprovalStatus status)
+    {
+        // Arrange
+        Matched(target: t => t.ApprovalStatus = status);
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        var row = result.Preview!.Episodes.Single();
+        row.Action.Should().Be(PodcastMergeActionDto.Conflict);
+        row.Reason.Should().Be(PodcastMergeReasonDto.TargetHeldForApproval);
+    }
+
+    [Theory(DisplayName =
+        "A match found by the merger that carries a different Apple or YouTube id is a conflict, because merging " +
+        "would lose one of the links.")]
+    [InlineData(PodcastMergeReasonDto.DifferentAppleId)]
+    [InlineData(PodcastMergeReasonDto.DifferentYouTubeId)]
+    public async Task different_apple_or_youtube_id_on_a_match_is_a_conflict(PodcastMergeReasonDto expected)
+    {
+        // Arrange
+        void Identity(Episode e)
+        {
+            if (expected == PodcastMergeReasonDto.DifferentAppleId)
+            {
+                EpisodeServicePresence.SetAppleIdentity(e, _fixture.CreateAppleId());
+            }
+            else
+            {
+                EpisodeServicePresence.SetYouTubeIdentity(e, _fixture.CreateYouTubeId());
+            }
+        }
+
+        Matched(Identity, Identity);
+
+        // Act
+        var result = await Preview();
+
+        // Assert
+        var row = result.Preview!.Episodes.Single();
+        row.Action.Should().Be(PodcastMergeActionDto.Conflict);
+        row.Reason.Should().Be(expected);
     }
 
     [Fact(DisplayName = "Only the podcast settings that differ are listed, with both values.")]
@@ -436,7 +565,7 @@ public class PodcastMergePreviewServiceRules
             "SpotifyEpisodesQueryIsExpensive", "SpotifyEpisodeCount", "AppleEpisodeCount",
             "YouTubePlaylistOwnerChannelId", "YouTubePlaylistIdHistory", "YouTubePlaylistQueryIsExpensive",
             "YouTubeChannelSearchForbidden", "YouTubeIndexingHints", "YouTubeNotificationSubscriptionLeaseExpiry",
-            "CatalogueParentSameTitleMatching", "Description", "SortName", "LatestReleased", "LastIndexed"
+            "CatalogueParentSameTitleMatching", "Description", "SortName", "LatestReleased", "LastIndexed", "MergedInto"
         ];
         var fixture = new AutoFixture.Fixture();
         var specimens = new AutoFixture.Kernel.SpecimenContext(fixture);

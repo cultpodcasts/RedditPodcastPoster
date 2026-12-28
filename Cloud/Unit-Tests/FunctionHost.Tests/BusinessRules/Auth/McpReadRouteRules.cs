@@ -7,6 +7,9 @@ using Api.Configuration;
 using Api.Factories;
 using Api.Handlers;
 using Api.Handlers.EliminationTerms;
+using Api.Handlers.Films;
+using Api.Handlers.News;
+using Api.Handlers.TvShows;
 using Api.Handlers.TitleCasingRules;
 using Api.Models;
 using Azure.Diagnostics;
@@ -35,7 +38,13 @@ public class McpReadRouteRules
     public enum Route
     {
         EliminationTerms,
-        TitleCasingRules
+        TitleCasingRules,
+        NewsShow,
+        NewsShowSlash,
+        Film,
+        FilmSlash,
+        TvShow,
+        TvShowSlash
     }
 
     private readonly AutoMocker _mocker = new();
@@ -59,6 +68,15 @@ public class McpReadRouteRules
             .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((IHandlerContext ctx, CancellationToken _) => ctx.Ok());
         _mocker.GetMock<IGetTitleCasingRulesByLanguageHandler>()
+            .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IHandlerContext ctx, string _, CancellationToken _) => ctx.Ok());
+        _mocker.GetMock<IGetNewsShowHandler>()
+            .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IHandlerContext ctx, string _, CancellationToken _) => ctx.Ok());
+        _mocker.GetMock<IGetFilmHandler>()
+            .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IHandlerContext ctx, string _, CancellationToken _) => ctx.Ok());
+        _mocker.GetMock<IGetTvShowHandler>()
             .Setup(h => h.Handle(It.IsAny<IHandlerContext>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((IHandlerContext ctx, string _, CancellationToken _) => ctx.Ok());
     }
@@ -100,12 +118,114 @@ public class McpReadRouteRules
 
     private async Task<HttpStatusCode> Get(Route route, HttpRequestData request)
     {
-        var response = route == Route.EliminationTerms
-            ? await _mocker.CreateInstance<global::Api.Controllers.EliminationTermsController>()
-                .Get(request, null!, CancellationToken.None)
-            : await _mocker.CreateInstance<global::Api.Controllers.TitleCasingRulesController>()
-                .GetByLanguage(request, "en", null!, CancellationToken.None);
+        var ct = CancellationToken.None;
+        const string id = "a-name";
+        var response = await (route switch
+        {
+            Route.EliminationTerms => EliminationTerms().Get(request, null!, ct),
+            Route.TitleCasingRules => TitleCasingRules().GetByLanguage(request, "en", null!, ct),
+            Route.NewsShow => NewsShows().Get(request, id, ct),
+            Route.NewsShowSlash => NewsShows().GetSlash(request, id, ct),
+            Route.Film => Films().Get(request, id, ct),
+            Route.FilmSlash => Films().GetSlash(request, id, ct),
+            Route.TvShow => TvShows().Get(request, id, ct),
+            _ => TvShows().GetSlash(request, id, ct)
+        });
         return response.StatusCode;
+    }
+
+    private global::Api.Controllers.EliminationTermsController EliminationTerms() =>
+        _mocker.CreateInstance<global::Api.Controllers.EliminationTermsController>();
+
+    private global::Api.Controllers.TitleCasingRulesController TitleCasingRules() =>
+        _mocker.CreateInstance<global::Api.Controllers.TitleCasingRulesController>();
+
+    private global::Api.Controllers.NewsShowController NewsShows() =>
+        _mocker.CreateInstance<global::Api.Controllers.NewsShowController>();
+
+    private global::Api.Controllers.FilmController Films() =>
+        _mocker.CreateInstance<global::Api.Controllers.FilmController>();
+
+    private global::Api.Controllers.TvShowController TvShows() =>
+        _mocker.CreateInstance<global::Api.Controllers.TvShowController>();
+
+    [Theory(DisplayName =
+        "The news show, film and TV show GETs accept an Api curator as before, an Api token with read:mcp, and an " +
+        "MCP-resource token with both use:mcp and admin (#2142).")]
+    [MemberData(nameof(CatalogueCallers), true)]
+    public async Task catalogue_gets_allow(Route route, string audience, string permissions)
+    {
+        // Arrange
+        var token = Token(audience, permissions);
+
+        // Act
+        var status = await Get(route, token);
+
+        // Assert
+        status.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory(DisplayName =
+        "The news show, film and TV show GETs refuse an Api token without curate or read:mcp (admin alone, as before), " +
+        "an MCP-resource token that lacks use:mcp or admin, and any other audience (#2142).")]
+    [MemberData(nameof(CatalogueCallers), false)]
+    public async Task catalogue_gets_refuse(Route route, string audience, string permissions)
+    {
+        // Arrange
+        var token = Token(audience, permissions);
+
+        // Act
+        var status = await Get(route, token);
+
+        // Assert
+        status.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    public static TheoryData<Route, string, string> CatalogueCallers(bool allowed)
+    {
+        (string Audience, string Permissions)[] callers = allowed
+            ? [(ApiAudience, "curate"), (ApiAudience, "read:mcp"), (McpAudience, "use:mcp admin")]
+            :
+            [
+                (ApiAudience, "admin"), (ApiAudience, "use:mcp"), (McpAudience, "use:mcp"), (McpAudience, "admin"),
+                (McpAudience, "read:mcp"), (McpAudience, "use:mcp curate"),
+                ("https://other.example.test/mcp", "use:mcp admin")
+            ];
+        var data = new TheoryData<Route, string, string>();
+        foreach (var route in Enum.GetValues<Route>().Where(x => x >= Route.NewsShow))
+        {
+            foreach (var (audience, permissions) in callers)
+            {
+                data.Add(route, audience, permissions);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName =
+        "Every write on the news show, film and TV show controllers is unchanged: neither an MCP-resource token nor " +
+        "read:mcp can write (#2142).")]
+    [InlineData(McpAudience, "use:mcp admin")]
+    [InlineData(ApiAudience, "read:mcp")]
+    public async Task catalogue_writes_refuse_mcp_callers(string audience, string permissions)
+    {
+        // Arrange
+        var token = Token(audience, permissions);
+        var id = Guid.NewGuid();
+        var ct = CancellationToken.None;
+
+        // Act
+        var responses = new[]
+        {
+            await NewsShows().Patch(Request(token, "PATCH"), id, new global::Api.Dtos.NewsShowChangeRequest(), ct),
+            await Films().Patch(Request(token, "PATCH"), id, new global::Api.Dtos.FilmChangeRequest(), ct),
+            await Films().Delete(Request(token, "DELETE"), id, ct),
+            await TvShows().Patch(Request(token, "PATCH"), id, new global::Api.Dtos.TvShowChangeRequest(), ct)
+        };
+
+        // Assert
+        responses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.Unauthorized);
     }
 
     [Theory(DisplayName =

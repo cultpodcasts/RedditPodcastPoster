@@ -6,6 +6,7 @@ using Indexer.Models;
 using Indexer.Services;
 using RedditPodcastPoster.Configuration.Options;
 using RedditPodcastPoster.Subjects.Categorisation;
+using RedditPodcastPoster.Persistence.Diagnostics;
 
 namespace Indexer.Activities;
 
@@ -26,6 +27,7 @@ public class Categoriser(
         FunctionContext functionContext)
     {
         var memoryProbe = _memoryProbeOrchestrator.Start(nameof(Categoriser));
+        using var writes = PlayableWriteProbe.Begin(nameof(Categoriser), logger);
 
         logger.LogInformation(
             "{nameofCategoriser} initiated. task-activity-context-instance-id: '{contextInstanceId}'.",

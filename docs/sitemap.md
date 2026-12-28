@@ -19,7 +19,9 @@ RPP publishes the sitemap as files in the R2 `content` bucket once a week. **The
 Rules (all pinned by `SitemapBuilderRules` / `SitemapPublisherRules`):
 
 - **No item pages** (no `/podcast/{name}/{id}`), and **no TV show, film, news or subject hubs**. The sitemap lists no TV show, film or news hubs (`homepage` / `homepage-ssr` still carry news reports, TV episodes and films, and `search-suggestions` still carries TV show, news organisation and film names): a TV, film or news page is found through D1 search ([#2013](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2013)). News organisation and news show hubs, listed until then, drop out at the next weekly publish.
-- **What stays outside search** (Jon, 24 Dec 2026): the homepage, search suggestions, rename redirects and the public database export stay as they are. Only `GET /public/episode/{id}` moves to D1, after the search switch ([#2096](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2096)).
+- **What stays outside search** (Jon, 24 Dec 2026): the homepage, search suggestions, rename redirects and the public database export stay as they are. Only `GET /public/episode/{id}` moves to D1, after the search switch ([#2096](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2096)). `SearchOnlyMetadataRules` fails if another content publisher starts reading TV, film or news repositories.
+- **The rule for new work** (Jon, 25 Dec 2026, [#2073](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2073)):
+  > Film, TV show and news details, links included, reach public pages through search. If search does not have them yet, the feature waits. Do not build another file or web address for them. What already exists stays.
 - A podcast that is `Removed`, has a blank name or has no `latestReleased` is not listed.
 - Names are display names, percent-encoded like the site's `encodeURIComponent` (`CatalogueShortId.PodcastHubPath`, the same encoder as every other site link), then XML-escaped by `XmlWriter` (`&` becomes `&amp;`).
 - `lastmod` is the podcast's latest release as a UTC **date** (`yyyy-MM-dd`), never the generation time. It is omitted when unknown.

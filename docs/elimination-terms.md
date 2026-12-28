@@ -47,7 +47,22 @@ The job marks removed every stored podcast episode, TV episode and news report, 
 
 `admin` for all routes (Jon: admin, not curator). A caller holding only `curate` or `curate:supervised` gets `401`; `admin` is the JWT permission (or a configured `UserRoles` entry), checked through `ClientPrincipal.HasScope`. Pinned by `EliminationTermsControllerAuthTests`.
 
+The news show, film and TV show GETs accept the same two MCP callers beside `curate` (#2142).
+
 **MCP read (cultpodcasts/Api#455).** `GET elimination-terms`, and `GET title-casing-rules/{language}` in the same way, also accept an Api-audience token with `read:mcp` (the M2M client), or a token for the MCP resource (`<auth0__Audience without a trailing slash>/mcp`) carrying both `use:mcp` and `admin`. A `read:mcp` caller reading title-casing rules directly gets the whole document. `api-preview` uses its own MCP audience (`https://api-preview.cultpodcasts.com/mcp`), which is not accepted. POST, PUT and DELETE are unchanged. Pinned by `McpReadRouteRules`.
+
+## Previews (trial runs, #2167)
+
+Each works out what the write would do with the write's own rules and saves nothing. They take `admin` or `read:mcp` (a curator without `admin` is refused, as for the lists).
+
+| Route | Trial run of | Result |
+|-------|--------------|--------|
+| `POST elimination-terms/preview` body `{ "term" }` | `POST elimination-terms` | `200` `{ term, wouldBeAccepted, wouldChange, added, removed, countBefore, countAfter, error? }`; `400` for a bad term |
+| `POST elimination-terms/{term}/delete-preview` | `DELETE elimination-terms/{term}` | the same shape |
+| `POST title-casing-rules/{language}/known-terms/{literal}/preview` body `{ pattern, options? }` | the known-term `PUT` | `200` `{ language, literal, wouldBeAccepted, wouldChange, before?, after?, error? }` |
+| `POST title-casing-rules/{language}/known-terms/{literal}/delete-preview` | the known-term `DELETE` | the same shape |
+
+Only the entries that would change are returned, never a whole list. A retroactive add is not counted here; `GET elimination-terms/{term}/matches` does that. TypeScript contracts: `EliminationTermPreviewResponse`, `KnownTermPreviewResponse`, `KnownTermPreviewEntry`.
 
 ## Concurrency
 

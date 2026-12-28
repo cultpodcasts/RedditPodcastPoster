@@ -10,13 +10,13 @@ Inputs from Jon (20 Dec 2026, relayed on #1947, binding): budget **$2/day by def
 | --- | --- |
 | The Indexer `Tweet` activity calls `ITweeter.Tweet` once per hourly orchestration; the orchestration timer is `0 3 * * * *` (hourly at :03 UTC) with a `0 8 * * * *` catch-up. | `Cloud/Indexer/Activities/Tweet.cs`, `Cloud/Indexer/Triggers/OrchestrationTrigger.cs`; `activities__RunTweet: 'true'` in `Infrastructure/functions.bicep` |
 | A run takes podcast candidates first (`IPodcastEpisodeProvider.GetUntweetedPodcastEpisodes`), then catalogue playables (`ICataloguePlayableSocialPosts.GetUntweeted`) only if the run still has capacity. Within each group the order is **newest release first** (`OrderByDescending(x => x.Episode.ReleaseUtc)`). There is no ranking beyond that. | `Class-Libraries/RedditPodcastPoster.Twitter/Posters/Tweeter.cs`; `RedditPodcastPoster.SocialPosting/Episodes/PodcastEpisodeProvider.cs`, `PodcastEpisodeFilter.cs` |
-| `twitter__MaxPosts` is **per run** (prod `2`); `twitter__MaxFailures` prod `5`. | `TwitterOptions.cs`; `Infrastructure/functions.bicep` (`twitter__MaxPosts: 2`) |
+| `twitter__MaxPosts` is **per run** (prod `2` at the time; #2216 later set it to `1`); `twitter__MaxFailures` prod `5`. Production `twitter__DailyBudgetDollars` is `1.00`, 5 posts per UTC day (#2169; the code default stays 2.00). | `TwitterOptions.cs`; `Infrastructure/functions.bicep` (`twitter__MaxPosts: 2` at the time) |
 | The daily guard (#1203, PR #1960) reserves one slot of a persisted per-UTC-day counter before every send in `Tweeter.TryTweet`, releases it when no billed post went out, and stops the run (fail closed) when the day is full or the store is unreadable. | `Tweeter.cs`; [x-daily-spend-guard.md](x-daily-spend-guard.md); `Persistence/Lookups/XDailyPostSpendStore.cs` |
 | The window for candidates is `postingCriteria__TweetDays` = **2** days. | `Infrastructure/functions.bicep` |
 | This repo can **write** to the Worker hero list (`IApiClient.AppendHeroEpisodes`, used by hero auto-promote when `Podcast.AlwaysPromoteAsHero` is true and the episode is in the 7-day window) but has **no read** of it. | `RedditPodcastPoster.EdgeApi/Clients/IApiClient.cs`; `PodcastServices.Abstractions/Heroes/IHeroEpisodePromoter.cs` |
 | There is no stored curator order for X posting. | grep of the repo; none found |
 
-Consequence: with the guard alone, the day's slots go to whatever is newest in the first runs after 00:00 UTC. With prod `MaxPosts` 2 and an hourly run, the 10-post cap can be spent by the 04:03 UTC run (runs at 00:03 to 04:03 = 5 runs x 2 posts) if candidates exist. Anything better that arrives later in the day, a hero for example, finds the day full. That is the problem ranking and pacing must solve.
+Consequence: with the guard alone, the day's slots go to whatever is newest in the first runs after 00:00 UTC. With prod `MaxPosts` 2 at the time and an hourly run, the production 5-post cap could be spent by the 02:03 UTC run (runs at 00:03 to 02:03, up to 2 posts a run) if candidates existed. #2216 later set `MaxPosts` to 1. Anything better that arrives later in the day, a hero for example, finds the day full. That is the problem ranking and pacing must solve.
 
 ## 2. Cost arithmetic (currency: US dollars; unit: URL posts)
 
@@ -27,12 +27,13 @@ Unit price: **$0.20 per URL post**. Source: the #1203 guard defaults, `TwitterOp
 | Default daily cap | floor(2.00 / 0.20) | 10 posts per UTC day |
 | Default daily spend at the cap | 10 x 0.20 | $2.00 per day |
 | Longest-month spend at the cap | 31 x 2.00 | $62.00 (30 days: $60.00) |
-| Per-run ceiling today | `MaxPosts` 2 x 0.20 | $0.40 per run |
-| Today's ceiling without the guard, if every hourly run found 2 candidates | 24 runs x 2 posts x 0.20 | $9.60 per day (48 posts) |
+| Per-run ceiling today | `MaxPosts` 1 x 0.20 | $0.20 per run |
+| Today's ceiling without the guard, if every hourly run found a candidate | 24 runs x 1 post x 0.20 | $4.80 per day (24 posts) |
+| Production budget (bicep) | floor(1.00 / 0.20) | 5 posts, $1.00 per UTC day |
 | Largest allowed budget | floor(20.00 / 0.20) | 100 posts, $20.00 per day (`DailyBudgetDollarsLimit`) |
 | Non-multiple budget | $0.50 -> floor(0.50 / 0.20) | 2 posts; $0.10 of the budget is never spendable |
 
-The 24 runs per day comes from the hourly timer (`0 3 * * * *`); the :08 catch-up only runs when the hourly orchestration did not (not verified to be mutually exclusive in every case, so the $9.60 is an upper bound on the normal cadence, not a measured figure). `docs/post-migration/cost-analysis.md` covers the Azure bill in GBP and has no X figures, so nothing there is reused.
+The 24 runs per day comes from the hourly timer (`0 3 * * * *`); the :08 catch-up only runs when the hourly orchestration did not (not verified to be mutually exclusive in every case, so the $4.80 is an upper bound on the normal cadence, not a measured figure). `docs/post-migration/cost-analysis.md` covers the Azure bill in GBP and has no X figures, so nothing there is reused.
 
 ## 3. Design
 
@@ -116,7 +117,7 @@ The section as first drafted put the `TweetEpisode` send at line 184 (that is th
 ### Behaviour and budget consequences
 
 - A manual publish (path 1) or targeted Poster tweet (path 2) always sends, whatever the day's count: it is never refused when the budget is spent, and it never reads the store.
-- It does not take a slot, so it does not shrink the automatic run's cap. With the default `twitter__DailyBudgetDollars` 2.00 and `twitter__UrlPostCostDollars` 0.20 (10 posts per UTC day), the automatic run can still post 10 and manual posts add to that: **true X spend per day can exceed the budget by 0.20 dollars per manual post** (every post carries a URL and is billed at the Create-with-URL price).
+- It does not take a slot, so it does not shrink the automatic run's cap. With the default `twitter__DailyBudgetDollars` 2.00 and `twitter__UrlPostCostDollars` 0.20 (10 posts per UTC day), the automatic run can still post 10 and manual posts add to that (production sets the budget to 1.00, 5 posts): **true X spend per day can exceed the budget by 0.20 dollars per manual post** (every post carries a URL and is billed at the Create-with-URL price).
 - The excess is bounded by hand: path 1 is a curator action on one item per request, and path 2 is an operator running the console for one item. Neither loops. The backstop for the worst case is the spend cap set in the X developer console.
 - The budgeted ranking (sections 3 and 5) is unaffected: it ranks the automatic run's candidates only. A manually published item drops out of automatic selection because `Tweeted` is set (post state is saved by the poster, and carried with the item on attach).
 - Every other rule of the manual paths is unchanged (`SentNotSaved` recovery, 402 handling, duplicate handling).
@@ -165,7 +166,7 @@ Each behaviour change ships a `BusinessRules/**` test whose `DisplayName` states
 | # | Decision | Options | Recommendation |
 | --- | --- | --- | --- |
 | D1 | Ranking signal and weights | Strict rule order (hero > curator > fallback) as relayed, or weighted score | Strict order; no weights, so the result is explainable |
-| D2 | Budget / N | $2/day (10 posts) is the default; confirm it stays a setting and whether the cap may exceed $20 | Keep as is |
+| D2 | Budget / N | $2/day (10 posts) is the default (production sets $1, 5 posts); confirm it stays a setting and whether the cap may exceed $20 | Keep as is |
 | D3 | Pacing: the day's slots vs late heroes | (a) greedy, (b) reserve K for heroes, (c) posting hours | (b) with K default 0 |
 | D4 | Items skipped for budget | Carry over within the 2-day window (today), hard drop, or longer window | Carry over (no code) |
 | D5 | Podcasts-before-catalogue | Keep it, or rank podcasts and catalogue together | Rank together |
@@ -178,7 +179,7 @@ Each behaviour change ships a `BusinessRules/**` test whose `DisplayName` states
 ## Not verified
 
 - X's current prices (only the repo's $0.20 default and the issue-quoted $0.015 are used).
-- Whether the :03 and :08 orchestration triggers can both run the Tweet activity in one hour (the $9.60 figure is an upper bound).
+- Whether the :03 and :08 orchestration triggers can both run the Tweet activity in one hour (the $4.80 figure is an upper bound).
 - Whether Bluesky posting has any cost.
 
 ## S2 curator order routes (#1990)
@@ -216,7 +217,7 @@ Failure rules (all leave the run going; ranking then has no heroes): no reader r
 
 Setting: `twitter__HeroReserveSlots` (`TwitterOptions.HeroReserveSlots`, an integer, **default 0**, bound with the other `twitter` settings). With K = 0 posting is exactly as before. Nothing sets it in `Infrastructure/functions.bicep`; turning it on is a configuration change for Jon, not part of this slice.
 
-Rule: of the day's `DailyUrlPostCap` slots (10 at 2.00 dollars / 0.20 dollars), the last K may only be spent on heroes. `Tweeter` asks the daily store to reserve against `DailyUrlPostCap` for a hero (an item in the hero list the ranker already received) and against `DailyUrlPostCap - K` for any other item. Because heroes rank first, the first refused non-hero ends the run; the item stays untweeted and carries over within the window (D4). No second counter is stored: the persisted `posts` count is enough, so `XDailyPostSpend`, `ModelType` and the container are unchanged (the earlier "counter field" idea in section 4 was not required by the rule).
+Rule: of the day's `DailyUrlPostCap` slots (5 in production, 1.00 dollars / 0.20 dollars; 10 at the 2.00 default), the last K may only be spent on heroes. `Tweeter` asks the daily store to reserve against `DailyUrlPostCap` for a hero (an item in the hero list the ranker already received) and against `DailyUrlPostCap - K` for any other item. Because heroes rank first, the first refused non-hero ends the run; the item stays untweeted and carries over within the window (D4). No second counter is stored: the persisted `posts` count is enough, so `XDailyPostSpend`, `ModelType` and the container are unchanged (the earlier "counter field" idea in section 4 was not required by the rule).
 
 Logging (stable prefix `X post budget`): Warning (the hosts drop anything lower from this category) when a non-hero is stopped at the reserve line (or the day is full; with K > 0 this replaces the `X daily spend guard` Warning for non-heroes, so a full day is still visible through the hero path and the next run); Warning once per run when K is negative, which is then treated as 0. K at or above the cap leaves only heroes posting. Hero identity is the existing hero list only: eligibility is not widened and D9 rule 1b stays deferred.
 

@@ -131,6 +131,11 @@ public class DiscoverySubmissionDetailResponse
     [JsonPropertyOrder(70)]
     public required Guid[] SubmitterAcceptedResultIds { get; set; }
 
+    [JsonPropertyName("submissionNote")]
+    [JsonPropertyOrder(75)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SubmissionNote { get; set; }
+
     /// <summary><c>null</c> until a supervisor saves a review or applies.</summary>
     [JsonPropertyName("supervisorAcceptedResultIds")]
     [JsonPropertyOrder(80)]

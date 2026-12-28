@@ -71,6 +71,15 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CarriesFilms { get; set; }
 
+    /// <summary>
+    /// Films the curator answered "Keep as podcast" for (#1938): discovery no longer offers them for this
+    /// podcast. Attaching by hand stays possible. Null when there are none.
+    /// </summary>
+    [JsonPropertyName("declinedFilmIds")]
+    [JsonPropertyOrder(64)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<Guid>? DeclinedFilmIds { get; set; }
+
     [JsonPropertyName("minimumDuration")]
     [JsonPropertyOrder(61)]
     public TimeSpan? MinimumDuration { get; set; }
@@ -84,6 +93,12 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
     [JsonPropertyOrder(80)]
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public Service? PrimaryPostService { get; set; }
+
+    /// <summary>Set on a podcast removed by a merge (#1921): the podcast its episodes went to.</summary>
+    [JsonPropertyName("mergedInto")]
+    [JsonPropertyOrder(89)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? MergedInto { get; set; }
 
     [JsonPropertyName("spotifyId")]
     [JsonPropertyOrder(90)]
@@ -321,6 +336,7 @@ public class Podcast : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingS
             MinimumDuration = MinimumDuration,
             AlwaysPromoteAsHero = AlwaysPromoteAsHero,
             CarriesFilms = CarriesFilms,
+            DeclinedFilmIds = DeclinedFilmIds is null ? null : [.. DeclinedFilmIds],
             ReleaseAuthority = ReleaseAuthority,
             PrimaryPostService = PrimaryPostService,
             YouTubePublicationOffset = YouTubePublicationOffset,

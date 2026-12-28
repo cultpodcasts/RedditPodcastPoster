@@ -66,6 +66,13 @@ internal static class CatalogueLanguageWordListReviews
         new Dictionary<string, WordListReview>(StringComparer.Ordinal)
         {
             // Raised in the #1796 review: the twelve words were written without a siSwati reader.
-            ["ss"] = WordListReview.Pending("#1796 (PR #1799)")
+            ["ss"] = WordListReview.Pending("#1796 (PR #1799)"),
+            // Derived by an agent from Wikipedia word counts, on Jon's instruction of 24 Dec 2026.
+            ["nr"] = WordListReview.Pending("#1797"),
+            ["st"] = WordListReview.Pending("#1797"),
+            ["tn"] = WordListReview.Pending("#1797"),
+            ["ts"] = WordListReview.Pending("#1797"),
+            ["ve"] = WordListReview.Pending("#1797"),
+            ["nso"] = WordListReview.Pending("#1797")
         };
 }

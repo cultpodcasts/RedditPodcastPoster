@@ -93,6 +93,9 @@ public static class StreamingScraperCanonicalCases
     public static TheoryData<StreamingScraperCanonicalCase> AbcIviewCases() =>
         new(All.Where(c => c.Provider == StreamingScraperProvider.AbcIview));
 
+    public static TheoryData<StreamingScraperCanonicalCase> AbcListenCases() =>
+        new(All.Where(c => c.Provider == StreamingScraperProvider.AbcListen));
+
     public static IEnumerable<StreamingScraperCanonicalCase> All =>
     [
         // BBC Sounds — brand programmes (homepage harvest added You're Dead To Me / Young Again)
@@ -397,6 +400,12 @@ public static class StreamingScraperCanonicalCases
             "https://gem.cbc.ca/schitts-creek/s01e01",
             "Schitt's Creek",
             "Episode page; ShowName from JSON-LD partofSeries (og:url points at the series hub)"),
+
+        // ABC listen — /listen/programs/{show}/{slug}/{id} episodes
+        Case(StreamingScraperProvider.AbcListen, "background-briefing-unbreakable-cult",
+            "https://www.abc.net.au/listen/programs/backgroundbriefing/06-the-unbreakable-cult-universal-medicine-brendan-made-famous/107429534",
+            "Background Briefing",
+            "Episode page; ShowName from JSON-LD partOfSeries"),
     ];
 
     private static StreamingScraperCanonicalCase Case(
@@ -435,7 +444,8 @@ public enum StreamingScraperProvider
     Ard,
     CanalPlus,
     AbcIview,
-    CbcGem
+    CbcGem,
+    AbcListen
 }
 
 public sealed record StreamingScraperCanonicalCase(

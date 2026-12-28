@@ -77,7 +77,9 @@ public static class DiscoverySubmissionExtensions
             {
                 Name = kv.Value.Name,
                 IsVisible = kv.Value.IsVisible,
-                VisibleEpisodes = kv.Value.VisibleEpisodes
+                VisibleEpisodes = kv.Value.VisibleEpisodes,
+                DefaultSubject = kv.Value.DefaultSubject,
+                Language = kv.Value.Language
             });
         return new DiscoverySubmissionDetailResponse
         {
@@ -88,6 +90,7 @@ public static class DiscoverySubmissionExtensions
             SubmitterSubject = s.SubmitterSubject,
             SubmittedAt = s.SubmittedAt,
             SubmitterAcceptedResultIds = s.SubmitterAcceptedResultIds,
+            SubmissionNote = s.SubmissionNote,
             SupervisorAcceptedResultIds = s.SupervisorAcceptedResultIds,
             AddedBySupervisorResultIds = s.AddedBySupervisorResultIds,
             RemovedBySupervisorResultIds = s.RemovedBySupervisorResultIds,
@@ -119,6 +122,7 @@ public static class DiscoverySubmissionExtensions
                         {
                             Id = y.Id, Subject = y.Subject, Reason = y.Reason, MatchedTerms = y.MatchedTerms
                         }).ToArray();
+                    item.Submitter = s.SubmitterItems?.FirstOrDefault(y => y.ResultId == x.Id);
                     return item;
                 }).ToArray()
             }).ToArray(),

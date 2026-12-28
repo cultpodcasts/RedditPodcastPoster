@@ -14,6 +14,9 @@ public interface IPlayable
 {
     bool IsRemoved();
 
+    /// <summary>The history of changes (#1937). Never published. See <see cref="AuditRecord"/>.</summary>
+    List<AuditRecord>? AuditLog { get; set; }
+
     /// <summary>UTC creation stamp (#1929); null on rows created before it existed. See <see cref="CatalogueCreated"/>.</summary>
     DateTime? Created { get; set; }
 

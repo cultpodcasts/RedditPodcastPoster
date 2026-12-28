@@ -80,6 +80,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IEpisodePublishService, EpisodePublishService>()
             .AddScoped<IEpisodeFilmMoveService, EpisodeFilmMoveService>()
             .AddScoped<IPostEpisodeFilmMoveHandler, PostEpisodeFilmMoveHandler>()
+            .AddScoped<IPostEpisodeFilmMovePreviewHandler, PostEpisodeFilmMovePreviewHandler>()
             .AddScoped<IEpisodePodcastMoveService, EpisodePodcastMoveService>()
             .AddScoped<IPostEpisodePodcastMoveHandler, PostEpisodePodcastMoveHandler>()
             .AddScoped<IEpisodeMergeService, EpisodeMergeService>()
@@ -90,12 +91,15 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostEpisodeTvShowTrailerAttachHandler, PostEpisodeTvShowTrailerAttachHandler>()
             .AddScoped<IYouTubeAlternateAttachService, YouTubeAlternateAttachService>()
             .AddScoped<IPostEpisodeYouTubeAlternateAttachHandler, PostEpisodeYouTubeAlternateAttachHandler>()
+            .AddScoped<IPostEpisodeYouTubeAlternatePreviewHandler, PostEpisodeYouTubeAlternatePreviewHandler>()
             .AddScoped<IEpisodeAttachRestoreService, EpisodeAttachRestoreService>()
             .AddScoped<IPostEpisodeAttachRestoreHandler, PostEpisodeAttachRestoreHandler>()
             .AddScoped<IEpisodeTvShowMoveService, EpisodeTvShowMoveService>()
             .AddScoped<IPostEpisodeTvShowMoveHandler, PostEpisodeTvShowMoveHandler>()
             .AddScoped<IEpisodeNewsMoveService, EpisodeNewsMoveService>()
             .AddScoped<IPostEpisodeNewsMoveHandler, PostEpisodeNewsMoveHandler>()
+            .AddScoped<IEpisodeNewsMovePreviewService, EpisodeNewsMovePreviewService>()
+            .AddScoped<IPostEpisodeNewsMovePreviewHandler, PostEpisodeNewsMovePreviewHandler>()
             .AddScoped<IPostPodcastNewsMoveHandler, PostPodcastNewsMoveHandler>()
             .AddScoped<IDeleteEpisodeHandler, DeleteEpisodeHandler>()
             .AddScoped<IGetEpisodeHandler, GetEpisodeHandler>()
@@ -114,6 +118,14 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPodcastGetService, PodcastGetService>()
             .AddScoped<IPodcastMergePreviewService, PodcastMergePreviewService>()
             .AddScoped<IGetPodcastMergePreviewHandler, GetPodcastMergePreviewHandler>()
+            .AddScoped<IPodcastMergeEnqueueService, PodcastMergeEnqueueService>()
+            .AddScoped<IPodcastMergeJobRunner, PodcastMergeJobRunner>()
+            .AddScoped<IPodcastMergeStatusService, PodcastMergeStatusService>()
+            .AddScoped<IPostPodcastMergeHandler, PostPodcastMergeHandler>()
+            .AddScoped<IGetPodcastMergeStatusHandler, GetPodcastMergeStatusHandler>()
+            .AddSingleton<IPodcastMergeQueue>(_ => new PodcastMergeQueue(
+                new Lazy<QueueClient>(() =>
+                    PodcastKindTransferQueueClientFactory.Create(PodcastMergeQueueMessage.QueueName))))
             .AddScoped<IPodcastUpdateService, PodcastUpdateService>()
             .AddScoped<IPodcastKindTransferService, PodcastKindTransferService>()
             .AddScoped<IPodcastKindTransferEnqueueService, PodcastKindTransferEnqueueService>()
@@ -134,6 +146,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IGetPodcastHandler, GetPodcastHandler>()
             .AddScoped<IPostPodcastHandler, PostPodcastHandler>()
             .AddScoped<IPostPodcastKindTransferHandler, PostPodcastKindTransferHandler>()
+            .AddScoped<IPostPodcastKindTransferPreviewHandler, PostPodcastKindTransferPreviewHandler>()
             .AddScoped<IGetPodcastKindTransferStatusHandler, GetPodcastKindTransferStatusHandler>()
             .AddScoped<IIndexPodcastHandler, IndexPodcastHandler>()
             .AddScoped<IRenamePodcastHandler, RenamePodcastHandler>()
@@ -162,6 +175,7 @@ public static class ApiAreaServiceCollectionExtensions
         services.TryAddScoped<IChannelWideYouTubeClaimGuard, ChannelWideYouTubeClaimGuard>();
         services.TryAddScoped<PlayableSearchRename>();
         services.TryAddScoped<CataloguePlayableSearchSync>();
+        services.TryAddScoped<ICatalogueSubmitD1Push, CatalogueSubmitD1Push>();
         services.TryAddScoped<ICatalogueRenameService, CatalogueRenameService>();
         services.TryAddScoped<ICatalogueRenameHandler, CatalogueRenameHandler>();
         services.TryAddScoped<ICatalogueParentIndexService, CatalogueParentIndexService>();
@@ -182,6 +196,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostNewsShowCreateHandler, PostNewsShowCreateHandler>()
             .AddScoped<IGetNewsShowHandler, GetNewsShowHandler>()
             .AddScoped<IPostNewsShowHandler, PostNewsShowHandler>()
+            .AddScoped<IPostNewsShowChangePreviewHandler, PostNewsShowChangePreviewHandler>()
             .AddScoped<INewsReportService, NewsReportService>()
             .AddScoped<IGetNewsReportHandler, GetNewsReportHandler>()
             .AddScoped<IPostNewsReportHandler, PostNewsReportHandler>()
@@ -190,10 +205,16 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostNewsReportTvShowMoveHandler, PostNewsReportTvShowMoveHandler>()
             .AddScoped<INewsReportFilmMoveService, NewsReportFilmMoveService>()
             .AddScoped<IPostNewsReportFilmMoveHandler, PostNewsReportFilmMoveHandler>()
+            .AddScoped<IPostNewsReportFilmMovePreviewHandler, PostNewsReportFilmMovePreviewHandler>()
             .AddScoped<INewsReportOrganisationMoveService, NewsReportOrganisationMoveService>()
             .AddScoped<IPostNewsReportOrganisationMoveHandler, PostNewsReportOrganisationMoveHandler>()
             .AddScoped<INewsReportNewsShowMoveService, NewsReportNewsShowMoveService>()
             .AddScoped<IPostNewsReportNewsShowMoveHandler, PostNewsReportNewsShowMoveHandler>()
+            .AddScoped<IPostNewsReportNewsShowMovePreviewHandler, PostNewsReportNewsShowMovePreviewHandler>()
+            .AddScoped<INewsReportShowClearPreviewService, NewsReportShowClearPreviewService>()
+            .AddScoped<IPostNewsReportShowClearPreviewHandler, PostNewsReportShowClearPreviewHandler>()
+            .AddScoped<INewsShowCreatePreviewService, NewsShowCreatePreviewService>()
+            .AddScoped<IPostNewsShowCreatePreviewHandler, PostNewsShowCreatePreviewHandler>()
             .AddScoped<ITvShowNewsShowMoveService, TvShowNewsShowMoveService>()
             .AddScoped<IPostTvShowNewsShowMoveHandler, PostTvShowNewsShowMoveHandler>()
             .AddScoped<INewsOrganisationDeleteService, NewsOrganisationDeleteService>()
@@ -205,6 +226,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddCatalogueEditing()
             .AddScoped<IFilmService, FilmService>()
             .AddScoped<IGetFilmHandler, GetFilmHandler>()
+            .AddScoped<IGetFilmCandidatesHandler, GetFilmCandidatesHandler>()
+            .AddScoped<IGetDiscoveryFilmCandidatesHandler, GetDiscoveryFilmCandidatesHandler>()
             .AddScoped<IPostFilmHandler, PostFilmHandler>()
             .AddScoped<IFilmCreateService, FilmCreateService>()
             .AddScoped<IPostFilmCreateHandler, PostFilmCreateHandler>()
@@ -334,6 +357,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostEliminationTermHandler, PostEliminationTermHandler>()
             .AddScoped<IDeleteEliminationTermHandler, DeleteEliminationTermHandler>()
             .AddScoped<IGetEliminationTermMatchesHandler, GetEliminationTermMatchesHandler>()
+            .AddScoped<IPostEliminationTermPreviewHandler, PostEliminationTermPreviewHandler>()
+            .AddScoped<IPostEliminationTermDeletePreviewHandler, PostEliminationTermDeletePreviewHandler>()
             .AddScoped<IEliminationTermSweep, EliminationTermSweep>()
             .AddSingleton<IEliminationTermSweepQueue>(_ => new EliminationTermSweepQueue(
                 new Lazy<QueueClient>(() =>
@@ -348,6 +373,8 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IDeleteTitleCasingRulesLowerCaseTermHandler, DeleteTitleCasingRulesLowerCaseTermHandler>()
             .AddScoped<IPostTitleCasingRulesKnownTermHandler, PostTitleCasingRulesKnownTermHandler>()
             .AddScoped<IDeleteTitleCasingRulesKnownTermHandler, DeleteTitleCasingRulesKnownTermHandler>()
+            .AddScoped<IPostKnownTermPreviewHandler, PostKnownTermPreviewHandler>()
+            .AddScoped<IPostKnownTermDeletePreviewHandler, PostKnownTermDeletePreviewHandler>()
             .AddScoped<IPostTitleCasingRulesIgnoredSubjectHandler, PostTitleCasingRulesIgnoredSubjectHandler>()
             .AddScoped<IDeleteTitleCasingRulesIgnoredSubjectHandler, DeleteTitleCasingRulesIgnoredSubjectHandler>();
 

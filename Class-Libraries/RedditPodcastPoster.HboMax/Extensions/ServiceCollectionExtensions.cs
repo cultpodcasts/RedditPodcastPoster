@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using RedditPodcastPoster.HboMax.Episodes;
 using RedditPodcastPoster.HboMax.Extractors;
 using RedditPodcastPoster.HboMax.Matching;
 using RedditPodcastPoster.Models.Podcasts;
@@ -22,6 +23,7 @@ public static class ServiceCollectionExtensions
         return services
             .AddOpenGraphExtractor()
             .AddScoped<IHboMaxPageMetaDataExtractor, HboMaxPageMetaDataExtractor>()
+            .AddScoped<IHboMaxShowEpisodeReader, HboMaxShowEpisodeReader>()
             .AddScoped<INonPodcastServiceAdapter>(provider =>
                 new CatalogKeyedNonPodcastServiceAdapter(
                     StreamingService.HboMax,

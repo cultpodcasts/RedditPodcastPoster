@@ -25,6 +25,12 @@ public record IndexingContext(
     public bool YouTubeQuotaExhausted { get; set; } = YouTubeQuotaExhausted;
 
     /// <summary>
+    /// Look only: a lookup may repair what it loaded in memory but must not save it (#2172). Set for a signed-out
+    /// queue promote and its preview, which write nothing to the catalogue.
+    /// </summary>
+    public bool SaveNothing { get; init; }
+
+    /// <summary>
     /// Use-case for episode lookups (docs/catalogue-pagination.md "Episode lookup planner"). Defaults to Submit;
     /// PodcastUpdater sets Index, the Enrich CLI sets Enrich, discovery enrichers set Discovery.
     /// </summary>

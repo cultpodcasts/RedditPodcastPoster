@@ -25,7 +25,10 @@ video enriches a stored audio episode that has no YouTube id, whatever the relea
 1. No episode-match regex decision applies. In the indexer matcher the regex branch returns before this rule when it
    extracts a number (or a `title` group) from both titles. A regex that is silent on these titles does not block it.
 2. Both titles carry the same `Episode N` marker (`EpisodeTitlePartMarkers.SameEpisodeNumber`: `ep` / `episode`,
-   same number set, and no part or trailing `(N)` marker differs). A missing marker on either side is never "same".
+   same number set, and no part or trailing `(N)` marker differs). A missing marker on either side is never "same",
+   with one exception (#2202): a title with no marker that starts with a bare number and a space
+   (`02 The Unbreakable Cult | The recruiter`) takes it as its number when it is the other title's only episode
+   number (`... Episode Two ...`). The number is removed from that title's stem. This applies to this rule only.
 3. The titles have a non-empty, equal (or fuzzy score of at least 70) stem once the podcast name and the marker are
    removed and punctuation is collapsed (`LateYouTubeUploadMatch.Stem`).
 4. Both lengths are known and differ by less than `EpisodeDurationTolerance.TitleSupportedYouTubeAudio` (the greater of
@@ -108,3 +111,27 @@ title heuristics (`EpisodePlatformMatcher`) compare titles for equality (not con
  a YouTube title "...Inside a Trans Death Cult" and a Spotify title "...Inside a trans death cult" are the same title. The
 fuzzy bar (95 title-only, 70 cross-platform) and the release and duration evidence are unchanged. Pinned by
 `SubmitTitleCaseInsensitiveMatchRules`.
+
+## A later week's audio is not last week's video (#2107)
+
+The release windows are days wide (14 days with no publishing offset), so under a recurring title this week's audio
+could attach to last week's video-only episode when this week's video is missing. The indexer's `EpisodeMerger` (and
+the podcast merge preview, which asks it) now refuses that pair when the audio is at least one **usual release
+interval** later than the video's audio was expected (the video's release moved by the publishing offset), in calendar
+days (Jon, 26 Dec 2026). The audio is then added as its own episode.
+
+- The interval is the median gap between the latest 13 distinct release dates of the stored episodes, leaving out
+  removed and ignored ones. With fewer than 3 gaps there is no interval and nothing is refused
+  (`UsualReleaseInterval`).
+- Only a stored episode with video and no Spotify or Apple audio is covered. Republished audio (#1889) is its own rule
+  and is unchanged, as is URL submit.
+- Spotify and Apple enrichment apply the same rule to the candidates they are offered (#2141), so the video's own
+  audio can still be chosen over a later release's. The interval comes from the episodes the run holds for the show
+  (its window plus every episode with a Spotify or Apple id). Refusals log `Spotify enrich refused a later release's
+  audio:` or the `Apple` form. Once one service's audio is attached the episode is no longer video-only, so the
+  other service is matched by the release windows as before. The
+  `EnrichExistingEpisodesFromPodcastServices` CLI does not use these enrichers.
+- Accepted risk: a show that posts audio a full interval or more after its video on purpose gets two entries, which can
+  be seen and merged. On a daily show, audio dated the day after its video is a full interval.
+
+Refusals log `Episode merge refused a later release's audio:`.

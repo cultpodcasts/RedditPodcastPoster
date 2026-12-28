@@ -31,6 +31,7 @@ public class ContractWireRules
                 "ContentKindDto",
                 "EpisodeDto",
                 "EliminationTermMatchesResponse",
+                "EliminationTermPreviewResponse",
                 "EliminationTermsResponse",
                 "DiscoveryIdentityHoldCandidateDto",
                 "DiscoveryIdentityHoldDto",
@@ -42,6 +43,8 @@ public class ContractWireRules
                 "EpisodeImagesDto",
                 "EpisodeMergeRequest",
                 "EpisodeMergeResponse",
+                "EpisodeNewsMovePreviewEpisode",
+                "EpisodeNewsMovePreviewResponse",
                 "EpisodePodcastMoveRequest",
                 "EpisodePodcastMoveResponse",
                 "EpisodeTrailerAttachRequest",
@@ -49,21 +52,39 @@ public class ContractWireRules
                 "EpisodeTvShowTrailerAttachRequest",
                 "EpisodeTvShowTrailerAttachResponse",
                 "EpisodeUpdateResponse",
+                "FilmCandidateDto",
+                "FilmCandidatesResponse",
                 "IndexPodcastBacklogAcceptedResponse",
                 "IndexPodcastBacklogJobStatusResponse",
                 "FilmTrailerChangeRequest",
                 "FilmTrailerDto",
+                "KnownTermPreviewEntry",
+                "KnownTermPreviewResponse",
+                "NewsReportNewsShowMovePreviewResponse",
+                "NewsShowChangePreviewResponse",
+                "NewsShowFieldChange",
                 "PersonDto",
                 "NewsReportDto",
                 "NewsReportNewsShowMoveRequest",
                 "NewsReportNewsShowMoveResponse",
+                "NewsReportShowClearPreviewItem",
+                "NewsReportShowClearPreviewResponse",
+                "NewsShowCreatePreviewResponse",
                 "NewsShowDto",
+                "PlayableMovePreviewResponse",
                 "PodcastChangeRequest",
+                "PodcastKindTransferPreviewResponse",
+                "PodcastMergeAcceptedResponse",
+
                 "PodcastMergeActionDto",
                 "PodcastMergeDifferenceDto",
                 "PodcastMergePreviewEpisodeDto",
                 "PodcastMergePreviewResponse",
+
+                "PodcastMergeRequest",
                 "PodcastMergeReasonDto",
+
+                "PodcastMergeStatusResponse",
                 "PublicEpisodeDto",
                 "SearchIndexerState",
                 "ServiceDto",
@@ -85,6 +106,9 @@ public class ContractWireRules
                 "StagedSubmissionOwnerDto",
                 "StagedSubmissionParentDraftDto",
                 "StagedSubmissionPromoteOutcomeDto",
+                "StagedSubmissionPromotePreviewItem",
+                "StagedSubmissionPromotePreviewParent",
+                "StagedSubmissionPromotePreviewResponse",
                 "StagedSubmissionPromoteRequest",
                 "StagedSubmissionProposedParentDto",
                 "StagedSubmissionReturnDto",
@@ -406,6 +430,7 @@ public class ContractWireRules
 
         // Assert
         contract.Properties.Single(property => property.JsonName == "bbcSoundsBrandPid").Optional.Should().BeTrue();
+        contract.Properties.Single(property => property.JsonName == "declinedFilmIds").Optional.Should().BeTrue();
         contract.Properties.Single(property => property.JsonName == "additionalYouTubeChannels").Optional.Should()
             .BeTrue();
         contract.Properties.Single(property => property.JsonName == "additionalYouTubeChannelIds").Optional.Should()

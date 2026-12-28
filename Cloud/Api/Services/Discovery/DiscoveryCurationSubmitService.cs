@@ -31,6 +31,7 @@ public class DiscoveryCurationSubmitService(
     IDiscoveryUrlSubmitter discoveryUrlSubmitter,
     IEpisodeSearchIndexerService searchIndexerService,
     IPlayableSearchDocumentSwap playableSearch,
+    ICatalogueSubmitD1Push d1Push,
     IPodcastRepository podcastRepository,
     IPodcastService podcastService,
     ILookupRepository lookupRepository,
@@ -367,12 +368,14 @@ public class DiscoveryCurationSubmitService(
         {
             await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, searchSource, logger,
                 CancellationToken.None);
+            await d1Push.PlayableAsync(searchSource);
         }
 
         if (film != null)
         {
             await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger,
                 CancellationToken.None);
+            await d1Push.FilmAsync(film);
         }
     }
 
@@ -565,6 +568,7 @@ public class DiscoveryCurationSubmitService(
         }
 
         var kindHolds = new List<DiscoveryKindHold>();
+        var keptAsPodcast = new List<DiscoveryResult>();
         foreach (var discoveryResult in discoveryResults)
         {
             if (await IsStoredAgainstRemovedPodcast(discoveryResult))
@@ -592,6 +596,7 @@ public class DiscoveryCurationSubmitService(
 
             if (KindChoiceFor(request, discoveryResult.Id) is DiscoveryKindChoice.Continue)
             {
+                keptAsPodcast.Add(discoveryResult);
                 continue;
             }
 
@@ -659,6 +664,21 @@ public class DiscoveryCurationSubmitService(
                     [],
                     new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse(),
                     IdentityDecisionsRequired: identityHolds));
+        }
+
+        // #1938: only once nothing holds the submit, so a "Keep as podcast" that goes nowhere is not remembered.
+        foreach (var discoveryResult in keptAsPodcast)
+        {
+            try
+            {
+                await discoveryKindSuggester.RememberKeptAsPodcastAsync(discoveryResult);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Could not remember 'Keep as podcast' for discovery-result '{DiscoveryResultId}'; continuing.",
+                    discoveryResult.Id);
+            }
         }
 
         return null;

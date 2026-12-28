@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -142,6 +143,41 @@ public class CataloguePlayableSearchSyncRules
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
+
+    [Fact(DisplayName =
+        "A news report a curator saves is pushed to D1 as well as Azure, so it does not wait for the hourly drip (#2132).")]
+    public async Task edit_pushes_news_report_to_d1()
+    {
+        // Arrange
+        var report = CreateReport();
+
+        // Act
+        await Sut.AfterSave(report, ShortLinkTarget(report), removedByChange: false, CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == report.Id.ToString() && d.ContentKind == SearchContentKind.NewsReport)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "A film a curator saves is pushed to D1 as well as Azure (#2132).")]
+    public async Task edit_pushes_film_to_d1()
+    {
+        // Arrange
+        var film = new Film(_fixture.CreateTitle()) { Id = _fixture.CreateGuid() };
+
+        // Act
+        await Sut.AfterSave(film, SocialPostRemovalTarget.For(film).Projection, removedByChange: false,
+            CancellationToken.None);
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == film.Id.ToString() && d.ContentKind == SearchContentKind.Film)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact(DisplayName =
         "Plain English rule: when a news report edit is not a removal, then its search document is pushed straight away as a NewsReport under the organisation, because a curator edit must show in search without waiting for the pull indexer.")]

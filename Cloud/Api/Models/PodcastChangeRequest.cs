@@ -29,6 +29,7 @@ public class PodcastChangeRequest
 
     /// <summary>#1872: true sets, false clears (to null). Omitted leaves the flag unchanged.</summary>
     public bool? CarriesFilms { get; set; }
+    public Guid[]? DeclinedFilmIds { get; set; }
 
     /// <summary>When true with Removed, hourly Index still includes this podcast (#1606). False clears to null.</summary>
     public bool? IndexRemoved { get; set; }
