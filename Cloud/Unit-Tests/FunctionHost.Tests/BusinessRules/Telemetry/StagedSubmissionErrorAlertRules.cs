@@ -18,7 +18,11 @@ public class StagedSubmissionErrorAlertRules
     [InlineData("autoMitigate: true")]
     [InlineData("union isfuzzy=true AppTraces, AppExceptions")]
     [InlineData("SeverityLevel >= 3")]
-    [InlineData("OperationName startswith \"StagedSubmission\"")]
+    [InlineData("Template = tostring(Properties.OriginalFormat)")]
+    [InlineData("Text = coalesce(Template, ")]
+    [InlineData("Category startswith \"RedditPodcastPoster.UrlSubmission.Staging.\"")]
+    [InlineData("Category endswith \".StagedSubmissionSearchUploader\"")]
+    [InlineData("tostring(Properties.Outcome) == \"Failed\"")]
     [InlineData("Text startswith \"Staged commit \"")]
     [InlineData("Text startswith \"Bulk staged \"")]
     [InlineData("Text startswith \"Failure staging \"")]
@@ -58,6 +62,28 @@ public class StagedSubmissionErrorAlertRules
 
         // Assert
         written.Should().BeTrue();
+    }
+
+    [Theory(DisplayName =
+        "an error logged with an exception is matched by its log template, because the exception record's message is " +
+        "the exception's own")]
+    [InlineData("Staged commit {ChildId} failed after its new parent {ParentId} was written")]
+    [InlineData("Bulk staged commit failed for {StagedSubmissionId}")]
+    [InlineData("Bulk staged approve failed for {StagedSubmissionId}")]
+    [InlineData("Failure staging a supervised discovery submit.")]
+    [InlineData("Failure staging discovery-result '{DiscoveryResultId}'.")]
+    public void exception_templates_start_with_an_alert_prefix(string template)
+    {
+        // Arrange
+        var bicep = ReadRepoFile("Infrastructure", "functions.bicep").ReplaceLineEndings("\n");
+        var rule = Regex.Match(bicep, @"resource stagedSubmissionErrorAlert [\s\S]*?\n\}\n").Value;
+        var prefixes = Regex.Matches(rule, "Text startswith \"([^\"]+)\"").Select(x => x.Groups[1].Value).ToArray();
+
+        // Act
+        var matched = prefixes.Any(template.StartsWith);
+
+        // Assert
+        matched.Should().BeTrue();
     }
 
     private static string ReadRepoFile(params string[] path)

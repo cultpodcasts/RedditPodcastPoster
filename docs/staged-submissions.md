@@ -207,7 +207,7 @@ Jon, 20 Dec 2026 (option A on #1687): #1687 delivers the docs; the flag flip is 
 | Worker staged routes (`/staged-submissions` GET, list, commit, discard, approve, return, commit-high-confidence) | Api#351 (PR 386), Api#406 | Merged. The Worker has **no** `bulk-approve` route (the Azure route `StagedSubmissions/bulk-approve` has no Worker proxy in `registerOpenApiRoutes.ts`). |
 | Worker `POST /submit` header passthrough and lookup `staged`/`owner` | Api#352 (PR 391) | Merged. |
 | Website Add dialog, pending page, discovery links | website #756, #757 (and #755) | Merged. |
-| Flag flip `submitStaging__Enabled` | #1954 | Open. `submitStaging` is not in `Infrastructure/functions.bicep` yet, so the flag is off everywhere. |
+| Flag flip `submitStaging__Enabled` | #1954 | `true` in `Infrastructure/functions.bicep`. Merging that change to `main` runs provision, which turns the flag on for the Api host. |
 | Phase 2: signed-out D1 queue promote | #2019 (RPP), Api#353 (Worker), website | RPP route `POST StagedSubmissions/promote`; Api proxy `POST /signed-out-submissions/:id/promote` on Api `main`; website not checked (not part of this rollout). |
 
 "Merged" is the state of `main`. Whether each repo is **deployed** was not checked for these docs; the deploy order is RPP, then Api, then website ([deployment.md](deployment.md#submit-staging-rollout-1687)).

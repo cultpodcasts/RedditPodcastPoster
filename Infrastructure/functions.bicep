@@ -1045,7 +1045,8 @@ resource xPostingRefusedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01
   }
 }
 
-// Errors on the staged submit paths (#1687). Watches the flip and afterwards; a per-URL attach that failed is a warning.
+// Errors on the staged submit paths (#1687). A per-URL attach that failed is a warning. An error logged with an exception arrives in AppExceptions,
+// where the record's message is the exception's own and the log template is in Properties.OriginalFormat, so match the template first.
 resource stagedSubmissionErrorAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts) {
   name: 'functions-staged-error-alert-${suffix}'
   location: location
@@ -1063,7 +1064,7 @@ resource stagedSubmissionErrorAlert 'Microsoft.Insights/scheduledQueryRules@2023
     criteria: {
       allOf: [
         {
-          query: 'union isfuzzy=true AppTraces, AppExceptions | extend Text = coalesce(tostring(Properties.FormattedMessage), tostring(column_ifexists("Message", ""))) | where (SeverityLevel >= 3 and (Text startswith "Staged commit " or Text startswith "Bulk staged " or Text startswith "Failure staging " or Text startswith "Staged conversion failed" or OperationName startswith "StagedSubmission")) or (Text startswith "Staged commit " and Text has "was Failed")'
+          query: 'union isfuzzy=true AppTraces, AppExceptions | extend Template = tostring(Properties.OriginalFormat), Category = tostring(Properties.CategoryName), Rendered = tostring(column_ifexists("Message", "")) | extend Text = coalesce(Template, tostring(Properties.FormattedMessage), Rendered) | where (SeverityLevel >= 3 and (Text startswith "Staged commit " or Text startswith "Bulk staged " or Text startswith "Failure staging " or Text startswith "Staged conversion failed" or Category startswith "RedditPodcastPoster.UrlSubmission.Staging." or Category endswith ".StagedSubmissionSearchUploader")) or (Text startswith "Staged commit " and (tostring(Properties.Outcome) == "Failed" or Rendered has "was Failed"))'
           timeAggregation: 'Count'
           operator: 'GreaterThan'
           threshold: 0
