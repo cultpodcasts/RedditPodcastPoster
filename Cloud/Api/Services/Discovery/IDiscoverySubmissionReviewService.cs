@@ -65,6 +65,12 @@ public interface IDiscoverySubmissionReviewService
         SupervisionCaller caller, CancellationToken c);
 
     /// <summary>
+    /// Admin only, with submitStaging on (NotFound otherwise): queues every held submission to be turned into staged
+    /// items (#2253). Each is retired as Released when done.
+    /// </summary>
+    Task<DiscoverySubmissionConversionResult> ConvertHeldToStaged(SupervisionCaller caller, CancellationToken c);
+
+    /// <summary>
     /// Admin only: manually sets the submission status (any defined value except None and Applying), clears in-progress fields and
     /// records a StateChanged history entry. Does not change report states or item outcomes.
     /// </summary>

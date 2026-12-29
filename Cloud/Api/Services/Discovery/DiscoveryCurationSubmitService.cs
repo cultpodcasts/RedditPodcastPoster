@@ -144,6 +144,49 @@ public class DiscoveryCurationSubmitService(
         }
     }
 
+    public async Task<bool> StageHeldAsync(
+        Guid[] documentIds,
+        Guid[] picks,
+        StagedSubmissionSubmitter submitter,
+        IReadOnlyDictionary<Guid, StagedSubmitterNotes> notes,
+        CancellationToken cancellationToken)
+    {
+        // Only reports still held are touched: one already handed back may be under another curator now.
+        var documents = (await discoveryResultsService.GetDocuments(documentIds.Distinct().ToArray()))
+            .Where(d => d.State == DiscoveryResultsDocumentState.PendingSupervisor)
+            .ToArray();
+        if (documents.Length == 0)
+        {
+            return true;
+        }
+
+        var results = documents.SelectMany(d => d.DiscoveryResults).ToDictionary(x => x.Id);
+        var supported = await SupportedLanguageCodes();
+        var indexingContext = SupervisedStagingContext();
+        var outcomes = new List<DiscoverySubmitItemOutcome>();
+        foreach (var id in picks.Distinct().Where(results.ContainsKey))
+        {
+            outcomes.Add(results[id].IsStaged
+                ? AlreadyStaged(results[id])
+                : await StagePick(results[id], submitter, notes.GetValueOrDefault(id), indexingContext, supported));
+        }
+
+        if (outcomes.Any(x => x.Message == DiscoverySubmitItemOutcomeMessages.Error))
+        {
+            return false;
+        }
+
+        await discoveryResultsService.MarkStaged(documents.Select(d => d.Id).ToArray(), outcomes);
+        return true;
+    }
+
+    private static IndexingContext SupervisedStagingContext() => new()
+    {
+        SkipPodcastDiscovery = false,
+        SkipExpensiveYouTubeQueries = false,
+        SkipExpensiveSpotifyQueries = false
+    };
+
     /// <summary>
     /// Stages the picks of claimed reports. The client can no longer cancel. On any failure the reports are handed back:
     /// a repeat finds what was already staged by its links, so nothing is staged twice.
@@ -157,18 +200,14 @@ public class DiscoveryCurationSubmitService(
             var documents = await discoveryResultsService.GetDocuments(documentIds);
             var results = documents.SelectMany(d => d.DiscoveryResults).ToDictionary(x => x.Id);
             var supported = await SupportedLanguageCodes();
-            var indexingContext = new IndexingContext
-            {
-                SkipPodcastDiscovery = false,
-                SkipExpensiveYouTubeQueries = false,
-                SkipExpensiveSpotifyQueries = false
-            };
+            var indexingContext = SupervisedStagingContext();
             var outcomes = new List<DiscoverySubmitItemOutcome>();
             foreach (var id in picks)
             {
                 outcomes.Add(results[id].IsStaged
                     ? AlreadyStaged(results[id])
-                    : await StagePick(results[id], request, indexingContext, supported));
+                    : await StagePick(results[id], request.StagingSubmitter!, NotesFor(request, id), indexingContext,
+                        supported));
             }
 
             await discoveryResultsService.MarkStaged(documentIds, outcomes);
@@ -188,7 +227,8 @@ public class DiscoveryCurationSubmitService(
     /// </summary>
     private async Task<DiscoverySubmitItemOutcome> StagePick(
         DiscoveryResult result,
-        DiscoverySubmitRequest request,
+        StagedSubmissionSubmitter submitter,
+        StagedSubmitterNotes? notes,
         IndexingContext indexingContext,
         IReadOnlyCollection<string> supportedLanguageCodes)
     {
@@ -211,7 +251,7 @@ public class DiscoveryCurationSubmitService(
             }
 
             var staged = await stagedSubmissionService.StageDiscovery(
-                result.Id, urls, request.StagingSubmitter!, indexingContext,
+                result.Id, urls, submitter, indexingContext,
                 new SubmitOptions(
                     null,
                     true,
@@ -219,7 +259,7 @@ public class DiscoveryCurationSubmitService(
                     EnforceLanguageGate: true,
                     SupportedLanguageCodes: supportedLanguageCodes,
                     StageOnly: true,
-                    SubmitterNotes: NotesFor(request, result.Id)));
+                    SubmitterNotes: notes));
             return staged.Kind switch
             {
                 StageOutcomeKind.Staged => new DiscoverySubmitItemOutcome(result.Id, null, null,

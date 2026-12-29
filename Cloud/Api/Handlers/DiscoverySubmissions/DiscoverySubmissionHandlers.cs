@@ -318,3 +318,36 @@ public class PostDiscoverySubmissionStateHandler(IDiscoverySubmissionReviewServi
         return await SupervisionCallerFactory.Command(ctx, model.SubmissionId, result, HttpStatusCode.OK, c);
     }
 }
+
+public interface IPostDiscoverySubmissionConvertHandler
+{
+    Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c);
+}
+
+/// <summary>Admin-only command: turns every held submission into staged items (#2253).</summary>
+public class PostDiscoverySubmissionConvertHandler(IDiscoverySubmissionReviewService service)
+    : IPostDiscoverySubmissionConvertHandler
+{
+    public async Task<HttpResponseData> Handle(IHandlerContext ctx, CancellationToken c)
+    {
+        var caller = SupervisionCallerFactory.From(ctx);
+        if (caller == null)
+        {
+            return await SupervisionCallerFactory.MissingSubject(ctx, c);
+        }
+
+        var result = await service.ConvertHeldToStaged(caller, c);
+        return result.Status switch
+        {
+            DiscoverySubmissionCommandStatus.Accepted => await ctx.Json(HttpStatusCode.Accepted,
+                new Dtos.DiscoverySubmissionConversionResponse
+                {
+                    Queued = result.Queued,
+                    NotQueued = result.NotQueued,
+                    NeedsAttention = result.NeedsAttention
+                }, c),
+            DiscoverySubmissionCommandStatus.Forbidden => await SupervisionCallerFactory.Forbidden(ctx, c),
+            _ => ctx.NotFound()
+        };
+    }
+}
