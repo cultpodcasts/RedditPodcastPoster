@@ -166,6 +166,15 @@ public sealed class StagedSubmissionCommitWriter(
 
         var parentCreated = request.NewParent && plan.Writes.Any(write => write is SubmitPlanSavePodcast);
         var rewritten = StagedSubmissionPlanIds.Apply(plan, request);
+        if (request.Choices is { } choices)
+        {
+            foreach (var save in rewritten.Writes.OfType<SubmitPlanSaveEpisode>()
+                         .Where(x => x.Episode.Id == request.ChildId))
+            {
+                choices.ApplyTo(save.Episode);
+            }
+        }
+
         await NewCommitter().Commit(rewritten);
         return StagedCommitWriteResult.Written(parentCreated);
     }

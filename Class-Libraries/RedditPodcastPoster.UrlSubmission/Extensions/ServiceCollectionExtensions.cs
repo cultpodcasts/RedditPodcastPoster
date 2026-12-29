@@ -49,6 +49,7 @@ public static class ServiceCollectionExtensions
             .AddScoped<IYouTubeUrlCategoriser, YouTubeUrlCategoriser>()
             .AddScoped<IUrlSubmitter, UrlSubmitter>()
             .AddScoped<IStagedSubmissionService, StagedSubmissionService>()
+            .AddScoped<IStagedSubmissionChoicesService, StagedSubmissionChoicesService>()
             .AddScoped<IStagedSubmissionCommitWriter, StagedSubmissionCommitWriter>()
             .AddScoped<IStagedSubmissionPostCommit, StagedSubmissionPostCommit>()
             .AddScoped<IStagedSubmissionCommitter, StagedSubmissionCommitter>()

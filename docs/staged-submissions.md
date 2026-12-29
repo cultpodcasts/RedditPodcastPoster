@@ -58,6 +58,23 @@ With the flag on, a supervised submitter's Discovery picks are staged directly
 - `submitterNotes`: `submissionNote`, `confidence`, `note`, `languageCode`, `languageNote`, `nonCanonicalSubjects`,
   `suggestedSearchTerms`, `flaggedWrongSubjects` and `subjectSuggestions`. Advisory only; nothing in it is applied yet.
 
+### Curator choices (#2253)
+
+`PUT StagedSubmissions/{id}/choices` (command, `If-Match`) saves what the curator chose for the episode. It replaces the whole set; an empty body `{}` clears it. Read the item again for the new `etag` and `choices`.
+
+| Property | Effect when the episode is created |
+|---|---|
+| `keepAsPodcast` | `true` marks the episode keep-as-podcast (#2195). |
+| `addSubjects` / `removeSubjects` | Added to, or taken from, the matched subjects. Removed subjects are remembered so enrichment does not add them again. |
+| `searchTerms` | Single terms added to the episode's comma-separated search terms. A comma splits an entry. |
+| `language` | A supported code, or `en` for English. Omitted keeps the language the episode is created with. It does not answer the language gate: `languageDecision` is still needed when the scrape holds a language. |
+
+- Who: a caller with `curate` and without `curate:supervised`. On a supervised submitter's item (including `supervisorCreates`) they must also be one of the submitter's supervisors, or an admin.
+- State: `Staged` or `AwaitingSupervisorReview`.
+- Answers: 202 saved; 400 unsupported language or a subject both added and removed; 403 not permitted; 404 not found; 409 being committed or finished; 412 stale `If-Match`; 428 no `If-Match`.
+- Every commit route (commit, approve, bulk) applies the saved choices. They apply to podcast episodes only: committing another kind while choices are saved answers `InvalidDecision`.
+- Does not depend on `submitStaging`.
+
 ### Supervised curators never commit (#2021)
 
 Jon, 23 Dec 2026. A supervised curator also holds `curate`, so every write below tests `curate:supervised` first.

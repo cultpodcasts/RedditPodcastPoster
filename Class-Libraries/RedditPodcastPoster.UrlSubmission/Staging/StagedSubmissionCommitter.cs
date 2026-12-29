@@ -346,7 +346,8 @@ public sealed class StagedSubmissionCommitter(
             allocation.ChildId,
             current.Scraped.Title,
             current.Scraped.Description,
-            decision.NewParentName ?? current.ProposedParent?.Name);
+            decision.NewParentName ?? current.ProposedParent?.Name,
+            current.Choices);
         StagedCommitWriteResult result;
         try
         {
@@ -540,6 +541,13 @@ public sealed class StagedSubmissionCommitter(
         if (kindRefusal != null)
         {
             return StagedCommitOutcome.Of(StagedCommitOutcomeKind.InvalidDecision, kindRefusal);
+        }
+
+        if (current.Choices is { IsEmpty: false } && decision.Kind != ContentKind.Episode)
+        {
+            return StagedCommitOutcome.Of(
+                StagedCommitOutcomeKind.InvalidDecision,
+                "Curator choices apply to podcast episodes only; clear them first.");
         }
 
         if (current.Scraped.Language?.Hold != null)
