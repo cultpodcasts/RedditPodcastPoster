@@ -201,6 +201,8 @@ Jon decided (#1864/#1866) to keep the fail-closed 400 for a non-`curate` token w
 
 Only the **Api host** reads the flag in production: `UrlSubmission` (`AddUrlSubmission`) is registered by `Cloud/Api` and the console `SubmitUrl`; the Discover and Indexer hosts do not register it.
 
+Submissions already held when the flag goes on are converted by `POST DiscoverySubmissions/convert-to-staged` (`admin`); see [the Discovery curation API](./discovery-curation-api.md#post-discoverysubmissionsconvert-to-staged).
+
 ## Submit with staging (`POST api/SubmitUrl`, #1813)
 
 `POST api/SubmitUrl` (scopes `curate`, `submit`) stages the submit when the request carries the header **`X-Submit-Staging: 1`** (exactly `1`; `0`, `true`, blank or no header leave a `curate` caller's staging off; `curate:supervised` is always staged, below) **and** `submitStaging:Enabled` is on.

@@ -143,3 +143,12 @@ public enum DiscoverySubmissionQueryStatus
 }
 
 public sealed record DiscoverySubmissionQueryResult<T>(DiscoverySubmissionQueryStatus Status, T? Value = default);
+
+/// <param name="Queued">Held submissions queued for conversion.</param>
+/// <param name="NotQueued">Held submissions that changed or could not be queued; run the command again.</param>
+/// <param name="NeedsAttention">Submissions part-way through an apply, which are not converted.</param>
+public sealed record DiscoverySubmissionConversionResult(
+    DiscoverySubmissionCommandStatus Status,
+    int Queued = 0,
+    int NotQueued = 0,
+    int NeedsAttention = 0);
