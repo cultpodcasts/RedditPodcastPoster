@@ -619,6 +619,26 @@ public class StagedSubmissionCommitWriterRules
         episodes.SavedEpisodes.Should().ContainSingle().Which.Id.Should().Be(stored.Id);
     }
 
+    [Fact(DisplayName = "the curator's choices are on the episode when a staged commit first saves it (#2253)")]
+    public async Task ChoicesAreSavedWithTheNewEpisode()
+    {
+        // Arrange
+        var childId = _fixture.Create<Guid>();
+        var term = _fixture.Create<string>();
+        var episode = _domain.CreateEpisode(x => x.SearchTerms = null);
+        PlannedResult = PlannedSave(new SubmitPlanSaveEpisode(episode));
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, childId)
+            with { Choices = new StagedSubmissionChoices { KeepAsPodcast = true, SearchTerms = [term] } };
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        await sut.Write(request);
+
+        // Assert
+        _mocker.GetMock<IEpisodeRepository>().Verify(x => x.Save(It.Is<Episode>(e =>
+            e.Id == childId && e.KeepAsPodcast && e.SearchTerms == term)), Times.Once);
+    }
+
     private Episode NewEpisode(Guid id)
     {
         var episode = _fixture.Create<Episode>();

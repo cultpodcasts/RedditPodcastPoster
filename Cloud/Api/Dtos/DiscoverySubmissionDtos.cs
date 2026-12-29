@@ -477,3 +477,16 @@ public class DiscoverySubmissionCommandResponse
     [JsonPropertyOrder(80)]
     public DiscoverySubmissionItemOutcomeDto[]? ItemOutcomes { get; set; }
 }
+
+/// <summary>Command outcome of POST DiscoverySubmissions/convert-to-staged (#2253).</summary>
+public sealed class DiscoverySubmissionConversionResponse
+{
+    [JsonPropertyName("queued")]
+    public required int Queued { get; init; }
+
+    [JsonPropertyName("notQueued")]
+    public required int NotQueued { get; init; }
+
+    [JsonPropertyName("needsAttention")]
+    public required int NeedsAttention { get; init; }
+}

@@ -1,5 +1,7 @@
 using Api.Models;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using RedditPodcastPoster.UrlSubmission.Staging;
 using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -13,6 +15,7 @@ public class DiscoverySubmissionReviewService(
     IDiscoveryCurationSubmitService discoveryCurationSubmitService,
     IDiscoverySubmissionIngestedEpisodes ingestedEpisodes,
     IDiscoverySubmissionApplyQueue applyQueue,
+    IOptions<SubmitStagingOptions> submitStagingOptions,
     TimeProvider timeProvider,
     ILogger<DiscoverySubmissionReviewService> logger) : IDiscoverySubmissionReviewService
 {
@@ -33,6 +36,13 @@ public class DiscoverySubmissionReviewService(
     public const string StateChangedAction = "StateChanged";
     public const string ApplyQueueFailedAction = "ApplyQueueFailed";
     public const string ApplyInterruptedAction = "ApplyInterrupted";
+    public const string ConvertStartedAction = "ConvertStarted";
+    public const string ConvertedAction = "ConvertedToStaged";
+    public const string ConvertFailedAction = "ConvertFailed";
+    public const string ConvertedReason = "Converted to staged items.";
+    public const string ConvertDisabledMessage = "Nothing was converted: submitStaging is off.";
+    public const string ConvertIncompleteMessage =
+        "Not every pick could be staged, so the reports are still held. Convert again.";
 
     public const string QueuedMessage =
         "Queued: the results are being created in the background. Reload or keep this page open to see the outcome.";
@@ -656,6 +666,12 @@ public class DiscoverySubmissionReviewService(
         }
 
         var caller = WorkerCaller(submission!);
+        if (message.Operation == DiscoverySubmissionOperation.Convert)
+        {
+            // Safe to run again after a redelivery: a link already staged is found, not staged twice.
+            return await CompleteConvert(submission!, caller);
+        }
+
         if (submission!.InProgressWorkerStartedAt != null)
         {
             // Redelivered after an earlier run started. Only an apply whose reports were never claimed is known to have
@@ -720,6 +736,11 @@ public class DiscoverySubmissionReviewService(
 
         logger.LogError("Queued {Operation} of submission '{SubmissionId}' failed repeatedly; ending the claim.",
             message.Operation, message.SubmissionId);
+        if (message.Operation == DiscoverySubmissionOperation.Convert)
+        {
+            return await FailConvert(submission!, WorkerCaller(submission!), ConvertIncompleteMessage);
+        }
+
         return await Interrupt(submission!, message.Operation, WorkerCaller(submission!),
             $"The queued {Describe(message.Operation)} failed repeatedly and was stopped.");
     }
@@ -794,6 +815,160 @@ public class DiscoverySubmissionReviewService(
 
     private static string Describe(DiscoverySubmissionOperation operation) =>
         operation == DiscoverySubmissionOperation.Retry ? "retry" : "apply";
+
+    public async Task<DiscoverySubmissionConversionResult> ConvertHeldToStaged(SupervisionCaller caller,
+        CancellationToken c)
+    {
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return new(DiscoverySubmissionCommandStatus.NotFound);
+        }
+
+        if (!caller.IsAdmin)
+        {
+            return new(DiscoverySubmissionCommandStatus.Forbidden);
+        }
+
+        var held = new List<DiscoverySubmission>();
+        var needsAttention = 0;
+        foreach (var status in new[]
+                 {
+                     DiscoverySubmissionStatus.Pending, DiscoverySubmissionStatus.ApplyFailed,
+                     DiscoverySubmissionStatus.PartiallyApplied, DiscoverySubmissionStatus.Applying
+                 })
+        {
+            await foreach (var submission in discoverySubmissionsRepository.GetByStatus(status, c))
+            {
+                if (DiscoverySubmissionRules.IsReviewable(submission))
+                {
+                    held.Add(submission);
+                }
+                else
+                {
+                    needsAttention++;
+                }
+            }
+        }
+
+        var queued = 0;
+        var notQueued = 0;
+        foreach (var submission in held)
+        {
+            var picks = submission.SupervisorAcceptedResultIds ?? submission.SubmitterAcceptedResultIds;
+            var previousStatus = submission.Status;
+            submission.ApplyError = null;
+            BeginInProgress(submission, DiscoverySubmissionOperation.Convert, caller.Subject, picks);
+            AppendHistory(submission, caller.Subject, ConvertStartedAction);
+            var claimedETag = submission.ETag == null
+                ? null
+                : await discoverySubmissionsRepository.TryReplace(submission, submission.ETag, c);
+            if (claimedETag == null)
+            {
+                notQueued++;
+                continue;
+            }
+
+            var result = await Enqueue(submission, claimedETag, submission.History.Length,
+                DiscoverySubmissionOperation.Convert, previousStatus, caller,
+                new DiscoverySubmitRequest
+                {
+                    DiscoveryResultsDocumentIds = submission.DiscoveryResultsDocumentIds,
+                    ResultIds = picks
+                }, AfterClaim);
+            if (result.Status == DiscoverySubmissionCommandStatus.Accepted)
+            {
+                queued++;
+            }
+            else
+            {
+                notQueued++;
+            }
+        }
+
+        return new(DiscoverySubmissionCommandStatus.Accepted, queued, notQueued, needsAttention);
+    }
+
+    /// <summary>
+    /// Stages a held submission's picks and retires it: its reports leave supervisor review, picked cards are staged
+    /// for the submitter's supervisors to create, and the other cards are open again.
+    /// </summary>
+    private async Task<DiscoverySubmissionCommandResult> CompleteConvert(DiscoverySubmission submission,
+        SupervisionCaller caller)
+    {
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return await FailConvert(submission, caller, ConvertDisabledMessage);
+        }
+
+        var terminal = AfterClaim;
+        bool converted;
+        try
+        {
+            converted = await discoveryCurationSubmitService.StageHeldAsync(
+                submission.DiscoveryResultsDocumentIds, submission.InProgressResultIds ?? [],
+                StagingSubmitterFor(submission), NotesFor(submission), terminal);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Staged conversion failed for submission '{SubmissionId}'.", submission.Id);
+            converted = false;
+        }
+
+        if (!converted)
+        {
+            return await FailConvert(submission, caller, ConvertIncompleteMessage);
+        }
+
+        var historyAt = submission.History.Length;
+        submission.Status = DiscoverySubmissionStatus.Released;
+        submission.ReleasedAt = timeProvider.GetUtcNow().UtcDateTime;
+        submission.ReleaseReason = ConvertedReason;
+        submission.SupervisorSubject = caller.Subject;
+        EndInProgress(submission);
+        AppendHistory(submission, caller.Subject, ConvertedAction);
+        var etag = await Persist(submission, submission.ETag!, historyAt, DiscoverySubmissionOperation.Convert, terminal);
+        await discoveryResultsService.UpdateDiscoveryInfoContent();
+        return etag == null
+            ? new(DiscoverySubmissionCommandStatus.ApplyFailed, OutcomeNotRecorded)
+            : new(DiscoverySubmissionCommandStatus.Ok, ConvertedReason, etag, submission.Status);
+    }
+
+    private async Task<DiscoverySubmissionCommandResult> FailConvert(DiscoverySubmission submission,
+        SupervisionCaller caller, string reason)
+    {
+        var historyAt = submission.History.Length;
+        submission.Status = submission.StatusBeforeInProgress ?? DiscoverySubmissionStatus.Pending;
+        submission.ApplyError = reason;
+        EndInProgress(submission);
+        AppendHistory(submission, caller.Subject, ConvertFailedAction);
+        var etag = await Persist(submission, submission.ETag!, historyAt, DiscoverySubmissionOperation.Convert,
+            AfterClaim);
+        return new(DiscoverySubmissionCommandStatus.ApplyFailed, reason, etag,
+            etag == null ? null : submission.Status);
+    }
+
+    private static IReadOnlyDictionary<Guid, StagedSubmitterNotes> NotesFor(DiscoverySubmission submission)
+    {
+        var notes = new Dictionary<Guid, StagedSubmitterNotes>();
+        foreach (var id in (submission.InProgressResultIds ?? []).Distinct())
+        {
+            var item = new StagedSubmitterNotes
+            {
+                SubmissionNote = submission.SubmissionNote,
+                Item = submission.SubmitterItems?.FirstOrDefault(x => x.ResultId == id),
+                SubjectSuggestions = submission.SubjectSuggestions?.Where(x => x.ResultId == id).ToArray() is
+                    { Length: > 0 } suggestions
+                    ? suggestions
+                    : null
+            };
+            if (item is not { SubmissionNote: null, Item: null, SubjectSuggestions: null })
+            {
+                notes[id] = item;
+            }
+        }
+
+        return notes;
+    }
 
     public async Task<DiscoverySubmissionCommandResult> Release(Guid submissionId,
         DiscoverySubmissionReleaseRequest request, SupervisionCaller caller, CancellationToken c)

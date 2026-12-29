@@ -437,6 +437,21 @@ It is captured on the submission at submit time (`supervisorSubjects`). When pre
 
 Unknown permission → **401** (controller gate). Permitted but not allowed for this submission → **403**.
 
+### POST `DiscoverySubmissions/convert-to-staged`
+
+Command, `admin`, only with `submitStaging` on (404 otherwise). Run it once after the flag is turned on, to turn what
+was already held into staged items (#2253). It answers **202** `{ queued, notQueued, needsAttention }` and queues each
+held submission (`Pending`, or `ApplyFailed` with nothing ingested) on the apply queue. For each one:
+
+- the accepted set (the supervisor's saved final set when there is one) is [staged](#supervised-submit-with-staging-on)
+  under the submitter, with their notes and recorded supervisors;
+- the other cards are open again, and the submission becomes `Released` with the reason `Converted to staged items.`;
+- if a pick cannot be staged, nothing is released: the submission returns to its earlier status with `applyError`, and
+  the command can be run again (a link already staged is not staged twice).
+
+`needsAttention` counts submissions part-way through an apply (`PartiallyApplied`, `Applying`, or `ApplyFailed` with
+item outcomes); finish or retry those first. Supervisor comments stay on the retired submission.
+
 ### GET `DiscoverySubmissions`
 
 Query. Supervisor/admin: reviewable queue (`Pending` + `ApplyFailed` + `PartiallyApplied` the caller may review), oldest first.

@@ -23,6 +23,7 @@ public class DiscoverySubmissionsController(
     IPostDiscoverySubmissionReleaseHandler postDiscoverySubmissionReleaseHandler,
     IPostDiscoveryReportReleaseHandler postDiscoveryReportReleaseHandler,
     IPostDiscoverySubmissionStateHandler postDiscoverySubmissionStateHandler,
+    IPostDiscoverySubmissionConvertHandler postDiscoverySubmissionConvertHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<DiscoverySubmissionsController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -136,6 +137,20 @@ public class DiscoverySubmissionsController(
             SuperviseRoles,
             new DiscoverySubmissionReviewRoute<DiscoverySubmissionReleaseRequest>(submissionId, request.ToModel()),
             postDiscoverySubmissionReleaseHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>Admin only: turn every held submission into staged items (#2253). 404 with submitStaging off.</summary>
+    [Function("DiscoverySubmissionConvertPost")]
+    public Task<HttpResponseData> PostConvert(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = Route + "/convert-to-staged")]
+        HttpRequestData req,
+        FunctionContext _,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            [DiscoveryPermissions.Admin],
+            postDiscoverySubmissionConvertHandler.Handle,
             Unauthorised,
             ct);
 

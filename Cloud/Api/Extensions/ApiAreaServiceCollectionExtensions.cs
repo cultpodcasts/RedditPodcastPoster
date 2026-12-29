@@ -325,6 +325,7 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IPostDiscoverySubmissionReleaseHandler, PostDiscoverySubmissionReleaseHandler>()
             .AddScoped<IPostDiscoveryReportReleaseHandler, PostDiscoveryReportReleaseHandler>()
             .AddScoped<IPostDiscoverySubmissionStateHandler, PostDiscoverySubmissionStateHandler>()
+            .AddScoped<IPostDiscoverySubmissionConvertHandler, PostDiscoverySubmissionConvertHandler>()
             .AddTimeProviderIfMissing();
 
     public static IServiceCollection AddApiXPostOrder(this IServiceCollection services) =>

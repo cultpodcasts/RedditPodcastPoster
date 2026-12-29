@@ -39,7 +39,8 @@ public sealed record StagedCommitWriteRequest(
     Guid ChildId,
     string? ChildTitle,
     string? ChildDescription,
-    string? NewParentName);
+    string? NewParentName,
+    StagedSubmissionChoices? Choices = null);
 
 public enum StagedCommitWriteOutcome
 {

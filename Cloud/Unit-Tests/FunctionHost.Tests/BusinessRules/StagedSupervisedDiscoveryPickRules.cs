@@ -236,6 +236,48 @@ public class StagedSupervisedDiscoveryPickRules
         _unpicked.State.Should().Be(DiscoveryResultState.Rejected);
     }
 
+    [Theory(DisplayName =
+        "Converting a held submission stages its picks and hands the report back; a pick that errors leaves it held.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task held_picks_are_staged(bool errors)
+    {
+        // Arrange
+        _document.State = DiscoveryResultsDocumentState.PendingSupervisor;
+        StageReturns(errors
+            ? new StageOutcome(StageOutcomeKind.Disabled)
+            : StageOutcome.Staged(_fixture.Create<Guid>()));
+
+        // Act
+        var converted = await StageHeld();
+
+        // Assert
+        converted.Should().Be(!errors);
+        _mocker.GetMock<IDiscoveryResultsService>().Verify(
+            s => s.MarkStaged(It.IsAny<Guid[]>(), It.IsAny<IReadOnlyList<DiscoverySubmitItemOutcome>>()),
+            errors ? Times.Never() : Times.Once());
+    }
+
+    [Fact(DisplayName = "Converting touches nothing when the report is no longer held.")]
+    public async Task released_report_is_left_alone()
+    {
+        // Arrange
+        _document.State = DiscoveryResultsDocumentState.Unprocessed;
+
+        // Act
+        var converted = await StageHeld();
+
+        // Assert
+        converted.Should().BeTrue();
+        _mocker.GetMock<IDiscoveryResultsService>().Verify(
+            s => s.MarkStaged(It.IsAny<Guid[]>(), It.IsAny<IReadOnlyList<DiscoverySubmitItemOutcome>>()), Times.Never);
+    }
+
+    private Task<bool> StageHeld() =>
+        _mocker.CreateDiscoveryCurationSubmitService(staging: true).StageHeldAsync(
+            [_document.Id], [_picked.Id], Request().StagingSubmitter!,
+            new Dictionary<Guid, StagedSubmitterNotes>(), CancellationToken.None);
+
     [Fact(DisplayName = "A staged card is no longer listed in the Discovery room.")]
     public async Task staged_card_leaves_the_room()
     {
