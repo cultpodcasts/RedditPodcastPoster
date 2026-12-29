@@ -13,7 +13,7 @@ No production system was queried for this update.
 **28 Dec:** the Api#525 rows and steps below were updated for [Api#540](https://github.com/cultpodcasts/Api/pull/540)
 and its preview load test. The other rows are as of 27 Dec.
 
-**29 Dec:** precondition P7 is met (P12 was recorded as met; see below), P11 stays met, and the one green day on the burst-fix search Worker
+**29 Dec:** precondition P7 is met (P12 is unmet; see below), P11 stays met, and the one green day on the burst-fix search Worker
 is **waived** (Jon, [Api#231](https://github.com/cultpodcasts/Api/issues/231): "ignore clean day -- assume we had").
 The waiver is not an approval to flip or deploy. P9 (this runbook) and P10 (the flip merge) are **not** approved.
 Section 1 is the state before these changes unless a row says otherwise.
@@ -22,8 +22,8 @@ Section 1 is the state before these changes unless a row says otherwise.
 reran the proof and the replay against it ([#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317)). P6 is met. P5 has its evidence recorded and waits for Jon's
 relevance judgement. P3 names the new version.
 
-**P12 is open again for Jon to choose.** The shadow logs show 8 D1 timeouts during the 25-search burst check that
-Api#525 was closed on ([#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317)). Jon either accepts the risk or reopens Api#525. **He has not chosen.**
+**P12 is unmet.** The shadow logs show 8 D1 timeouts during the 25-search burst check that Api#525 was closed on
+([#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317)). Jon reopened Api#525 on 29 Dec, and the flip waits on it.
 
 ## 1. State on 26 to 29 Dec 2026
 
@@ -34,7 +34,7 @@ Api#525 was closed on ([#1317](https://github.com/cultpodcasts/RedditPodcastPost
 | D1 search schema | 8: `0008_release_year_only.sql` was applied by the 28 Dec search deploy | [Api#525](https://github.com/cultpodcasts/Api/issues/525) |
 | Search deploy with the burst fix | **Done, 28 Dec 02:13Z:** run 52205846616 (`bbef4324`, Worker version `21e3a42f-1f80-4a14-b56c-c0f8c8849652` as reported) carries [Api#540](https://github.com/cultpodcasts/Api/pull/540) and migration 0008. The `search` Worker cannot be rolled back to a version from before it | Api#525 |
 | Re-soak | **Passed** (Jon, 27 Dec): 24, 25 and 26 Dec green by the agreed rule. 20-26 Dec: 7 unavailable of 59,645 samples (0.01%). The dashboard shows 26 Dec as failed because it judges each day alone | [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) |
-| Burst overload ([Api#525](https://github.com/cultpodcasts/Api/issues/525)) | Closed 29 Dec (Jon: "Yes, close it"), on the preview reproduction after Api#540 and two production burst checks (7 and 25 long searches at once, all answered 200 with Azure primary). **Corrected later on 29 Dec:** during the 25-search check, at 01:04:53-54 UTC, 8 D1 shadow searches of 9 to 11 words timed out (5 s, two attempts each) and 3 answered. The deployed limit did not stop that. How the burst behaves with D1 primary is untested. Searches of 1 and 2 words are not limited ([Api#543](https://github.com/cultpodcasts/Api/issues/543)) | Api#525, [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) |
+| Burst overload ([Api#525](https://github.com/cultpodcasts/Api/issues/525)) | **Reopened 29 Dec** (Jon: "Reopen Api#525"). It was closed earlier that day on the preview reproduction after Api#540 and two production burst checks (7 and 25 long searches at once, all answered 200 with Azure primary). **Corrected later on 29 Dec:** during the 25-search check, at 01:04:53-54 UTC, 8 D1 shadow searches of 9 to 11 words timed out (5 s, two attempts each) and 3 answered. The deployed limit did not stop that. How the burst behaves with D1 primary is untested. Searches of 1 and 2 words are not limited ([Api#543](https://github.com/cultpodcasts/Api/issues/543)) | Api#525, [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) |
 | Podcast ids ([RPP#1712](https://github.com/cultpodcasts/RedditPodcastPoster/pull/1712)) | Merged 23 Dec | `gh` |
 | Podcast ids backfill ([#2018](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2018)) | **Done, 29 Dec:** ids filled directly in production D1, then `D1SearchReconcile --write --full`; the `--full` dry run after it was InSync (90,631 rows, missing 0, stale 0, orphans 0, drift 0.00%) | #2018 |
 | D1 timeouts | Hedged read merged ([Api#440](https://github.com/cultpodcasts/Api/pull/440)); arrival and read lines matched (56 and 56, no D1 failures) after the 23 Dec 17:04Z deploy; [#2000](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2000) and [#1863](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1863) closed | Tickets |
@@ -81,7 +81,7 @@ present with their YouTube alternates) passed on 29 Dec.
 | P9 | This runbook approved | **Unmet** (draft) |
 | P10 | Jon's approval of the flip merge | **Unmet** (by design) |
 | P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Met** (28 Dec). Monitor **D1 search: visitor searches failing** (threshold above 0.05) is created, enabled and emails Jon; its query runs without error, and it cannot fire until D1 is primary. Email delivery was proven with a temporary monitor on the same `Analytics` dataset (not the query of the real monitor), since deleted ([Api#503](https://github.com/cultpodcasts/Api/issues/503) comments). |
-| P12 | The burst overload is fixed ([Api#525](https://github.com/cultpodcasts/Api/issues/525)) and deployed together with the waiting search changes | **Open: Jon's choice.** Deployed 28 Dec and Api#525 closed, but 8 D1 shadow searches timed out in the 25-search production burst on 29 Dec (section 1). **Jon must accept that risk or reopen Api#525; not yet chosen.** The one green day this row also asked for is waived (Jon, 29 Dec) |
+| P12 | The burst overload is fixed ([Api#525](https://github.com/cultpodcasts/Api/issues/525)) and deployed together with the waiting search changes | **Unmet.** Deployed 28 Dec, but 8 D1 shadow searches timed out in the 25-search production burst on 29 Dec (section 1). Jon reopened Api#525 on 29 Dec, and the flip waits on it. The one green day this row also asked for is waived (Jon, 29 Dec) |
 
 Api#231 records the unblock condition as: the green days, #2018 done, and Jon's approval. Jon added on
 26 Dec that drift is its own gate (P7) and that the alert (P11) comes before the flip, and on 27 Dec that
@@ -93,9 +93,8 @@ Every "agent" step is read-only or a pull request that is not merged.
 
 1. **Done:** no queued search deploy is left to decide on. The fix was deployed on 28 Dec; the newest search deploy ran
    on 29 Dec ([run 52516947220](https://github.com/cultpodcasts/Api/actions/runs/52516947220)).
-2. **Done:** Api#540 merged and deployed (28 Dec) and [Api#525](https://github.com/cultpodcasts/Api/issues/525) closed
-   (29 Dec). The one green day on that Worker is waived (Jon, 29 Dec). **Jon:** accept the burst timeouts found later
-   that day, or reopen Api#525 (P12, open).
+2. **Open (P12):** Api#540 merged and deployed (28 Dec), but [Api#525](https://github.com/cultpodcasts/Api/issues/525) was reopened on 29 Dec after the burst timeouts.
+   The flip waits on it. The one green day on that Worker is waived (Jon, 29 Dec).
 3. **Done (29 Dec):** phrase-first proof run (section 6, P6).
 4. **Run (29 Dec):** typed replay (section 6). **Jon:** judge the relevance of the results (P5).
 5. **Done (29 Dec):** #2018, ids filled and D1 reconciled; drift gate (P7) met.
@@ -448,10 +447,10 @@ PR; rollback; closing Api#231 and SP-4.x.
 | 27 Dec, #2018 order | One show first, check it, then run the rest; the rest needs a second approval |
 | 29 Dec, green day | "ignore clean day -- assume we had": the green day on the burst-fix Worker is waived; not a flip or deploy approval ([Api#231](https://github.com/cultpodcasts/Api/issues/231)) |
 | 29 Dec, burst overload | "Yes, close it": Api#525 closed |
+| 29 Dec, burst overload, later | "Reopen Api#525": the flip waits on it |
 
 ## 12. Open decisions (Jon)
 
-- **Burst timeouts (P12):** accept the risk, or reopen [Api#525](https://github.com/cultpodcasts/Api/issues/525).
 - **Busy 503s:** what rate is acceptable for V4 and the triggers. At most 4 long searches start in any 10 s
   (24 a minute) across all users, now counting 3-word searches, so more searches can be refused than the preview
   test showed. Real traffic has not been measured against this.
