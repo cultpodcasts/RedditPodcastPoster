@@ -91,7 +91,8 @@ the burst overload fix (P12) does too. On 29 Dec Jon waived the green day on the
 
 Every "agent" step is read-only or a pull request that is not merged.
 
-1. **Done:** no queued search deploy is left to decide on; the newest one with the fix ran on 28 Dec.
+1. **Done:** no queued search deploy is left to decide on. The fix was deployed on 28 Dec; the newest search deploy ran
+   on 29 Dec ([run 52516947220](https://github.com/cultpodcasts/Api/actions/runs/52516947220)).
 2. **Done:** Api#540 merged and deployed (28 Dec) and [Api#525](https://github.com/cultpodcasts/Api/issues/525) closed
    (29 Dec). The one green day on that Worker is waived (Jon, 29 Dec). **Jon:** accept the burst timeouts found later
    that day, or reopen Api#525 (P12, open).
@@ -308,8 +309,9 @@ Get-Content export.json -Raw | ConvertFrom-Json | ForEach-Object { $_ } | ForEac
 Run it with the proof block, changing three things: before `Set-Location`, set
 `$env:SEARCH_REPLAY_INPUT` to the full path of the `.jsonl` file and do not remove it; delete
 `workers\search\harness\out\replay-report.*` instead of the proof report; run
-`npm run search:replay:live`. **Pass:** `replay-report.md` from this run says `no divergence`.
-`INCONCLUSIVE`, `DIVERGENCES PRESENT` or `PARTIAL` goes to Jon. Say on #1317 if the set is thin. The 29 Dec run is
+`npm run search:replay:live`. **Pass:** Jon's relevance judgement (P5); `no divergence` in this run's
+`replay-report.md` needs no judging of differences.
+`INCONCLUSIVE` or `PARTIAL` is never a pass. Those and `DIVERGENCES PRESENT` go to Jon. Say on #1317 if the set is thin. The 29 Dec run is
 `DIVERGENCES PRESENT` and is with Jon.
 
 ## 7. Verification after the flip
@@ -327,7 +329,7 @@ The soak dashboard goes blind once D1 is primary; use Api
 | V5 | D1 p95 | At most the recorded pre-flip Azure p95 (not like for like, see below) |
 | V6 | `D1SearchReconcile --full` dry run | Drift at most 0.5% |
 | V7 | Browse compared with Azure by hand at +1 h | No systematic mismatch |
-| V8 | Typed replay (run before the flip) | `no divergence` |
+| V8 | Typed replay (run before the flip) | Jon's relevance judgement (P5) |
 | V9 | A curator edit | Visible in D1 after one hourly Publisher run |
 
 **V5 and the soak are not like for like.** The Azure path caches answers at the edge for 10 minutes;
