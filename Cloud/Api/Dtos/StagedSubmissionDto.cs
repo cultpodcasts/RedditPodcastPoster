@@ -98,6 +98,11 @@ public sealed class StagedSubmissionDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionSubmitterNotesDto? SubmitterNotes { get; init; }
 
+    /// <summary>The curator's choices for the episode (#2253). Omitted when none are saved.</summary>
+    [JsonPropertyName("choices")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionChoicesDto? Choices { get; init; }
+
     /// <summary>
     /// Maps a stored item. List items pass <c>includeScrapedDescription: false</c> (full text stays on the single GET).
     /// <c>includeSubmittedBy</c> is true only for a caller who reads any subject's items (curator or supervisor).
@@ -108,6 +113,7 @@ public sealed class StagedSubmissionDto
         bool includeSubmittedBy = false) => new()
     {
         SupervisorCreates = submission.SupervisorCreates,
+        Choices = StagedSubmissionChoicesDto.From(submission.Choices),
         SubmitterNotes = StagedSubmissionSubmitterNotesDto.From(submission.SubmitterNotes),
         SubmittedBy = includeSubmittedBy
             ? new StagedSubmissionSubmittedByDto

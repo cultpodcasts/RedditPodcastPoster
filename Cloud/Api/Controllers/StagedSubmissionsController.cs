@@ -42,7 +42,8 @@ public class StagedSubmissionsController(
     ILogger<StagedSubmissionsController> logger,
     IOptions<HostingOptions> hostingOptions,
     IMemoryProbeOrchestrator memoryProbeOrchestrator,
-    ILookupRepository lookupRepository)
+    ILookupRepository lookupRepository,
+    IStagedSubmissionChoicesService stagedSubmissionChoicesService)
     : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
     private const string CuratorScope = "curate";
@@ -118,6 +119,30 @@ public class StagedSubmissionsController(
             CommitScopes,
             body,
             (ctx, model, c) => HandleCommit(ctx, stagedSubmissionId, ifMatch, model, c),
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
+    /// Replaces the curator's choices for the episode on a staged item (#2253): a command that answers 202; read the
+    /// item again to see them. Like commit, it does not depend on submitStaging.
+    /// </summary>
+    [Function("StagedSubmissionSetChoices")]
+    public async Task<HttpResponseData> SetChoices(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "put", Route = "StagedSubmissions/{stagedSubmissionId:guid}/choices")]
+        HttpRequestData req,
+        Guid stagedSubmissionId,
+        [FromBody] StagedSubmissionChoicesDto? body,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        var ifMatch = req.Headers.TryGetValues("If-Match", out var values) ? values.FirstOrDefault() : null;
+        return await HandleRequest(
+            req,
+            CommitScopes,
+            body,
+            (ctx, model, c) => HandleSetChoices(ctx, stagedSubmissionId, ifMatch, model, c),
             Unauthorised,
             ct);
     }
@@ -648,6 +673,49 @@ public class StagedSubmissionsController(
             stagedSubmissionId, outcome.Outcome);
 
         return await WriteCommitOutcome(ctx, outcome, ct);
+    }
+
+    private async Task<HttpResponseData> HandleSetChoices(
+        IHandlerContext ctx,
+        Guid stagedSubmissionId,
+        string? ifMatch,
+        StagedSubmissionChoicesDto? body,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(ctx.Subject))
+        {
+            return ctx.NotFound();
+        }
+
+        if (string.IsNullOrWhiteSpace(ifMatch))
+        {
+            return await ctx.Json(HttpStatusCode.PreconditionRequired,
+                new { Message = "If-Match with the item's ETag is required." }, ct);
+        }
+
+        if (body is null)
+        {
+            return await ctx.BadRequest(new { Message = "A choices body is required." }, ct);
+        }
+
+        var actor = new StagedSubmissionActor(
+            ctx.Subject, ctx.HasScope(CuratorScope) && !ctx.HasScope(SupervisedCuratorScope), IsSupervisor(ctx),
+            IsAdmin(ctx));
+        var result = await stagedSubmissionChoicesService.Set(
+            stagedSubmissionId, ifMatch, body.ToModel(), actor, ct);
+        return result.Outcome switch
+        {
+            SetChoicesOutcome.Saved => ctx.Accepted(),
+            SetChoicesOutcome.NotFound => ctx.NotFound(),
+            SetChoicesOutcome.NotPermitted => await ctx.Json(HttpStatusCode.Forbidden,
+                new { Message = "Choices are set by whoever may create this item." }, ct),
+            SetChoicesOutcome.NotEditable => await ctx.Conflict(
+                new { Message = "The staged submission is being committed, or is already committed or discarded." }, ct),
+            SetChoicesOutcome.Invalid => await ctx.BadRequest(new { result.Message }, ct),
+            SetChoicesOutcome.Conflict => await ctx.Json(HttpStatusCode.PreconditionFailed,
+                new { Message = "The item changed; read it again." }, ct),
+            _ => ctx.InternalError()
+        };
     }
 
     private async Task<HttpResponseData> HandleDiscard(
