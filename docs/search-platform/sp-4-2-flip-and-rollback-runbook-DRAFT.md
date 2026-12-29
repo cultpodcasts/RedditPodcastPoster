@@ -18,12 +18,16 @@ is **waived** (Jon, [Api#231](https://github.com/cultpodcasts/Api/issues/231): "
 The waiver is not an approval to flip or deploy. P9 (this runbook) and P10 (the flip merge) are **not** approved.
 Section 1 is the state before these changes unless a row says otherwise.
 
+**29 Dec, later:** the search Worker was redeployed ([Api#586](https://github.com/cultpodcasts/Api/pull/586)) and Jon
+reran the proof and the replay against it ([#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317)). P6 is met. P5 has its evidence recorded and waits for Jon's
+relevance judgement. P3 names the new version.
+
 ## 1. State on 26 to 29 Dec 2026
 
 | Item | State | Source |
 |------|-------|--------|
 | `searchPrimaryEngine` | `azure` in production and preview; `searchD1Index` `production`; production `searchShadowSampleRate` 0.3 | Api `main` `wrangler.jsonc` |
-| Production `search` Worker | Since 28 Dec 02:13Z: commit `bbef4324`, version `21e3a42f-1f80-4a14-b56c-c0f8c8849652` as reported (run 52205846616). Before it: `8a018449`, commit `34801c0` | [Api#525](https://github.com/cultpodcasts/Api/issues/525) |
+| Production `search` Worker | Since 29 Dec 12:25Z: commit `f80cfba8`, version `db26314b-12c9-422b-a5dd-bc9ac56ab077` as given to the proof run ([run 52516947220](https://github.com/cultpodcasts/Api/actions/runs/52516947220)). Before it: the 28 Dec deploy with the burst fix (row below) | [Api#586](https://github.com/cultpodcasts/Api/pull/586), [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) |
 | D1 search schema | 8: `0008_release_year_only.sql` was applied by the 28 Dec search deploy | [Api#525](https://github.com/cultpodcasts/Api/issues/525) |
 | Search deploy with the burst fix | **Done, 28 Dec 02:13Z:** run 52205846616 (`bbef4324`, Worker version `21e3a42f-1f80-4a14-b56c-c0f8c8849652` as reported) carries [Api#540](https://github.com/cultpodcasts/Api/pull/540) and migration 0008. The `search` Worker cannot be rolled back to a version from before it | Api#525 |
 | Re-soak | **Passed** (Jon, 27 Dec): 24, 25 and 26 Dec green by the agreed rule. 20-26 Dec: 7 unavailable of 59,645 samples (0.01%). The dashboard shows 26 Dec as failed because it judges each day alone | [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) |
@@ -34,7 +38,7 @@ Section 1 is the state before these changes unless a row says otherwise.
 | D1 push on save ([RPP#2134](https://github.com/cultpodcasts/RedditPodcastPoster/pull/2134)) | **Merged 26 Dec 12:15Z.** Needs no search Worker redeploy. That it is deployed is UNVERIFIED | `gh` |
 | website [#704](https://github.com/cultpodcasts/website/pull/704) (description clamp) | Merged 23 Dec, before the flip. Deployed build UNVERIFIED | `gh` |
 | Year-only news releases ([Api#478](https://github.com/cultpodcasts/Api/pull/478), [RPP#2103](https://github.com/cultpodcasts/RedditPodcastPoster/pull/2103)) | Both merged 25 Dec. 0008 and its Worker were deployed on 28 Dec, so the live search Worker no longer rejects `releaseYearOnly` ( [#1694](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1694), [#2131](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2131)) | PR bodies |
-| Phrase-first proof, typed replay | **Not run** | #1317 |
+| Phrase-first proof, typed replay | **Run 29 Dec 12:31Z** (Jon). Proof: no failing case. Replay: 108 of 167 miss the overlap rule; Jon's relevance judgement is open (section 6) | [#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) |
 
 ### #2018 drift, 29 Dec
 
@@ -65,10 +69,10 @@ present with their YouTube alternates) passed on 29 Dec.
 |---|--------------|-------|
 | P1 | Parity baseline (G0) | Met ([parity-evidence.md](./parity-evidence.md), 8 Nov) |
 | P2 | Sync content (G1 / G2) | Met on a 17 Dec read; counts have moved since (25 Dec: 90,505 rows) |
-| P3 | Search Worker deployed with the hedge | Met (`8a018449`, replaced by the 28 Dec deploy) |
+| P3 | Search Worker deployed with the hedge | Met (`f80cfba8`, version `db26314b`, deployed 29 Dec 12:25Z) |
 | P4 | Re-soak: 3 consecutive green days | **Met** (Jon, 27 Dec, by the rolling 7-day availability rule). The extra green day on the burst-fix Worker is waived (Jon, 29 Dec; section 5) |
-| P5 | Typed-search evidence | **Unmet.** Text was 9 samples on 24 Dec and 121 over 18-24 Dec. The replay (step 4) is the mitigation |
-| P6 | Phrase-first ranking proven in production data ([#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) / Api#225) | **Unmet.** Not run |
+| P5 | Typed-search evidence | **Evidence recorded (29 Dec), judgement open.** Replay of 167 real queries, 0 errors, 108 miss the overlap rule (section 6). Jon judges relevance |
+| P6 | Phrase-first ranking proven in production data ([#1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317) / Api#225) | **Met** (29 Dec): no failing case (section 6) |
 | P7 | **Drift gate** (separate from the soak): podcast ids filled and D1 reconciled (#2018), then a **`--full`** reconcile dry run with at most 0.5% drift and no orphans | **Met** (29 Dec, [#2018](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2018): 0.00% drift, no orphans). V6 checks drift again after the flip |
 | P8 | SP-4.1 ([Api#318](https://github.com/cultpodcasts/Api/pull/318)) and SP-4.3 | Met |
 | P9 | This runbook approved | **Unmet** (draft) |
@@ -87,8 +91,8 @@ Every "agent" step is read-only or a pull request that is not merged.
 1. **Done:** no queued search deploy is left to decide on; the newest one with the fix ran on 28 Dec.
 2. **Done:** Api#540 merged and deployed (28 Dec) and [Api#525](https://github.com/cultpodcasts/Api/issues/525) closed
    (29 Dec, P12). The one green day on that Worker is waived (Jon, 29 Dec).
-3. **Jon:** run the phrase-first proof (section 6); post the result on #1317 and Api#225.
-4. **Jon, or an agent on a typed go naming the run:** typed replay (section 6).
+3. **Done (29 Dec):** phrase-first proof run (section 6, P6).
+4. **Run (29 Dec):** typed replay (section 6). **Jon:** judge the relevance of the results (P5).
 5. **Done (29 Dec):** #2018, ids filled and D1 reconciled; drift gate (P7) met.
 6. **Done (28 Dec):** the alert's monitor, **D1 search: visitor searches failing**, is created and email delivery
    to Jon is proven (P11). What it checks is under "Outage alert" in Api
@@ -208,8 +212,29 @@ Per complete day: `samples` >= 200 and `browseSamples` >= 50, else no verdict;
 
 Both run the search code **in the Api checkout** over production D1 through a read-only adapter, so
 they need the Api clone free, a **D1 read** token, and the checkout at the **deployed** commit. `main`
-can move past it, so the block asks for the commit and the Worker version of the 28 Dec deploy (section 1), checks that
-commit out and goes back afterwards. Neither block has been run.
+can move past it, so the block asks for the commit and the Worker version of the live deploy (section 1), checks that
+commit out and goes back afterwards. Neither block has been run as written; the 29 Dec runs below used a script of
+Jon's kept outside the repo.
+
+### Results, 29 Dec 12:31Z
+
+Search Worker `f80cfba8`, version `db26314b-12c9-422b-a5dd-bc9ac56ab077`, schema 8, production D1 read-only. Counts only.
+
+**Phrase-first proof: no failing case (0 to review), 73 of 73 films run.**
+
+| Group | Passed |
+|---|---|
+| Film titles | 73 of 73 |
+| Film other names | 146 of 146 |
+| Curated titles | 10 of 10 |
+| Curated other names | 12 of 12 |
+| Quoted | 5 of 5 |
+
+**Typed replay: 167 queries, 0 errors, 108 miss the overlap rule** with the Azure snapshot (agreement 35.3%), so the
+harness verdict is `DIVERGENCES PRESENT`. Mean overlap@10 41.6% on non-empty Azure pages, top-hit agreement 25.6% (of
+117), 42 in identical order. The export held 181 of the 183 log lines counted. Some divergence is expected, because D1
+indexes the full description and guests and Azure only the first 80 characters of the description, so overlap alone
+does not settle it: Jon judges relevance.
 
 ### Phrase-first proof (step 3)
 
@@ -280,7 +305,8 @@ Run it with the proof block, changing three things: before `Set-Location`, set
 `$env:SEARCH_REPLAY_INPUT` to the full path of the `.jsonl` file and do not remove it; delete
 `workers\search\harness\out\replay-report.*` instead of the proof report; run
 `npm run search:replay:live`. **Pass:** `replay-report.md` from this run says `no divergence`.
-`INCONCLUSIVE`, `DIVERGENCES PRESENT` or `PARTIAL` goes to Jon. Say on #1317 if the set is thin.
+`INCONCLUSIVE`, `DIVERGENCES PRESENT` or `PARTIAL` goes to Jon. Say on #1317 if the set is thin. The 29 Dec run is
+`DIVERGENCES PRESENT` and is with Jon.
 
 ## 7. Verification after the flip
 
@@ -431,7 +457,7 @@ PR; rollback; closing Api#231 and SP-4.x.
 
 ## 13. UNVERIFIED
 
-- The live search Worker version (21e3a42f as reported on 28 Dec) and the live `api` version.
+- The live search Worker version (`db26314b` as given to the 29 Dec proof run) and the live `api` version.
 - That Api#540's limit holds on the production database: it was load-tested on preview only, with synthetic text,
   and before 3-word searches were limited.
 - Drift since the 29 Dec reconcile; per-kind and film counts against Cosmos.
@@ -440,7 +466,7 @@ PR; rollback; closing Api#231 and SP-4.x.
 - That Cloudflare Monitors (beta) is on the plan and accepts the alert's query and email destination.
 - That D1 copes with all search traffic with no cache in front of it.
 - That the hourly Publisher keeps D1 in step after the direct id fill (checked once, by the 29 Dec dry run).
-- The proof and replay blocks, and the replay conversion against a real log export.
+- The proof and replay blocks as written in section 6 (the 29 Dec runs used a script outside the repo).
 - That no Api merge other than an `api` path deploys production (dashboard build-watch settings).
 
 Sources: [switchover-plan.md](./switchover-plan.md), [sync-and-replication.md](./sync-and-replication.md),
