@@ -45,6 +45,17 @@ public interface IStagedSubmissionService
         SubmitOptions submitOptions,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// What <see cref="StagePromoted"/> would do with this URL, and what the link is (#2172). The same checks, plan-only:
+    /// it writes nothing. A link whose details cannot be read says so; it never throws for one.
+    /// </summary>
+    Task<PromotePreview> PreviewPromoted(
+        Uri url,
+        StagedSubmissionSubmitter submitter,
+        IndexingContext indexingContext,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken = default);
+
     Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default);
 
     /// <param name="state">When set, only items in this state.</param>
@@ -131,8 +142,15 @@ public enum DiscardOutcome
     ReasonRequired,
 
     /// <summary>The item changed while it was being discarded; read it again.</summary>
-    Conflict
+    Conflict,
+
+    /// <summary>The caller sees the item but it is for the submitter's supervisor or an admin to discard.</summary>
+    NotPermitted
 }
 
-/// <summary>Who is acting on a staged item: their Auth0 subject, and whether they hold a curator scope.</summary>
-public sealed record StagedSubmissionActor(string Subject, bool IsCurator);
+/// <summary>
+/// Who is acting on a staged item: their Auth0 subject, whether they act on any subject's items as a curator, and
+/// whether they are a supervisor or admin.
+/// </summary>
+public sealed record StagedSubmissionActor(
+    string Subject, bool IsCurator, bool IsSupervisor = false, bool IsAdmin = false);

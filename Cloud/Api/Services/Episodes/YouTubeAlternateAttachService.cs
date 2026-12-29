@@ -25,7 +25,7 @@ namespace Api.Services.Episodes;
 /// catalogue item as an additional YouTube link (RPP #1411), then deletes the episode row and points its short
 /// link at the owning item. A Film target is the same merge as Move to an existing film.
 /// </summary>
-public class YouTubeAlternateAttachService(
+public partial class YouTubeAlternateAttachService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     INewsReportRepository newsReportRepository,
@@ -61,33 +61,15 @@ public class YouTubeAlternateAttachService(
                     EpisodeYouTubeAlternateAttachStatus.NotFound, Error: "Podcast or episode not found");
             }
 
-            if (episode.Removed)
+            if (SourceRefusal(episode, command.Request.TargetId) is { } refusedSource)
             {
                 return new EpisodeYouTubeAlternateAttachResult(
-                    EpisodeYouTubeAlternateAttachStatus.BadRequest,
-                    Error: "A removed episode cannot be attached");
-            }
-
-            if (episode.IsHeldForApproval())
-            {
-                return new EpisodeYouTubeAlternateAttachResult(
-                    EpisodeYouTubeAlternateAttachStatus.BadRequest,
-                    Error: "An episode held for approval cannot be attached");
-            }
-
-            if (command.Request.TargetId == episode.Id)
-            {
-                return new EpisodeYouTubeAlternateAttachResult(
-                    EpisodeYouTubeAlternateAttachStatus.BadRequest,
-                    Error: "The episode cannot be attached to itself");
+                    EpisodeYouTubeAlternateAttachStatus.BadRequest, Error: refusedSource);
             }
 
             await episodeServiceMaterialiser.MaterialiseAsync(podcast, episode, cancellationToken);
             var source = ServiceLinkMap.CloneWithoutNulls(episode.Services) ?? new Dictionary<string, ServiceLink>();
-            var youTubeId = episode.Ids?.YouTube ??
-                            (source.TryGetValue(ServiceKeys.YouTube, out var yt) && yt.Url is not null
-                                ? YouTubeIdResolver.Extract(yt.Url)
-                                : null);
+            var youTubeId = YouTubeIdOf(episode, source);
             if (string.IsNullOrWhiteSpace(youTubeId))
             {
                 return new EpisodeYouTubeAlternateAttachResult(
@@ -115,6 +97,19 @@ public class YouTubeAlternateAttachService(
             return new EpisodeYouTubeAlternateAttachResult(EpisodeYouTubeAlternateAttachStatus.Failed);
         }
     }
+
+    /// <summary>Why this episode cannot be attached to <paramref name="targetId"/>, or null.</summary>
+    private static string? SourceRefusal(Episode episode, Guid targetId) =>
+        episode.Removed ? "A removed episode cannot be attached"
+        : episode.IsHeldForApproval() ? "An episode held for approval cannot be attached"
+        : targetId == episode.Id ? "The episode cannot be attached to itself"
+        : null;
+
+    private static string? YouTubeIdOf(Episode episode, Dictionary<string, ServiceLink> source) =>
+        episode.Ids?.YouTube ??
+        (source.TryGetValue(ServiceKeys.YouTube, out var youTube) && youTube.Url is not null
+            ? YouTubeIdResolver.Extract(youTube.Url)
+            : null);
 
     private async Task<EpisodeYouTubeAlternateAttachResult> AttachToFilm(
         EpisodeYouTubeAlternateAttachCommand command,
@@ -431,7 +426,14 @@ public class YouTubeAlternateAttachService(
         // #1898: the episode's posted / tweeted / Bluesky state goes with the item, in this same write.
         var carried = target is RedditPodcastPoster.Models.Catalogue.IPromotable promotable &&
                       RedditPodcastPoster.Models.Catalogue.PostStateCarry.Carry(episode, promotable);
-        if (!plan.HasWork && addedSubjects.Count == 0 && !carried)
+        // A "keep as podcast" answer goes with the item too (#2195).
+        var answered = target is Episode {KeepAsPodcast: false} && episode.KeepAsPodcast;
+        if (answered)
+        {
+            ((Episode) target).KeepAsPodcast = true;
+        }
+
+        if (!plan.HasWork && addedSubjects.Count == 0 && !carried && !answered)
         {
             return null;
         }

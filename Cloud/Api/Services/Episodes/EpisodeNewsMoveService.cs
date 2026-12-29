@@ -77,8 +77,7 @@ public class EpisodeNewsMoveService(
     /// <summary>Most episode ids one batch request may move (one HTTP request, well inside the host timeout).</summary>
     public const int MaxEpisodesPerRequest = 500;
 
-    /// <summary>Ids per Cosmos <c>IN</c> lookup when checking for existing playables with the same id.</summary>
-    private const int LookupChunkSize = 100;
+    private const int LookupChunkSize = EpisodeNewsMoveChecks.LookupChunkSize;
 
     public async Task<EpisodeNewsMoveResult> MoveAsync(
         EpisodeNewsMoveCommand command,
@@ -94,18 +93,18 @@ public class EpisodeNewsMoveService(
     {
         if (command.EpisodeIds is null || command.EpisodeIds.Count == 0)
         {
-            return Task.FromResult(BadRequest("Give at least one episode id in episodeIds"));
+            return Task.FromResult(EpisodeNewsMoveChecks.BadRequest("Give at least one episode id in episodeIds"));
         }
 
         if (command.EpisodeIds.Any(id => id == Guid.Empty))
         {
-            return Task.FromResult(BadRequest("episodeIds cannot contain an empty id"));
+            return Task.FromResult(EpisodeNewsMoveChecks.BadRequest("episodeIds cannot contain an empty id"));
         }
 
         var ids = command.EpisodeIds.Distinct().ToList();
         if (ids.Count > MaxEpisodesPerRequest)
         {
-            return Task.FromResult(BadRequest(
+            return Task.FromResult(EpisodeNewsMoveChecks.BadRequest(
                 $"At most {MaxEpisodesPerRequest} episode ids per request. Send the rest in another request"));
         }
 
@@ -118,7 +117,7 @@ public class EpisodeNewsMoveService(
         EpisodeNewsMoveRequest request,
         CancellationToken cancellationToken)
     {
-        if (Validate(request) is { } invalid)
+        if (EpisodeNewsMoveChecks.Validate(request) is { } invalid)
         {
             return invalid;
         }
@@ -127,13 +126,13 @@ public class EpisodeNewsMoveService(
         var created = false;
         // A created organisation only exists once saved; until then a failure reports neither its id nor created.
         var organisationSaved = false;
-        MovePlan? plan = null;
+        EpisodeNewsMovePlan? plan = null;
         try
         {
             var podcast = await podcastRepository.GetPodcast(podcastId);
             if (podcast is null)
             {
-                return NotFound("Podcast not found");
+                return EpisodeNewsMoveChecks.PodcastNotFound();
             }
 
             var resolved = await ResolveOrganisation(request, cancellationToken);
@@ -146,7 +145,9 @@ public class EpisodeNewsMoveService(
             created = resolved.Created;
             organisationSaved = !created;
 
-            plan = await Plan(podcast, episodeIds, organisation, cancellationToken);
+            plan = await EpisodeNewsMoveChecks.Plan(
+                podcast.Id, episodeIds, organisation.Id, episodeRepository, newsReportRepository,
+                tvShowEpisodeRepository, filmRepository, cancellationToken);
             if (plan.NotFound.Count > 0 || plan.Conflicts.Count > 0)
             {
                 logger.LogWarning(
@@ -161,9 +162,7 @@ public class EpisodeNewsMoveService(
                     AlreadyMovedEpisodeIds: plan.AlreadyMoved,
                     NotFoundEpisodeIds: plan.NotFound,
                     ConflictEpisodeIds: plan.Conflicts,
-                    Error: plan.NotFound.Count > 0
-                        ? "Some episode ids are not episodes of this podcast. Nothing was moved"
-                        : "Some episode ids are already a TV episode, a film or a news report of another organisation. Nothing was moved");
+                    Error: plan.Refusal);
             }
 
             if (plan.ToMove.Count == 0)
@@ -198,8 +197,8 @@ public class EpisodeNewsMoveService(
 
             // Episodes the Indexer or a curator changed while the reports were written are remapped before their
             // source rows go, so that edit is not lost.
-            var current = await ReadEpisodes(podcast.Id, plan.ToMove.Select(episode => episode.Id).ToList(),
-                cancellationToken);
+            var current = await EpisodeNewsMoveChecks.ReadEpisodes(episodeRepository, podcast.Id,
+                plan.ToMove.Select(episode => episode.Id).ToList(), cancellationToken);
             // An episode deleted (by a curator or the Indexer) between the plan and this read already has its news
             // report and search document, so it is reported as moved rather than dropped from every list.
             var currentIds = current.Select(episode => episode.Id).ToHashSet();
@@ -281,98 +280,6 @@ public class EpisodeNewsMoveService(
         }
     }
 
-    private sealed record MovePlan(
-        IReadOnlyList<Episode> ToMove,
-        IReadOnlyList<Guid> AlreadyMoved,
-        IReadOnlyList<Guid> NotFound,
-        IReadOnlyList<Guid> Conflicts);
-
-    /// <summary>Classifies every requested id. Writes nothing.</summary>
-    private async Task<MovePlan> Plan(
-        Podcast podcast,
-        IReadOnlyList<Guid> episodeIds,
-        NewsOrganisation organisation,
-        CancellationToken cancellationToken)
-    {
-        var requested = episodeIds.ToHashSet();
-        var episodes = (await ReadEpisodes(podcast.Id, requested, cancellationToken))
-            .ToDictionary(episode => episode.Id);
-        var reports = new Dictionary<Guid, NewsReport>();
-        var otherPlayables = new HashSet<Guid>();
-        foreach (var chunk in episodeIds.Chunk(LookupChunkSize))
-        {
-            var ids = chunk.ToList();
-            await foreach (var report in newsReportRepository.GetAllBy(item => ids.Contains(item.Id))
-                               .WithCancellation(cancellationToken))
-            {
-                reports[report.Id] = report;
-            }
-
-            await foreach (var tvEpisode in tvShowEpisodeRepository.GetAllBy(item => ids.Contains(item.Id))
-                               .WithCancellation(cancellationToken))
-            {
-                otherPlayables.Add(tvEpisode.Id);
-            }
-
-            await foreach (var film in filmRepository.GetAllBy(item => ids.Contains(item.Id))
-                               .WithCancellation(cancellationToken))
-            {
-                otherPlayables.Add(film.Id);
-            }
-        }
-
-        var toMove = new List<Episode>();
-        var alreadyMoved = new List<Guid>();
-        var notFound = new List<Guid>();
-        var conflicts = new List<Guid>();
-        foreach (var id in episodeIds)
-        {
-            var inTarget = reports.TryGetValue(id, out var report) && report.NewsOrganisationId == organisation.Id;
-            if (otherPlayables.Contains(id) || (report is not null && !inTarget))
-            {
-                conflicts.Add(id);
-            }
-            else if (episodes.TryGetValue(id, out var episode))
-            {
-                toMove.Add(episode);
-            }
-            else if (inTarget)
-            {
-                alreadyMoved.Add(id);
-            }
-            else
-            {
-                notFound.Add(id);
-            }
-        }
-
-        return new MovePlan(toMove, alreadyMoved, notFound, conflicts);
-    }
-
-    /// <summary>
-    /// Reads only the requested episodes, with a single-partition <c>IN</c> query per <see cref="LookupChunkSize"/>
-    /// ids, so neither route scans the podcast's whole back catalogue.
-    /// </summary>
-    private async Task<List<Episode>> ReadEpisodes(
-        Guid podcastId,
-        IEnumerable<Guid> ids,
-        CancellationToken cancellationToken)
-    {
-        var episodes = new List<Episode>();
-        foreach (var chunk in ids.Distinct().Chunk(LookupChunkSize))
-        {
-            var chunkIds = chunk.ToList();
-            await foreach (var episode in episodeRepository
-                               .GetByPodcastId(podcastId, item => chunkIds.Contains(item.Id))
-                               .WithCancellation(cancellationToken))
-            {
-                episodes.Add(episode);
-            }
-        }
-
-        return episodes;
-    }
-
     /// <summary>
     /// Reports keep Services only: missing <c>services.*.url</c> are filled from the episode's nested ids
     /// (deterministic, no platform calls, as the kind transfer does) before mapping. Flags are copied, except that
@@ -388,6 +295,7 @@ public class EpisodeNewsMoveService(
             {
                 EpisodeServicePresence.EnsureServiceUrlsFromIds(episode, podcast.AppleId);
                 var report = CatalogueParentKindMapper.ToNewsReport(episode, organisation);
+                PlayableAuditCarry.Carry(episode, report);
                 if (CatalogueShortEpisodeIgnore.IsLengthDerivedIgnored(podcast, episode, _postingMinimumDuration))
                 {
                     report.Ignored = false;
@@ -492,34 +400,6 @@ public class EpisodeNewsMoveService(
 
     private static string Fingerprint(Episode episode) => JsonSerializer.Serialize(episode);
 
-    private static EpisodeNewsMoveResult? Validate(EpisodeNewsMoveRequest request)
-    {
-        var hasId = request.NewsOrganisationId is { } id && id != Guid.Empty;
-        var hasName = !string.IsNullOrWhiteSpace(request.NewsOrganisationName);
-        if (hasId == hasName)
-        {
-            return BadRequest("Give exactly one of newsOrganisationId or newsOrganisationName");
-        }
-
-        if (request.CreateOrganisation && !hasName)
-        {
-            return BadRequest("createOrganisation needs newsOrganisationName");
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.Publisher) && !request.CreateOrganisation)
-        {
-            return BadRequest(
-                "publisher only applies to a new news organisation (createOrganisation). Edit the organisation to change its publisher");
-        }
-
-        if (hasName && request.NewsOrganisationName!.Contains('/'))
-        {
-            return BadRequest("News organisation name cannot contain '/'");
-        }
-
-        return null;
-    }
-
     /// <summary>
     /// Finds the target organisation, or builds (does not save) a new one. A name is matched among news organisations
     /// only, so a podcast with the same name is not a clash.
@@ -528,66 +408,19 @@ public class EpisodeNewsMoveService(
         EpisodeNewsMoveRequest request,
         CancellationToken cancellationToken)
     {
-        if (request.NewsOrganisationId is { } id && id != Guid.Empty)
+        var (match, stop) = await EpisodeNewsMoveChecks.MatchOrganisation(
+            request, newsOrganisationRepository, nameRedirectGuard, logger, cancellationToken);
+        if (stop is not null)
         {
-            var byId = await newsOrganisationRepository.GetNewsOrganisation(id);
-            if (byId is null)
-            {
-                return (null, false, NotFound("News organisation not found"));
-            }
+            return (null, false, stop);
+        }
 
-            return byId.Removed == true
-                ? (null, false, BadRequest("A removed news organisation cannot take reports"))
-                : (byId, false, null);
+        if (match is not null)
+        {
+            return (match, false, null);
         }
 
         var name = request.NewsOrganisationName!.Trim();
-        var matches = await PublisherNameAttachLookup.FindByName(newsOrganisationRepository, name, cancellationToken);
-        if (matches.Count > 1)
-        {
-            logger.LogError("{method}: {count} news organisations are named '{name}'.",
-                nameof(ResolveOrganisation), matches.Count, name);
-            return (null, false, new EpisodeNewsMoveResult(
-                EpisodeNewsMoveStatus.Conflict,
-                Error: "Several news organisations have this name. Pick the organisation by id"));
-        }
-
-        if (matches.Count == 1)
-        {
-            var match = matches[0];
-            if (request.CreateOrganisation)
-            {
-                logger.LogInformation(
-                    "{method}: News organisation '{name}' already exists ('{organisationId}'); the episodes join it and the publisher is not applied.",
-                    nameof(ResolveOrganisation), match.Name, match.Id);
-            }
-
-            return match.Removed == true
-                ? (null, false, BadRequest("A removed news organisation cannot take reports"))
-                : (match, false, null);
-        }
-
-        if (!request.CreateOrganisation)
-        {
-            return (null, false, NotFound("No news organisation has this name"));
-        }
-
-        // Only a name no organisation holds reaches here (an existing one joined above, so a resume is unaffected).
-        // A name that is a live news/{name} redirect source would send the new organisation's URLs elsewhere (#1787):
-        // refuse before a file key is allocated or anything is saved.
-        var redirectCheck = await nameRedirectGuard.Check(CatalogueRedirectKind.NewsOrganisation, name);
-        if (!redirectCheck.IsClear)
-        {
-            return (null, false, new EpisodeNewsMoveResult(
-                EpisodeNewsMoveStatus.Conflict,
-                Error: redirectCheck.Message)
-            {
-                Retryable = redirectCheck.Outcome == CatalogueNameRedirectOutcome.Unavailable,
-                RedirectKey = redirectCheck.RedirectKey,
-                RedirectTarget = redirectCheck.RedirectTarget
-            });
-        }
-
         var organisationId = Guid.NewGuid();
         var organisation = new NewsOrganisation(name)
         {
@@ -617,9 +450,6 @@ public class EpisodeNewsMoveService(
         new(EpisodeNewsMoveStatus.Failed, organisation.Id, organisation.Name.Trim(), created, [], alreadyMoved, [], [],
             Error: "The move did not finish. The source episodes were kept; re-send to resume",
             FailureIndexing: indexing);
-
-    private static EpisodeNewsMoveResult NotFound(string error) =>
-        new(EpisodeNewsMoveStatus.NotFound, Error: error);
 
     private static EpisodeNewsMoveResult BadRequest(string error) =>
         new(EpisodeNewsMoveStatus.BadRequest, Error: error);

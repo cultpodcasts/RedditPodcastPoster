@@ -3,6 +3,7 @@ using Api.Extensions;
 using Api.Models;
 using Api.Resolvers;
 using Api.Services;
+using Api.Services.Catalogue;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Bluesky.Managers;
 using RedditPodcastPoster.Bluesky.Models;
@@ -218,6 +219,7 @@ public class EpisodeUpdateService(
             ? new PodcastEpisode(podcast, SnapshotForRemoval(episode))
             : null;
 
+        var before = EditSnapshot.Of(episode);
         var changeState = episodeChangeApplier.Apply(episode, request);
 
         var indexingContext = new IndexingContext();
@@ -234,6 +236,7 @@ public class EpisodeUpdateService(
                 indexingContext);
         }
 
+        var fieldsUnchanged = before == EditSnapshot.Of(episode);
         var outcome = new EpisodeUpdateOutcome();
         if (etag is null)
         {
@@ -257,6 +260,8 @@ public class EpisodeUpdateService(
                 }
             }
         }
+
+        outcome.RecordUnchanged(fieldsUnchanged);
 
         // Reddit.NET live un-post / flair sync is retired. Cosmos `posted` is already
         // applied via EpisodeChangeApplier; title/comment constructors remain for Devvit.

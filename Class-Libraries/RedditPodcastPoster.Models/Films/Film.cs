@@ -45,6 +45,21 @@ public sealed class Film : Publisher, IPlayable, ICatalogueYouTubeItem, IPromota
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? Created { get; set; }
 
+    /// <summary>
+    /// The history of changes (#1937). Empty until a writer exists, omitted from the document while null, and never
+    /// published.
+    /// </summary>
+    [JsonPropertyName("auditLog")]
+    [JsonPropertyOrder(900)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AuditRecord>? AuditLog { get; set; }
+
+    [JsonIgnore]
+    public AuditCarry? MovedFrom { get; private set; }
+
+    /// <summary>A method rather than a setter, so no mapper or test fixture fills it in by itself.</summary>
+    public void SetMovedFrom(AuditCarry? carry) => MovedFrom = carry;
+
     private CatalogueRelease? _release;
 
     [JsonPropertyName("release")]

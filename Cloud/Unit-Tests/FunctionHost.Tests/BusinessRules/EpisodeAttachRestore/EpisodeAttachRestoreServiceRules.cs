@@ -370,6 +370,20 @@ public class EpisodeAttachRestoreServiceRules
     }
 
     [Fact(DisplayName =
+        "Undoing an attach restores the row, not saves it, so the row's audit log comes back with it (#2194).")]
+    public async Task undo_restores_the_row_with_its_history()
+    {
+        // Arrange
+        var s = Attached(EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.Episode);
+
+        // Act
+        await Restore(s, EpisodeAttachKind.YouTubeAlternate, EpisodeAttachTargetKind.Episode);
+
+        // Assert
+        _episodes.RestoredIds.Should().Equal(s.Row.Id);
+    }
+
+    [Fact(DisplayName =
         "Undoing an attach leaves every other additionalYouTube entry, service link and subject on the target untouched, and reports the merged service links instead of reverting them (RPP #1876).")]
     public async Task undoing_leaves_the_rest_of_the_target_untouched_and_reports_merged_links()
     {

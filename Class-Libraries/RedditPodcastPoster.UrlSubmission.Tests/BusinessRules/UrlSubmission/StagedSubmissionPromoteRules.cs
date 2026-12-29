@@ -105,6 +105,82 @@ public class StagedSubmissionPromoteRules
         _submitCalls.Should().ContainSingle().Which.PlanOnly.Should().BeTrue();
     }
 
+    private Task<PromotePreview> Preview(Uri url) =>
+        Sut().PreviewPromoted(url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+    [Fact(DisplayName =
+        "when a new link is previewed, then it is reported as a new item and nothing is claimed or saved, because a preview only looks")]
+    public async Task preview_of_a_new_link_writes_nothing()
+    {
+        // Arrange
+        _planned = NewItem();
+
+        // Act
+        var preview = await Preview(Url);
+
+        // Assert
+        preview.Outcome.Should().Be(PromotePreviewOutcome.NewItem);
+        preview.Readable.Should().BeTrue();
+        preview.Title.Should().NotBeNullOrWhiteSpace();
+        _saved.Should().BeEmpty();
+        _submitCalls.Should().OnlyContain(x => x.PlanOnly);
+        _mocker.GetMock<IStagedSubmissionClaimStore>().VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName =
+        "when a link is previewed, then lookups are told to save nothing and the plan is marked a preview, so nothing is healed or claimed")]
+    public async Task preview_asks_for_a_look_only_lookup_and_plan()
+    {
+        // Arrange
+        _planned = NewItem();
+
+        // Act
+        await Preview(Url);
+
+        // Assert
+        _mocker.GetMock<IEpisodeUrlRouter>()
+            .Verify(x => x.RouteByOwner(Url, It.Is<IndexingContext>(c => c.SaveNothing)), Times.Once);
+        _submitCalls.Should().OnlyContain(x => x.Preview && x.PlanOnly);
+    }
+
+    [Fact(DisplayName =
+        "when a previewed link is stored and a submit would enrich it, then the preview names the stored item and says a direct submit would add the link")]
+    public async Task preview_of_a_stored_link_names_the_item()
+    {
+        // Arrange
+        var episode = _fixture.Create<Episode>();
+        _matchingEpisode = episode;
+        _planned = new SubmitResult(SubmitResultState.Enriched, SubmitResultState.None, Episode: episode);
+
+        // Act
+        var preview = await Preview(Url);
+
+        // Assert
+        preview.Outcome.Should().Be(PromotePreviewOutcome.AlreadyInCatalogue);
+        preview.Existing!.Id.Should().Be(episode.Id);
+        preview.Title.Should().Be(episode.Title);
+        preview.SubmitWouldAddLink.Should().BeTrue();
+        _saved.Should().BeEmpty();
+        _submitCalls.Should().OnlyContain(x => x.PlanOnly);
+    }
+
+    [Fact(DisplayName = "when a previewed link cannot be looked at, then the preview says it cannot be read instead of failing")]
+    public async Task preview_of_an_unreadable_link_says_so()
+    {
+        // Arrange
+        GivenRoutingThrows(new InvalidOperationException(_fixture.Create<string>()));
+
+        // Act
+        var preview = await Preview(Url);
+
+        // Assert
+        preview.Outcome.Should().Be(PromotePreviewOutcome.Unknown);
+        preview.Readable.Should().BeFalse();
+        preview.Message.Should().NotBeNullOrWhiteSpace();
+        preview.Failure.Should().NotBeNull();
+        _saved.Should().BeEmpty();
+    }
+
     [Theory(DisplayName =
         "when a promoted link is already in the catalogue, even one a submit would enrich, then nothing is staged and only the plan-only submit runs, because a promote never changes the catalogue")]
     [InlineData(SubmitResultState.Enriched, SubmitResultState.None, true)]

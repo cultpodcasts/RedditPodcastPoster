@@ -38,7 +38,19 @@ public interface IEpisodeRepository : IRepository<Episode>, IFilterableRepositor
     Task<Episode?> GetMostRecentByPodcastId(Guid podcastId);
     /// <summary>Podcast episodes only; never a catalogue projection (see the interface remarks).</summary>
     Task Save(IEnumerable<Episode> episodes);
+
+    /// <summary>
+    /// Saves an episode read from a backup. Where none is stored, the backup's audit log is kept (#1937); otherwise
+    /// this is a save.
+    /// </summary>
+    Task Restore(Episode episode);
     Task Delete(Guid podcastId, Guid episodeId);
+
+    /// <summary>
+    /// Deletes the row only if it is still the version <paramref name="etag"/> was read from (#2209). False when the
+    /// row has changed, so nothing was deleted; true when it is deleted or was already gone.
+    /// </summary>
+    Task<bool> TryDelete(Guid podcastId, Guid episodeId, string etag);
 
     /// <summary>
     /// Point-deletes <paramref name="episodes"/> from <paramref name="podcastId"/>'s partition with bounded

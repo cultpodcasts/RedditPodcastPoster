@@ -34,7 +34,7 @@ public class FilmController(
         HttpRequestData req,
         string filmIdentifier,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], filmIdentifier, getFilmHandler.Handle, Unauthorised, ct);
+        HandleMcpReadRequest(req, "curate", filmIdentifier, getFilmHandler.Handle, Unauthorised, ct);
 
     // Rare fallback: App Service decodes %2F to '/' (Azure/azure-functions-host#9290; same as PodcastGetSlash).
     [Function("FilmGetSlash")]

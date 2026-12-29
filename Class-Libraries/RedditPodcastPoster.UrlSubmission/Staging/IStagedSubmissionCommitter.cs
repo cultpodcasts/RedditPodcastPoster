@@ -23,6 +23,19 @@ public interface IStagedSubmissionCommitter
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// <see cref="Commit"/> by a supervisor or admin. It alone may also commit a supervised submitter's stage-only
+    /// Discovery pick (#2253), and only as the submitter's supervisor (or an admin, or anyone's when none is recorded).
+    /// </summary>
+    Task<StagedCommitOutcome> CommitAsSupervisor(
+        Guid id,
+        string? etag,
+        StagedSubmissionDecision? decision,
+        string actorSubject,
+        bool actorIsAdmin,
+        IndexingContext indexingContext,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// A SupervisedCurator's Add: stores the chosen kind, parent and edits and moves a Staged item to
     /// AwaitingSupervisorReview. The submitter must be the supervised curator who staged it.
     /// </summary>
@@ -34,11 +47,15 @@ public interface IStagedSubmissionCommitter
         IReadOnlyList<string>? supervisorSubjects,
         CancellationToken cancellationToken = default);
 
-    /// <summary>A supervisor approves: runs the normal commit with the stored decision.</summary>
+    /// <summary>
+    /// A supervisor approves: runs the normal commit with the stored decision. Where the item records its submitter's
+    /// supervisors, only they or an admin may approve or return it.
+    /// </summary>
     Task<StagedCommitOutcome> ApproveSupervisorReview(
         Guid id,
         string? etag,
         string approverSubject,
+        bool approverIsAdmin,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default);
 
@@ -47,6 +64,7 @@ public interface IStagedSubmissionCommitter
         Guid id,
         string? etag,
         string approverSubject,
+        bool approverIsAdmin,
         string reason,
         CancellationToken cancellationToken = default);
 }

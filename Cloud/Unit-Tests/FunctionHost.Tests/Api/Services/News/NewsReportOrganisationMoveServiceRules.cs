@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Linq.Expressions;
 using System.Text.Json;
 using FluentAssertions;
@@ -182,6 +183,25 @@ public class NewsReportOrganisationMoveServiceRules
         _mocker.CreateInstance<NewsReportOrganisationMoveService>().MoveAsync(
             new NewsReportOrganisationMoveCommand(sourceId, targetId, reportIds, moveYouTubeChannels),
             CancellationToken.None);
+
+    [Fact(DisplayName =
+        "A report moved to another news organisation is pushed to D1 at once (#2132).")]
+    public async Task move_pushes_report_to_d1()
+    {
+        // Arrange
+        var source = CreateOrganisation();
+        var target = CreateOrganisation();
+        var report = SeedReport(source);
+
+        // Act
+        await Move(source, target, [report.Id]);
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == report.Id.ToString() && d.ContentKind == SearchContentKind.NewsReport)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact(DisplayName =
         "Moving named reports writes each into the target with the same id, title, services and posted state and the target's id and name, deletes only those source rows, and leaves the source's other reports where they are.")]
@@ -716,5 +736,30 @@ public class NewsReportOrganisationMoveServiceRules
         // Assert
         result.MovedYouTubeChannelIds.Should().Equal(added);
         target.AdditionalYouTubeChannels.Should().HaveCount(2);
+    }
+
+    [Fact(DisplayName =
+        "Moving a report to another news organisation takes its audit log to the new row (#2194).")]
+    public async Task organisation_move_carries_audit_log()
+    {
+        // Arrange
+        var source = CreateOrganisation();
+        var target = CreateOrganisation();
+        var report = SeedReport(source, item => item.AuditLog = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }]);
+        var earlier = StoredReports().Single().AuditLog;
+        var saved = new List<NewsReport>();
+        _mocker.GetMock<INewsReportRepository>()
+            .Setup(r => r.Save(It.IsAny<NewsReport>()))
+            .Callback<NewsReport>(saved.Add)
+            .Returns(Task.CompletedTask);
+
+        // Act
+        await Move(source, target, [report.Id]);
+
+        // Assert
+        var moved = saved.Should().ContainSingle().Subject;
+        moved.MovedFrom.Should().NotBeNull();
+        moved.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        moved.MovedFrom.FromParentId.Should().Be(source.Id);
     }
 }

@@ -26,6 +26,7 @@ public interface IStagedSubmissionBulkCommitter
     /// </summary>
     Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
         string approverSubject,
+        bool approverIsAdmin,
         IReadOnlyList<StagedBulkApproveRequestItem> items,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default);
@@ -181,6 +182,7 @@ public sealed class StagedSubmissionBulkCommitter(
 
     public async Task<IReadOnlyList<StagedBulkApproveItem>> ApproveSupervisorReviews(
         string approverSubject,
+        bool approverIsAdmin,
         IReadOnlyList<StagedBulkApproveRequestItem> items,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default)
@@ -224,7 +226,7 @@ public sealed class StagedSubmissionBulkCommitter(
             try
             {
                 var outcome = await stagedSubmissionCommitter.ApproveSupervisorReview(
-                    item.Id, item.ETag, approverSubject, indexingContext, cancellationToken);
+                    item.Id, item.ETag, approverSubject, approverIsAdmin, indexingContext, cancellationToken);
                 results.Add(new StagedBulkApproveItem(item.Id, outcome));
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)

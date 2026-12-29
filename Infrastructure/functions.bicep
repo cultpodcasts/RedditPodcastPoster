@@ -201,6 +201,17 @@ resource podcastKindTransferPoisonQueue 'Microsoft.Storage/storageAccounts/queue
   name: 'podcast-kind-transfer-poison'
 }
 
+// PodcastMergeQueueMessage.QueueName (#1921)
+resource podcastMergeQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-merge'
+}
+
+resource podcastMergePoisonQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
+  parent: storageQueueService
+  name: 'podcast-merge-poison'
+}
+
 resource eliminationTermSweepQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2022-05-01' = {
   parent: storageQueueService
   name: 'elimination-term-sweep'
@@ -357,6 +368,8 @@ var cosmosdb= {
     cosmosdb__ParentKindTransferJobsContainer: 'ParentKindTransferJobs'
     cosmosdb__IndexPreviewHandoffsContainer: 'IndexPreviewHandoffs'
     cosmosdb__BacklogConfirmJobsContainer: 'BacklogConfirmJobs'
+    cosmosdb__ParentMergeJobsContainer: 'ParentMergeJobs'
+    cosmosdb__ParentMergeBackupsContainer: 'ParentMergeBackups'
     cosmosdb__DiscoveryIdentityHoldsContainer: 'DiscoveryIdentityHolds'
     cosmosdb__StagedSubmissionsContainer: 'StagedSubmissions'
     cosmosdb__StagedSubmissionClaimsContainer: 'StagedSubmissionClaims'
@@ -540,7 +553,8 @@ var twitter= {
     twitter__AuthMode: twitterAuthMode
     twitter__OAuth2ClientId: twitterOAuth2ClientId
     twitter__OAuth2ClientSecret: twitterOAuth2ClientSecret
-    twitter__MaxPosts: 2
+    twitter__MaxPosts: 1
+    twitter__DailyBudgetDollars: '1.00'
     twitter__MaxFailures: 5
 }
 
@@ -984,6 +998,48 @@ resource dailyCapReachedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01
       ]
       customProperties: {
         category: 'DailyCapReached'
+      }
+    }
+  }
+}
+
+// X refuses every post once credits run out or the account is usage-capped, and the hourly run only logs it (#2217).
+// The alert stays fired while the refusals go on, so one email covers the episode; it resolves, and can fire again,
+// once no refusal has been logged for a while. The window spans hours in which there was nothing to post.
+resource xPostingRefusedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts) {
+  name: 'functions-x-refused-alert-${suffix}'
+  location: location
+  properties: {
+    displayName: 'X is refusing posts: out of credits or usage-capped'
+    description: 'X refused a post because credits have run out or the account is usage-capped. Nothing more is posted until X accepts posts again.'
+    enabled: true
+    scopes: [
+      logAnalyticsWorkspace.id
+    ]
+    evaluationFrequency: 'PT1H'
+    windowSize: 'PT6H'
+    severity: 2
+    autoMitigate: true
+    criteria: {
+      allOf: [
+        {
+          query: 'AppTraces | where Message startswith "X credits depleted" or tostring(Properties.Reason) startswith "X credits depleted"'
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        monitoringActionGroup.id
+      ]
+      customProperties: {
+        category: 'XPostingRefused'
       }
     }
   }

@@ -13,6 +13,16 @@ namespace RedditPodcastPoster.Catalogue.Podcasts;
 public class PodcastFactory(
     IFileKeyAllocator fileKeyAllocator) : IPodcastFactory
 {
+    public Podcast Draft(string podcastName)
+    {
+        if (string.IsNullOrWhiteSpace(podcastName))
+        {
+            throw new ArgumentNullException(nameof(podcastName));
+        }
+
+        return new Podcast { Id = Guid.NewGuid(), Name = podcastName.Trim() };
+    }
+
     public async Task<Podcast> Create(string podcastName)
     {
         if (string.IsNullOrWhiteSpace(podcastName))

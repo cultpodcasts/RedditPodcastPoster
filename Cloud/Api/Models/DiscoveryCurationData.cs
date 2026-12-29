@@ -15,14 +15,17 @@ public record DiscoveryPodcastInfo(
     bool IsVisible,
     int VisibleEpisodes,
     string? Kind = null,
-    string? DescriptionRegex = null);
+    string? DescriptionRegex = null,
+    string? DefaultSubject = null,
+    string? Language = null);
 
 public record DiscoveryCurationData(
     IEnumerable<Guid> Ids,
     IReadOnlyList<DiscoveryResult> Results,
     IReadOnlyDictionary<Guid, DiscoveryPodcastInfo> Podcasts,
     int HiddenCount,
-    IReadOnlyList<DiscoveryAwaitingReview> AwaitingReview);
+    IReadOnlyList<DiscoveryAwaitingReview> AwaitingReview,
+    IReadOnlyDictionary<Guid, Guid>? ReportIdsByResultId = null);
 
 /// <summary>A report held by a supervised curator's submission; not curatable until a supervisor applies it.</summary>
 public record DiscoveryAwaitingReview(Guid DocumentId, DateTime DiscoveryBegan, int ResultCount);

@@ -137,8 +137,8 @@ public class StagedSubmissionCommitterRules
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var approve = await sut.ApproveSupervisorReview(_document.Id, _etag, _subject, new IndexingContext());
-        var returned = await sut.ReturnSupervisorReview(_document.Id, _etag, _subject, "reason");
+        var approve = await sut.ApproveSupervisorReview(_document.Id, _etag, _subject, false, new IndexingContext());
+        var returned = await sut.ReturnSupervisorReview(_document.Id, _etag, _subject, false, "reason");
 
         // Assert
         approve.Outcome.Should().Be(StagedCommitOutcomeKind.Disabled);
@@ -710,11 +710,41 @@ public class StagedSubmissionCommitterRules
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, _fixture.Create<string>(), new IndexingContext());
+        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, _fixture.Create<string>(), false, new IndexingContext());
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotPermitted);
         _writeCalls.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "an admin may approve an item whoever its recorded supervisors are")]
+    public async Task AdminMayApproveOutsideList()
+    {
+        // Arrange
+        _document = AwaitingReview(supervisors: [_fixture.Create<string>()]);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, _fixture.Create<string>(), true, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+    }
+
+    [Theory(DisplayName = "an item naming supervisors may be returned by one not named only if they are an admin")]
+    [InlineData(true, StagedCommitOutcomeKind.Returned)]
+    [InlineData(false, StagedCommitOutcomeKind.NotPermitted)]
+    public async Task ReturnOutsideListNeedsAdmin(bool isAdmin, StagedCommitOutcomeKind expected)
+    {
+        // Arrange
+        _document = AwaitingReview(supervisors: [_fixture.Create<string>()]);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.ReturnSupervisorReview(_document.Id, null, _fixture.Create<string>(), isAdmin, "Wrong parent");
+
+        // Assert
+        outcome.Outcome.Should().Be(expected);
     }
 
     [Fact(DisplayName = "an approved item runs the normal commit with the decision the supervised curator stored")]
@@ -726,7 +756,7 @@ public class StagedSubmissionCommitterRules
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, supervisor, new IndexingContext());
+        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, supervisor, false, new IndexingContext());
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
@@ -743,7 +773,7 @@ public class StagedSubmissionCommitterRules
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var outcome = await sut.ReturnSupervisorReview(_document.Id, null, supervisor, "Wrong parent");
+        var outcome = await sut.ReturnSupervisorReview(_document.Id, null, supervisor, false, "Wrong parent");
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Returned);
@@ -763,7 +793,7 @@ public class StagedSubmissionCommitterRules
         var before = DateTime.UtcNow;
 
         // Act
-        await sut.ReturnSupervisorReview(_document.Id, null, supervisor, "  Wrong parent  ");
+        await sut.ReturnSupervisorReview(_document.Id, null, supervisor, false, "  Wrong parent  ");
 
         // Assert
         var entry = _document.Returns.Should().ContainSingle().Subject;
@@ -781,7 +811,7 @@ public class StagedSubmissionCommitterRules
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var outcome = await sut.ReturnSupervisorReview(_document.Id, null, _fixture.Create<string>(), "  ");
+        var outcome = await sut.ReturnSupervisorReview(_document.Id, null, _fixture.Create<string>(), false, "  ");
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.ReasonRequired);
@@ -796,7 +826,7 @@ public class StagedSubmissionCommitterRules
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, _fixture.Create<string>(), new IndexingContext());
+        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, _fixture.Create<string>(), false, new IndexingContext());
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotStaged);
@@ -820,6 +850,49 @@ public class StagedSubmissionCommitterRules
         _document.State.Should().Be(StagedSubmissionState.Staged);
     }
 
+    [Theory(DisplayName = "a supervised submitter's stage-only Discovery pick is committed directly by their supervisor, or by an admin")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StageOnlyPickIsCommittedByItsSupervisor(bool isAdmin)
+    {
+        // Arrange
+        var supervisor = _fixture.Create<string>();
+        _document = Staged(supervised: true);
+        _document.SupervisorCreates = true;
+        _document.Submitter.SupervisorSubjects = [supervisor];
+        var actor = isAdmin ? _fixture.Create<string>() : supervisor;
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.CommitAsSupervisor(_document.Id, null, PodcastEpisode(), actor, isAdmin, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Committed);
+    }
+
+    [Theory(DisplayName = "a stage-only Discovery pick is not committed by someone else's supervisor or an ordinary commit, and a supervised item without the marker still needs an approval")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task StageOnlyPickKeepsTheSupervisorLimit(bool supervisorCreates, bool ordinaryCommit)
+    {
+        // Arrange
+        _document = Staged(supervised: true);
+        _document.SupervisorCreates = supervisorCreates ? true : null;
+        _document.Submitter.SupervisorSubjects = [_fixture.Create<string>()];
+        var actor = supervisorCreates ? _fixture.Create<string>() : _document.Submitter.SupervisorSubjects[0];
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = ordinaryCommit
+            ? await sut.Commit(_document.Id, null, PodcastEpisode(), actor, new IndexingContext())
+            : await sut.CommitAsSupervisor(_document.Id, null, PodcastEpisode(), actor, false, new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.NotPermitted);
+        _writeCalls.Should().Be(0);
+    }
+
     [Fact(DisplayName = "a refused approval of a supervised submission returns it to AwaitingSupervisorReview with its decision, so the supervisor gate holds")]
     public async Task RefusedApprovalKeepsSupervisorGate()
     {
@@ -830,7 +903,7 @@ public class StagedSubmissionCommitterRules
         var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
 
         // Act
-        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, supervisor, new IndexingContext());
+        var outcome = await sut.ApproveSupervisorReview(_document.Id, null, supervisor, false, new IndexingContext());
 
         // Assert
         outcome.Outcome.Should().Be(StagedCommitOutcomeKind.Rejected);

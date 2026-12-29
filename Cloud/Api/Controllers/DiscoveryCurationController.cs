@@ -22,11 +22,12 @@ public class DiscoveryCurationController(
     IGetDiscoveryIdentityHoldsHandler getDiscoveryIdentityHoldsHandler,
     IPostDiscoveryIdentityHoldResolveHandler postDiscoveryIdentityHoldResolveHandler,
     IPostDiscoveryIdentityHoldDismissHandler postDiscoveryIdentityHoldDismissHandler,
+    IGetDiscoveryFilmCandidatesHandler getDiscoveryFilmCandidatesHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<DiscoveryCurationController> logger,
     IOptions<HostingOptions> hostingOptions,
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
-    : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
+    : SupervisedDiscoveryHttpFunction(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
     protected override LogLevel RequestLineLevel => LogLevel.Debug;
 
@@ -38,7 +39,7 @@ public class DiscoveryCurationController(
         HttpRequestData req,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleRequest(
+        HandleSupervisedDiscoveryRequest(
             req,
             ["curate"],
             getDiscoveryCurationHandler.Handle,
@@ -52,11 +53,12 @@ public class DiscoveryCurationController(
         FunctionContext _,
         [FromBody] Dtos.DiscoverySubmitRequest discoverySubmitRequest,
         CancellationToken ct) =>
-        HandleRequest(
+        HandleSupervisedDiscoveryRequest(
             req,
             [DiscoveryPermissions.Curate, DiscoveryPermissions.CurateSupervised],
             discoverySubmitRequest.ToModel(),
             postDiscoveryCurationHandler.Handle,
+            postDiscoveryCurationHandler.HandleFromMcpSignIn,
             Unauthorised,
             ct);
 
@@ -86,6 +88,25 @@ public class DiscoveryCurationController(
             ["curate"],
             resultId,
             postDiscoveryChannelBanHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>
+    /// Existing films ranked for one discovery result (#2058). Query: <c>q</c> (text, or a film, IMDb or TMDB id;
+    /// blank uses the result's title) and <c>limit</c> (default 10, at most 200).
+    /// </summary>
+    [Function("DiscoveryCurationFilmCandidates")]
+    public Task<HttpResponseData> FilmCandidates(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get",
+            Route = "DiscoveryCuration/{resultId:guid}/film-candidates")]
+        HttpRequestData req,
+        Guid resultId,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate"],
+            new DiscoveryFilmCandidatesQuery(resultId),
+            getDiscoveryFilmCandidatesHandler.Handle,
             Unauthorised,
             ct);
 

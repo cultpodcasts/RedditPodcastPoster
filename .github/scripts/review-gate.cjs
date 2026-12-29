@@ -54,6 +54,11 @@
 // Comment and review bodies are only matched against the regexes here; they are never passed to
 // a shell or a workflow expression. This is a process interlock, not a security boundary: every
 // agent and Jon post as the same OWNER account.
+// CLAUDE REVIEWS (cultpodcasts/RedditPodcastPoster#2158): when a trusted account has posted
+// "Claude review started on head <sha>", the PR stays red until a later "Claude review complete
+// on head <sha>", and then until the verdict that counts is no older than that completion.
+// Without those lines nothing changes.
+//
 // REVIEW THREADS (cultpodcasts/RedditPodcastPoster#2091): a head that passes all of the above is
 // still red unless EVERY review thread on the PR (outdated ones included) has at least one later
 // comment from a trusted account and is resolved. With no threads at all, the verdict that counts must also carry, on its
@@ -82,6 +87,13 @@ const LOOSE_ACCEPT_RE = /\bAcceptable to merge on head\s+([0-9a-f]{40})(?![0-9a-
 const CHANGES_RE = /\bChanges requested on head\s+([0-9a-f]{40})(?![0-9a-f])/gi;
 // Same shape as ACCEPT_RE: its own line.
 const NO_FINDINGS_RE = /^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,3}[.)][ \t]+)?[*_]{0,3}[ \t]*No findings on head[ \t]+([0-9a-f]{40})[*_]{0,3}[ \t]*[.!]?[ \t]*$/gim;
+// Claude taking part in a review (#2158). Own line, same prefix rules as NO_FINDINGS_RE.
+const claudeLine = (phase) => new RegExp('^[ \\t]*(?:#{1,6}[ \\t]+|[-*+][ \\t]+|\\d{1,3}[.)][ \\t]+)?[*_]{0,3}[ \\t]*Claude review '
+  + phase + ' on head[ \\t]+([0-9a-f]{40})[*_]{0,3}[ \\t]*[.!]?[ \\t]*$', 'gim');
+const CLAUDE_STARTED_RE = claudeLine('started');
+const CLAUDE_COMPLETE_RE = claudeLine('complete');
+// Used only on a body that is not safely renderable: a start still holds the PR (fails safe).
+const LOOSE_CLAUDE_STARTED_RE = /\bClaude review started on head\s+[0-9a-f]{40}(?![0-9a-f])/i;
 const THREADS_PER_PAGE = 100;
 const MAX_THREAD_PAGES = 10;
 // Characters of rendered review text (verdict phrase, whitespace and markdown punctuation
@@ -205,7 +217,8 @@ function decodeEntities(text) {
 
 // Does the rendered text, besides the verdict phrase, look like a review rather than a stamp?
 function substantiveLength(rendered) {
-  const text = decodeEntities(rendered.replace(ACCEPT_RE, '').replace(CHANGES_RE, '').replace(NO_FINDINGS_RE, ''))
+  const text = decodeEntities(rendered.replace(ACCEPT_RE, '').replace(CHANGES_RE, '').replace(NO_FINDINGS_RE, '')
+    .replace(CLAUDE_STARTED_RE, '').replace(CLAUDE_COMPLETE_RE, ''))
     .replace(/https?:\/\/\S+/gi, ' ');
   const words = text.match(/[\p{L}\p{N}]+/gu) || [];
   const distinct = new Set(words.filter((w) => /^\p{L}{3,}$/u.test(w)).map((w) => w.toLowerCase()));
@@ -231,6 +244,8 @@ const isTrusted = (association) => TRUSTED_ASSOCIATIONS.has(String(association |
 //   thin         shas with a visible "Acceptable to merge on head" whose body lacks review text
 //   bareApprove  head shas of APPROVED reviews that carry no visible acceptable verdict
 function analyze(entries) {
+  // Positions (in conversation order) of the latest Claude start and completion, -1 when none.
+  const claude = { startedAt: -1, completedAt: -1 };
   const trusted = (entries || [])
     .filter((e) => isTrusted(e.association))
     .map((e, i) => ({ ...e, i, t: Date.parse(e.at) || 0 }))
@@ -240,7 +255,7 @@ function analyze(entries) {
   const thin = new Set();
   const bareApprove = new Set();
   const unsafe = new Set();
-  for (const e of trusted) {
+  for (const [order, e] of trusted.entries()) {
     const body = typeof e.body === 'string' ? e.body : '';
     const found = new Map();
     // changes-requested beats acceptable for the same SHA inside one body.
@@ -257,7 +272,11 @@ function analyze(entries) {
       const loose = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
       for (const m of loose.matchAll(LOOSE_ACCEPT_RE)) unsafe.add(m[1].toLowerCase());
       for (const m of loose.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
+      if (LOOSE_CLAUDE_STARTED_RE.test(loose)) claude.startedAt = order;
     }
+    // A body with both lines is a finished round: the completion is read at the same position.
+    if (rendered.match(CLAUDE_STARTED_RE)) claude.startedAt = order;
+    if (rendered.match(CLAUDE_COMPLETE_RE)) claude.completedAt = order;
     for (const m of rendered.matchAll(CHANGES_RE)) note(m[1].toLowerCase(), 'changes-requested');
     const substantive = substantiveLength(rendered) >= MIN_REVIEW_CHARS;
     for (const m of rendered.matchAll(ACCEPT_RE)) {
@@ -272,10 +291,10 @@ function analyze(entries) {
     }
     const noFindings = new Set([...rendered.matchAll(NO_FINDINGS_RE)].map((m) => m[1].toLowerCase()));
     for (const [sha, verdict] of found) {
-      bySha.set(sha, { verdict, fromReview: e.kind === 'review', noFindings: noFindings.has(sha) });
+      bySha.set(sha, { verdict, fromReview: e.kind === 'review', noFindings: noFindings.has(sha), order });
     }
   }
-  return { bySha, hiddenOnly, thin, bareApprove, unsafe };
+  return { bySha, hiddenOnly, thin, bareApprove, unsafe, claude };
 }
 
 // Latest trusted verdict for headSha: { verdict: 'acceptable' | 'changes-requested' | null,
@@ -290,6 +309,8 @@ function latestVerdict(entries, headSha) {
     verdict: hit ? hit.verdict : null,
     fromReview: hit ? hit.fromReview : false,
     noFindings: hit ? hit.noFindings : false,
+    order: hit ? hit.order : -1,
+    claude: a.claude,
     staleMarker: others,
     hiddenOnly: a.hiddenOnly.has(sha),
     thin: a.thin.has(sha),
@@ -323,6 +344,19 @@ function threadGate(result, { threads, noFindings, short }) {
   if (threads.unresolved > 0) return fail(`${many(threads.unresolved)} ${threads.unresolved === 1 ? 'is' : 'are'} not resolved`);
   if (threads.total === 0 && !noFindings) {
     return fail(`No review threads on ${short}: the verdict needs its own line "No findings on head <full sha>"`);
+  }
+  return result;
+}
+
+// Applied only to a result that would otherwise pass. Without Claude lines it changes nothing.
+function claudeGate(result, { claude, verdictOrder, short }) {
+  if (result.state !== 'success') return result;
+  const fail = (description) => ({ state: 'failure', description: truncate(description) });
+  if (claude.startedAt > claude.completedAt) {
+    return fail(`Claude review in progress: awaiting "Claude review complete on head <sha>" (${short})`);
+  }
+  if (claude.completedAt > verdictOrder) {
+    return fail(`Verdict for ${short} predates the Claude review; post a new one`);
   }
   return result;
 }
@@ -363,8 +397,9 @@ function evaluate({ labels, headSha, entries, pushed, carry, threads }) {
   const short = String(headSha || '').slice(0, 7);
   // The verdict that counts is the head's own, or the anchor's when it is carried.
   const verdictSha = carry && carry.ok ? carry.anchor : headSha;
-  const { noFindings } = latestVerdict(entries, verdictSha);
-  return threadGate(evaluateVerdict({ labels, headSha, entries, pushed, carry }), { threads, noFindings, short });
+  const { noFindings, order, claude } = latestVerdict(entries, verdictSha);
+  const verdict = claudeGate(evaluateVerdict({ labels, headSha, entries, pushed, carry }), { claude, verdictOrder: order, short });
+  return threadGate(verdict, { threads, noFindings, short });
 }
 
 function evaluateVerdict({ labels, headSha, entries, pushed, carry }) {
@@ -665,4 +700,5 @@ module.exports = {
   stripQuotedAndFenced, renderedText, parseMarkers, analyze, latestVerdict, latestVerdictsBySha,
   headVerdict, evaluate, commentEntries, reviewEntries, shouldRemoveLabel, resolveCarry,
   prNumberFromContext, run, sweep, threadGate, readThreads, NO_FINDINGS_RE, MAX_THREAD_PAGES,
+  claudeGate, CLAUDE_STARTED_RE, CLAUDE_COMPLETE_RE,
 };

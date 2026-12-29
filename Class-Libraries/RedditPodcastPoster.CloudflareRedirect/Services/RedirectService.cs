@@ -16,14 +16,20 @@ public class RedirectService(
 
     public async Task<bool> CreatePodcastRedirect(PodcastRedirect podcastRedirect)
     {
-        if (await IsSafe(podcastRedirect))
+        if (await IsPodcastRedirectSafe(podcastRedirect))
         {
             var record = new KVRecord()
             {
                 Key = podcastRedirect.OldPodcastName,
                 Value = podcastRedirect.NewPodcastName
             };
-            await kVClient.Write(record, _redirectOptions.KVRedirectNamespaceId);
+            var result = await kVClient.Write(record, _redirectOptions.KVRedirectNamespaceId);
+            if (!result.Success)
+            {
+                throw new InvalidOperationException(
+                    $"Failed to write podcast-redirect '{podcastRedirect.OldPodcastName}'.");
+            }
+
             return true;
         }
         else
@@ -32,6 +38,18 @@ public class RedirectService(
                 "Unable to create podcast-redirect. Redirect considered unsafe. '{PodcastRedirectOldPodcastName}' -> '{PodcastRedirectNewPodcastName}'.", podcastRedirect.OldPodcastName, podcastRedirect.NewPodcastName);
         }
         return false;
+    }
+
+    public async Task<bool> RemovePodcastRedirect(PodcastRedirect podcastRedirect)
+    {
+        var value = await kVClient.Read(podcastRedirect.OldPodcastName, _redirectOptions.KVRedirectNamespaceId);
+        if (!string.Equals(value, podcastRedirect.NewPodcastName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var result = await kVClient.Delete(podcastRedirect.OldPodcastName, _redirectOptions.KVRedirectNamespaceId);
+        return result.Success;
     }
 
     public async Task<bool> CreateCatalogueRedirect(CatalogueRedirect redirect)
@@ -153,7 +171,7 @@ public class RedirectService(
         return stale.Select(record => record.Key).ToList();
     }
 
-    private async Task<bool> IsSafe(PodcastRedirect podcastRedirect)
+    public async Task<bool> IsPodcastRedirectSafe(PodcastRedirect podcastRedirect)
     {
         var allRedirects = await GetAllPodcastRedirects();
         var newLower = podcastRedirect.NewPodcastName.ToLowerInvariant();

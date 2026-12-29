@@ -28,7 +28,7 @@ public class LogAnalyticsVolumeRules
     public async Task the_authorization_header_line_is_debug()
     {
         // Arrange
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         var logger = _mocker.GetMock<ILogger<ClientPrincipalFactory>>();
         var lines = Capture(logger.As<ILogger>());
         var (request, _) = HttpTestHelpers.CreateRequestResponse("GET");
@@ -100,18 +100,18 @@ public class LogAnalyticsVolumeRules
         level.Should().Be(expected);
     }
 
-    [Fact(DisplayName =
-        "The temporary Cosmos diagnostics export is off in the template unless someone turns it on (#2115).")]
-    public void cosmos_diagnostics_export_is_off()
+    [Fact(DisplayName = "No deployment template exports the Cosmos DB account's requests to Log Analytics (#2198).")]
+    public void cosmos_requests_are_not_exported()
     {
         // Arrange
-        var bicep = ReadRepoFile("Infrastructure", "cosmos-db-diagnostics.bicep");
+        var templates = Directory.GetFiles(RepoPath("Infrastructure"), "*.bicep", SearchOption.AllDirectories);
 
         // Act
-        var offByDefault = bicep.Contains("param enableDiagnostics bool = false");
+        var exporting = templates.Where(x => File.ReadAllText(x).Contains("DataPlaneRequests")).ToArray();
 
         // Assert
-        offByDefault.Should().BeTrue();
+        templates.Should().NotBeEmpty();
+        exporting.Should().BeEmpty();
     }
 
     [Theory(DisplayName =
@@ -192,7 +192,9 @@ public class LogAnalyticsVolumeRules
         return lines;
     }
 
-    private static string ReadRepoFile(params string[] path)
+    private static string ReadRepoFile(params string[] path) => File.ReadAllText(RepoPath(path));
+
+    private static string RepoPath(params string[] path)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory != null && !File.Exists(Path.Combine(directory.FullName, "RedditPodcastPoster.slnx")))
@@ -201,6 +203,6 @@ public class LogAnalyticsVolumeRules
         }
 
         var root = directory?.FullName ?? throw new InvalidOperationException("RedditPodcastPoster.slnx not found.");
-        return File.ReadAllText(Path.Combine([root, .. path]));
+        return Path.Combine([root, .. path]);
     }
 }

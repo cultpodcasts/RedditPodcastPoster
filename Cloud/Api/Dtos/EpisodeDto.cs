@@ -224,6 +224,15 @@ public class EpisodeDto : IPlayableKindDto, IPlayableGuestFieldsDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ImageRemoved { get; set; }
 
+    /// <summary>
+    /// True when a curator answered that this episode stays a podcast episode (#2195). Omitted otherwise. Set and
+    /// cleared by the keep-as-podcast routes, not by this field.
+    /// </summary>
+    [JsonPropertyName("keepAsPodcast")]
+    [JsonPropertyOrder(253)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? KeepAsPodcast { get; set; }
+
     /// <summary>Resolved people for <see cref="Guests"/> (curator edit).</summary>
     [JsonPropertyName("guestPeople")]
     [JsonPropertyOrder(270)]

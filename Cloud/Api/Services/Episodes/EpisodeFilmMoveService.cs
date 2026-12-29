@@ -44,7 +44,7 @@ namespace Api.Services.Episodes;
 /// With <c>filmId</c> in the request the episode is merged into that existing film instead (RPP #1522, see
 /// <see cref="MergeIntoFilmAsync"/>).
 /// </summary>
-public class EpisodeFilmMoveService(
+public partial class EpisodeFilmMoveService(
     IPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     IFilmRepository filmRepository,
@@ -128,6 +128,7 @@ public class EpisodeFilmMoveService(
                 // from ids (clients first) so search/Watch keep every platform after the move.
                 await episodeServiceMaterialiser.MaterialiseAsync(podcast, episode, cancellationToken);
                 film = CatalogueParentKindMapper.ToFilm(podcast, episode);
+                PlayableAuditCarry.Carry(episode, film);
                 film.Name = name;
                 film.FileKey = await fileKeyAllocator.Allocate(FileKeyKind.Film, name, film.Id);
                 // ToFilm copies publisher fields from the podcast, including Removed. Here the (active) episode is the

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
+using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.TvShows;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
@@ -186,6 +187,11 @@ public class Processor(
                 if (renames.TryGetValue(episode.Id, out var renamed))
                 {
                     episode.Title = renamed;
+                }
+
+                if (oldShowId != target.Id)
+                {
+                    PlayableAuditCarry.Carry(episode, episode);
                 }
 
                 episode.SetTvShowProperties(target);

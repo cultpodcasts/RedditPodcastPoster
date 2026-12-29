@@ -42,6 +42,15 @@ moves. A name with no organisation and no `createOrganisation` is a 404, so a ty
 `createOrganisation` with a name one organisation already has joins it and does **not** change its publisher
 (`createdOrganisation: false`).
 
+## Look-only preview
+
+`POST episode/{podcastId}/{episodeId}/news/preview` takes the same body as the move, needs `curate` or `read:mcp`, shares
+the move's read-only checks and writes nothing (cultpodcasts/Api#501). It answers 200 with `wouldBeAccepted`, the target
+(or `wouldCreateOrganisation`), the episode's current values and `warnings`; 400 for an invalid body.
+There is no separate organisation create route: an organisation is created by the move (`createOrganisation`).
+`POST newsshow/preview` does the same for `POST newsshow`; it takes no indexing lease, so it does not predict the
+"being indexed" refusal.
+
 ## A created organisation
 
 - A new id (`Guid.NewGuid()`), never the podcast id.

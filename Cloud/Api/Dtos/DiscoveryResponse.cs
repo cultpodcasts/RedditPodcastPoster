@@ -24,6 +24,15 @@ public class DiscoveryResponse
         [JsonPropertyOrder(10)]
         public Guid Id { get; set; } = Guid.NewGuid();
 
+        /// <summary>
+        /// The report (one of <see cref="Ids"/>) that holds this card. Omitted where the card is already listed under
+        /// its report, as on a held submission.
+        /// </summary>
+        [JsonPropertyName("reportId")]
+        [JsonPropertyOrder(15)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Guid? ReportId { get; set; }
+
         [JsonPropertyName("episodeName")]
         [JsonPropertyOrder(20)]
         public string? EpisodeName { get; set; }
@@ -72,6 +81,12 @@ public class DiscoveryResponse
         [JsonPropertyOrder(86)]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IEnumerable<DiscoverySubjectSuggestionDto>? SubjectSuggestions { get; set; }
+
+        /// <summary>The submitter's notes, on a held submission only; separate from supervisor comments.</summary>
+        [JsonPropertyName("submitter")]
+        [JsonPropertyOrder(87)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public RedditPodcastPoster.Models.Discovery.DiscoverySubmitterItem? Submitter { get; set; }
 
         [JsonPropertyName("youTubeViews")]
         [JsonPropertyOrder(90)]
@@ -130,6 +145,12 @@ public class DiscoveryResponse
         [JsonPropertyOrder(170)]
         public bool AutoHidden { get; set; }
 
+        /// <summary>A supervised submitter picked the card but it was not staged (#2253). Omitted otherwise.</summary>
+        [JsonPropertyName("needsCurator")]
+        [JsonPropertyOrder(175)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? NeedsCurator { get; set; }
+
         public enum DiscoverService
         {
             Spotify = 1,
@@ -159,6 +180,14 @@ public class DiscoveryResponse
             [JsonPropertyName("kind")]
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public string? Kind { get; set; }
+
+            [JsonPropertyName("defaultSubject")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string? DefaultSubject { get; set; }
+
+            [JsonPropertyName("language")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string? Language { get; set; }
         }
     }
 }

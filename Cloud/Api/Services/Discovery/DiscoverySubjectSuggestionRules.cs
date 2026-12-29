@@ -10,7 +10,7 @@ namespace Api.Services.Discovery;
 public static class DiscoverySubjectSuggestionRules
 {
     public const int MaxSuggestionsPerSubmission = 100;
-    public const int MaxSuggestionsPerResult = 10;
+    public const int MaxSuggestionsPerResult = 15;
     public const int MaxSubjectLength = 200;
     public const int MaxReasonLength = 1000;
     public const int MaxMatchedTerms = 20;

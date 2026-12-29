@@ -62,6 +62,7 @@ public class EpisodeDtoMapper(
             Tweeted = episode.Tweeted,
             BlueskyPosted = episode.BlueskyPosted,
             Ignored = episode.Ignored,
+            KeepAsPodcast = episode.KeepAsPodcast ? true : null,
             Release = episode.ReleaseUtc ,
             Removed = episode.IsRemoved(),
             ApprovalStatus = episode.ApprovalStatus.ToDto(),

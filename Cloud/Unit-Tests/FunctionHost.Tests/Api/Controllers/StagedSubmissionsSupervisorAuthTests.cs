@@ -30,7 +30,7 @@ public class StagedSubmissionsSupervisorAuthTests
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(
             NullLogger<StagedSubmissionsController>.Instance);
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.Use(Options.Create(new SubmitStagingOptions { Enabled = enabled }));
         _mocker.Use(Options.Create(new IndexerOptions { ReleasedDaysAgo = 7 }));
         var claims = scopes.Select(s => new ClientPrincipalClaim { Type = "permissions", Value = s }).ToList();
@@ -47,11 +47,11 @@ public class StagedSubmissionsSupervisorAuthTests
             .Returns(Mock.Of<IMemoryProbeScope>());
         var committed = StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed);
         _mocker.GetMock<IStagedSubmissionCommitter>()
-            .Setup(c => c.ApproveSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(),
+            .Setup(c => c.ApproveSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(),
                 It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(committed);
         _mocker.GetMock<IStagedSubmissionCommitter>()
-            .Setup(c => c.ReturnSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(),
+            .Setup(c => c.ReturnSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(),
                 It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(StagedCommitOutcome.Of(StagedCommitOutcomeKind.Returned));
         return _mocker.CreateInstance<StagedSubmissionsController>();
@@ -73,10 +73,10 @@ public class StagedSubmissionsSupervisorAuthTests
     private void VerifyNothingDecided()
     {
         _mocker.GetMock<IStagedSubmissionCommitter>().Verify(c => c.ApproveSupervisorReview(It.IsAny<Guid>(),
-            It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
+            It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
             Times.Never);
         _mocker.GetMock<IStagedSubmissionCommitter>().Verify(c => c.ReturnSupervisorReview(It.IsAny<Guid>(),
-            It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName =
@@ -134,7 +134,7 @@ public class StagedSubmissionsSupervisorAuthTests
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.Accepted);
-        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(c => c.ApproveSupervisorReview(id, ETag, "sup|1",
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(c => c.ApproveSupervisorReview(id, ETag, "sup|1", It.IsAny<bool>(),
             It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -226,7 +226,7 @@ public class StagedSubmissionsSupervisorAuthTests
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.Accepted);
-        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(c => c.ReturnSupervisorReview(id, ETag, "sup|1",
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(c => c.ReturnSupervisorReview(id, ETag, "sup|1", It.IsAny<bool>(),
             "wrong parent", It.IsAny<CancellationToken>()), Times.Once);
     }
 }

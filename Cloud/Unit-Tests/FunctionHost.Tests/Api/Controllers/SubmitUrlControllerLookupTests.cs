@@ -29,7 +29,7 @@ public class SubmitUrlControllerLookupTests
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<SubmitUrlController>>(
             NullLogger<SubmitUrlController>.Instance);
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
 
         var principal = new ClientPrincipal
         {

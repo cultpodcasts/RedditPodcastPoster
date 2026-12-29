@@ -167,6 +167,7 @@ public class DiscoveryResultDeduplicator : IDiscoveryResultDeduplicator
             .Distinct()
             .ToArray();
 
+        merged.NeedsCurator ??= linkedItems.Select(x => x.NeedsCurator).FirstOrDefault(x => x != null);
         merged.YouTubeChannelId ??= linkedItems
             .Select(x => x.YouTubeChannelId)
             .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x));
@@ -392,7 +393,8 @@ public class DiscoveryResultDeduplicator : IDiscoveryResultDeduplicator
             AppleId = source.AppleId,
             MatchingPodcastIds = source.MatchingPodcastIds.ToArray(),
             AcceptProbability = source.AcceptProbability,
-            AutoHidden = source.AutoHidden
+            AutoHidden = source.AutoHidden,
+            NeedsCurator = source.NeedsCurator
         };
 
     private static int CountUrls(DiscoveryResult result) =>

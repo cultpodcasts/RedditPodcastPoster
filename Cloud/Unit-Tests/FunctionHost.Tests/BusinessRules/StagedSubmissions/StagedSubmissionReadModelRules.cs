@@ -37,7 +37,7 @@ public class StagedSubmissionReadModelRules
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(
             NullLogger<StagedSubmissionsController>.Instance);
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.Use(Options.Create(new SubmitStagingOptions { Enabled = true }));
         _mocker.Use(Options.Create(new IndexerOptions { ReleasedDaysAgo = 7 }));
         var claims = new List<ClientPrincipalClaim>

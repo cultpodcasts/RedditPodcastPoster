@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Episodes;
@@ -10,7 +11,7 @@ namespace RedditPodcastPoster.Episodes.TestSupport.Fakes;
 
 public sealed class InMemoryEpisodeRepository : IEpisodeRepository
 {
-    private readonly Dictionary<Guid, Episode> _episodes = new();
+    private readonly Dictionary<(Guid Partition, Guid Id), Episode> _episodes = new();
     private readonly SaveCallRecorder? _saveCallRecorder;
 
     public InMemoryEpisodeRepository(SaveCallRecorder? saveCallRecorder = null)
@@ -33,17 +34,25 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
     /// </summary>
     public Action<Guid, Guid>? BeforeDelete { get; set; }
 
+    /// <summary>
+    /// As Cosmos does, keeps one row per podcast and episode id, so an episode saved under a second podcast leaves the
+    /// first row in place until it is deleted. Set before seeding. Off, a save under another podcast replaces the row.
+    /// </summary>
+    public bool Partitioned { get; set; }
+
+    private (Guid, Guid) Key(Guid podcastId, Guid episodeId) => (Partitioned ? podcastId : Guid.Empty, episodeId);
+
     public void Seed(params Episode[] episodes)
     {
         foreach (var episode in episodes)
         {
-            _episodes[episode.Id] = Clone(episode);
+            _episodes[Key(episode.PodcastId, episode.Id)] = Clone(episode);
         }
     }
 
     public Task<Episode?> GetEpisode(Guid podcastId, Guid episodeId)
     {
-        if (!_episodes.TryGetValue(episodeId, out var episode) || episode.PodcastId != podcastId)
+        if (!_episodes.TryGetValue(Key(podcastId, episodeId), out var episode) || episode.PodcastId != podcastId)
         {
             return Task.FromResult<Episode?>(null);
         }
@@ -53,6 +62,9 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
 
     public string? NextETag { get; set; } = "etag-1";
 
+    /// <summary>The version of one episode, over <see cref="NextETag"/>, to model a row changed since it was read.</summary>
+    public Dictionary<Guid, string> ETags { get; } = new();
+
     /// <summary>When set, the next <see cref="TryReplace"/> returns false and does not write.</summary>
     public bool FailNextReplace { get; set; }
 
@@ -60,12 +72,14 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
 
     public Task<ETagged<Episode>?> GetEpisodeWithETag(Guid podcastId, Guid episodeId)
     {
-        if (!_episodes.TryGetValue(episodeId, out var episode) || episode.PodcastId != podcastId)
+        if (!_episodes.TryGetValue(Key(podcastId, episodeId), out var episode) || episode.PodcastId != podcastId)
         {
             return Task.FromResult<ETagged<Episode>?>(null);
         }
 
-        return Task.FromResult<ETagged<Episode>?>(new ETagged<Episode>(Clone(episode), NextETag ?? "etag-1"));
+        _lastRead[Key(podcastId, episodeId)] = JsonSerializer.Serialize(episode);
+        return Task.FromResult<ETagged<Episode>?>(new ETagged<Episode>(Clone(episode),
+            ETags.GetValueOrDefault(episodeId) ?? NextETag ?? "etag-1"));
     }
 
     public Task<bool> TryReplace(Episode episode, string etag)
@@ -77,7 +91,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             return Task.FromResult(false);
         }
 
-        _episodes[episode.Id] = Clone(episode);
+        _episodes[Key(episode.PodcastId, episode.Id)] = Clone(episode);
         _savedEpisodes.Add(Clone(episode));
         Replaces.Add((Clone(episode), etag));
         return Task.FromResult(true);
@@ -168,10 +182,18 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
     public Task Save(Episode entity)
     {
         OnSaving?.Invoke();
-        _episodes[entity.Id] = Clone(entity);
+        _episodes[Key(entity.PodcastId, entity.Id)] = Clone(entity);
         _savedEpisodes.Add(Clone(entity));
         _saveCallRecorder?.RecordSingle(entity.Id);
         return Task.CompletedTask;
+    }
+
+    public List<Guid> RestoredIds { get; } = [];
+
+    public Task Restore(Episode episode)
+    {
+        RestoredIds.Add(episode.Id);
+        return Save(episode);
     }
 
     public Task Save(IEnumerable<Episode> episodes)
@@ -180,7 +202,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         var saved = episodes.Select(Clone).ToList();
         foreach (var episode in saved)
         {
-            _episodes[episode.Id] = episode;
+            _episodes[Key(episode.PodcastId, episode.Id)] = episode;
             _savedEpisodes.Add(episode);
         }
 
@@ -191,12 +213,34 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
     public Task Delete(Guid podcastId, Guid episodeId)
     {
         BeforeDelete?.Invoke(podcastId, episodeId);
-        if (_episodes.TryGetValue(episodeId, out var episode) && episode.PodcastId == podcastId)
+        if (_episodes.TryGetValue(Key(podcastId, episodeId), out var episode) && episode.PodcastId == podcastId)
         {
-            _episodes.Remove(episodeId);
+            _episodes.Remove(Key(podcastId, episodeId));
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>Each row as <see cref="GetEpisodeWithETag"/> last returned it: what its ETag stands for.</summary>
+    private readonly Dictionary<(Guid, Guid), string> _lastRead = new();
+
+    /// <summary>Refuses, as Cosmos does, when the row has changed since it was last read with its ETag.</summary>
+    public Task<bool> TryDelete(Guid podcastId, Guid episodeId, string etag)
+    {
+        BeforeDelete?.Invoke(podcastId, episodeId);
+        var key = Key(podcastId, episodeId);
+        if (!_episodes.TryGetValue(key, out var episode) || episode.PodcastId != podcastId)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (!_lastRead.TryGetValue(key, out var read) || read != JsonSerializer.Serialize(episode))
+        {
+            return Task.FromResult(false);
+        }
+
+        _episodes.Remove(key);
+        return Task.FromResult(true);
     }
 
     /// <summary>Episode ids passed to each <see cref="DeleteMany"/> call, in call order.</summary>
@@ -219,7 +263,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         foreach (var episode in episodes)
         {
             BeforeDelete?.Invoke(podcastId, episode.Id);
-            if (_episodes.Remove(episode.Id))
+            if (_episodes.Remove(Key(podcastId, episode.Id)))
             {
                 deleted++;
             }
@@ -268,7 +312,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
     public Task PatchGuests(Guid podcastId, Guid episodeId, string[] guests)
     {
         ArgumentNullException.ThrowIfNull(guests);
-        if (!_episodes.TryGetValue(episodeId, out var episode) || episode.PodcastId != podcastId)
+        if (!_episodes.TryGetValue(Key(podcastId, episodeId), out var episode) || episode.PodcastId != podcastId)
         {
             throw new InvalidOperationException(
                 $"Episode {episodeId} not found for podcast {podcastId}.");
@@ -284,7 +328,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
     public bool TryMutate(Guid podcastId, Guid episodeId, Action<Episode> mutate)
     {
         ArgumentNullException.ThrowIfNull(mutate);
-        if (!_episodes.TryGetValue(episodeId, out var episode) || episode.PodcastId != podcastId)
+        if (!_episodes.TryGetValue(Key(podcastId, episodeId), out var episode) || episode.PodcastId != podcastId)
         {
             return false;
         }
@@ -294,13 +338,17 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
     }
 
     public Episode GetStored(Guid episodeId) =>
-        Clone(_episodes[episodeId]);
+        Clone(Partitioned
+            ? _episodes.Values.Single(x => x.Id == episodeId)
+            : _episodes[(Guid.Empty, episodeId)]);
 
-    private static Episode Clone(Episode episode) =>
-        new()
+    private static Episode Clone(Episode episode) 
+    {
+        var clone = new Episode
         {
             Id = episode.Id,
             PodcastId = episode.PodcastId,
+            AuditLog = episode.AuditLog?.ToList(),
             Title = episode.Title,
             Description = episode.Description,
             ReleaseUtc = episode.ReleaseUtc,
@@ -314,6 +362,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
             BlueskyPost = episode.BlueskyPost,
             Ignored = episode.Ignored,
             Removed = episode.Removed,
+            KeepAsPodcast = episode.KeepAsPodcast,
             ApprovalStatus = episode.ApprovalStatus,
             Subjects = [.. episode.Subjects],
             RemovedSubjects = [.. episode.RemovedSubjects],
@@ -356,4 +405,7 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
                 }).ToList()
                 : null
         };
+        clone.SetMovedFrom(episode.MovedFrom);
+        return clone;
+    }
 }

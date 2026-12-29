@@ -7,6 +7,7 @@ using Api.Configuration;
 using Api.Dtos;
 using Api.Factories;
 using Api.Handlers;
+using Api.Services.Discovery;
 using Api.Services;
 using Azure.Diagnostics;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -150,6 +151,34 @@ public class StagedSubmissionsController(
     }
 
     /// <summary>
+    /// What a signed-out queue URL is and what promoting it would do (#2172). The same access as promote; a query
+    /// that writes nothing.
+    /// </summary>
+    [Function("StagedSubmissionPromotePreview")]
+    public async Task<HttpResponseData> PromotePreview(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/promote/preview")]
+        HttpRequestData req,
+        [FromBody] StagedSubmissionPromoteRequest? body,
+        FunctionContext _,
+        CancellationToken ct
+    )
+    {
+        // The flag is checked before auth, as for promote.
+        if (!submitStagingOptions.Value.Enabled)
+        {
+            return req.CreateResponse(HttpStatusCode.NotFound);
+        }
+
+        return await HandleRequest(
+            req,
+            [CuratorScope],
+            body,
+            HandlePromotePreview,
+            Unauthorised,
+            ct);
+    }
+
+    /// <summary>
     /// "Add all high-confidence" (S9, #1686): commits every staged Discovery item with a High-confidence guess and a
     /// settled kind and parent. Full curators only (<c>curate</c>); a supervised curator's Adds still go to review.
     /// Answers with each item's outcome; one failure never undoes the others.
@@ -238,7 +267,7 @@ public class StagedSubmissionsController(
                 }
 
                 var outcome = await stagedSubmissionCommitter.ApproveSupervisorReview(
-                    stagedSubmissionId, ifMatch, ctx.Subject, CuratorIndexingContext.Create(indexerOptions.Value), c);
+                    stagedSubmissionId, ifMatch, ctx.Subject, IsAdmin(ctx), CuratorIndexingContext.Create(indexerOptions.Value), c);
                 logger.LogInformation("Staged approve {StagedSubmissionId} outcome {Outcome}.",
                     stagedSubmissionId, outcome.Outcome);
                 return await WriteCommitOutcome(ctx, outcome, c);
@@ -292,6 +321,7 @@ public class StagedSubmissionsController(
 
                 var results = await stagedSubmissionBulkCommitter.ApproveSupervisorReviews(
                     ctx.Subject,
+                    IsAdmin(ctx),
                     model.Items.Select(x => new StagedBulkApproveRequestItem(x.Id, x.ETag)).ToArray(),
                     CuratorIndexingContext.Create(indexerOptions.Value),
                     c);
@@ -360,7 +390,7 @@ public class StagedSubmissionsController(
                 }
 
                 var outcome = await stagedSubmissionCommitter.ReturnSupervisorReview(
-                    stagedSubmissionId, ifMatch, ctx.Subject, model.Reason, c);
+                    stagedSubmissionId, ifMatch, ctx.Subject, IsAdmin(ctx), model.Reason, c);
                 logger.LogInformation("Staged return {StagedSubmissionId} outcome {Outcome}.",
                     stagedSubmissionId, outcome.Outcome);
                 return await WriteCommitOutcome(ctx, outcome, c);
@@ -397,7 +427,7 @@ public class StagedSubmissionsController(
             return ctx.NotFound();
         }
 
-        var response = await ctx.Ok(StagedSubmissionDto.From(submission, includeSubmittedBy: CanReadAny(ctx)), ct);
+        var response = await ctx.Ok(StagedSubmissionDto.From(submission, includeSubmittedBy: SeesSubmittedBy(ctx)), ct);
         if (!string.IsNullOrWhiteSpace(submission.ETag))
         {
             // Same value as the body's etag (#1817): what approve, return and commit validate as If-Match.
@@ -438,7 +468,7 @@ public class StagedSubmissionsController(
         }
 
         var items = await stagedSubmissionService.List(state, subjectFilter, ct);
-        return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false, includeSubmittedBy: readsAny)).ToArray(), ct);
+        return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false, includeSubmittedBy: SeesSubmittedBy(ctx))).ToArray(), ct);
     }
 
     private async Task<HttpResponseData> HandlePromote(
@@ -451,33 +481,12 @@ public class StagedSubmissionsController(
             return await ctx.BadRequest(new { Message = "A promote needs the caller's subject." }, ct);
         }
 
-        if (!Uri.TryCreate(body?.Url, UriKind.Absolute, out var url)
-            || (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
+        if (!TryReadPromoteUrl(body, out var url))
         {
             return await ctx.BadRequest(new { Message = "A promote needs an absolute http or https url." }, ct);
         }
 
-        // A supervised curator also holds curate. Their item is recorded as supervised, as a supervised discovery
-        // submit's is, so no direct commit (theirs or anyone's) can take it: only a supervisor's approval commits it.
-        var supervised = ctx.HasScope(SupervisedCuratorScope);
-        var submitter = new StagedSubmissionSubmitter
-        {
-            Subject = ctx.Subject,
-            Permission = supervised ? SupervisedCuratorScope : CuratorScope,
-            Supervised = supervised
-        };
-        // The options of a header-on website submit (SubmitUrlService): language and identity answers come at commit.
-        var submitOptions = new SubmitOptions(
-            null,
-            true,
-            EnforceLanguageGate: true,
-            SupportedLanguageCodes: await SupportedLanguageCodeSource.Load(lookupRepository));
-        var indexingContext = new IndexingContext
-        {
-            SkipPodcastDiscovery = false,
-            SkipExpensiveYouTubeQueries = false,
-            SkipExpensiveSpotifyQueries = false
-        };
+        var (submitter, submitOptions, indexingContext) = await PromoteInputs(ctx);
 
         StageOutcome outcome;
         try
@@ -516,6 +525,87 @@ public class StagedSubmissionsController(
         }, ct);
     }
 
+    private static bool TryReadPromoteUrl(StagedSubmissionPromoteRequest? body, out Uri url) =>
+        Uri.TryCreate(body?.Url, UriKind.Absolute, out url!)
+        && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
+
+    /// <summary>The submitter and options a promote and its preview share, so the two cannot disagree.</summary>
+    private async Task<(StagedSubmissionSubmitter, SubmitOptions, IndexingContext)> PromoteInputs(IHandlerContext ctx)
+    {
+        // A supervised curator also holds curate. Their item is recorded as supervised, as a supervised discovery
+        // submit's is, so no direct commit (theirs or anyone's) can take it: only a supervisor's approval commits it.
+        var supervised = ctx.HasScope(SupervisedCuratorScope);
+        var submitter = new StagedSubmissionSubmitter
+        {
+            Subject = ctx.Subject!,
+            Permission = supervised ? SupervisedCuratorScope : CuratorScope,
+            Supervised = supervised
+        };
+        // The options of a header-on website submit (SubmitUrlService): language and identity answers come at commit.
+        var submitOptions = new SubmitOptions(
+            null,
+            true,
+            EnforceLanguageGate: true,
+            SupportedLanguageCodes: await SupportedLanguageCodeSource.Load(lookupRepository));
+        var indexingContext = new IndexingContext
+        {
+            SkipPodcastDiscovery = false,
+            SkipExpensiveYouTubeQueries = false,
+            SkipExpensiveSpotifyQueries = false
+        };
+
+        return (submitter, submitOptions, indexingContext);
+    }
+
+    private async Task<HttpResponseData> HandlePromotePreview(
+        IHandlerContext ctx,
+        StagedSubmissionPromoteRequest? body,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(ctx.Subject))
+        {
+            return await ctx.BadRequest(new { Message = "A promote preview needs the caller's subject." }, ct);
+        }
+
+        if (!TryReadPromoteUrl(body, out var url))
+        {
+            return await ctx.BadRequest(new { Message = "A promote preview needs an absolute http or https url." }, ct);
+        }
+
+        var (submitter, submitOptions, indexingContext) = await PromoteInputs(ctx);
+        var preview = await stagedSubmissionService.PreviewPromoted(url, submitter, indexingContext, submitOptions, ct);
+        if (preview.Failure != null)
+        {
+            logger.LogWarning(preview.Failure, "Promote preview of '{Url}' could not read everything.", url);
+        }
+
+        return await ctx.Ok(new StagedSubmissionPromotePreviewResponse
+        {
+            Outcome = preview.Outcome.ToString(),
+            Readable = preview.Readable,
+            Title = preview.Title,
+            Publisher = preview.Publisher,
+            Thumbnail = preview.Thumbnail,
+            ContentKind = Enum.TryParse<ContentKindDto>(preview.ContentKind, out var contentKind) ? contentKind : null,
+            Existing = preview.Existing is { } existing
+                ? new StagedSubmissionPromotePreviewItem
+                {
+                    Id = existing.Id, Title = existing.Title, ParentName = existing.ParentName
+                }
+                : null,
+            SubmitWouldAddLink = preview.SubmitWouldAddLink,
+            Parent = preview.Parent is { } parent
+                ? new StagedSubmissionPromotePreviewParent
+                {
+                    Mode = parent.Mode.ToString(), Kind = parent.Kind.ToString(), Id = parent.Id, Name = parent.Name
+                }
+                : null,
+            StagedSubmissionId = preview.StagedSubmissionId,
+            NeedsAnswers = preview.NeedsAnswers?.ToArray() ?? [],
+            Message = preview.Message
+        }, ct);
+    }
+
     private async Task<HttpResponseData> HandleCommit(
         IHandlerContext ctx,
         Guid stagedSubmissionId,
@@ -545,9 +635,14 @@ public class StagedSubmissionsController(
         // Only a full curator (curate) commits directly; a supervised-only curator's Add goes to supervisor review.
         // A supervised curator also holds curate, so curate:supervised decides: their Add only goes to review (#2021).
         var outcome = ctx.HasScope(CuratorScope) && !ctx.HasScope(SupervisedCuratorScope)
-            ? await stagedSubmissionCommitter.Commit(stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
+            ? IsSupervisor(ctx)
+                ? await stagedSubmissionCommitter.CommitAsSupervisor(
+                    stagedSubmissionId, ifMatch, decision, ctx.Subject, IsAdmin(ctx), indexingContext, ct)
+                : await stagedSubmissionCommitter.Commit(
+                    stagedSubmissionId, ifMatch, decision, ctx.Subject, indexingContext, ct)
             : await stagedSubmissionCommitter.SubmitForSupervisorReview(
-                stagedSubmissionId, ifMatch, ctx.Subject, decision, null, ct);
+                stagedSubmissionId, ifMatch, ctx.Subject, decision,
+                ctx.ClaimValues(DiscoveryPermissions.SupervisorsClaim), ct);
 
         logger.LogInformation("Staged commit {StagedSubmissionId} outcome {Outcome}.",
             stagedSubmissionId, outcome.Outcome);
@@ -569,13 +664,16 @@ public class StagedSubmissionsController(
             return ctx.NotFound();
         }
 
-        var actor = new StagedSubmissionActor(ctx.Subject, IsCurator(ctx));
+        var actor = new StagedSubmissionActor(
+            ctx.Subject, IsCurator(ctx) && !ctx.HasScope(SupervisedCuratorScope), IsSupervisor(ctx), IsAdmin(ctx));
         var outcome = await stagedSubmissionService.Discard(
             stagedSubmissionId, body?.Reason ?? string.Empty, actor, ct);
         return outcome switch
         {
             DiscardOutcome.Discarded => ctx.Accepted(),
             DiscardOutcome.NotFound => ctx.NotFound(),
+            DiscardOutcome.NotPermitted => await ctx.Json(HttpStatusCode.Forbidden,
+                new { Message = "This item is discarded by one of the submitter's supervisors, or an admin." }, ct),
             DiscardOutcome.AlreadyFinished => await ctx.Conflict(
                 new { Message = "The staged submission is already committed or discarded." }, ct),
             DiscardOutcome.ReasonRequired => await ctx.BadRequest(
@@ -721,11 +819,21 @@ public class StagedSubmissionsController(
 
     /// <summary>A supervisor (supervise or admin); a curate:supervised caller never is, even holding supervise.</summary>
     private static bool IsSupervisor(IHandlerContext ctx) =>
-        !ctx.HasScope(SupervisedCuratorScope) && (ctx.HasScope(SuperviseScope) || ctx.HasScope("admin"));
+        !ctx.HasScope(SupervisedCuratorScope) && (ctx.HasScope(SuperviseScope) || IsAdmin(ctx));
 
-    /// <summary>Reads any subject's item: a curator, or a supervisor (supervise, #1844) who reviews other people's Adds.</summary>
-    private static bool CanReadAny(IHandlerContext ctx) =>
+    /// <summary>An admin may approve or return an item whoever its recorded supervisors are, as in Discovery.</summary>
+    private static bool IsAdmin(IHandlerContext ctx) => ctx.HasScope("admin");
+
+    /// <summary>A curator or supervisor is told who submitted an item (#1867).</summary>
+    private static bool SeesSubmittedBy(IHandlerContext ctx) =>
         IsCurator(ctx) || ctx.HasScope(SuperviseScope);
+
+    /// <summary>
+    /// Reads any subject's item: a curator, or a supervisor (supervise, #1844) who reviews other people's Adds. A
+    /// curate:supervised caller reads their own only, whatever else they hold.
+    /// </summary>
+    private static bool CanReadAny(IHandlerContext ctx) =>
+        !ctx.HasScope(SupervisedCuratorScope) && (IsCurator(ctx) || ctx.HasScope(SuperviseScope));
 
     private static bool IsCurator(IHandlerContext ctx) =>
         ctx.HasScope(CuratorScope) || ctx.HasScope(SupervisedCuratorScope);

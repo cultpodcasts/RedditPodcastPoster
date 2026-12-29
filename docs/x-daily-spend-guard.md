@@ -9,6 +9,7 @@ of it. Nothing about Reddit, Bluesky or other posting changes.
 
 - `twitter__DailyBudgetDollars` (default **2.00**, 0 to 20.00) and `twitter__UrlPostCostDollars` (default **0.20**, > 0)
   give the cap: `DailyUrlPostCap = floor(DailyBudgetDollars / UrlPostCostDollars)`; the default is 10 posts per UTC day.
+  **Production sets the budget to 1.00** (`Infrastructure/functions.bicep`), so 5 posts per UTC day.
 - The two together may allow at most **100** URL posts a day. Each range alone would let a mistyped price (0.02 for
   0.20) multiply the posts, each still billed at the real price. Posting hosts check this, with the two ranges, when
   they start (`TwitterOptionsValidator`), so app settings over the limit stop the host from starting.
@@ -36,8 +37,8 @@ the slot counted (over-counts, the safe direction). The day is the UTC date from
 ## Tuning
 
 Set `twitter__DailyBudgetDollars` / `twitter__UrlPostCostDollars` as Function app settings (they bind to the `twitter`
-section like `twitter__MaxPosts`). Nothing is set in `Infrastructure/functions.bicep` by this change, so the default of
-2.00 dollars (10 posts) applies until it is set. Also set the spend cap in the X developer console.
+section like `twitter__MaxPosts`). `Infrastructure/functions.bicep` sets `twitter__DailyBudgetDollars` to `1.00` (5 posts
+at 0.20 dollars) for production, from the next provision run; the code default stays 2.00. Also set the spend cap in the X developer console.
 
 ## Hero reserve (#1993)
 
@@ -46,6 +47,10 @@ section like `twitter__MaxPosts`). Nothing is set in `Infrastructure/functions.b
 ## Manual posts are not counted (D6, #1992)
 
 Only Tweeter.TryTweet reserves a slot. Two manual paths post through ITweetPoster.PostTweet directly and are **not** counted: the Api curator publish with the Tweet flag (EpisodePublishService) and the Poster console's targeted tweets (PostProcessor.TweetEpisode). They are never refused for budget and do not shrink the automatic cap, so true daily spend can exceed the budget by 0.20 dollars per manual post; the X console spend cap is the backstop. Counting them is a follow-on ticket. Detail: [budgeted-x-posting.md](budgeted-x-posting.md) section 6.
+
+## Warning when X refuses (#2217)
+
+`functions.bicep` emails the alerts action group when X refuses a post because credits have run out or the account is usage-capped. It looks every hour for the `X credits depleted` log line, which the scheduled run and a manual post both write. One message covers an episode of refusal: the alert stays fired while the line keeps appearing in the last 6 hours, then resolves (with a "resolved" message) and can fire again. It cannot see anything while the workspace is at its daily cap ([appinsights-daily-cap.md](appinsights-daily-cap.md)).
 
 ## Not here
 

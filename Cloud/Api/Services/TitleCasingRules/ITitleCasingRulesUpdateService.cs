@@ -24,6 +24,18 @@ public interface ITitleCasingRulesUpdateService
         string literal,
         CancellationToken cancellationToken);
 
+    /// <summary>What <see cref="UpsertKnownTermAsync"/> would do. Saves nothing.</summary>
+    Task<KnownTermPreview> PreviewUpsertKnownTermAsync(
+        string language,
+        KnownTermUpdate body,
+        CancellationToken cancellationToken);
+
+    /// <summary>What <see cref="DeleteKnownTermAsync"/> would do. Saves nothing.</summary>
+    Task<KnownTermPreview> PreviewDeleteKnownTermAsync(
+        string language,
+        string literal,
+        CancellationToken cancellationToken);
+
     Task<TitleCasingRulesUpdateResult> AddIgnoredSubjectAsync(
         string language,
         TitleCasingRulesAddIgnoredSubjectRequest body,

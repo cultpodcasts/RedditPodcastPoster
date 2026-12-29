@@ -6,11 +6,16 @@ using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
+using RedditPodcastPoster.Persistence.Diagnostics;
+
+using RedditPodcastPoster.Persistence.Writes;
+
 namespace RedditPodcastPoster.Persistence.Repositories;
 
 public class NewsReportRepository(
     Container container,
-    ILogger<NewsReportRepository> logger)
+    ILogger<NewsReportRepository> logger,
+    IPlayableWritePolicy? audit = null)
     : INewsReportRepository
 {
     private static PartitionKey ToPartitionKey(Guid newsOrganisationId) => new(newsOrganisationId.ToString());
@@ -40,11 +45,25 @@ public class NewsReportRepository(
 
         try
         {
-            await container.ReplaceItemAsync(
+            var stored = await StoredDocument.Read(container, report.Id.ToString(), ToPartitionKey(report.NewsOrganisationId));
+            PlayableWritePolicy.SourceLog(stored, report);
+            if (StoredDocument.Matches(stored, report, etag))
+            {
+                PlayableWriteProbe.RecordSkipped(report.Id);
+                return true;
+            }
+
+            if (stored is { } document)
+            {
+                audit?.Append(document, report);
+            }
+
+            var response = await container.ReplaceItemAsync(
                 report,
                 report.Id.ToString(),
                 ToPartitionKey(report.NewsOrganisationId),
                 new ItemRequestOptions { IfMatchEtag = etag });
+            PlayableWriteProbe.Record(report.Id, response?.RequestCharge ?? 0);
             return true;
         }
         catch (CosmosException ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed
@@ -63,7 +82,7 @@ public class NewsReportRepository(
         string ifMatchETag,
         CataloguePlayableFieldPatch patch) =>
         CataloguePlayableFieldPatchOperations.Apply(
-            container, reportId.ToString(), ToPartitionKey(newsOrganisationId), ifMatchETag, patch);
+            container, reportId.ToString(), ToPartitionKey(newsOrganisationId), ifMatchETag, patch, audit, nameof(NewsReport), reportId);
 
     public IAsyncEnumerable<NewsReport> GetAll() => GetAllBy(_ => true);
 
@@ -153,7 +172,25 @@ public class NewsReportRepository(
             throw new ArgumentException("NewsReport Id and NewsOrganisationId must be set before save.");
         }
 
-        await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
+        var stored = await StoredDocument.Read(container, report.Id.ToString(), ToPartitionKey(report.NewsOrganisationId));
+        PlayableWritePolicy.SourceLog(stored, report);
+        if (StoredDocument.Matches(stored, report))
+        {
+            PlayableWriteProbe.RecordSkipped(report.Id);
+            return;
+        }
+
+        if (stored is { } document)
+        {
+            audit?.Append(document, report);
+        }
+        else
+        {
+            audit?.AppendMovedIn(report);
+        }
+
+        var response = await container.UpsertItemAsync(report, ToPartitionKey(report.NewsOrganisationId));
+        PlayableWriteProbe.Record(report.Id, response?.RequestCharge ?? 0);
     }
 
     public async Task Save(IEnumerable<NewsReport> reports)

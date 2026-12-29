@@ -17,14 +17,21 @@ public static class DiscoveryResultExtensions
                 Name = kv.Value.Name,
                 IsVisible = kv.Value.IsVisible,
                 VisibleEpisodes = kv.Value.VisibleEpisodes,
-                Kind = kv.Value.Kind
+                Kind = kv.Value.Kind,
+                DefaultSubject = kv.Value.DefaultSubject,
+                Language = kv.Value.Language
             });
 
         return new DiscoveryResponse
         {
             Ids = data.Ids,
             Results = data.Results
-                .Select(x => x.ToDiscoveryResponseItem(podcastsLookup, data.Podcasts))
+                .Select(x =>
+                {
+                    var item = x.ToDiscoveryResponseItem(podcastsLookup, data.Podcasts);
+                    item.ReportId = data.ReportIdsByResultId?.TryGetValue(x.Id, out var reportId) == true ? reportId : null;
+                    return item;
+                })
                 .OrderByDescending(x => x.AcceptProbability ?? -1f)
                 .ThenBy(x => x.Released),
             HiddenCount = data.HiddenCount,
@@ -81,6 +88,7 @@ public static class DiscoveryResultExtensions
             .ToArray();
         result.AcceptProbability = item.AcceptProbability;
         result.AutoHidden = item.AutoHidden;
+        result.NeedsCurator = item.NeedsCurator;
         return result;
     }
 }

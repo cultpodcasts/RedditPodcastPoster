@@ -76,6 +76,30 @@ public class YouTubeResolveIdentityHealRules
     }
 
     [Fact(DisplayName =
+        "When the lookup is look-only, Resolve fills a sibling's ids.youtube in memory and saves nothing, because " +
+        "a promote preview must not change the catalogue.")]
+    public async Task look_only_resolve_does_not_save_the_healed_sibling()
+    {
+        // Arrange
+        var podcast = PodcastWithChannel();
+        var videoId = _fixture.CreateYouTubeId();
+        var sibling = _fixture.CreateStoredEpisode(podcast, e =>
+        {
+            EpisodeServicePresence.Upsert(e, ServiceKeys.YouTube, _fixture.DefaultYouTubeUrl(videoId), null); // pragma: allowlist secret
+            EpisodeServicePresence.SetYouTubeIdentity(e, null); // pragma: allowlist secret
+        });
+        _episodes.Seed(sibling); // pragma: allowlist secret
+        var sut = _mocker.CreateInstance<YouTubeUrlCategoriser>();
+
+        // Act
+        await sut.Resolve(Criteria(), podcast, [sibling], new IndexingContext { SaveNothing = true });
+
+        // Assert
+        EpisodeServicePresence.NestedYouTubeId(sibling).Should().Be(videoId); // pragma: allowlist secret
+        _saves.EpisodeCalls.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
         "When the loaded row's title has diverged from the stored row, Resolve saves the stored title with the " +
         "YouTube id filled, because Save upserts the whole document and the loaded instance is not that document.")]
     public async Task heal_saves_a_fresh_read_not_the_loaded_instance()

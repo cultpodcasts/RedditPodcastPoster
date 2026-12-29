@@ -16,7 +16,7 @@ public class DiscoveryInfoContentPublisher(
     {
         var documents = await discoveryResultsRepository.GetAllUnprocessed().ToListAsync(cancellationToken);
         var dedupedResults = discoveryResultDeduplicator.Deduplicate(
-            documents.SelectMany(x => x.DiscoveryResults));
+            documents.SelectMany(x => x.DiscoveryResults).Where(x => !x.IsStaged));
 
         DateTime? discoveryBegan = null;
         int? numberOfResults = null;

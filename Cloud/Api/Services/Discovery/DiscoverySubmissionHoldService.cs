@@ -31,6 +31,32 @@ public class DiscoverySubmissionHoldService(
         Guid? attemptedSubmissionId = null;
         try
         {
+            var idempotencyKey = DiscoverySubmitterNotesRules.Text(request.IdempotencyKey);
+            if (idempotencyKey is not null)
+            {
+                // A released submission holds nothing, so it never answers for its key.
+                var keyed = await FindOwn(submitterSubject,
+                    x => x.IdempotencyKey == idempotencyKey && x.Status != DiscoverySubmissionStatus.Released,
+                    cancellationToken);
+                var replayed = keyed.FirstOrDefault(x =>
+                    x.DiscoveryResultsDocumentIds.ToHashSet().SetEquals(documentIds));
+                if (replayed is not null)
+                {
+                    logger.LogInformation(
+                        "Supervised discovery submit repeated; submission '{SubmissionId}' already exists.",
+                        replayed.Id);
+                    return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.Held, replayed.Id);
+                }
+
+                if (keyed.Length > 0)
+                {
+                    logger.LogWarning(
+                        "Supervised discovery submit refused; idempotency key already used over other reports.");
+                    return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.IdempotencyKeyReused,
+                        ExistingSubmissionIds: keyed.Select(x => x.Id).ToArray());
+                }
+            }
+
             var documents = await discoveryResultsService.GetDocuments(documentIds);
             var unavailable = documentIds
                 .Where(id => documents.All(d => d.Id != id || d.State != DiscoveryResultsDocumentState.Unprocessed))
@@ -40,7 +66,8 @@ public class DiscoverySubmissionHoldService(
                 logger.LogWarning("Supervised discovery submit refused; unavailable reports: {DocumentIds}.",
                     string.Join(",", unavailable));
                 return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.Conflict,
-                    UnavailableDocumentIds: unavailable);
+                    UnavailableDocumentIds: unavailable,
+                    ExistingSubmissionIds: await OwnOver(submitterSubject, unavailable, cancellationToken));
             }
 
             var knownResultIds = documents.SelectMany(d => d.DiscoveryResults).Select(r => r.Id).ToHashSet();
@@ -65,6 +92,15 @@ public class DiscoverySubmissionHoldService(
                     SubjectSuggestionErrors: suggestionErrors);
             }
 
+            var noteErrors = DiscoverySubmitterNotesRules.Validate(request, knownResultIds);
+            if (noteErrors.Count > 0)
+            {
+                logger.LogWarning("Supervised discovery submit refused; invalid submitter notes: {Errors}.",
+                    string.Join(" ", noteErrors));
+                return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.InvalidSubmitterNotes,
+                    SubmitterNoteErrors: noteErrors);
+            }
+
             var now = timeProvider.GetUtcNow().UtcDateTime;
             var submission = new DiscoverySubmission
             {
@@ -75,6 +111,9 @@ public class DiscoverySubmissionHoldService(
                 DiscoveryResultsDocumentIds = documentIds,
                 SubmitterAcceptedResultIds = acceptedResultIds,
                 SubjectSuggestions = DiscoverySubjectSuggestionRules.ToStored(request.SubjectSuggestions),
+                IdempotencyKey = idempotencyKey,
+                SubmissionNote = DiscoverySubmitterNotesRules.Text(request.SubmissionNote),
+                SubmitterItems = DiscoverySubmitterNotesRules.ToStored(request.SubmitterItems),
                 SupervisorSubjects = supervisorSubjects.Count > 0 ? supervisorSubjects.ToArray() : null,
                 History = [new DiscoverySubmissionHistoryEntry { At = now, ActorSubject = submitterSubject, Action = SubmittedAction }]
             };
@@ -87,7 +126,8 @@ public class DiscoverySubmissionHoldService(
                 {
                     await Release(moved, cancellationToken);
                     return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.Conflict,
-                        UnavailableDocumentIds: [documentId]);
+                        UnavailableDocumentIds: [documentId],
+                        ExistingSubmissionIds: await OwnOver(submitterSubject, [documentId], cancellationToken));
                 }
 
                 moved.Add(documentId);
@@ -123,6 +163,43 @@ public class DiscoverySubmissionHoldService(
             await Release(moved, CancellationToken.None);
             return new DiscoverySubmissionHoldResult(DiscoverySubmissionHoldStatus.Failed);
         }
+    }
+
+    /// <summary>The caller's own submissions still holding, or already applied over, any of these reports.</summary>
+    private async Task<Guid[]> OwnOver(string submitterSubject, IReadOnlyCollection<Guid> documentIds,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var own = await FindOwn(submitterSubject,
+                x => x.Status != DiscoverySubmissionStatus.Released &&
+                     x.DiscoveryResultsDocumentIds.Any(documentIds.Contains),
+                cancellationToken);
+            return own.Select(x => x.Id).ToArray();
+        }
+        catch (Exception ex)
+        {
+            // The refusal stands without the ids; a failed lookup must not turn the conflict into a failure.
+            logger.LogWarning(ex, "Failure finding the submitter's submissions over held reports.");
+            return [];
+        }
+    }
+
+    /// <summary>Only ever the caller's own: reading others' submissions is not widened by a repeat check.</summary>
+    private async Task<DiscoverySubmission[]> FindOwn(string submitterSubject, Func<DiscoverySubmission, bool> match,
+        CancellationToken cancellationToken)
+    {
+        var found = new List<DiscoverySubmission>();
+        await foreach (var submission in discoverySubmissionsRepository
+                           .GetBySubmitter(submitterSubject, cancellationToken))
+        {
+            if (match(submission))
+            {
+                found.Add(submission);
+            }
+        }
+
+        return found.ToArray();
     }
 
     /// <summary>

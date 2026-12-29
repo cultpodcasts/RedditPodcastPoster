@@ -19,6 +19,10 @@ public class NewsShowController(
     ICatalogueRenameHandler catalogueRenameHandler,
     ICatalogueIndexHandler catalogueIndexHandler,
     IPostNewsReportNewsShowMoveHandler postNewsReportNewsShowMoveHandler,
+    IPostNewsReportShowClearPreviewHandler postNewsReportShowClearPreviewHandler,
+    IPostNewsShowCreatePreviewHandler postNewsShowCreatePreviewHandler,
+    IPostNewsReportNewsShowMovePreviewHandler movePreviewHandler,
+    IPostNewsShowChangePreviewHandler changePreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<NewsShowController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -40,13 +44,31 @@ public class NewsShowController(
             Unauthorised,
             ct);
 
+    /// <summary>
+    /// Look-only trial run of <see cref="Create"/> with the same body (cultpodcasts/Api#501): a query that changes
+    /// nothing, so the agent read permission <c>read:mcp</c> is accepted here and not on the write route.
+    /// </summary>
+    [Function("NewsShowCreatePreview")]
+    public Task<HttpResponseData> PreviewCreate(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/preview")]
+        HttpRequestData req,
+        [FromBody] Dtos.NewsShowCreateRequest request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate", "read:mcp"],
+            request?.ToModel() ?? new NewsShowCreateCommand(),
+            postNewsShowCreatePreviewHandler.Handle,
+            Unauthorised,
+            ct);
+
     [Function("NewsShowGet")]
     public Task<HttpResponseData> Get(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "newsshow/{newsShowIdentifier}")]
         HttpRequestData req,
         string newsShowIdentifier,
         CancellationToken ct) =>
-        HandleRequest(req, ["curate"], newsShowIdentifier, getNewsShowHandler.Handle, Unauthorised, ct);
+        HandleMcpReadRequest(req, "curate", newsShowIdentifier, getNewsShowHandler.Handle, Unauthorised, ct);
 
     // Rare fallback: App Service decodes %2F to '/' (Azure/azure-functions-host#9290; same as NewsOrganisationGetSlash).
     [Function("NewsShowGetSlash")]
@@ -157,6 +179,50 @@ public class NewsShowController(
             ["curate"],
             request.ToClearCommand(),
             postNewsReportNewsShowMoveHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>
+    /// Look-only trial run of <see cref="ClearReports"/> with the same body (cultpodcasts/Api#412 D2): a query that
+    /// changes nothing, so the agent read permission <c>read:mcp</c> is accepted here and not on the write route.
+    /// </summary>
+    [Function("NewsShowReportsClearPreview")]
+    public Task<HttpResponseData> PreviewClearReports(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/reports/clear/preview")]
+        HttpRequestData req,
+        [FromBody] Dtos.NewsReportNewsShowMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate", "read:mcp"],
+            request.ToClearCommand(),
+            postNewsReportShowClearPreviewHandler.Handle,
+            Unauthorised,
+            ct);
+
+    /// <summary>Look-only trial run of <see cref="MoveReports"/> (#2167); changes nothing.</summary>
+    [Function("NewsShowReportsMovePreview")]
+    public Task<HttpResponseData> PreviewMoveReports(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/{newsShowId:guid}/reports/move/preview")]
+        HttpRequestData req,
+        Guid newsShowId,
+        [FromBody] Dtos.NewsReportNewsShowMoveRequest? request,
+        CancellationToken ct) =>
+        HandleRequest(req, ["curate", "read:mcp"], request.ToCommand(newsShowId), movePreviewHandler.Handle, Unauthorised, ct);
+
+    /// <summary>Look-only trial run of the news show PATCH (#2167); changes nothing.</summary>
+    [Function("NewsShowPatchPreview")]
+    public Task<HttpResponseData> PreviewPatch(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "newsshow/{newsShowId:guid}/preview")]
+        HttpRequestData req,
+        Guid newsShowId,
+        [FromBody] Dtos.NewsShowChangeRequest request,
+        CancellationToken ct) =>
+        HandleRequest(
+            req,
+            ["curate", "read:mcp"],
+            new NewsShowChangeRequestWrapper(newsShowId, request.ToModel()),
+            changePreviewHandler.Handle,
             Unauthorised,
             ct);
 }

@@ -35,8 +35,10 @@ Permissions are Auth0 API permissions (JWT `permissions` / OAuth `scope`, checke
 | Permission | Meaning |
 |------------|---------|
 | `curate` | Normal curator. POST applies the submit immediately. |
-| `curate:supervised` | Discovery submits are **held for a supervisor** instead of applied (see [Supervised submit](#supervised-submit-curatesupervised)). Takes precedence over `curate` / `admin` on POST. |
+| `curate:supervised` | Discovery submits are **held for a supervisor** instead of applied (see [Supervised submit](#supervised-submit-curatesupervised); with `submitStaging` on they are [staged](#supervised-submit-with-staging-on) instead). Takes precedence over `curate` / `admin` on POST. |
 | `supervise` | May review and apply held submissions (endpoints arrive in a follow-up PR; `admin` may also supervise). |
+
+Setting up supervised curators, their supervisors and bots: [supervised-curators-and-bots.md](supervised-curators-and-bots.md).
 
 **Supervised users must hold both `curate` and `curate:supervised`.** Only discovery submit is supervised: `curate` is still needed to GET discovery reports and is what lets them edit episodes/podcasts/subjects directly. `curate:supervised` alone can POST but cannot GET.
 
@@ -45,6 +47,19 @@ Optional supervisor mapping: Auth0 `app_metadata.supervisorIds` exposed by a Pos
 Base URL is your deployed API host (production: `api-infra` function app). Exact host depends on environment; path is `/api/DiscoveryCuration` unless your hosting adds a prefix.
 
 ---
+
+### MCP sign-in of a supervised curator (#2224)
+
+A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` **and** `curate:supervised` and neither `supervise` nor `admin`, is accepted on four functions and no others. It must be a person's sign-in: a machine (client-credentials) token for the MCP resource is refused (#2242), and machine clients use the Api audience:
+
+| Function | Why |
+| --- | --- |
+| `GET DiscoveryCuration` | the discovery room |
+| `POST DiscoveryCuration` | supervised submit: held for a supervisor, or staged with `submitStaging` on |
+| `GET DiscoverySubmissions` | the caller's own submissions |
+| `GET DiscoverySubmissions/{submissionId}` | one of the caller's own submissions (403 for another's) |
+
+A submit is never applied (held, or staged with `submitStaging` on) and only the caller's own submissions are shown. There is no review, apply or merge. One submit carries at most **50 reports** (`ids`); a larger request is refused with **400** `{ message }` and nothing is held (#2241). Api-audience callers (web and machine clients) are unchanged.
 
 ## Endpoints
 
@@ -99,6 +114,7 @@ Items with no score (`acceptProbability: null`) sort last (treated as `-1` inter
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | GUID | Result ID — use in POST `resultIds` to accept |
+| `reportId` | GUID | The report (one of `ids`) that holds this card; for a deduplicated card, the report of the copy that survived. Name only the reports you reviewed in POST `ids`: every card of a named report that is not accepted is rejected. |
 | `episodeName` | string? | |
 | `showName` | string? | |
 | `episodeDescription` | string? | |
@@ -153,6 +169,20 @@ A video on a YouTube channel shared by several playlist-scoped podcasts, none of
 | `POST DiscoveryCuration/holds/{holdId}/dismiss` | `curate` | command | **202**, no body. Closes the hold without ingesting; 404 unknown, 409 already resolved. Repeating is 202. |
 
 `holdId` is the discovery result id. `DiscoveryIdentityHoldDto`: `id`, `discoveryResultsDocumentId`, `createdUtc`, `videoId`, `videoUrl`, `title`, `thumbnailUrl`, `channelId`, `channelTitle`, `candidates[] { podcastId, name }`, `preselectedPodcastId` (omitted unless one candidate is obvious). After a 202 the client GETs `holds` again; a resolved hold has left the list. Submit URL still answers the same ambiguity with its 409 candidates.
+
+---
+
+### GET `DiscoveryCuration/{resultId}/film-candidates`
+
+Query, `curate`: existing films ranked for one result in the queue (#2058), for the "Is this a film?" step of review. Query string: `q` (text, or a film, IMDb or TMDB id; blank uses the result's title) and `limit` (default 10, at most 200). Same body as the episode route `GET episode/{podcastId}/{episodeId}/film-candidates`, plus `carriesFilms`: true when the result is held by podcasts that all carry films and is not routed to a news organisation, news show or TV show. With nothing typed and `carriesFilms` false, no films are searched and `films` is empty. 404 when the result is not in the unprocessed queue.
+
+To attach the result to a film the curator picks, submit it with `kindDecisions[resultId] = "select"` and `selectedKindKeys[resultId] = "catalogue:film:<filmId>"`.
+
+**Keep as podcast on the episode (#2195).** The answer is held on the episode (`keepAsPodcast`), so it is not asked
+again. `PUT episode/{podcastId}/{episodeId}/keep-as-podcast` sets it and `DELETE` clears it (`curate`, empty 202;
+404 unknown episode; 409 the episode kept changing). The episode film-candidates response and the curator's episode
+read report it. Accepting a discovery result with `kindDecisions[resultId] = "continue"` sets it on the podcast
+episode the accept created or attached to. Merges carry it to the episode that survives.
 
 ---
 
@@ -288,7 +318,8 @@ The API first claims **every** report in `ids` by moving it `Unprocessed → Pro
 
 #### Supervised submit (`curate:supervised`)
 
-The same request body is **held, not applied**:
+With `submitStaging` on, the submit goes [straight to staging](#supervised-submit-with-staging-on) instead. With it off,
+the same request body is **held, not applied**:
 
 1. Every report in `ids` must be `Unprocessed`, else **409** `{ message, documentIds }`.
 2. Every id in `resultIds` must belong to those reports, else **400** `{ message, resultIds }` naming the unknown ids. Nothing is held.
@@ -301,6 +332,22 @@ The same request body is **held, not applied**:
 ```
 
 **Nothing is ingested**: no episode/podcast creation, no search indexing, no result states. Only a supervisor applying the submission moves held reports to `Processed` and ingests.
+
+#### Supervised submit with staging on
+
+With `submitStaging` on, a `curate:supervised` submit is not held and needs no apply (#2253). Each id in `resultIds`
+becomes a [staged submission](staged-submissions.md#supervised-discovery-picks-2253) carrying the submitter's notes, or
+changes nothing. Nothing is written to the catalogue.
+
+- **200** with the outcome shape of a curator submit. `results[].message` is `Staged` or `AlreadyStaged` (both with
+  `stagedSubmissionId`), `NeedsCurator` (reason in `error`; the card stays open with `needsCurator: true`) or `Error`.
+- Cards not picked stay open. Staged cards leave `GET DiscoveryCuration`. A report closes when all its results are staged.
+- An existing item's notes are not changed by a later submit (`AlreadyStaged`).
+- A repeat of a submit answers `AlreadyStaged` with the same ids. `idempotencyKey` is validated but not stored. An
+  expired or discarded item is gone: its card does not return.
+- **400** for unknown result ids, invalid notes or suggestions, or notes on a result that was not picked (they are kept
+  only on staged items). **409** when a report is not `Unprocessed`.
+- Curator answers in the request (language, identity, kind, podcast) are ignored.
 
 #### Subject suggestions (advisory, supervised submit only; #1995 / #1984)
 
@@ -319,12 +366,32 @@ One validator (`DiscoverySubjectSuggestionRules`) runs before anything is held; 
 | `subject` | required, non-blank, max **200** characters (trimmed) |
 | `reason` | required, non-blank, max **1000** characters (trimmed) |
 | `matchedTerms` | required array (`[]` allowed), max **20** terms, each non-blank and max **200** characters; stored trimmed and de-duplicated (case-insensitive) |
-| count | max **10** per result, max **100** per submission |
+| count | max **15** per result, max **100** per submission |
 | duplicates | the same subject (case-insensitive) twice for one result is refused |
 
 Stored on the `DiscoverySubmission` as `subjectSuggestions[]` `{ id, resultId, subject, reason, matchedTerms }` (`id` is assigned by the server). Suggestions are **advisory only**: they are never applied to a result's `subjects` / `subjectMatches`, never reach the subject matcher and never change an episode. They are shown on the held submission and a supervisor can remove one (below). Ignored on a non-supervised submit.
 
 ---
+
+#### Submitter notes (advisory, supervised submit only; #2215 / #2213)
+
+A `curate:supervised` submit may also carry:
+
+```json
+{ "submissionNote": "...", "idempotencyKey": "...",
+  "submitterItems": [{ "resultId": "<guid>", "confidence": "keep", "note": "...",
+    "languageCode": "es", "languageNote": "...", "nonCanonicalSubjects": ["..."],
+    "suggestedSearchTerms": ["..."], "flaggedWrongSubjects": [{ "subject": "...", "reason": "..." }] }] }
+```
+
+Limits: 200 items, one per result; `submissionNote` 2,000 characters; `note` 1,000; `languageNote` 300; `languageCode` 20; non-canonical subjects 10 of 120; search terms 20 of 100; flagged subjects 10 (subject 200, reason 200); `idempotencyKey` 100. A breach refuses the whole submit (400).
+
+- A submit carrying any of these three without `curate:supervised` is refused (403) and nothing is applied.
+- A repeat with the same `idempotencyKey` from the same submitter over the same set of reports answers 202 with the submission already made. A `Released` submission is never replayed, so the key may be used again for a new hold.
+- The same key over a different set of reports, while its submission is not `Released`, is **409** `{ message, documentIds: [], submissionIds }` and holds nothing.
+- A 409 for held reports also carries `submissionIds`: the caller's own submissions over them (never anyone else's).
+- They are stored on the submission and returned by the detail read: `submissionNote`, and `submitter` on each result. They are separate from supervisor comments and are never applied to episodes or used to create subjects.
+- Matching podcasts on a result carry `defaultSubject` and `language` when the podcast has them.
 
 ## Supervised discovery (held submissions and supervisor review)
 
@@ -509,6 +576,9 @@ The Manic Cult Leader" vs film "Manic") is **not** solved by #1873 (see the next
 or reaction episode that shares a film's exact title, has a film-length runtime and writes no year is still offered;
 the curator picks `continue` to decline.
 
+A TV show or news report name that only sits inside the other title needs two words there (a leading article does not
+count), so a one-word name such as "Explained" is offered only when it is the item title or its show name (#2204).
+
 **Podcast-owned shows that carry films (#1872).** #1873 / PR #1907 covered **only** results owned by a news
 organisation, news show or TV show. It did **not** cover a podcast-owned show such as Real Stories, so a film like
 "Manic" still became an ordinary episode. #1872 adds the missing half: the podcast PATCH takes `carriesFilms`
@@ -519,11 +589,24 @@ the result's Spotify show, Apple show and YouTube channel, main or additional; a
 the kind suggester treats it like a mapped show (#1873): the strict rule (exact folded title, duration band, year checks; films only,
 no TMDB / TV / news candidates), so the film is offered as `catalogue:film:<filmId>`. It is still only a candidate:
 never pre-selected, the curator selects it with `kindDecisions` / `selectedKindKeys`, and nothing is auto-attached.
-A flagged podcast with no exact-title film offers nothing. Nothing changes for other results: a result held by an
+A flagged podcast with no matching film (exact, or the word match below) offers nothing. Nothing changes for other results: a result held by an
 unflagged podcast (or by removed podcasts only, or by a flagged and an unflagged live podcast together) gets exactly
 the suggestions it got before #1872 (the looser word-bounded film hint, TV, news and TMDB candidates). The #1909
 Spotify/Apple 409 still applies to the select. The flag is a curator action (Real Stories is flagged in the UI after
 deploy, not by a data change).
+
+**A film title inside a longer title, and "Keep as podcast" (#1938).** For the same flagged-podcast results only, a
+film whose title (or alternative title) appears as whole words inside a longer result title is offered too, after any
+exact match and under the same duration and year rules. The title needs at least two words with a letter in them,
+not counting a leading article: a one-word title ("Manic", "Faith", "The Cult") is only ever offered on an exact
+match. An apostrophe or hyphen inside a word keeps it one word, so "Holy Hell's" does not match "Holy Hell". A
+multi-word title that is also the name of a group can still be offered; the curator declines it once.
+
+A `continue` answer on a film offer is stored on each live podcast holding the result (`declinedFilmIds`), once no
+other item holds the submit. Those films are then not offered to that podcast again, on an exact title either;
+attaching by hand stays possible. The podcast read model reports `declinedFilmIds`, and the podcast PATCH replaces
+the list (an empty list clears it, omitted leaves it unchanged). `Podcast` keeps no unknown fields, so **every host
+and tool that saves podcasts must run a build with this field**, or a save drops the list.
 
 **Attaching to an existing film with a different link (#1909).** A kind `select` of `catalogue:film:<filmId>` attaches
 the result's Spotify / Apple link to that film. A film holds one link per service, so when the film already holds a

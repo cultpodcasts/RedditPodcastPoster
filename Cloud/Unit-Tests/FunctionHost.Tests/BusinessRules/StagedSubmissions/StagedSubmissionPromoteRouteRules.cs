@@ -61,6 +61,50 @@ public class StagedSubmissionPromoteRouteRules
         VerifyNothingStaged();
     }
 
+    [Theory(DisplayName = "only a holder of curate may preview a promote")]
+    [InlineData("submit")]
+    [InlineData("supervise")]
+    [InlineData("read:mcp")]
+    public async Task promote_preview_needs_curate(string scope)
+    {
+        // Arrange
+        var sut = Sut(enabled: true, [scope], _fixture.Create<string>());
+
+        // Act
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+        var response = await sut.PromotePreview(req.Object, new StagedSubmissionPromoteRequest { Url = _url.ToString() },
+            req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        _mocker.GetMock<IStagedSubmissionService>().VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName =
+        "when a curator previews a signed-out link, then the answer says what it is and what a promote would do, and nothing is staged")]
+    public async Task curator_previews_a_promote()
+    {
+        // Arrange
+        var preview = new PromotePreview(PromotePreviewOutcome.NewItem, true, _fixture.Create<string>(),
+            _fixture.Create<string>(), _fixture.Create<Uri>());
+        _mocker.GetMock<IStagedSubmissionService>()
+            .Setup(x => x.PreviewPromoted(It.IsAny<Uri>(), It.IsAny<StagedSubmissionSubmitter>(),
+                It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(preview);
+        var sut = Sut(enabled: true, ["curate"], _fixture.Create<string>());
+
+        // Act
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+        var response = await sut.PromotePreview(req.Object, new StagedSubmissionPromoteRequest { Url = _url.ToString() },
+            req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(x => x.StagePromoted(It.IsAny<Uri>(),
+            It.IsAny<StagedSubmissionSubmitter>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Theory(DisplayName = "only a holder of curate may promote: a submitter or a supervisor alone is refused")]
     [InlineData("submit")]
     [InlineData("supervise")]
@@ -201,7 +245,7 @@ public class StagedSubmissionPromoteRouteRules
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(
             NullLogger<StagedSubmissionsController>.Instance);
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.Use(Options.Create(new SubmitStagingOptions { Enabled = enabled }));
         _mocker.Use(Options.Create(new IndexerOptions { ReleasedDaysAgo = 7 }));
         var claims = scopes.Select(s => new ClientPrincipalClaim { Type = "permissions", Value = s }).ToList();

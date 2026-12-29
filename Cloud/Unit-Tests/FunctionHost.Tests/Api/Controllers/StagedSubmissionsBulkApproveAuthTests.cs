@@ -34,7 +34,7 @@ public class StagedSubmissionsBulkApproveAuthTests
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(
             NullLogger<StagedSubmissionsController>.Instance);
-        _mocker.Use(Options.Create(new HostingOptions { TestMode = false, UserRoles = [] }));
+        _mocker.Use(Options.Create(new HostingOptions { UserRoles = [] }));
         _mocker.Use(Options.Create(new SubmitStagingOptions { Enabled = enabled }));
         _mocker.Use(Options.Create(new IndexerOptions { ReleasedDaysAgo = 7 }));
         var claims = scopes.Select(s => new ClientPrincipalClaim { Type = "permissions", Value = s }).ToList();
@@ -50,10 +50,10 @@ public class StagedSubmissionsBulkApproveAuthTests
             .Setup(m => m.Start(It.IsAny<string>()))
             .Returns(Mock.Of<IMemoryProbeScope>());
         _mocker.GetMock<IStagedSubmissionBulkCommitter>()
-            .Setup(b => b.ApproveSupervisorReviews(It.IsAny<string>(),
+            .Setup(b => b.ApproveSupervisorReviews(It.IsAny<string>(), It.IsAny<bool>(),
                 It.IsAny<IReadOnlyList<StagedBulkApproveRequestItem>>(), It.IsAny<IndexingContext>(),
                 It.IsAny<CancellationToken>()))
-            .Returns((string _, IReadOnlyList<StagedBulkApproveRequestItem> items, IndexingContext _,
+            .Returns((string _, bool _, IReadOnlyList<StagedBulkApproveRequestItem> items, IndexingContext _,
                 CancellationToken _) =>
             {
                 _approved = items;
@@ -79,7 +79,7 @@ public class StagedSubmissionsBulkApproveAuthTests
 
     private void VerifyNothingApproved() =>
         _mocker.GetMock<IStagedSubmissionBulkCommitter>().Verify(
-            b => b.ApproveSupervisorReviews(It.IsAny<string>(), It.IsAny<IReadOnlyList<StagedBulkApproveRequestItem>>(),
+            b => b.ApproveSupervisorReviews(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<IReadOnlyList<StagedBulkApproveRequestItem>>(),
                 It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
             Times.Never);
 
@@ -159,7 +159,7 @@ public class StagedSubmissionsBulkApproveAuthTests
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.OK);
         _mocker.GetMock<IStagedSubmissionBulkCommitter>().Verify(
-            b => b.ApproveSupervisorReviews("sup|1", It.IsAny<IReadOnlyList<StagedBulkApproveRequestItem>>(),
+            b => b.ApproveSupervisorReviews("sup|1", It.IsAny<bool>(), It.IsAny<IReadOnlyList<StagedBulkApproveRequestItem>>(),
                 It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()),
             Times.Once);
         _approved!.Select(i => (i.Id, i.ETag)).Should().Equal(body.Items!.Select(i => (i.Id, i.ETag)));

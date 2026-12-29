@@ -18,6 +18,8 @@ public class EliminationTermsController(
     IPostEliminationTermHandler postHandler,
     IDeleteEliminationTermHandler deleteHandler,
     IGetEliminationTermMatchesHandler matchesHandler,
+    IPostEliminationTermPreviewHandler postPreviewHandler,
+    IPostEliminationTermDeletePreviewHandler deletePreviewHandler,
     IClientPrincipalFactory clientPrincipalFactory,
     ILogger<EliminationTermsController> logger,
     IOptions<HostingOptions> hostingOptions,
@@ -33,7 +35,7 @@ public class EliminationTermsController(
         HttpRequestData req,
         FunctionContext _,
         CancellationToken ct) =>
-        HandleMcpReadRequest(req, getHandler.Handle, Unauthorised, ct);
+        HandleMcpReadRequest(req, "admin", getHandler.Handle, Unauthorised, ct);
 
     /// <summary>Admin only: it reads every stored item, so it is not open to the MCP read callers.</summary>
     [Function("EliminationTermMatchesGet")]
@@ -53,6 +55,29 @@ public class EliminationTermsController(
         [FromBody] Dtos.AddEliminationTermRequest body,
         CancellationToken ct) =>
         HandleRequest(req, ["admin"], body, postHandler.Handle, Unauthorised, ct);
+
+    /// <summary>
+    /// Query: what the add would do. A trial run for the agent tools (#2167), so it takes the read permission; the
+    /// list is admin-managed, so a curator without <c>admin</c> is not let in.
+    /// </summary>
+    [Function("EliminationTermsPostPreview")]
+    public Task<HttpResponseData> PreviewPost(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = CollectionRoute + "/preview")]
+        HttpRequestData req,
+        FunctionContext _,
+        [FromBody] Dtos.AddEliminationTermRequest body,
+        CancellationToken ct) =>
+        HandleRequest(req, ["admin", "read:mcp"], body, postPreviewHandler.Handle, Unauthorised, ct);
+
+    /// <summary>Query: what the removal would do.</summary>
+    [Function("EliminationTermsDeletePreview")]
+    public Task<HttpResponseData> PreviewDelete(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = ItemRoute + "/delete-preview")]
+        HttpRequestData req,
+        string term,
+        FunctionContext _,
+        CancellationToken ct) =>
+        HandleRequest(req, ["admin", "read:mcp"], term, deletePreviewHandler.Handle, Unauthorised, ct);
 
     [Function("EliminationTermsDelete")]
     public Task<HttpResponseData> Delete(

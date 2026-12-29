@@ -1,4 +1,5 @@
 using Api.Models;
+using Api.Services.Episodes;
 using Api.Services.SubmitUrl;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.EntitySearchIndexer.Services;
@@ -31,6 +32,7 @@ public class DiscoveryCurationSubmitService(
     IDiscoveryUrlSubmitter discoveryUrlSubmitter,
     IEpisodeSearchIndexerService searchIndexerService,
     IPlayableSearchDocumentSwap playableSearch,
+    ICatalogueSubmitD1Push d1Push,
     IPodcastRepository podcastRepository,
     IPodcastService podcastService,
     ILookupRepository lookupRepository,
@@ -39,6 +41,7 @@ public class DiscoveryCurationSubmitService(
     ISubmitResultAdaptor submitResultAdaptor,
     IOptions<SubmitStagingOptions> submitStagingOptions,
     IDiscoveryIdentityHoldRecorder identityHoldRecorder,
+    IEpisodeKeepAsPodcastService keepAsPodcast,
     ILogger<DiscoveryCurationSubmitService> logger) : IDiscoveryCurationSubmitService
 {
     public async Task<DiscoveryCurationSubmitResult> SubmitAsync(
@@ -84,6 +87,237 @@ public class DiscoveryCurationSubmitService(
     private static DiscoveryCurationSubmitResult AllCancelled() =>
         new(DiscoveryCurationSubmitStatus.Ok,
             new DiscoverySubmitOutcome("Success", false, [],
+                new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
+
+    public async Task<DiscoveryCurationSubmitResult> StageSupervisedAsync(
+        DiscoverySubmitRequest request,
+        CancellationToken cancellationToken)
+    {
+        var documentIds = request.DiscoveryResultsDocumentIds.Distinct().ToArray();
+        var picks = request.ResultIds.Distinct().ToArray();
+        try
+        {
+            var documents = await discoveryResultsService.GetDocuments(documentIds);
+            var missing = documentIds.Where(id => documents.All(d => d.Id != id)).ToArray();
+            if (documentIds.Length == 0 || missing.Length > 0)
+            {
+                return new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Conflict,
+                    UnavailableDocumentIds: missing);
+            }
+
+            var known = documents.SelectMany(d => d.DiscoveryResults).ToDictionary(x => x.Id);
+            if (InvalidStageRequest(request, known.Keys.ToHashSet(), picks) is { } invalid)
+            {
+                logger.LogWarning("Supervised discovery stage refused: {Reason}", invalid.Message);
+                return invalid;
+            }
+
+            // A repeat of a submit that already staged answers with the same items, whatever the reports' state now.
+            if (picks.Length > 0 && picks.All(id => known[id].IsStaged))
+            {
+                return Staged(picks.Select(id => AlreadyStaged(known[id])).ToArray());
+            }
+
+            var unavailable = documents.Where(d => d.State != DiscoveryResultsDocumentState.Unprocessed)
+                .Select(d => d.Id).ToArray();
+            if (unavailable.Length > 0)
+            {
+                return new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Conflict,
+                    UnavailableDocumentIds: unavailable);
+            }
+
+            if (picks.Length == 0)
+            {
+                return Staged([]);
+            }
+
+            var unclaimed = await discoveryResultsService.TryClaimForProcessing(documentIds, cancellationToken);
+            return unclaimed.Count > 0
+                ? new DiscoveryCurationSubmitResult(DiscoveryCurationSubmitStatus.Conflict,
+                    UnavailableDocumentIds: unclaimed)
+                : await StageClaimed(request, documentIds, picks);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Failure staging a supervised discovery submit.");
+            return Failed([]);
+        }
+    }
+
+    /// <summary>
+    /// Stages the picks of claimed reports. The client can no longer cancel. On any failure the reports are handed back:
+    /// a repeat finds what was already staged by its links, so nothing is staged twice.
+    /// </summary>
+    private async Task<DiscoveryCurationSubmitResult> StageClaimed(
+        DiscoverySubmitRequest request, Guid[] documentIds, Guid[] picks)
+    {
+        try
+        {
+            // Read again under the claim: another submit may have staged some of these since the first read.
+            var documents = await discoveryResultsService.GetDocuments(documentIds);
+            var results = documents.SelectMany(d => d.DiscoveryResults).ToDictionary(x => x.Id);
+            var supported = await SupportedLanguageCodes();
+            var indexingContext = new IndexingContext
+            {
+                SkipPodcastDiscovery = false,
+                SkipExpensiveYouTubeQueries = false,
+                SkipExpensiveSpotifyQueries = false
+            };
+            var outcomes = new List<DiscoverySubmitItemOutcome>();
+            foreach (var id in picks)
+            {
+                outcomes.Add(results[id].IsStaged
+                    ? AlreadyStaged(results[id])
+                    : await StagePick(results[id], request, indexingContext, supported));
+            }
+
+            await discoveryResultsService.MarkStaged(documentIds, outcomes);
+            await discoveryResultsService.UpdateDiscoveryInfoContent();
+            return Staged(outcomes.ToArray());
+        }
+        catch
+        {
+            await ReleaseClaim(documentIds, held: false);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// One pick. The submitter's request carries no curator answers, so none are read from it: the language, identity
+    /// and kind are decided on the staged item.
+    /// </summary>
+    private async Task<DiscoverySubmitItemOutcome> StagePick(
+        DiscoveryResult result,
+        DiscoverySubmitRequest request,
+        IndexingContext indexingContext,
+        IReadOnlyCollection<string> supportedLanguageCodes)
+    {
+        try
+        {
+            if (await IsStoredAgainstRemovedPodcast(result))
+            {
+                return NeedsCurator(result, "The podcast is removed.");
+            }
+
+            Uri[] urls =
+            [
+                .. new Uri?[] { result.Urls.Spotify, result.Urls.Apple, result.Urls.YouTube }
+                    .Where(url => url != null)
+                    .Select(url => url!)
+            ];
+            if (urls.Length == 0)
+            {
+                return NeedsCurator(result, "The discovery result has no URLs to stage.");
+            }
+
+            var staged = await stagedSubmissionService.StageDiscovery(
+                result.Id, urls, request.StagingSubmitter!, indexingContext,
+                new SubmitOptions(
+                    null,
+                    true,
+                    CreationSource: EpisodeCreationSource.Discovery,
+                    EnforceLanguageGate: true,
+                    SupportedLanguageCodes: supportedLanguageCodes,
+                    StageOnly: true,
+                    SubmitterNotes: NotesFor(request, result.Id)));
+            return staged.Kind switch
+            {
+                StageOutcomeKind.Staged => new DiscoverySubmitItemOutcome(result.Id, null, null,
+                    DiscoverySubmitItemOutcomeMessages.Staged, StagedSubmissionId: staged.StagedSubmissionId),
+                // Someone else's item holds the link; this submit's notes are not added to it.
+                StageOutcomeKind.AlreadyStaged or StageOutcomeKind.StagedByOther => new DiscoverySubmitItemOutcome(
+                    result.Id, null, null, DiscoverySubmitItemOutcomeMessages.AlreadyStaged,
+                    StagedSubmissionId: staged.StagedSubmissionId),
+                StageOutcomeKind.AlreadyInCatalogue => NeedsCurator(result,
+                    "The link matches an episode already in the catalogue; nothing was changed."),
+                StageOutcomeKind.Rejected => NeedsCurator(result,
+                    staged.RejectionMessage ?? "The discovery result could not be staged."),
+                _ => new DiscoverySubmitItemOutcome(result.Id, null, null, DiscoverySubmitItemOutcomeMessages.Error,
+                    staged.RejectionMessage ?? $"The discovery result could not be staged ({staged.Kind}).")
+            };
+        }
+        catch (AmbiguousPodcastNameException ex)
+        {
+            return NeedsCurator(result, Describe(ex));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failure staging discovery-result '{DiscoveryResultId}'.", result.Id);
+            return new DiscoverySubmitItemOutcome(result.Id, null, null,
+                DiscoverySubmitItemOutcomeMessages.Error, Describe(ex));
+        }
+    }
+
+    private static DiscoveryCurationSubmitResult? InvalidStageRequest(
+        DiscoverySubmitRequest request, ISet<Guid> knownResultIds, Guid[] picks)
+    {
+        static DiscoveryCurationSubmitResult Invalid(string message, Guid[]? unknown = null) =>
+            new(DiscoveryCurationSubmitStatus.InvalidRequest, Message: message, UnknownResultIds: unknown);
+
+        var unknownIds = picks.Where(id => !knownResultIds.Contains(id)).ToArray();
+        if (unknownIds.Length > 0)
+        {
+            return Invalid("Result ids are not in the submitted reports.", unknownIds);
+        }
+
+        var suggestionErrors = DiscoverySubjectSuggestionRules.Validate(request.SubjectSuggestions, knownResultIds);
+        if (suggestionErrors.Count > 0)
+        {
+            return Invalid("Invalid subject suggestions: " + string.Join(" ", suggestionErrors));
+        }
+
+        var noteErrors = DiscoverySubmitterNotesRules.Validate(request, knownResultIds);
+        if (noteErrors.Count > 0)
+        {
+            return Invalid("Invalid submitter notes: " + string.Join(" ", noteErrors));
+        }
+
+        // Notes are kept on staged items only, so notes that would be lost are refused rather than dropped.
+        var picked = picks.ToHashSet();
+        var unpicked = (request.SubmitterItems ?? []).Select(x => x!.ResultId)
+            .Concat((request.SubjectSuggestions ?? []).Select(x => x.ResultId))
+            .Where(id => !picked.Contains(id))
+            .Distinct()
+            .ToArray();
+        if (unpicked.Length > 0)
+        {
+            return Invalid("Notes and subject suggestions are kept only on picked cards; these results were not picked.",
+                unpicked);
+        }
+
+        return picks.Length == 0 && DiscoverySubmitterNotesRules.Text(request.SubmissionNote) != null
+            ? Invalid("submissionNote is kept only on picked cards, and none were picked.")
+            : null;
+    }
+
+    private static StagedSubmitterNotes? NotesFor(DiscoverySubmitRequest request, Guid resultId)
+    {
+        var notes = new StagedSubmitterNotes
+        {
+            SubmissionNote = DiscoverySubmitterNotesRules.Text(request.SubmissionNote),
+            Item = DiscoverySubmitterNotesRules.ToStored(request.SubmitterItems)
+                ?.FirstOrDefault(x => x.ResultId == resultId),
+            SubjectSuggestions = DiscoverySubjectSuggestionRules.ToStored(request.SubjectSuggestions)
+                ?.Where(x => x.ResultId == resultId).ToArray() is { Length: > 0 } suggestions
+                ? suggestions
+                : null
+        };
+        return notes is { SubmissionNote: null, Item: null, SubjectSuggestions: null } ? null : notes;
+    }
+
+    private static DiscoverySubmitItemOutcome AlreadyStaged(DiscoveryResult result) =>
+        new(result.Id, null, null, DiscoverySubmitItemOutcomeMessages.AlreadyStaged,
+            StagedSubmissionId: result.AcceptedStagedSubmissionId);
+
+    private static DiscoverySubmitItemOutcome NeedsCurator(DiscoveryResult result, string reason) =>
+        new(result.Id, null, null, DiscoverySubmitItemOutcomeMessages.NeedsCurator, reason);
+
+    private static DiscoveryCurationSubmitResult Staged(DiscoverySubmitItemOutcome[] outcomes) =>
+        new(DiscoveryCurationSubmitStatus.Ok,
+            new DiscoverySubmitOutcome(
+                "Success",
+                outcomes.Any(x => x.Message == DiscoverySubmitItemOutcomeMessages.Error),
+                outcomes,
                 new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse()));
 
     /// <summary>
@@ -321,7 +555,39 @@ public class DiscoveryCurationSubmitService(
             }
         }
 
+        await RememberKeptEpisodes(submitResults, request);
         return erroredResults.ToArray();
+    }
+
+    /// <summary>
+    /// "Keep as podcast" is saved onto the episode the accept created or attached to (#2195). A failure is logged and
+    /// leaves the accept as it was.
+    /// </summary>
+    private async Task RememberKeptEpisodes(
+        IEnumerable<DiscoverySubmitItemOutcome> outcomes, DiscoverySubmitRequest request)
+    {
+        foreach (var outcome in outcomes)
+        {
+            if (outcome is not {EpisodeId: { } episodeId, PodcastId: { } podcastId, ContentKind: null, Error: null} ||
+                KindChoiceFor(request, outcome.DiscoveryItemId) is not DiscoveryKindChoice.Continue)
+            {
+                continue;
+            }
+
+            try
+            {
+                var result = await keepAsPodcast.SetAsync(podcastId, episodeId, true);
+                if (result != EpisodeKeepAsPodcastStatus.Accepted)
+                {
+                    logger.LogWarning("Could not save 'Keep as podcast' on episode '{EpisodeId}': {Status}.",
+                        episodeId, result);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not save 'Keep as podcast' on episode '{EpisodeId}'.", episodeId);
+            }
+        }
     }
 
     private static string? NothingAdded(DiscoverySubmitResultState state) => state switch
@@ -367,12 +633,14 @@ public class DiscoveryCurationSubmitService(
         {
             await CatalogueSubmitSearchIndexing.IndexAsync(playableSearch, searchSource, logger,
                 CancellationToken.None);
+            await d1Push.PlayableAsync(searchSource);
         }
 
         if (film != null)
         {
             await CatalogueSubmitSearchIndexing.IndexFilmAsync(playableSearch, film, logger,
                 CancellationToken.None);
+            await d1Push.FilmAsync(film);
         }
     }
 
@@ -565,6 +833,7 @@ public class DiscoveryCurationSubmitService(
         }
 
         var kindHolds = new List<DiscoveryKindHold>();
+        var keptAsPodcast = new List<DiscoveryResult>();
         foreach (var discoveryResult in discoveryResults)
         {
             if (await IsStoredAgainstRemovedPodcast(discoveryResult))
@@ -592,6 +861,7 @@ public class DiscoveryCurationSubmitService(
 
             if (KindChoiceFor(request, discoveryResult.Id) is DiscoveryKindChoice.Continue)
             {
+                keptAsPodcast.Add(discoveryResult);
                 continue;
             }
 
@@ -659,6 +929,21 @@ public class DiscoveryCurationSubmitService(
                     [],
                     new RedditPodcastPoster.EntitySearchIndexer.Models.EntitySearchIndexerResponse(),
                     IdentityDecisionsRequired: identityHolds));
+        }
+
+        // #1938: only once nothing holds the submit, so a "Keep as podcast" that goes nowhere is not remembered.
+        foreach (var discoveryResult in keptAsPodcast)
+        {
+            try
+            {
+                await discoveryKindSuggester.RememberKeptAsPodcastAsync(discoveryResult);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Could not remember 'Keep as podcast' for discovery-result '{DiscoveryResultId}'; continuing.",
+                    discoveryResult.Id);
+            }
         }
 
         return null;

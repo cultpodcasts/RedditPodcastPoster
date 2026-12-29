@@ -73,4 +73,23 @@ public class RemovedContentReportRequest
     [Option("include-all", Required = false, Default = false,
         HelpText = "Also list Available and Unknown episodes. By default only likely-removed and partially unavailable ones are listed.")]
     public bool IncludeAll { get; set; }
+
+    [Option("availability-audit", Required = false,
+        HelpText = "Check the video ids in these search catalogue export files (JSON) instead of one podcast. Opens no database.")]
+    public IEnumerable<string> AvailabilityAudit { get; set; } = [];
+
+    [Option("results", Required = false, Default = "youtube-availability.jsonl",
+        HelpText = "Audit: file of answers already had. A later run resumes from it.")]
+    public string Results { get; set; } = "youtube-availability.jsonl";
+
+    [Option("max-checks", Required = false, Default = 3000, HelpText = "Audit: most oEmbed calls in one run.")]
+    public int MaxChecks { get; set; } = 3000;
+
+    [Option("delay-ms", Required = false, Default = 1200,
+        HelpText = "Audit: pause between oEmbed calls; never less than 1200.")]
+    public int DelayMilliseconds { get; set; } = 1200;
+
+    [Option("second-check", Required = false, Default = false,
+        HelpText = "Audit: ask videos.list about refused videos only (capped by --max-quota-units), to tell private or removed from embedding disabled.")]
+    public bool SecondCheck { get; set; }
 }

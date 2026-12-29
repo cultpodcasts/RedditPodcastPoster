@@ -31,8 +31,16 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
         return Task.FromResult(_podcasts.TryGetValue(podcastId, out var podcast) ? Clone(podcast) : null);
     }
 
+    /// <summary>Makes a save fail, to model a write that did not happen.</summary>
+    public Func<Podcast, bool>? FailSave { get; set; }
+
     public Task Save(Podcast entity)
     {
+        if (FailSave?.Invoke(entity) == true)
+        {
+            throw new InvalidOperationException("The save failed.");
+        }
+
         _podcasts[entity.Id] = Clone(entity);
         _savedPodcasts.Add(Clone(entity));
         return Task.CompletedTask;
@@ -125,6 +133,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             BypassShortEpisodeChecking = podcast.BypassShortEpisodeChecking,
             AlwaysPromoteAsHero = podcast.AlwaysPromoteAsHero,
             CarriesFilms = podcast.CarriesFilms,
+            DeclinedFilmIds = podcast.DeclinedFilmIds is null ? null : [.. podcast.DeclinedFilmIds],
             EpisodeIncludeTitleRegex = podcast.EpisodeIncludeTitleRegex,
             EpisodeMatchRegex = podcast.EpisodeMatchRegex,
             TitleRegex = podcast.TitleRegex,
@@ -143,6 +152,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
             LastIndexed = podcast.LastIndexed,
             LatestReleased = podcast.LatestReleased,
             Removed = podcast.Removed,
+            MergedInto = podcast.MergedInto,
             IndexRemoved = podcast.IndexRemoved
         };
 }

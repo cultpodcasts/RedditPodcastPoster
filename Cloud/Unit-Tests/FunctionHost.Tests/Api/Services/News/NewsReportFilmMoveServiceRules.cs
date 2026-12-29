@@ -1,3 +1,4 @@
+using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using System.Linq.Expressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -163,6 +164,25 @@ public class NewsReportFilmMoveServiceRules
                 SelectedIdentityKey = selectedIdentityKey
             }),
             CancellationToken.None);
+
+    [Fact(DisplayName =
+        "A film made from a news report is pushed to D1 at once, with a modifiedAt no older than the report it replaces, so the Worker does not drop it as stale (#2132).")]
+    public async Task move_pushes_film_to_d1()
+    {
+        // Arrange
+        var sourceTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var report = SeedReport(configure: r => r.Timestamp = sourceTimestamp);
+
+        // Act
+        await Move(report.Id);
+
+        // Assert
+        _mocker.GetMock<ID1SearchSyncClient>().Verify(c => c.UpsertDocuments(
+            It.Is<IReadOnlyCollection<D1SearchDocument>>(documents => documents.Any(d =>
+                d.Id == report.Id.ToString() && d.ContentKind == SearchContentKind.Film &&
+                d.ModifiedAt >= sourceTimestamp * 1000)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact(DisplayName =
         "Move to an existing film (filmId, RPP #1522) is podcast-episode only: a news report move with filmId is a 400 and the report stays.")]
@@ -695,5 +715,24 @@ public class NewsReportFilmMoveServiceRules
         failed.Status.Should().Be(EpisodeFilmMoveStatus.Accepted);
         _shortLinkDeletes.Should().Equal(report.Id, failing.Id);
         _reports.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "Moving a news report to a film hands its audit log to the film (#2194).")]
+    public async Task report_to_film_carries_audit_log()
+    {
+        // Arrange
+        List<AuditRecord> earlier = [new AuditRecord { At = DateTime.UtcNow.AddDays(-1), Op = "update" }];
+        var report = SeedReport(configure: item => item.AuditLog = earlier);
+        var organisationId = report.NewsOrganisationId;
+
+        // Act
+        await Move(report.Id);
+
+        // Assert
+        var film = _savedFilms.Should().ContainSingle().Subject;
+        film.MovedFrom.Should().NotBeNull();
+        film.MovedFrom!.Log.Should().BeEquivalentTo(earlier);
+        film.MovedFrom.FromParentId.Should().Be(organisationId);
     }
 }
