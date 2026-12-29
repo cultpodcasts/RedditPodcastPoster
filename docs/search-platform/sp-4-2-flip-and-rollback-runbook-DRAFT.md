@@ -73,7 +73,7 @@ present with their YouTube alternates) passed on 29 Dec.
 | P8 | SP-4.1 ([Api#318](https://github.com/cultpodcasts/Api/pull/318)) and SP-4.3 | Met |
 | P9 | This runbook approved | **Unmet** (draft) |
 | P10 | Jon's approval of the flip merge | **Unmet** (by design) |
-| P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Met** (28 Dec). Monitor **D1 search: visitor searches failing** (threshold above 0.05) is created, enabled and emails Jon; its query runs without error, and it cannot fire until D1 is primary. Email delivery was proven with a temporary monitor on the same `Analytics` dataset (not the query of the real monitor), since deleted ([Api#503](https://github.com/cultpodcasts/Api/issues/503) comments). Outage monitors reported still enabled on 29 Dec |
+| P11 | Alert for the 15-minute rollback trigger ([Api#503](https://github.com/cultpodcasts/Api/issues/503)) deployed, and a test notification has reached Jon | **Met** (28 Dec). Monitor **D1 search: visitor searches failing** (threshold above 0.05) is created, enabled and emails Jon; its query runs without error, and it cannot fire until D1 is primary. Email delivery was proven with a temporary monitor on the same `Analytics` dataset (not the query of the real monitor), since deleted ([Api#503](https://github.com/cultpodcasts/Api/issues/503) comments). |
 | P12 | The burst overload is fixed ([Api#525](https://github.com/cultpodcasts/Api/issues/525)) and deployed together with the waiting search changes | **Met** (29 Dec). Deployed 28 Dec; Jon closed Api#525 on the preview reproduction and two production checks (section 1). The one green day this row also asked for is waived (Jon, 29 Dec) |
 
 Api#231 records the unblock condition as: the green days, #2018 done, and Jon's approval. Jon added on
@@ -422,7 +422,7 @@ PR; rollback; closing Api#231 and SP-4.x.
 - **Busy 503s:** what rate is acceptable for V4 and the triggers. At most 4 long searches start in any 10 s
   (24 a minute) across all users, now counting 3-word searches, so more searches can be refused than the preview
   test showed. Real traffic has not been measured against this.
-- **Searches of 1 and 2 words** are not limited. They have not been burst-tested on their own.
+- **Searches of 1 and 2 words** are not limited. On the 28 Dec preview rerun on a copy of the real data (Api#543), bursts of 7 and of 14 searches of 1 or 2 words were all answered.
 - Whether a preview D1 soak is still wanted (Api#230 closed without one).
 - Api#369 HCP token rotation.
 - Alert delivery: which address.
