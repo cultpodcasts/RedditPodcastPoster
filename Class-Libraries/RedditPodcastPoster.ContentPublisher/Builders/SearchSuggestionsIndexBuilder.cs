@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.ContentPublisher.Models;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
@@ -9,16 +10,20 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 namespace RedditPodcastPoster.ContentPublisher.Builders;
 
 /// <summary>
-/// Builds the flat typeahead match index from subjects (name + aliases), non-removed podcast,
-/// TV show and news organisation names, and non-removed, non-ignored films (name plus IMDb / TMDB
-/// id rows when present, each carrying the film id). AssociatedSubjects are intentionally excluded.
+/// Builds the flat typeahead match index from subjects (name + aliases), non-removed podcasts that
+/// have at least one visible episode, TV show and news organisation names, and non-removed films (name
+/// plus IMDb / TMDB id rows when present, each carrying the film id). An ignored film is included:
+/// <c>ignored</c> keeps an item off the home page and social posts, not out of search.
+/// AssociatedSubjects are intentionally excluded.
 /// </summary>
 public class SearchSuggestionsIndexBuilder(
     ISubjectRepository subjectRepository,
     IPodcastRepository podcastRepository,
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
-    IFilmRepository filmRepository) : ISearchSuggestionsIndexBuilder
+    IFilmRepository filmRepository,
+    IEpisodeRepository episodeRepository,
+    ILogger<SearchSuggestionsIndexBuilder> logger) : ISearchSuggestionsIndexBuilder
 {
     public const string SubjectType = "subject";
     public const string PodcastType = "podcast";
@@ -34,7 +39,38 @@ public class SearchSuggestionsIndexBuilder(
         var newsOrganisations = await ToList(newsOrganisationRepository.GetAll(), cancellationToken);
         var films = await ToList(filmRepository.GetAll(), cancellationToken);
 
-        return Build(subjects, podcasts, tvShows, newsOrganisations, films);
+        return Build(subjects, await WithVisibleEpisodes(podcasts, cancellationToken), tvShows, newsOrganisations,
+            films);
+    }
+
+    /// <summary>
+    /// A podcast whose episodes all moved to a film, TV show or news organisation (or are all hidden) has an empty
+    /// page, so it is not suggested. The podcast record itself is left as it is.
+    /// </summary>
+    private async Task<List<Podcast>> WithVisibleEpisodes(List<Podcast> podcasts, CancellationToken cancellationToken)
+    {
+        var visible = new HashSet<Guid>();
+        await foreach (var episode in episodeRepository
+                           .GetAllBy(_ => true, e => new SearchSuggestionEpisodeRow
+                           {
+                               PodcastId = e.PodcastId,
+                               Removed = e.Removed,
+                               ParentRemoved = e.ParentRemoved,
+                               HeldForApproval = e.ApprovalStatus != null
+                           })
+                           .WithCancellation(cancellationToken))
+        {
+            if (episode.IsVisible)
+            {
+                visible.Add(episode.PodcastId);
+            }
+        }
+
+        logger.LogInformation(
+            "{MethodName}: left out {EmptyCount} podcasts that are not removed but have no visible episode.",
+            nameof(BuildAsync),
+            podcasts.Count(p => p.Removed != true && !visible.Contains(p.Id)));
+        return podcasts.Where(p => visible.Contains(p.Id)).ToList();
     }
 
     private static async Task<List<T>> ToList<T>(IAsyncEnumerable<T> source, CancellationToken cancellationToken)
@@ -129,7 +165,7 @@ public class SearchSuggestionsIndexBuilder(
             AddName(NewsOrganisationType, newsOrganisation.Name);
         }
 
-        foreach (var film in films.Where(f => !f.IsRemoved() && !f.Ignored))
+        foreach (var film in films.Where(f => !f.IsRemoved()))
         {
             if (string.IsNullOrWhiteSpace(film.Name))
             {
