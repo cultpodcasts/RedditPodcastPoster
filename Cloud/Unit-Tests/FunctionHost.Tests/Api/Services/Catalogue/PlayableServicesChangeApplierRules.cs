@@ -55,6 +55,29 @@ public class PlayableServicesChangeApplierRules
     }
 
     [Fact(DisplayName =
+        "Plain English rule: when a link stored under the old kanopycom host key is blanked and sent as kanopy in one patch, " +
+        "then only the kanopy entry remains, because saving the URL alone would leave the same link twice.")]
+    public void apply_moves_host_key_link_to_kanopy_in_one_patch()
+    {
+        // Arrange
+        StreamingCatalogLoad.Load();
+        var url = new Uri("https://www.kanopy.com/en/product/1");
+        var current = new Dictionary<string, ServiceLink> { ["kanopycom"] = new() { Url = url } };
+        var patch = new Dictionary<string, ServiceLink>
+        {
+            ["kanopycom"] = new(),
+            ["kanopy"] = new() { Url = url }
+        };
+
+        // Act
+        var result = PlayableServicesChangeApplier.Apply(current, patch);
+
+        // Assert
+        result.Should().ContainSingle().Which.Key.Should().Be("kanopy");
+        result!["kanopy"].Url.Should().Be(url);
+    }
+
+    [Fact(DisplayName =
         "Plain English rule: when a services patch is applied, then the loaded entity's existing link instances are not mutated, because the applier returns a new map and the caller decides whether to save it.")]
     public void apply_does_not_mutate_current_links()
     {

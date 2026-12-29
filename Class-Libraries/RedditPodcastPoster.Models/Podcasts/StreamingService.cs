@@ -6,7 +6,8 @@ namespace RedditPodcastPoster.Models.Podcasts;
 /// Canonical streaming catalogue destinations (not Spotify/Apple/YouTube).
 /// Declaration order is search-encode / image-coalesce order.
 /// Submit contract <c>streamingServiceKeys</c> = <see cref="StreamingServiceWire.SubmitEligibleKeys"/>
-/// (AllKeys minus <see cref="StreamingServiceSubmitRetiredAttribute"/>).
+/// (AllKeys minus <see cref="StreamingServiceSubmitRetiredAttribute"/> and
+/// <see cref="StreamingServiceLinkOnlyAttribute"/>).
 /// Wire keys are <see cref="JsonPropertyNameAttribute"/> values (Cosmos / search / submit).
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -128,5 +129,10 @@ public enum StreamingService
 
     [JsonPropertyName("abcListen")]
     [StreamingServiceInfo("ABC listen", "abc-listen", true, "abc.net.au")]
-    AbcListen
+    AbcListen,
+
+    [JsonPropertyName("kanopy")]
+    [StreamingServiceInfo("Kanopy", "kanopy", true, "kanopy.com")]
+    [StreamingServiceLinkOnly("Library-card streaming: links are stored and shown, with no page scraper yet.")]
+    Kanopy
 }
