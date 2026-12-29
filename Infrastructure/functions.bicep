@@ -464,7 +464,7 @@ var discoveryReviewNotifications= {
     discoveryReviewNotifications__OverdueEnabled: 'true'
 }
 
-// Staged submits (#1211 / #1687). Only the Api host reads it (UrlSubmission is registered by Cloud/Api only). Rollback: set 'false' here and provision (not the portal; app-settings.bicep unions over portal edits). Staged items expire by ttl and are unreachable while off. See docs/deployment.md.
+// Staged submits (#1211 / #1687). Only the Api host reads it (UrlSubmission is registered by Cloud/Api only). Rollback: set 'false' here and provision (not the portal; app-settings.bicep unions over portal edits). While off, pending items cannot be read; a full curator can still commit or discard one. They expire by ttl. See docs/deployment.md.
 var submitStaging= {
     submitStaging__Enabled: 'true'
 }
@@ -1040,6 +1040,46 @@ resource xPostingRefusedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01
       ]
       customProperties: {
         category: 'XPostingRefused'
+      }
+    }
+  }
+}
+
+// Errors on the staged submit paths (#1687). Watches the flip and afterwards; a per-URL attach that failed is a warning.
+resource stagedSubmissionErrorAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts) {
+  name: 'functions-staged-error-alert-${suffix}'
+  location: location
+  properties: {
+    displayName: 'Staged submission errors'
+    description: 'Errors while staging, committing, approving or converting staged submissions.'
+    enabled: true
+    scopes: [
+      logAnalyticsWorkspace.id
+    ]
+    evaluationFrequency: 'PT1H'
+    windowSize: 'PT1H'
+    severity: 2
+    autoMitigate: true
+    criteria: {
+      allOf: [
+        {
+          query: 'union isfuzzy=true AppTraces, AppExceptions | extend Text = coalesce(tostring(Properties.FormattedMessage), tostring(column_ifexists("Message", ""))) | where (SeverityLevel >= 3 and (Text startswith "Staged commit " or Text startswith "Bulk staged " or Text startswith "Failure staging " or Text startswith "Staged conversion failed" or OperationName startswith "StagedSubmission")) or (Text startswith "Staged commit " and Text has "was Failed")'
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        monitoringActionGroup.id
+      ]
+      customProperties: {
+        category: 'StagedSubmissionError'
       }
     }
   }

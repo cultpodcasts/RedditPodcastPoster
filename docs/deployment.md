@@ -224,7 +224,7 @@ Feature entry doc: [`staged-submissions.md`](staged-submissions.md). The flag is
 2. RPP code deployed with the flag still off (containers present; read and supervisor routes answer 404; commit and discard of a pending item work). The website submit path needs RPP #1813 first (merged).
 3. Api Worker deployed (Api#351 routes, Api#352 passthrough; merged). The Worker is flag-agnostic: Azure answers 404 while off.
 4. Website deployed (#756, #757; merged). The UI is unchanged until a `staged` outcome arrives.
-5. Merge the flip PR (#1954, `submitStaging__Enabled: 'true'` in `functions.bicep`) and provision through the normal Actions **Provision and Deploy** path (`run_provision=true` when needed).
+5. Merge the flip PR (#1954, `submitStaging__Enabled: 'true'` in `functions.bicep`) and provision through the normal Actions **Provision and Deploy** path (`run_provision=true` when needed). The same provision creates the `Staged submission errors` alert (errors on the staged paths, emailed to the alerts action group).
 6. Smoke test (Jon runs it; checklist on #1211 and in [staged-submissions.md](staged-submissions.md#smoke-test)), results recorded on #1211.
 
 Preconditions to tick before step 5: `supervise` exists in the production Auth0 tenant and is assigned (no Auth0 apply by agents); the next CosmosDbDownloader backup includes `StagedSubmissions` and excludes the claims container; the follow-ups #1803 and #1805 are closed.
