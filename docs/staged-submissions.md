@@ -58,8 +58,6 @@ With the flag on, a supervised submitter's Discovery picks are staged directly
 - `submitterNotes`: `submissionNote`, `confidence`, `note`, `languageCode`, `languageNote`, `nonCanonicalSubjects`,
   `suggestedSearchTerms`, `flaggedWrongSubjects` and `subjectSuggestions`. Advisory only; nothing in it is applied yet.
 
-Submissions already held when the flag goes on are converted by `POST DiscoverySubmissions/convert-to-staged` (`admin`); see [the Discovery curation API](./discovery-curation-api.md#post-discoverysubmissionsconvert-to-staged).
-
 ### Supervised curators never commit (#2021)
 
 Jon, 23 Dec 2026. A supervised curator also holds `curate`, so every write below tests `curate:supervised` first.
@@ -185,6 +183,8 @@ Jon decided (#1864/#1866) to keep the fail-closed 400 for a non-`curate` token w
 **Rollback is flag off** (through bicep, see [deployment.md](deployment.md#submit-staging-rollout-1687)). Pending items are **not deleted** and expire on their own (14 days). **While the flag is off they can still be committed (full curator commit only; a supervised Add is rejected, #1849) and discarded** (Jon, #1687 decisions, #1844), but cannot be read (GET and list 404) or approved, returned or bulk-approved by a supervisor. Reads and supervisor actions return when the flag is turned back on, if the items have not expired.
 
 Only the **Api host** reads the flag in production: `UrlSubmission` (`AddUrlSubmission`) is registered by `Cloud/Api` and the console `SubmitUrl`; the Discover and Indexer hosts do not register it.
+
+Submissions already held when the flag goes on are converted by `POST DiscoverySubmissions/convert-to-staged` (`admin`); see [the Discovery curation API](./discovery-curation-api.md#post-discoverysubmissionsconvert-to-staged).
 
 ## Submit with staging (`POST api/SubmitUrl`, #1813)
 
