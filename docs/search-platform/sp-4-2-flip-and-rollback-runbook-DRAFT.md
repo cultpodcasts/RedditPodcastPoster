@@ -98,6 +98,39 @@ Every "agent" step is read-only or a pull request that is not merged.
 1. **Done:** no queued search deploy is left to decide on. The fix was deployed on 28 Dec; the newest search deploy ran
    on 29 Dec at 13:38Z ([run 52532255912](https://github.com/cultpodcasts/Api/actions/runs/52532255912)).
 2. **Done (29 Dec):** [Api#591](https://github.com/cultpodcasts/Api/pull/591) merged and deployed, and [Api#525](https://github.com/cultpodcasts/Api/issues/525) closed (P12). The one green day is waived (Jon, 29 Dec).
+3. **Done (29 Dec):** phrase-first proof run (section 6, P6).
+4. **Run (29 Dec):** typed replay (section 6). **Jon:** judge the relevance of the results (P5).
+5. **Done (29 Dec):** #2018, ids filled and D1 reconciled; drift gate (P7) met.
+6. **Done (28 Dec):** the alert's monitor, **D1 search: visitor searches failing**, is created and email delivery
+   to Jon is proven (P11). What it checks is under "Outage alert" in Api
+   [`docs/search-post-flip-monitoring.md`](https://github.com/cultpodcasts/Api/blob/main/docs/search-post-flip-monitoring.md).
+7. **Jon:** approve and merge this runbook.
+8. **Jon:** pick the window (avoid the Sunday 07:37Z sitemap publisher), name a rollback owner, type
+   **GO** naming the window; announce on [#1312](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1312)
+   and Api#231.
+9. **Jon:** freeze Api merges (nothing enforces this; tell every agent and session) from the GO until the window is closed (the +24 h check is green, or the
+   rollback and revert PR are done). Docs-only PRs included.
+10. **Jon:** check the rollback can run: Wrangler is signed in with Workers edit rights on the
+    machine to be used (`npx wrangler whoami`), or the dashboard is signed in.
+    Live `api` version recorded on 29 Dec, 13:37Z: `69dec3b2-0f58-46d5-9ce3-2822751a63a6` (it replaces `339caa7e`).
+    **Agent:** read the live `api` version (the rollback target) again immediately before the flip; write
+   it on Api#231 and #1317. Read it again if anything merges.
+   ```
+   cf workers deployments list --worker api --per-page 3     # first item = live
+   cf workers versions list --worker api --per-page 5
+   ```
+11. **Done (29 Dec):** the flip PR is [Api#582](https://github.com/cultpodcasts/Api/pull/582), **open and draft**. Merging it is the flip, and **Jon merges it** (P10).
+    It changes top-level `vars` in `wrangler.jsonc` (`searchPrimaryEngine: d1`, `searchD1Index: production`) and
+    `tests/search-primary.spec.ts`, which required production to be `azure`; the revert restores both.
+12. **Agent:** straight after that merge (never before: Api squash-merges, so an earlier revert branch
+    is empty), open the revert PR (section 8) and get `test` and `review-gate` green. Leave it unmerged.
+    Do not go past the +15 min check until both are green.
+13. **Agent reads, Jon judges:** verify (section 7) at **+15 min, +1 h, +24 h, then daily for 7
+    days**. Each checkpoint and any rollback gets a comment on #1312 and #1863; the Orchestrator
+    session (not other agents) sends Jon a notification. No public notice unless Jon asks.
+14. **Jon:** record results on #1317 and Api#231 and close SP-4.x. Azure stays on until SP-G5.
+15. **Jon:** approve no further search-stack run until the first day's check (+24 h) has passed. The
+    changes that were waiting, including `0008_release_year_only`, already shipped on 28 Dec.
 
 ## 5. Re-soak
 
