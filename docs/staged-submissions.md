@@ -58,6 +58,8 @@ With the flag on, a supervised submitter's Discovery picks are staged directly
 - `submitterNotes`: `submissionNote`, `confidence`, `note`, `languageCode`, `languageNote`, `nonCanonicalSubjects`,
   `suggestedSearchTerms`, `flaggedWrongSubjects` and `subjectSuggestions`. Advisory only; nothing in it is applied yet.
 
+Submissions already held when the flag goes on are converted by `POST DiscoverySubmissions/convert-to-staged` (`admin`); see [the Discovery curation API](./discovery-curation-api.md#post-discoverysubmissionsconvert-to-staged).
+
 ### Supervised curators never commit (#2021)
 
 Jon, 23 Dec 2026. A supervised curator also holds `curate`, so every write below tests `curate:supervised` first.

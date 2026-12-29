@@ -1,4 +1,5 @@
 using Api.Models;
+using RedditPodcastPoster.Models.StagedSubmissions;
 
 namespace Api.Services.Discovery;
 
@@ -42,5 +43,16 @@ public interface IDiscoveryCurationSubmitService
     /// </summary>
     Task<DiscoveryCurationSubmitResult> RetryItemsAsync(
         DiscoverySubmitRequest request,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stages the picks of reports still held for a supervisor, as a supervised submit does (#2253). False when a pick
+    /// could not be staged: the reports then stay held and a repeat finds what was already staged by its links.
+    /// </summary>
+    Task<bool> StageHeldAsync(
+        Guid[] documentIds,
+        Guid[] picks,
+        StagedSubmissionSubmitter submitter,
+        IReadOnlyDictionary<Guid, StagedSubmitterNotes> notes,
         CancellationToken cancellationToken);
 }

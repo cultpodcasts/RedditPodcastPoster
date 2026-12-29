@@ -201,7 +201,10 @@ public enum DiscoverySubmissionOperation
 {
     Apply = 1,
     Retry,
-    Release
+    Release,
+
+    /// <summary>A held submission being turned into staged items (#2253).</summary>
+    Convert
 }
 
 public enum DiscoverySubmissionItemState
