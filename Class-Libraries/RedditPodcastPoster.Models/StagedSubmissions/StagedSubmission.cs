@@ -141,6 +141,12 @@ public sealed class StagedSubmission : CosmosSelector
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmitterNotes? SubmitterNotes { get; set; }
 
+    /// <summary>The curator's choices for the episode, applied when it is created (#2253).</summary>
+    [JsonPropertyName("choices")]
+    [JsonPropertyOrder(164)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionChoices? Choices { get; set; }
+
     /// <summary>
     /// Cosmos per-item TTL in seconds from the last write. Must serialise as <c>ttl</c>, the only name Cosmos honours.
     /// The container has <c>defaultTtl: -1</c>, so only items that set it expire.

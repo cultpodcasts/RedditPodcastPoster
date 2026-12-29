@@ -1511,6 +1511,7 @@ public class StagedSubmissionCommitterRules
 
     private StagedSubmission Staged(Uri? url = null, bool supervised = false, string[]? storedUrls = null) => _fixture
         .Build<StagedSubmission>()
+        .With(x => x.Choices, (StagedSubmissionChoices?)null)
         .With(x => x.SubmittedUrl, url ?? new Uri(EpisodeLink))
         .With(x => x.NormalisedUrls, storedUrls ?? [StagedSubmissionUrlNormaliser.Normalise(url ?? new Uri(EpisodeLink))])
         .With(x => x.State, StagedSubmissionState.Staged)
@@ -1534,6 +1535,39 @@ public class StagedSubmissionCommitterRules
         doc.Decision = PodcastEpisode();
         doc.Submitter.SupervisorSubjects = supervisors.Length == 0 ? null : supervisors;
         return doc;
+    }
+
+    [Fact(DisplayName = "a commit hands the choices saved on the item to the writer (#2253)")]
+    public async Task CommitPassesTheSavedChoices()
+    {
+        // Arrange
+        _document = Staged();
+        _document.Choices = new StagedSubmissionChoices { KeepAsPodcast = true };
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        await sut.Commit(_document.Id, _etag, PodcastEpisode(), _subject, new IndexingContext());
+
+        // Assert
+        _writeRequests.Should().ContainSingle().Which.Choices.Should().BeSameAs(_document.Choices);
+    }
+
+    [Fact(DisplayName = "an item with curator choices is not committed as anything but a podcast episode (#2253)")]
+    public async Task ChoicesRefuseOtherKinds()
+    {
+        // Arrange
+        _document = Staged();
+        _document.Choices = new StagedSubmissionChoices { KeepAsPodcast = true };
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitter>();
+
+        // Act
+        var outcome = await sut.Commit(_document.Id, _etag, TvEpisode(_fixture.Create<Guid>()), _subject,
+            new IndexingContext());
+
+        // Assert
+        outcome.Outcome.Should().Be(StagedCommitOutcomeKind.InvalidDecision);
+        _writeCalls.Should().Be(0);
+        _writes.Should().BeEmpty();
     }
 
     private StagedSubmissionDecision PodcastEpisode() => new()

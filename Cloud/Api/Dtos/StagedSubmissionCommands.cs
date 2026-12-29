@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Api.Contracts;
+using RedditPodcastPoster.Models.StagedSubmissions;
 
 namespace Api.Dtos;
 
@@ -313,4 +314,54 @@ public sealed class StagedSubmissionBulkApproveItemDto
     /// <summary>The single-item approve outcome: the same shape <c>POST StagedSubmissions/{id}/approve</c> answers, including per-URL outcomes.</summary>
     [JsonPropertyName("result")]
     public required StagedSubmissionCommitOutcomeDto Result { get; init; }
+}
+
+/// <summary>
+/// The curator's choices for the episode a staged item creates (#2253): the body of
+/// PUT StagedSubmissions/{id}/choices (with <c>If-Match</c>), which replaces the whole set, and the <c>choices</c>
+/// property of the item.
+/// </summary>
+[ExportContract]
+public sealed class StagedSubmissionChoicesDto
+{
+    [JsonPropertyName("keepAsPodcast")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? KeepAsPodcast { get; set; }
+
+    [JsonPropertyName("addSubjects")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? AddSubjects { get; set; }
+
+    [JsonPropertyName("removeSubjects")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RemoveSubjects { get; set; }
+
+    [JsonPropertyName("searchTerms")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? SearchTerms { get; set; }
+
+    [JsonPropertyName("language")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Language { get; set; }
+
+    public StagedSubmissionChoices ToModel() => new()
+    {
+        KeepAsPodcast = KeepAsPodcast == true,
+        AddSubjects = AddSubjects ?? [],
+        RemoveSubjects = RemoveSubjects ?? [],
+        SearchTerms = SearchTerms ?? [],
+        Language = Language
+    };
+
+    public static StagedSubmissionChoicesDto? From(StagedSubmissionChoices? choices) =>
+        choices is null
+            ? null
+            : new StagedSubmissionChoicesDto
+            {
+                KeepAsPodcast = choices.KeepAsPodcast,
+                AddSubjects = choices.AddSubjects,
+                RemoveSubjects = choices.RemoveSubjects,
+                SearchTerms = choices.SearchTerms,
+                Language = choices.Language
+            };
 }
