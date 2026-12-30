@@ -192,7 +192,7 @@ public class Episode : Playable
     /// changes — use <see cref="ApplyPodcastDefaultLanguageChange"/> (null means English, not unset).
     /// See docs/episode-language.md.
     /// </param>
-    public (bool, bool) SetPodcastProperties(Podcast podcast, bool inheritLanguageIfUnset = false)
+    public (bool, bool) SetPodcastProperties(PodcastBase podcast, bool inheritLanguageIfUnset = false)
     {
         var updated = false;
         if (PodcastId != podcast.Id)
@@ -257,7 +257,7 @@ public class Episode : Playable
         return (updated, updatedMetadata);
     }
 
-    public bool InheritLanguageFromPodcastIfUnset(Podcast podcast)
+    public bool InheritLanguageFromPodcastIfUnset(PodcastBase podcast)
     {
         if (!string.IsNullOrWhiteSpace(Language))
         {
