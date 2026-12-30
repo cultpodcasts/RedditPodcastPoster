@@ -65,12 +65,15 @@ public class EpisodeUrlRouter(
 
     /// <summary>
     /// Hub filing under a TV show or news organisation (TvShowEpisode / NewsReport): podcast platforms plus any
-    /// URL the streaming catalog recognises (Channel 4, BBC iPlayer, Netflix, …). Film has no parent and does
+    /// URL the streaming catalog recognises (Channel 4, BBC iPlayer, Netflix, …), except link-only services (Kanopy),
+    /// which have no scraper to create the item from. Film has no parent and does
     /// not use this predicate. Owner auto-routing still uses <see cref="IsPodcastPlatformUrl"/> only — channel/show
     /// ownership is podcast-platform shaped.
     /// </summary>
     public static bool CanFileUnderCatalogueParent(Uri url) =>
-        IsPodcastPlatformUrl(url) || StreamingServiceCatalog.TryResolveKey(url) is not null;
+        IsPodcastPlatformUrl(url) ||
+        (StreamingServiceCatalog.TryResolveKey(url) is { } key &&
+         !(StreamingServiceWire.TryParse(key, out var service) && StreamingServiceWire.IsLinkOnly(service)));
 
     public async Task<EpisodeUrlRoute> RouteByOwner(Uri url, IndexingContext indexingContext)
     {
