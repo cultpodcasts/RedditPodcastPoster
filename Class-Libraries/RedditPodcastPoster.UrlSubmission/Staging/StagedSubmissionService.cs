@@ -1,6 +1,7 @@
 using RedditPodcastPoster.PodcastServices.Spotify;
 using RedditPodcastPoster.UrlSubmission.Exceptions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Exceptions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.ContentKinds;
@@ -36,8 +37,11 @@ public sealed partial class StagedSubmissionService(
     INewsOrganisationRepository newsOrganisations,
     IStagedSubmissionClaimStore claimStore,
     IUrlMembershipLookup urlMembershipLookup,
-    IOptions<SubmitStagingOptions> options) : IStagedSubmissionService
+    IOptions<SubmitStagingOptions> options,
+    ILogger<StagedSubmissionService> logger) : IStagedSubmissionService
 {
+    private const int KeepAttempts = 3;
+
     private const string NothingToStageMessage =
         "This link could not be staged: nothing was found to add. Submit it as a curator to see why.";
 
@@ -139,9 +143,8 @@ public sealed partial class StagedSubmissionService(
         }
         else if (existing != null)
         {
-            return string.Equals(existing.Submitter.Subject, submitter.Subject, StringComparison.Ordinal)
-                ? StageOutcome.AlreadyStaged(existing.Id, existing.Guess)
-                : StageOutcome.ByOther(existing.Id, existing.Guess);
+            await KeepOnExisting(existing.Id, submitter, submitOptions, cancellationToken);
+            return OutcomeFor(existing, submitter);
         }
 
         // A promote only ever creates a pending item (#2019), so it stops at anything the catalogue already stores.
@@ -318,6 +321,10 @@ public sealed partial class StagedSubmissionService(
             SupervisorCreates = submitOptions.StageOnly ? true : null,
             SubmitterNotes = submitOptions.StageOnly ? submitOptions.SubmitterNotes : null
         };
+        if (submitOptions.KeepAsPodcast && submission.Guess.Kind == ContentKind.Episode)
+        {
+            submission.Choices = new StagedSubmissionChoices { KeepAsPodcast = true };
+        }
         if (trace != null)
         {
             // A preview stops here: everything a promote decides is decided, and nothing has been written.
@@ -330,6 +337,11 @@ public sealed partial class StagedSubmissionService(
         if (!await claimStore.TryClaim(normalisedUrls, submission.Id, cancellationToken))
         {
             var outcome = await ExistingOrBusy(normalisedUrls, submitter, cancellationToken);
+            if (outcome.StagedSubmissionId is { } winnerId)
+            {
+                await KeepOnExisting(winnerId, submitter, submitOptions, cancellationToken);
+            }
+
             return stageOnly && outcome.Kind == StageOutcomeKind.Rejected
                 ? new StageOutcome(StageOutcomeKind.Busy, RejectionMessage: outcome.RejectionMessage)
                 : outcome;
@@ -340,6 +352,7 @@ public sealed partial class StagedSubmissionService(
             var raced = await FindActiveAny(normalisedUrls, cancellationToken);
             if (raced != null)
             {
+                await KeepOnExisting(raced.Id, submitter, submitOptions, cancellationToken);
                 return OutcomeFor(raced, submitter);
             }
 
@@ -353,6 +366,62 @@ public sealed partial class StagedSubmissionService(
             // call that wins the claim afterwards finds it in its re-look, and a discard then re-stage is not
             // refused for the rest of the lease.
             await claimStore.Release(normalisedUrls, submission.Id, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// "Keep as podcast" given for a link that is already staged is saved on that item (#2284). As with
+    /// <see cref="StagedSubmissionChoicesService"/>, a supervised submitter's item is left to its supervisors, and a
+    /// supervised submitter's answer goes only on an item it creates. A failure is logged and leaves the accept as it was.
+    /// </summary>
+    private async Task KeepOnExisting(
+        Guid id,
+        StagedSubmissionSubmitter submitter,
+        SubmitOptions submitOptions,
+        CancellationToken cancellationToken)
+    {
+        if (!submitOptions.KeepAsPodcast || submitter.Supervised)
+        {
+            return;
+        }
+
+        try
+        {
+            for (var attempt = 0; attempt < KeepAttempts; attempt++)
+            {
+                var current = await repository.GetById(id, cancellationToken);
+                if (current is not
+                    {
+                        State: StagedSubmissionState.Staged or StagedSubmissionState.AwaitingSupervisorReview,
+                        Guess.Kind: ContentKind.Episode,
+                        Submitter.Supervised: false,
+                        ETag: { } etag
+                    } ||
+                    current.SupervisorCreates == true)
+                {
+                    logger.LogWarning("Could not save 'Keep as podcast' on staged submission '{StagedSubmissionId}'.", id);
+                    return;
+                }
+
+                current.Choices ??= new StagedSubmissionChoices();
+                if (current.Choices.KeepAsPodcast)
+                {
+                    return;
+                }
+
+                current.Choices.KeepAsPodcast = true;
+                if (await repository.TryReplace(current, etag, cancellationToken) != null)
+                {
+                    return;
+                }
+            }
+
+            logger.LogWarning(
+                "Could not save 'Keep as podcast' on staged submission '{StagedSubmissionId}': it kept changing.", id);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not save 'Keep as podcast' on staged submission '{StagedSubmissionId}'.", id);
         }
     }
 
