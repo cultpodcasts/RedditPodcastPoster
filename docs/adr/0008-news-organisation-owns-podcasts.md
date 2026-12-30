@@ -55,7 +55,7 @@ Rulings that bind this design:
 
 Jon chose a rebuilt shared parent: `Podcast` and `NewsPodcast` are siblings. `NewsPodcast` does **not** derive from `Podcast`.
 
-- **New abstract base between `Publisher` and both kinds** (`PodcastBase`, name provisional). The members the podcast pipeline needs move from `Podcast` to the base (about 40), and pipeline code takes the base. This is its own first slice (S0): no behaviour change, no document shape change, landed before `NewsPodcast` exists.
+- **New abstract base between `Publisher` and both kinds** (`PodcastBase`, name provisional). The members the podcast pipeline needs move from `Podcast` to the base (about 40), and pipeline code takes the base. This has its own slices, no behaviour change and no document shape change: S0a (#2281) adds the base, moves the members and takes it in `Episode.SetPodcastProperties` and the read-only podcast extensions, before `NewsPodcast` exists; S0b (#2283) takes it in the rest of the pipeline code that does not load or save the parent.
 - **`NewsPodcast : PodcastBase`, sealed, own `ModelType` (the next free value when it is built), `[CosmosSelector(ModelType.NewsPodcast)]`.** It reuses every podcast-pipeline field and the whole podcast pipeline (index, enrich, Spotify / Apple / YouTube lookup, posting), and adds two members, `NewsOrganisationId` (required Guid) and `NewsOrganisationName` (denormalised), the same names and JSON (`newsOrganisationId` order 3, `newsOrganisationName` order 90) as `NewsShow`. It never holds a `CatalogueIndexingSource` `indexing` block (the podcast fields are its own settings).
   - Not chosen: `NewsPodcast : Podcast`. It is a smaller step, but makes every news podcast pass for a standalone podcast wherever a `Podcast` is asked for.
 - **One new interface `INewsOrganisationChild`** (`Guid NewsOrganisationId`, `string? NewsOrganisationName`), implemented by `NewsShow` and `NewsPodcast`. It is what the organisation hub, the organisation-rename cascade and the `HasChildren` delete guard talk to, so the cascade code is written once. `NewsReport` stays as it is (it carries the id but is a playable, not a parent).
@@ -163,10 +163,11 @@ Order is readers first, writers last (as #1652); deploy order within a feature i
 
 | Slice | Repo | Scope (one PR, ticket-sized) | Reaches RFR alone? | Depends on |
 |-------|------|------------------------------|--------------------|------------|
-| S0 | RPP | `PodcastBase`: move the shared members out of `Podcast` and take the base in the pipeline. No behaviour or document change. | yes | none |
+| S0a | RPP | `PodcastBase` (#2281): move the shared members out of `Podcast`; `SetPodcastProperties` and the read-only podcast extensions take the base. No behaviour or document change. | yes | none |
+| S0b | RPP | Pipeline code that does not load or save the parent takes `PodcastBase` (#2283). Code that loads or saves moves in S3a / S3b. No behaviour change. | after S0a | S0a (#2281) |
 | S1 | RPP | `Episode.NewsOrganisationId` / `NewsOrganisationName` (omitted when null), the one `EpisodeParentLink` validator and its business-rules test, DTO members on `Cloud/Api/Dtos/EpisodeDto.cs` and other `[ExportContract]` episode DTOs (contract line bump), search record fields. No behaviour. | yes | none |
-| S2 | RPP | `NewsPodcast : PodcastBase` (next free ModelType), `INewsOrganisationChild` on `NewsShow` and `NewsPodcast`, `CatalogueParentKind.NewsPodcast`, container plumbing (bicep, settings, factory, validator, `NewsPodcastRepository`, DI, `CosmosContainerBackupCatalogue` and `DownloadContainerSelection`), cross-container duplicate-id guard and transfer-only write path. **Ships bicep: needs an Actions provision run before any package-only deploy (provision latch).** | yes | S0 (parallel to S1) |
-| S3 | RPP | All-kinds and per-kind repositories, one row per id while a job is open, parent resolution on `Episode.NewsOrganisationId`. **Split:** S3a read and index path; S3b submit, enrich and posting path (88 `IPodcastRepository` consumers make one PR too large). S3b needs S3a merged. | S3a yes; S3b after S3a | S0, S1, S2 |
+| S2 | RPP | `NewsPodcast : PodcastBase` (next free ModelType), `INewsOrganisationChild` on `NewsShow` and `NewsPodcast`, `CatalogueParentKind.NewsPodcast`, container plumbing (bicep, settings, factory, validator, `NewsPodcastRepository`, DI, `CosmosContainerBackupCatalogue` and `DownloadContainerSelection`), cross-container duplicate-id guard and transfer-only write path. **Ships bicep: needs an Actions provision run before any package-only deploy (provision latch).** | yes | S0a (parallel to S1) |
+| S3 | RPP | All-kinds and per-kind repositories, one row per id while a job is open, parent resolution on `Episode.NewsOrganisationId`. **Split:** S3a read and index path; S3b submit, enrich and posting path (88 `IPodcastRepository` consumers make one PR too large). S3b needs S3a merged. | S3a yes; S3b after S3a | S0b (#2283), S1, S2 |
 | S3c | RPP | Episode repositories: all-podcast-episodes, news-podcast-episode and podcast-episode over the `Episodes` container, and each caller moved to the one that fits. | yes | S1, S3a |
 | S4 | RPP + Api repo | DatabasePublisher `PublicKind.NewsPodcast` and public record; PublishR2 read-only check; D1 document org fields. **Split:** S4b Api repo D1 column and migration first (reader), then S4a RPP writer. | S4b alone; S4a after S4b deploys | S1, S2 |
 | S5 | Api repo | Worker page-details and hub resolution for `/news/{org}/{name}[/{id}]` over typed lookups, the combined same-name page, Podcasts strip data, OpenAPI / types for the new episode members | yes, against fixtures | S1 contract shape only |
@@ -176,7 +177,7 @@ Order is readers first, writers last (as #1652); deploy order within a feature i
 | S9 | website | Admin transfer UI and org-podcast list | after the S8 contract | S8 |
 | S10 | RPP data | The move: preflight, backup, one podcast at a time, Jon's OK per batch. A checklist ticket, not code. | n/a | S1 to S8 deployed (provisioned), S5 and S6 deployed, Jon's OK |
 
-Landing order: S0 first, S5 and S6 (readers) and S1 and S2, then S3a, S3b, S3c, S4b, S4a, S7, then S8, S9, then S10. The first version had eight slices (S1 to S8) for M1; this model adds the shared-base slice (S0), the `Episode` member slice (S1), the container plumbing (S2), the repositories (S3, split) and splits S4.
+Landing order: S0a first, S5 and S6 (readers) and S1, then S0b (#2283) and S2, then S3a, S3b, S3c, S4b, S4a, S7, then S8, S9, then S10. The first version had eight slices (S1 to S8) for M1; this model adds the shared-base slices (S0a, S0b), the `Episode` member slice (S1), the container plumbing (S2), the repositories (S3, split) and splits S4.
 
 ## Jon's decisions
 
@@ -203,7 +204,7 @@ For Jon; not yet decided.
 ## Consequences
 
 - A new entity, container, repository, backup entry, publisher kind and ModelType; two new D1 fields, two KV redirect shapes and a bulk short-link repoint.
-- The podcast pipeline is reused through the shared base; the shared base and all-kinds reads are the main cost and risk (S0, S3).
+- The podcast pipeline is reused through the shared base; the shared base and all-kinds reads are the main cost and risk (S0a, S0b, S3).
 - A transferred podcast has two URLs for life (the nested canonical and the flat 301). The flat key is never reused: a later podcast with the same name would otherwise be hijacked, so the loop guard and the create-time refusal of live redirect sources (#1768, #1787) also cover podcast names.
 - A same-name pair costs a second lookup on the hub page.
 - Nothing here changes Reddit or Twitter posting, episode language, YouTube channel ownership rules or any production data.

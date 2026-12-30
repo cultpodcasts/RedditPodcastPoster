@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Cosmos;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
@@ -22,6 +23,8 @@ public class PodcastSharedParentRules
         "hashtag enrichmentHashTags titleRegex descriptionRegex episodeMatchRegex episodeIncludeTitleRegex " +
         "ignoredAssociatedSubjects ignoredSubjects defaultSubject searchTerms knownTerms fileKey";
 
+    private readonly DomainTestFixture _fixture = new();
+
     [Fact(DisplayName =
         "A stored podcast keeps every member under the same JSON name and in the same order when its members live on a shared parent.")]
     public void Stored_podcast_document_shape_is_unchanged()
@@ -31,11 +34,11 @@ public class PodcastSharedParentRules
         {
             IndexRemoved = true,
             CarriesFilms = true,
-            DeclinedFilmIds = [Guid.NewGuid()],
-            MergedInto = Guid.NewGuid(),
-            BbcSoundsBrandPid = "brand",
-            AdditionalYouTubeChannels = [new AdditionalYouTubeChannel { YouTubeChannelId = "channel" }],
-            YouTubePlaylistOwnerChannelId = "owner",
+            DeclinedFilmIds = [_fixture.CreateGuid()],
+            MergedInto = _fixture.CreateGuid(),
+            BbcSoundsBrandPid = _fixture.Create<string>(),
+            AdditionalYouTubeChannels = [new AdditionalYouTubeChannel { YouTubeChannelId = _fixture.CreateYouTubeChannelId() }],
+            YouTubePlaylistOwnerChannelId = _fixture.CreateYouTubeChannelId(),
             YouTubeIndexingHints = new YouTubeIndexingHints()
         };
 
