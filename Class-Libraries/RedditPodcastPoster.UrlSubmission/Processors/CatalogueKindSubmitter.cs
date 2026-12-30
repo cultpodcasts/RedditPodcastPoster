@@ -106,9 +106,22 @@ public class CatalogueKindSubmitter(
                 return await AttachToFilm(targetFilmId, categorisedItem, submitOptions);
             }
 
-            // After the existing-film match and the attach target, before the language gate and any write. A name another
-            // film holds is refused first (as film create does), so the redirect guard (#1792) only sees unheld names.
-            var filmName = RequiredTitle(source);
+            // After the existing-film match and the attach target, before the language gate and any write. The name checked
+            // is the one that will be saved. As on film create: no '/', then a name another film holds is refused, so the
+            // redirect guard (#1792) only sees unheld names.
+            var filmName = string.IsNullOrWhiteSpace(submitOptions.FilmTitle)
+                ? RequiredTitle(source)
+                : submitOptions.FilmTitle.Trim();
+            if (filmName.Contains('/'))
+            {
+                return new SubmitResult(
+                    SubmitResultState.None,
+                    SubmitResultState.None,
+                    ContentKind: SubmitClassification.Film,
+                    Rejected: true,
+                    RejectionMessage: "Film name cannot contain '/'");
+            }
+
             var nameClash = await RefuseIfFilmNameTaken(filmName);
             if (nameClash != null)
             {

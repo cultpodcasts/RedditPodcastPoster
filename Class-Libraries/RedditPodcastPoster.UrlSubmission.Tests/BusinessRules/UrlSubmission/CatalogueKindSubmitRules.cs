@@ -2264,6 +2264,27 @@ public class CatalogueKindSubmitRules
             Times.Never);
     }
 
+    [Fact(DisplayName =
+        "A submit that would create a film with '/' in its name is refused, as film create and Move to film refuse it, " +
+        "and nothing is saved.")]
+    public async Task film_name_with_a_slash_is_refused()
+    {
+        // Arrange
+        UseEnabledFlag();
+        var url = TubiMovieUrl();
+        var source = FilmSource(url, $"{_fixture.CreateTitle()}/{_fixture.CreateTitle()}");
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), FilmOptions(url));
+
+        // Assert
+        result!.Rejected.Should().BeTrue();
+        result.RejectionMessage.Should().Be("Film name cannot contain '/'");
+        result.PlayableId.Should().BeNull();
+        NothingWasWritten();
+    }
+
     private void VerifyHeroPromoted(Guid playableId, bool expectPromoted) =>
         _mocker.GetMock<IHeroEpisodePromoter>().Verify(
             x => x.PromoteAsync(

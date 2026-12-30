@@ -1,3 +1,9 @@
+using System.Linq.Expressions;
+using Microsoft.Extensions.Options;
+using RedditPodcastPoster.Catalogue.Authority;
+using RedditPodcastPoster.Models.Services;
+using RedditPodcastPoster.PodcastServices.Abstractions.Categorisers;
+using RedditPodcastPoster.UrlSubmission.Tests.Support;
 using AutoFixture;
 using AutoFixture.Kernel;
 using FluentAssertions;
@@ -282,6 +288,83 @@ public class StagedSubmissionCommitWriterRules
         // Assert
         result.Outcome.Should().Be(StagedCommitWriteOutcome.Written);
         _mocker.GetMock<IFilmRepository>().Verify(x => x.Save(It.Is<Film>(f => f.Id == childId && f.Name == edited)), Times.Once);
+    }
+
+    [Fact(DisplayName =
+        "a film commit whose curator title is a name another film holds is refused and nothing is saved, even though the scraped title is free")]
+    public async Task FilmRetitledToHeldNameIsRefused()
+    {
+        // Arrange
+        var held = _fixture.Create<string>();
+        var films = UseRealFilmPlanner(scrapedTitle: _fixture.Create<string>(), heldName: held);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+        var request = FilmRequest(held.ToUpperInvariant());
+
+        // Act
+        var result = await sut.Write(request);
+
+        // Assert
+        result.Outcome.Should().Be(StagedCommitWriteOutcome.Rejected);
+        result.Message.Should().Be("A film with this name already exists");
+        films.Verify(x => x.Save(It.IsAny<Film>()), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "a film commit whose scraped title is held by another film is written when the curator retitles it to a free name")]
+    public async Task FilmRetitledFromHeldNameIsWritten()
+    {
+        // Arrange
+        var scraped = _fixture.Create<string>();
+        var free = _fixture.Create<string>();
+        var films = UseRealFilmPlanner(scrapedTitle: scraped, heldName: scraped);
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+        var request = FilmRequest(free);
+
+        // Act
+        var result = await sut.Write(request);
+
+        // Assert
+        result.Outcome.Should().Be(StagedCommitWriteOutcome.Written);
+        films.Verify(x => x.Save(It.Is<Film>(f => f.Id == request.ChildId && f.Name == free)), Times.Once);
+    }
+
+    private StagedCommitWriteRequest FilmRequest(string curatorTitle) =>
+        Request(ContentKind.Film, parentKind: null, parentId: null, newParent: false, _fixture.Create<Guid>()) with
+        {
+            Decision = new StagedSubmissionDecision { Kind = ContentKind.Film, Title = curatorTitle }
+        };
+
+    /// <summary>Plans with the real film submitter, so its name rules run; one stored film holds <paramref name="heldName"/>.</summary>
+    private Mock<IFilmRepository> UseRealFilmPlanner(string scrapedTitle, string heldName)
+    {
+        List<Film> stored = [new Film(heldName) { Id = _fixture.Create<Guid>(), Description = _fixture.Create<string>() }];
+        var films = _mocker.GetMock<IFilmRepository>();
+        films.Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns((Expression<Func<Film, bool>> predicate) => stored.Where(predicate.Compile()).ToAsyncEnumerable());
+
+        var planner = new AutoMocker();
+        planner.Use(films.Object);
+        planner.Use(Options.Create(new SubmitContentTypesOptions { Enabled = true }));
+        planner.Use<TimeProvider>(TimeProvider.System);
+        planner.Use<INonPodcastServiceAdapterResolver>(NonPodcastSubmitAdapterResolverSupport.Create());
+        planner.GetMock<ICatalogueLanguageGate>()
+            .Setup(x => x.Evaluate(It.IsAny<CatalogueLanguageTexts>(), It.IsAny<bool>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(CatalogueLanguageAdmission.Proceed());
+        planner.GetMock<ICatalogueIdentityEnricher>()
+            .Setup(x => x.ResolveFilmAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CatalogueIdentityChoice>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>()))
+            .ReturnsAsync(CatalogueIdentityAdmission.Proceed());
+        var kindSubmitter = planner.CreateInstance<CatalogueKindSubmitter>();
+        var url = new Uri($"https://tubitv.com/movies/{_fixture.Create<int>()}");
+        var source = new ResolvedNonPodcastServiceItem(
+            StreamingService.Tubi, Url: url, Title: scrapedTitle, Description: _fixture.Create<string>(), MadeAsFilm: true);
+        var item = new CategorisedItem(null, null, null, null, null, null, source, Service.Other);
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .Returns(async (Uri _, IndexingContext _, SubmitOptions options) => (await kindSubmitter.TrySubmit(
+                item,
+                options with { ClassificationSignals = new SubmitClassificationSignals(url, MadeAsFilm: true) }))!);
+        return films;
     }
 
     [Fact(DisplayName = "the curator's title and description edits are written with the episode, not left on the scrape")]

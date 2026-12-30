@@ -146,7 +146,9 @@ public class DiscoveryUrlSubmitter(
         {
             throw new InvalidOperationException(
                 $"Discovery-result '{discoveryResult.Id}' was classified as {submitResult.ContentKind} but " +
-                (submitResult.Rejected ? "the URL is not accepted for submit." : "needs a curator to confirm it."));
+                (submitResult.Rejected
+                    ? submitResult.RejectionMessage ?? "the URL is not accepted for submit."
+                    : "needs a curator to confirm it."));
         }
 
         if (IsKind(submitResult.ContentKind) &&
