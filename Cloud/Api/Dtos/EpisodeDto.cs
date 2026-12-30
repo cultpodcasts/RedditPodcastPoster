@@ -41,6 +41,18 @@ public class EpisodeDto : IPlayableKindDto, IPlayableGuestFieldsDto
     [JsonPropertyOrder(304)]
     public string? Path { get; set; }
 
+    /// <summary>The news organisation that owns the episode's parent podcast (ADR 0008). Omitted otherwise.</summary>
+    [JsonPropertyName("newsOrganisationId")]
+    [JsonPropertyOrder(306)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? NewsOrganisationId { get; set; }
+
+    /// <summary>Name of <see cref="NewsOrganisationId"/>. Omitted with it.</summary>
+    [JsonPropertyName("newsOrganisationName")]
+    [JsonPropertyOrder(307)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NewsOrganisationName { get; set; }
+
     [JsonPropertyName("id")]
     [JsonPropertyOrder(1)]
     public Guid Id { get; set; }

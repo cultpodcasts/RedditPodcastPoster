@@ -15,6 +15,8 @@ public static class PublicEpisodeExtension
         {
             PodcastName = podcast.Name,
             Id = episode.Id,
+            NewsOrganisationId = episode.NewsOrganisationId,
+            NewsOrganisationName = episode.NewsOrganisationName,
             Title = episode.Title,
             Description = episode.Description,
             Release = episode.ReleaseUtc,

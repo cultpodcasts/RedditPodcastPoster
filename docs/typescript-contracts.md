@@ -30,6 +30,8 @@ The backlog-confirm job DTOs are roots too (#1668, [backlog-confirm-job.md](back
 
 The staged-submission commit DTOs are roots too (#1861, [staged-submissions.md](staged-submissions.md)): `StagedSubmissionCommitRequest` (every key optional; a Film sends only `kind`), `StagedSubmissionCommitOutcomeDto` (with the optional `claimantId` and `claimantKind` on a claimed-owner refusal, and the per-URL outcomes) and `SubmitUrlStagedResponse` (the `{ staged: { id, kind, confidence } }` acknowledgement). They only add types, so the release line stays 0.3.0. So do `StagedSubmissionPromoteRequest` and `StagedSubmissionPromoteOutcomeDto` (#2019).
 
+Release line 0.4.0 adds the optional `newsOrganisationId` and `newsOrganisationName` to `EpisodeDto` and `PublicEpisodeDto` (#2282, [ADR 0008](adr/0008-news-organisation-owns-podcasts.md)). Both are omitted while null.
+
 The film attach response pulls in `SubmitUrlResponse.IdentityDecisionBody` and `SubmitUrlResponse.IdentityCandidateBody` (exported as `SubmitUrlResponseIdentityDecisionBody` and `SubmitUrlResponseIdentityCandidateBody`).
 
 `PublicEpisodeDto` is the public `/public/episode/{id}` body the website bookmarks page reads (#1502). It carries the optional `imageRemoved` flag (#1500), which the curator `EpisodeDto` does not; its `ids` and `services` use the JSON-identical `EpisodeIdsDto` and `ServiceLinkDto`, so the public wire bytes are unchanged. Their closure (ids, urls, images, subjects, people, service links, `ServiceDto`, `ApprovalStatusDto`, and the nested guest-match types) is included with them. <!-- pragma: allowlist secret -->
