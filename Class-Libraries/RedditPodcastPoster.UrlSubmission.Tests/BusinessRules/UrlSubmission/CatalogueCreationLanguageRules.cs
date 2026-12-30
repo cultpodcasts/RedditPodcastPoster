@@ -74,6 +74,9 @@ public class CatalogueCreationLanguageRules
             .Setup(x => x.GetBy(It.IsAny<Expression<Func<Film, bool>>>()))
             .ReturnsAsync((Expression<Func<Film, bool>> predicate) => _films.FirstOrDefault(predicate.Compile()));
         _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns((Expression<Func<Film, bool>> predicate) => _films.Where(predicate.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<IFilmRepository>()
             .Setup(x => x.Save(It.IsAny<Film>()))
             .Callback<Film>(_films.Add)
             .Returns(Task.CompletedTask);

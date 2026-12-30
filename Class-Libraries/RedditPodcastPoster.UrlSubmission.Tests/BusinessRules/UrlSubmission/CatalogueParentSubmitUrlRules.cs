@@ -42,6 +42,21 @@ public class CatalogueParentSubmitUrlRules
     }
 
     [Fact(DisplayName =
+        "A link-only Kanopy URL cannot be filed as a TvShowEpisode or NewsReport under a TV show or news organisation, " +
+        "because there is no scraper to create the item from, so the submit is refused up front.")]
+    public void link_only_kanopy_url_cannot_file_under_catalogue_parent()
+    {
+        // Arrange
+        var url = new Uri($"https://www.kanopy.com/en/product/{_fixture.CreateAppleId()}");
+
+        // Act
+        var allowed = EpisodeUrlRouter.CanFileUnderCatalogueParent(url);
+
+        // Assert
+        allowed.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
         "An unrecognised host cannot be filed as a TvShowEpisode or NewsReport under a TV show or news organisation.")]
     public void unknown_host_cannot_file_under_catalogue_parent()
     {

@@ -49,6 +49,10 @@ namespace RedditPodcastPoster.UrlSubmission.Models;
 /// holds. Set for a supervised submitter's Discovery picks.
 /// </param>
 /// <param name="SubmitterNotes">Stored on the staged item. Only read with <paramref name="StageOnly"/>.</param>
+/// <param name="FilmTitle">
+/// The name a new film will be saved under, when the caller replaces the scraped title (a staged commit with the
+/// curator's title edit). The film name rules are checked against it. Null or blank means the scraped title.
+/// </param>
 public record SubmitOptions(
     Guid? PodcastId,
     bool MatchOtherServices,
@@ -78,4 +82,5 @@ public record SubmitOptions(
     SubmitPrecomputed? Precomputed = null,
     bool Preview = false,
     bool StageOnly = false,
-    StagedSubmitterNotes? SubmitterNotes = null);
+    StagedSubmitterNotes? SubmitterNotes = null,
+    string? FilmTitle = null);

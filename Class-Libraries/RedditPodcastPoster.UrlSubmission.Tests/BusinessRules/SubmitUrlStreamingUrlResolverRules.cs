@@ -39,6 +39,27 @@ public class SubmitUrlStreamingUrlResolverRules
     }
 
     [Fact(DisplayName =
+        "When an episode's only streaming link is a link-only Kanopy URL, TryGetUrl finds nothing, " +
+        "so SubmitUrl --episode-id does not try to scrape a service that has no scraper.")]
+    public void ignores_link_only_kanopy_url()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisode(podcast);
+        EpisodeServicePresence.Upsert(
+            episode,
+            StreamingServiceWire.ToKey(StreamingService.Kanopy),
+            new Uri($"https://www.kanopy.com/en/product/{_fixture.CreateAppleId()}"),
+            null);
+
+        // Act
+        var found = SubmitUrlStreamingUrlResolver.TryGetUrl(episode, out _);
+
+        // Assert
+        found.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
         "When an episode has both a submit-retired Hulu URL and a live Peacock URL, TryGetUrl prefers Peacock " +
         "so SubmitUrl --episode-id does not resolve a scrape-retired catalogue link.")]
     public void prefers_submit_eligible_over_retired_hulu()

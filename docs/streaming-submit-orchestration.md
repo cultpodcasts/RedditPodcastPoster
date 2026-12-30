@@ -15,7 +15,7 @@ pwsh ./scripts/assert-streaming-submit-contract-copy.ps1
 
 ## RPP obligations
 
-1. **`StreamingServiceCatalog.SearchEncodedKeys`** must equal contract `streamingServiceKeys` and `StreamingServiceWire.SubmitEligibleKeys` (AllKeys minus submit-retired; Hulu is retired — enforced by `StreamingSubmitContractRules`). Image coalesce may still include retired enum keys for historical URLs.
+1. **`StreamingServiceCatalog.SearchEncodedKeys`** must equal contract `streamingServiceKeys` and `StreamingServiceWire.SubmitEligibleKeys` (AllKeys minus submit-retired and link-only; `SearchEncodedKeys` also holds the link-only keys, e.g. `kanopy`, which have no scraper and are not in the contract; Hulu is retired — enforced by `StreamingSubmitContractRules`). Image coalesce may still include retired enum keys for historical URLs.
 2. **Membership** (`GET api/SubmitUrl`):
    - Returns `service` (ServiceKeys) for streaming URLs.
    - Does **not** scrape HTML. Unknown streaming returns `{ known: false, kind: streaming, service }` with `podcastName` null.
