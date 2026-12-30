@@ -133,7 +133,9 @@ public sealed class StagedSubmissionCommitWriter(
                 LanguageChoice: CatalogueLanguageChoices.Parse(decision.Language),
                 IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
                 SelectedIdentityKey: decision.SelectedIdentityKey,
-                PlanOnly: true));
+                PlanOnly: true,
+                // The plan's film is renamed to the curator's title below, so that is the name to check.
+                FilmTitle: decision.Kind == ContentKind.Film ? decision.Title : null));
 
         if (planned.Rejected)
         {
@@ -225,7 +227,16 @@ public sealed class StagedSubmissionCommitWriter(
                 LanguageChoice: CatalogueLanguageChoices.Parse(decision.Language),
                 IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
                 SelectedIdentityKey: decision.SelectedIdentityKey,
-                PlanOnly: true));
+                PlanOnly: true,
+                // The committed film's own name: a URL that would plan a new film meets it and is NotMatched.
+                FilmTitle: decision.Kind != ContentKind.Film ? null
+                    : string.IsNullOrWhiteSpace(decision.Title) ? request.ChildTitle : decision.Title));
+        if (planned.FilmNameConflict != null)
+        {
+            // An extra film URL that matches no stored link would be planned as a new film under a taken name.
+            return UrlResult(url, StagedSubmissionUrlOutcome.NotMatched, "The URL matched no stored item to add it to.");
+        }
+
         if (planned.Rejected || planned.LanguageHold != null || planned.IdentityHold != null)
         {
             return UrlResult(url, StagedSubmissionUrlOutcome.Failed,

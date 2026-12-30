@@ -133,13 +133,22 @@ public class DiscoveryUrlSubmitter(
                     : $"(not retryable until the name or the stale redirect is changed): {redirectRefusal.Message}"));
         }
 
+        // Another film already holds the name: nothing was written. The curator can attach to that film instead.
+        if (submitResult.FilmNameConflict is { } nameConflict)
+        {
+            throw new InvalidOperationException(
+                $"Discovery-result '{discoveryResult.Id}' was not created as a film: {nameConflict.Message} (film '{nameConflict.FilmId}').");
+        }
+
         // Defensive: otherwise Reject / RequiresCurator come only from Netflix title hubs and Vimeo, which a discovery
         // URL (Spotify / Apple / YouTube) cannot be today. A readable reason beats the adaptor's "Unknown state".
         if (submitResult.Rejected || submitResult.RequiresCurator)
         {
             throw new InvalidOperationException(
                 $"Discovery-result '{discoveryResult.Id}' was classified as {submitResult.ContentKind} but " +
-                (submitResult.Rejected ? "the URL is not accepted for submit." : "needs a curator to confirm it."));
+                (submitResult.Rejected
+                    ? submitResult.RejectionMessage ?? "the URL is not accepted for submit."
+                    : "needs a curator to confirm it."));
         }
 
         if (IsKind(submitResult.ContentKind) &&

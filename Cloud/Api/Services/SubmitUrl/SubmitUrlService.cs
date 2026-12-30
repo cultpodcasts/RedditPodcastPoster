@@ -342,6 +342,11 @@ public class SubmitUrlService(
                 redirectRefusal.Message);
         }
 
+        if (result.FilmNameConflict is { } nameConflict)
+        {
+            return new SubmitUrlResult(SubmitUrlStatus.FilmNameConflict, result, nameConflict.Message);
+        }
+
         if (result.Rejected)
         {
             return new SubmitUrlResult(SubmitUrlStatus.Rejected, result);
