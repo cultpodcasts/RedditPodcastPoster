@@ -6,7 +6,7 @@ namespace RedditPodcastPoster.PodcastServices.Spotify.Extensions;
 
 public static class PodcastExtensions
 {
-    public static FindSpotifyPodcastRequest ToFindSpotifyPodcastRequest(this Podcast podcast, IEnumerable<Episode> episodes)
+    public static FindSpotifyPodcastRequest ToFindSpotifyPodcastRequest(this PodcastBase podcast, IEnumerable<Episode> episodes)
     {
         return new FindSpotifyPodcastRequest(
             podcast.SpotifyId, 

@@ -5,7 +5,7 @@ namespace RedditPodcastPoster.PodcastServices.Apple.Extensions;
 
 public static class PodcastExtensions
 {
-    public static FindApplePodcastRequest ToFindApplePodcastRequest(this Podcast podcast)
+    public static FindApplePodcastRequest ToFindApplePodcastRequest(this PodcastBase podcast)
     {
         return new FindApplePodcastRequest(podcast.AppleId, podcast.Name, podcast.PublisherName);
     }
