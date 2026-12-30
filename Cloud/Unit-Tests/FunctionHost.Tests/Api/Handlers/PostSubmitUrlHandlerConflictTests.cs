@@ -64,6 +64,37 @@ public class PostSubmitUrlHandlerConflictTests
     }
 
     [Fact(DisplayName =
+        "When a submit would create a film whose name another film holds, the handler returns 409 with the message and " +
+        "that film's id and name (not retryable).")]
+    public async Task film_name_conflict_returns_409_with_the_holding_film()
+    {
+        // Arrange
+        var conflict = new FilmNameConflict(_fixture.CreateGuid(), _fixture.CreateTitle());
+        _serviceResult = new SubmitUrlResult(
+            SubmitUrlStatus.FilmNameConflict,
+            new SubmitResult(SubmitResultState.None, SubmitResultState.None, Rejected: true, FilmNameConflict: conflict),
+            conflict.Message);
+        var handler = _mocker.CreateInstance<PostSubmitUrlHandler>();
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var result = await handler.Handle(
+            new HandlerContext(req.Object, null),
+            new SubmitUrlRequest { Url = new Uri("https://example.com/a") },
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        result.Body.Position = 0;
+        using var reader = new StreamReader(result.Body, leaveOpen: true);
+        using var doc = JsonDocument.Parse(await reader.ReadToEndAsync());
+        doc.RootElement.GetProperty("message").GetString().Should().Be(conflict.Message);
+        doc.RootElement.GetProperty("retryable").GetBoolean().Should().BeFalse();
+        doc.RootElement.GetProperty("filmId").GetGuid().Should().Be(conflict.FilmId);
+        doc.RootElement.GetProperty("filmName").GetString().Should().Be(conflict.FilmName);
+    }
+
+    [Fact(DisplayName =
         "When the redirect store could not be read, the submit handler returns 503 with retryable true, and nothing was written (#1792).")]
     public async Task redirect_check_unavailable_returns_503_retryable()
     {

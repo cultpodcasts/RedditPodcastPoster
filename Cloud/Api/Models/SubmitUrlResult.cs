@@ -33,6 +33,8 @@ public enum SubmitUrlStatus
 
     /// <summary>The name the submit would create is a live redirect source (#1792); nothing was written. 409.</summary>
     RedirectConflict,
+    /// <summary>Another film already holds the name of the film the submit would create; nothing was written (409).</summary>
+    FilmNameConflict,
 
     /// <summary>The redirect store could not be read (#1792); nothing was written. 503, retryable.</summary>
     RedirectCheckUnavailable,

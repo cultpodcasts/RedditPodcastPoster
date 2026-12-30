@@ -592,6 +592,34 @@ public class SubmitUrlServiceTests
     }
 
     [Fact(DisplayName =
+        "A submit refused because another film holds the new film's name is mapped to FilmNameConflict, carrying the " +
+        "message and the result, instead of the generic Rejected.")]
+    public async Task film_name_conflict_is_mapped_to_its_own_status()
+    {
+        // Arrange
+        var conflict = new FilmNameConflict(_fixture.Create<Guid>(), _fixture.Create<string>());
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(s => s.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(new SubmitResult(
+                SubmitResultState.None,
+                SubmitResultState.None,
+                ContentKind: SubmitClassification.Film,
+                Rejected: true,
+                RejectionMessage: conflict.Message,
+                FilmNameConflict: conflict));
+        var request = new SubmitUrlRequest { Url = new Uri($"https://example.com/{_fixture.Create<string>()}") };
+        var sut = _mocker.CreateInstance<SubmitUrlService>();
+
+        // Act
+        var result = await sut.SubmitAsync(request, CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(SubmitUrlStatus.FilmNameConflict);
+        result.Message.Should().Be(conflict.Message);
+        result.Result!.FilmNameConflict.Should().Be(conflict);
+    }
+
+    [Fact(DisplayName =
         "When submit needs a curator, the API does not return success.")]
     public async Task curator_hold_is_not_ok()
     {

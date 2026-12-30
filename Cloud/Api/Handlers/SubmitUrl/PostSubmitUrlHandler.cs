@@ -93,6 +93,16 @@ public class PostSubmitUrlHandler(
                         redirectTarget = result.Result?.NameRedirectRefusal?.RedirectTarget
                     },
                     c),
+            SubmitUrlStatus.FilmNameConflict =>
+                await ctx.Conflict(
+                    new
+                    {
+                        message = result.Message,
+                        retryable = false,
+                        filmId = result.Result?.FilmNameConflict?.FilmId,
+                        filmName = result.Result?.FilmNameConflict?.FilmName
+                    },
+                    c),
             SubmitUrlStatus.RedirectCheckUnavailable =>
                 await ctx.Json(HttpStatusCode.ServiceUnavailable, new { message = result.Message, retryable = true }, c),
             SubmitUrlStatus.Rejected =>

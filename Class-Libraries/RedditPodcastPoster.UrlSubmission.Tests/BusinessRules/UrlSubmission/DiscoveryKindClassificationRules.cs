@@ -79,6 +79,9 @@ public class DiscoveryKindClassificationRules
             .Setup(x => x.GetBy(It.IsAny<Expression<Func<Film, bool>>>()))
             .ReturnsAsync((Expression<Func<Film, bool>> p) => _films.FirstOrDefault(p.Compile()));
         _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns((Expression<Func<Film, bool>> p) => _films.Where(p.Compile()).ToAsyncEnumerable());
+        _mocker.GetMock<IFilmRepository>()
             .Setup(x => x.Save(It.IsAny<Film>()))
             .Callback<Film>(_films.Add)
             .Returns(Task.CompletedTask);

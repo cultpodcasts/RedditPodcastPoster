@@ -38,7 +38,10 @@ public record SubmitResult(
     CatalogueNameRedirectRefusal? NameRedirectRefusal = null,
     // #1909: nothing was written because the film the curator chose already holds a different Spotify / Apple link than
     // the submitted one. Always set together with Rejected (and RejectionMessage), like NameRedirectRefusal.
-    FilmServiceLinkConflict? FilmServiceLinkConflict = null
+    FilmServiceLinkConflict? FilmServiceLinkConflict = null,
+    // Nothing was written because another film already holds the name of the film this submit would create. Always set
+    // together with Rejected (and RejectionMessage), like NameRedirectRefusal.
+    FilmNameConflict? FilmNameConflict = null
 )
 {
     public override string ToString()
@@ -88,6 +91,11 @@ public record SubmitResult(
         {
             results.Add(
                 $"film-service-link-conflict: film-id '{FilmServiceLinkConflict.FilmId}', service '{FilmServiceLinkConflict.Service}'");
+        }
+
+        if (FilmNameConflict != null)
+        {
+            results.Add($"film-name-conflict: film-id '{FilmNameConflict.FilmId}'");
         }
 
         if (RequiresCurator)
