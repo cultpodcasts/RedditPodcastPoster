@@ -40,8 +40,16 @@ public class DiscoveryChannelBanRules
             .Setup(r => r.GetAllUnprocessed())
             .Returns(() => ToAsync(_documents));
         _mocker.GetMock<IDiscoveryResultsRepository>()
-            .Setup(r => r.Save(It.IsAny<DiscoveryResultsDocument>()))
-            .Returns(Task.CompletedTask);
+            .Setup(r => r.GetAllPendingSupervisor())
+            .Returns(() => ToAsync(Array.Empty<DiscoveryResultsDocument>()));
+        _mocker.GetMock<IDiscoveryResultsRepository>()
+            .Setup(r => r.TryUpdate(It.IsAny<Guid>(), It.IsAny<Action<DiscoveryResultsDocument>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, Action<DiscoveryResultsDocument> change, CancellationToken _) =>
+            {
+                change(_documents.Single(x => x.Id == id));
+                return true;
+            });
         _mocker.GetMock<IPodcastRepository>()
             .Setup(r => r.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
             .Returns((Expression<Func<Podcast, bool>> predicate) => ToAsync(_podcasts.Where(predicate.Compile())));

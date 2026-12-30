@@ -148,6 +148,7 @@ Curator command. Removes the show behind one open discovery result.
 - If several podcasts match and the card's `matchingPodcastIds` name exactly one of them, that podcast is marked `removed`. A playlist-scoped show and the channel-wide outlet on the same channel are different podcasts.
 - If several podcasts match and the card does not name exactly one of them, the command is **409** and nothing is written.
 - If none match, a minimal podcast is created from those ids and the show name, with `removed: true`.
+- An open result is one in an `Unprocessed` report or in a report held for a supervisor (`PendingSupervisor`), so the command also works from the submission review page. Stamping a card never changes its report's state. After the 202 the review page GETs `DiscoverySubmissions/{id}` to see `visible: false`; the command does not change the submission's picks.
 - Other open results are linked when their YouTube channel id, Spotify show id, or Apple podcast id matches. A result that only has an episode URL is resolved first. A shared show title does not link a card. The banned podcast id is added to `matchingPodcastIds` even when that array already has entries.
 
 The response is **202 with an empty body**. It does not include the podcast. The client GETs `DiscoveryCuration` again (the result's `matchingPodcasts[].id`, `visible: false`) and then GETs `podcast/{id}`.

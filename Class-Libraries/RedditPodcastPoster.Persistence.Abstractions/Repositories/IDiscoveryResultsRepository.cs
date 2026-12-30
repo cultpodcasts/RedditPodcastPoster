@@ -16,6 +16,14 @@ public interface IDiscoveryResultsRepository : IRepository<DiscoveryResultsDocum
         DiscoveryResultsDocumentState to, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Applies <paramref name="change"/> to the report as it is stored now and writes it back ETag-guarded, re-reading
+    /// after a concurrent change, so a state transition made meanwhile is never overwritten. The change may run more
+    /// than once. Returns false when the report is missing or keeps changing.
+    /// </summary>
+    Task<bool> TryUpdate(Guid documentId, Action<DiscoveryResultsDocument> change,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Ids of <c>Unprocessed</c> reports with no <c>overdueAlertedAt</c> whose Cosmos save time (<c>_ts</c>) is at or
     /// before <paramref name="savedAtOrBeforeUtc"/> and at or after <paramref name="savedAtOrAfterUtc"/>.
     /// Projection only: never reads the report's result arrays.
