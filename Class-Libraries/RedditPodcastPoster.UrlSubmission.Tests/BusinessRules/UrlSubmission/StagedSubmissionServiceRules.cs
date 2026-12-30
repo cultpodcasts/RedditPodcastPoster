@@ -820,6 +820,108 @@ public class StagedSubmissionServiceRules
         item.DiscardReason.Should().Be(reason);
     }
 
+    private static SubmitOptions KeepAsPodcast(bool stageOnly = false) =>
+        new(null, true, StageOnly: stageOnly, KeepAsPodcast: true);
+
+    private StagedSubmission ExistingItem(bool supervised, ContentKind kind = ContentKind.Episode)
+    {
+        var item = StagedItem(_fixture.Create<string>(), StagedSubmissionState.Staged);
+        item.ETag = _fixture.Create<string>();
+        item.Submitter.Supervised = supervised;
+        item.Guess = new StagedSubmissionGuess { Kind = kind };
+        var repository = _mocker.GetMock<IStagedSubmissionRepository>();
+        repository.Setup(x => x.GetActiveByNormalisedUrl(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() => AsyncItems(item));
+        repository.Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+        repository.Setup(x => x.TryReplace(item, item.ETag, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(_fixture.Create<string>());
+        return item;
+    }
+
+    [Theory(DisplayName =
+        "\"Keep as podcast\" given on a discovery accept is saved on the staged podcast episode's choices, for a curator and for a supervised submitter's pick (#2284)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KeepAsPodcastIsSavedOnTheStagedItem(bool supervised)
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var stored = CaptureSaved();
+        var sut = Sut();
+
+        // Act
+        await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls,
+            supervised ? SupervisedSubmitter() : Submitter(), new IndexingContext(), KeepAsPodcast(supervised));
+
+        // Assert
+        stored().Choices!.KeepAsPodcast.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "a discovery accept without a \"Keep as podcast\" answer stages an item with no choices (#2284)")]
+    public async Task NoAnswerStagesNoChoices()
+    {
+        // Arrange
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(PlannedResult(_fixture.Create<string>()));
+        var stored = CaptureSaved();
+        var sut = Sut();
+
+        // Act
+        await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, Submitter(), new IndexingContext(),
+            new SubmitOptions(null, true));
+
+        // Assert
+        stored().Choices.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "a curator's \"Keep as podcast\" for a link that is already staged is added to that item's choices, keeping the others (#2284)")]
+    public async Task KeepAsPodcastIsAddedToTheExistingItem()
+    {
+        // Arrange
+        var item = ExistingItem(supervised: false);
+        var term = _fixture.Create<string>();
+        item.Choices = new StagedSubmissionChoices { SearchTerms = [term] };
+        var etag = item.ETag!;
+        var sut = Sut();
+
+        // Act
+        await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls, Submitter(), new IndexingContext(),
+            KeepAsPodcast());
+
+        // Assert
+        item.Choices!.KeepAsPodcast.Should().BeTrue();
+        item.Choices.SearchTerms.Should().Equal(term);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Verify(x => x.TryReplace(item, etag, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory(DisplayName =
+        "\"Keep as podcast\" does not change an existing item that is a supervised submitter's or not a podcast episode, nor does a supervised submitter's answer change any existing item (#2284)")]
+    [InlineData(false, true, ContentKind.Episode)]
+    [InlineData(false, false, ContentKind.NewsReport)]
+    [InlineData(true, false, ContentKind.Episode)]
+    public async Task KeepAsPodcastLeavesOtherItemsAlone(bool supervisedActor, bool supervisedItem, ContentKind kind)
+    {
+        // Arrange
+        var item = ExistingItem(supervisedItem, kind);
+        var sut = Sut();
+
+        // Act
+        await sut.StageDiscovery(_fixture.Create<Guid>(), DiscoveryUrls,
+            supervisedActor ? SupervisedSubmitter() : Submitter(), new IndexingContext(),
+            KeepAsPodcast(supervisedActor));
+
+        // Assert
+        item.Choices.Should().BeNull();
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(
+            x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
     private StagedSubmissionService Sut(bool enabled = true)
     {
         _mocker.Use<IOptions<SubmitStagingOptions>>(Options.Create(new SubmitStagingOptions { Enabled = enabled }));
