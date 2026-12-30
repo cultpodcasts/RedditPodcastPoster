@@ -2,8 +2,8 @@
 
   <!--
     One-off, read-only replay of proposed late-publication matching rules (#2298 follow-up).
-    Reads a local catalogue backup and public endpoints; references no production project and writes nothing
-    but its report and HTTP cache. Not part of any deployment; the PR carrying it stays a draft.
+    Reads a local catalogue backup and public endpoints; references only Configuration (for the version
+    request) and writes nothing but its report and HTTP cache. Not part of any deployment; the PR carrying it stays a draft.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -11,5 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Class-Libraries\RedditPodcastPoster.Configuration\RedditPodcastPoster.Configuration.csproj" />
+  </ItemGroup>
 
 </Project>

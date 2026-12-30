@@ -1,6 +1,12 @@
 using System.Collections.Concurrent;
 using System.Text;
 using LatePublicationReplay;
+using RedditPodcastPoster.Configuration;
+
+if (VersionInfo.TryHandleVersionRequest(args))
+{
+    return 0;
+}
 
 // Read-only replay of proposed late-publication matching rules (#2298). Changes no production matcher.
 // Usage: <backup episode directory> <output directory> <http cache directory> [apple show count]
