@@ -13,7 +13,7 @@ public class NonPodcastScraperRegistrationRules
 
     [Fact(DisplayName =
         "AddNonPodcastScrapers registers a catalog-keyed adapter for every non-podcast service except BBC, Internet Archive, " +
-        "and submit-retired services (e.g. Hulu), so Api, Indexer, and SubmitUrl cannot forget a scraper when a new provider is added.")]
+        "submit-retired services (e.g. Hulu) and link-only services (e.g. Kanopy), so Api, Indexer, and SubmitUrl cannot forget a scraper when a new provider is added.")]
     public void add_non_podcast_scrapers_registers_every_catalog_keyed_adapter()
     {
         // Arrange
@@ -23,7 +23,7 @@ public class NonPodcastScraperRegistrationRules
         using var provider = services.BuildServiceProvider();
         var expected = Enum.GetValues<StreamingService>()
             .Where(service => service is not StreamingService.BbcSounds and not StreamingService.BbcIplayer and not StreamingService.InternetArchive)
-            .Where(service => !StreamingServiceWire.IsSubmitRetired(service))
+            .Where(service => !StreamingServiceWire.IsSubmitRetired(service) && !StreamingServiceWire.IsLinkOnly(service))
             .ToArray();
 
         // Act

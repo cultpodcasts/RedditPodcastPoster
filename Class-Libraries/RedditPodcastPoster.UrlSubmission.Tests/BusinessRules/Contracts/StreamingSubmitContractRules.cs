@@ -19,8 +19,8 @@ public class StreamingSubmitContractRules
     private static readonly JsonDocument Contract = LoadContract();
 
     [Fact(DisplayName =
-        "Streaming-submit contract streamingServiceKeys == SubmitEligibleKeys == SearchEncodedKeys " +
-        "(AllKeys minus submit-retired). ImageCoalesceKeys / AllKeys may still include retired services " +
+        "Streaming-submit contract streamingServiceKeys == SubmitEligibleKeys, and SearchEncodedKeys are those " +
+        "plus the link-only keys (AllKeys minus submit-retired). ImageCoalesceKeys / AllKeys may still include retired services " +
         "(e.g. Hulu) for historical Cosmos URLs; Hulu is submit-retired — no episode catalogue pages.")]
     public void streaming_contract_service_keys_match_submit_eligible_and_search_encoded_keys()
     {
@@ -39,8 +39,11 @@ public class StreamingSubmitContractRules
 
         // Assert
         fromContract.Should().Equal(submitEligible);
-        fromCatalog.Should().Equal(submitEligible);
+        fromCatalog.Should().Equal(StreamingServiceWire.All
+            .Where(s => !StreamingServiceWire.IsSubmitRetired(s))
+            .Select(StreamingServiceWire.ToKey));
         fromContract.Should().NotContain(huluKey);
+        fromContract.Should().NotContain(StreamingServiceWire.ToKey(StreamingService.Kanopy));
         allKeys.Should().Contain(huluKey);
         StreamingServiceWire.IsSubmitRetired(StreamingService.Hulu).Should().BeTrue();
         StreamingServiceWire.ImageCoalesceKeys.Should().Contain(huluKey);
