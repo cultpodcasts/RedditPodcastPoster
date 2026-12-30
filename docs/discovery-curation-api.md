@@ -182,7 +182,8 @@ To attach the result to a film the curator picks, submit it with `kindDecisions[
 again. `PUT episode/{podcastId}/{episodeId}/keep-as-podcast` sets it and `DELETE` clears it (`curate`, empty 202;
 404 unknown episode; 409 the episode kept changing). The episode film-candidates response and the curator's episode
 read report it. Accepting a discovery result with `kindDecisions[resultId] = "continue"` sets it on the podcast
-episode the accept created or attached to. Merges carry it to the episode that survives.
+episode the accept created or attached to. Merges carry it to the episode that survives. With `submitStaging` on there is
+no episode yet, so the answer is saved on the staged item instead (see [curator choices](staged-submissions.md#curator-choices-2253)).
 
 ---
 

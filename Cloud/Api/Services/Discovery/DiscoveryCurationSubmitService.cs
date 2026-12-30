@@ -58,6 +58,8 @@ public class DiscoveryCurationSubmitService(
         {
             // Flag on: language, identity and kind are decided on the staged document in the Add dialog (S9, #1686),
             // so discovery asks nothing up front. A cancelled item is still dropped by the ingest.
+            // "Keep as podcast" is still remembered, so the declined film is not offered again (#1938, #2284).
+            await RememberDeclinedFilms(WithoutCancelled(request));
             return null;
         }
 
@@ -168,7 +170,8 @@ public class DiscoveryCurationSubmitService(
         {
             outcomes.Add(results[id].IsStaged
                 ? AlreadyStaged(results[id])
-                : await StagePick(results[id], submitter, notes.GetValueOrDefault(id), indexingContext, supported));
+                : await StagePick(results[id], submitter, notes.GetValueOrDefault(id), keepAsPodcastAnswer: false,
+                    indexingContext, supported));
         }
 
         if (outcomes.Any(x => x.Message == DiscoverySubmitItemOutcomeMessages.Error))
@@ -206,8 +209,8 @@ public class DiscoveryCurationSubmitService(
             {
                 outcomes.Add(results[id].IsStaged
                     ? AlreadyStaged(results[id])
-                    : await StagePick(results[id], request.StagingSubmitter!, NotesFor(request, id), indexingContext,
-                        supported));
+                    : await StagePick(results[id], request.StagingSubmitter!, NotesFor(request, id),
+                        KindChoiceFor(request, id) is DiscoveryKindChoice.Continue, indexingContext, supported));
             }
 
             await discoveryResultsService.MarkStaged(documentIds, outcomes);
@@ -222,13 +225,14 @@ public class DiscoveryCurationSubmitService(
     }
 
     /// <summary>
-    /// One pick. The submitter's request carries no curator answers, so none are read from it: the language, identity
-    /// and kind are decided on the staged item.
+    /// One pick. The language, identity and kind are decided on the staged item. A "Keep as podcast" answer is saved on
+    /// it (#2284).
     /// </summary>
     private async Task<DiscoverySubmitItemOutcome> StagePick(
         DiscoveryResult result,
         StagedSubmissionSubmitter submitter,
         StagedSubmitterNotes? notes,
+        bool keepAsPodcastAnswer,
         IndexingContext indexingContext,
         IReadOnlyCollection<string> supportedLanguageCodes)
     {
@@ -259,7 +263,8 @@ public class DiscoveryCurationSubmitService(
                     EnforceLanguageGate: true,
                     SupportedLanguageCodes: supportedLanguageCodes,
                     StageOnly: true,
-                    SubmitterNotes: notes));
+                    SubmitterNotes: notes,
+                    KeepAsPodcast: keepAsPodcastAnswer));
             return staged.Kind switch
             {
                 StageOutcomeKind.Staged => new DiscoverySubmitItemOutcome(result.Id, null, null,
@@ -974,19 +979,52 @@ public class DiscoveryCurationSubmitService(
         // #1938: only once nothing holds the submit, so a "Keep as podcast" that goes nowhere is not remembered.
         foreach (var discoveryResult in keptAsPodcast)
         {
-            try
-            {
-                await discoveryKindSuggester.RememberKeptAsPodcastAsync(discoveryResult);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "Could not remember 'Keep as podcast' for discovery-result '{DiscoveryResultId}'; continuing.",
-                    discoveryResult.Id);
-            }
+            await RememberKeptAsPodcast(discoveryResult);
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The staging preflight asks nothing, so only the answers already given are remembered. A failure is logged and
+    /// never stops the submit.
+    /// </summary>
+    private async Task RememberDeclinedFilms(DiscoverySubmitRequest request)
+    {
+        if (!request.ResultIds.Any(id => KindChoiceFor(request, id) is DiscoveryKindChoice.Continue))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var discoveryResult in await discoveryResultsService.GetDiscoveryResult(request))
+            {
+                if (KindChoiceFor(request, discoveryResult.Id) is DiscoveryKindChoice.Continue &&
+                    !await IsStoredAgainstRemovedPodcast(discoveryResult))
+                {
+                    await RememberKeptAsPodcast(discoveryResult);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not remember 'Keep as podcast' answers; continuing.");
+        }
+    }
+
+    private async Task RememberKeptAsPodcast(DiscoveryResult discoveryResult)
+    {
+        try
+        {
+            await discoveryKindSuggester.RememberKeptAsPodcastAsync(discoveryResult);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Could not remember 'Keep as podcast' for discovery-result '{DiscoveryResultId}'; continuing.",
+                discoveryResult.Id);
+        }
     }
 
     private static DiscoveryKindChoice KindChoiceFor(DiscoverySubmitRequest request, Guid resultId)
@@ -1131,7 +1169,8 @@ public class DiscoveryCurationSubmitService(
             SelectedKindKey: selectedKindKey,
             TargetFilmId: kindApplication?.TargetFilmId,
             TargetNewsOrganisationId: kindApplication?.TargetNewsOrganisationId,
-            TargetNewsReportId: kindApplication?.TargetNewsReportId);
+            TargetNewsReportId: kindApplication?.TargetNewsReportId,
+            KeepAsPodcast: kindChoice == DiscoveryKindChoice.Continue);
     }
 
     private Task<IReadOnlyCollection<string>> SupportedLanguageCodes() =>
