@@ -24,14 +24,15 @@ public static class StreamingServiceWire
 
     /// <summary>
     /// Enum members eligible for streaming submit/prepare/scrape (excludes
-    /// <see cref="StreamingServiceSubmitRetiredAttribute"/>).
+    /// <see cref="StreamingServiceSubmitRetiredAttribute"/> and
+    /// <see cref="StreamingServiceLinkOnlyAttribute"/>).
     /// </summary>
     public static IReadOnlyList<StreamingService> SubmitEligible =>
-        All.Where(s => !IsSubmitRetired(s)).ToArray();
+        All.Where(s => !IsSubmitRetired(s) && !IsLinkOnly(s)).ToArray();
 
     /// <summary>
-    /// Submit-contract wire keys — must equal Api <c>streamingServiceKeys</c> and
-    /// registered <see cref="StreamingServiceCatalog.SearchEncodedKeys"/>.
+    /// Submit-contract wire keys — must equal Api <c>streamingServiceKeys</c>. The registered
+    /// <see cref="StreamingServiceCatalog.SearchEncodedKeys"/> are these plus the link-only keys.
     /// </summary>
     public static string[] SubmitEligibleKeys => SubmitEligible.Select(ToKey).ToArray();
 
@@ -53,6 +54,13 @@ public static class StreamingServiceWire
 
             return keys;
         }
+    }
+
+    public static bool IsLinkOnly(StreamingService service)
+    {
+        var member = typeof(StreamingService).GetField(service.ToString())
+                     ?? throw new InvalidOperationException($"Missing field for {service}.");
+        return member.GetCustomAttribute<StreamingServiceLinkOnlyAttribute>() is not null;
     }
 
     public static bool IsSubmitRetired(StreamingService service)

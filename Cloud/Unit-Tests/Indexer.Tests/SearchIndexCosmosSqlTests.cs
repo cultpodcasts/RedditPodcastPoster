@@ -29,10 +29,12 @@ public class SearchIndexCosmosSqlTests
 
         sql.Should().StartWith("RTRIM(CONCAT(");
 
-        // Streaming matrix: search-encode / svc SQL = submit-eligible keys only (excludes submit-retired e.g. Hulu).
-        StreamingServiceWire.SubmitEligibleKeys.Should().Equal(
-            StreamingServiceCatalog.SearchEncodedKeys,
-            because: "SearchEncodedKeys must equal SubmitEligibleKeys (AllKeys minus submit-retired)");
+        // Streaming matrix: search-encode / svc SQL = submit-eligible plus link-only keys (excludes submit-retired e.g. Hulu).
+        StreamingServiceCatalog.SearchEncodedKeys
+            .Where(key => !StreamingServiceWire.IsLinkOnly(StreamingServiceWire.Parse(key)))
+            .Should().Equal(
+                StreamingServiceWire.SubmitEligibleKeys,
+                because: "SearchEncodedKeys must be SubmitEligibleKeys plus the link-only keys");
         foreach (var key in StreamingServiceWire.SubmitEligibleKeys)
         {
             sql.Should().Contain(
