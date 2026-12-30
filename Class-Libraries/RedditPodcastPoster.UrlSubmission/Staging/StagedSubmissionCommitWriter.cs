@@ -226,6 +226,12 @@ public sealed class StagedSubmissionCommitWriter(
                 IdentityChoice: CatalogueIdentityChoices.Parse(decision.Identity),
                 SelectedIdentityKey: decision.SelectedIdentityKey,
                 PlanOnly: true));
+        if (planned.FilmNameConflict != null)
+        {
+            // An extra film URL that matches no stored link would be planned as a new film under a taken name.
+            return UrlResult(url, StagedSubmissionUrlOutcome.NotMatched, "The URL matched no stored item to add it to.");
+        }
+
         if (planned.Rejected || planned.LanguageHold != null || planned.IdentityHold != null)
         {
             return UrlResult(url, StagedSubmissionUrlOutcome.Failed,

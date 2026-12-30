@@ -476,6 +476,27 @@ public class StagedSubmissionCommitWriterRules
     }
 
     [Fact(DisplayName =
+        "an extra stored film URL that would plan a new film under a name a film already holds is NotMatched, not Failed, and nothing is saved")]
+    public async Task ExtraFilmUrlRefusedForTakenNameIsNotMatched()
+    {
+        // Arrange
+        var request = Request(ContentKind.Episode, StagedSubmissionParentKind.Podcast, _fixture.Create<Guid>(), newParent: false, _fixture.Create<Guid>());
+        PlannedResult = new SubmitResult(
+            SubmitResultState.None,
+            SubmitResultState.None,
+            Rejected: true,
+            RejectionMessage: _fixture.Create<string>(),
+            FilmNameConflict: new FilmNameConflict(_fixture.Create<Guid>(), _fixture.Create<string>()));
+        var sut = _mocker.CreateInstance<StagedSubmissionCommitWriter>();
+
+        // Act
+        var result = await sut.AttachUrl(request, new Uri("https://podcasts.apple.com/gb/podcast/x/id1?i=2"));
+
+        // Assert
+        result.Outcome.Should().Be(StagedSubmissionUrlOutcome.NotMatched);
+    }
+
+    [Fact(DisplayName =
         "an enrich of the committed item whose plan would also write another episode or podcast is refused as NotMatched and saves nothing (#1686)")]
     public async Task EnrichPlanWritingAnythingElseIsRefused()
     {

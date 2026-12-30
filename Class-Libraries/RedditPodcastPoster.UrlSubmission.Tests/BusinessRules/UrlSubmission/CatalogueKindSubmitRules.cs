@@ -81,6 +81,9 @@ public class CatalogueKindSubmitRules
             .ReturnsAsync((Expression<Func<Film, bool>> predicate) =>
                 FirstOrDefaultIgnoringMissingServiceKey(_films, predicate));
         _mocker.GetMock<IFilmRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Film, bool>>>()))
+            .Returns((Expression<Func<Film, bool>> predicate) => Yield(_films.Where(predicate.Compile())));
+        _mocker.GetMock<IFilmRepository>()
             .Setup(x => x.Save(It.IsAny<Film>()))
             .Callback<Film>(_films.Add)
             .Returns(Task.CompletedTask);
@@ -2226,6 +2229,39 @@ public class CatalogueKindSubmitRules
         result!.Rejected.Should().BeFalse();
         result.NameRedirectRefusal.Should().BeNull();
         result.EpisodeResult.Should().Be(SubmitResultState.Created);
+    }
+
+    [Theory(DisplayName =
+        "A submit that would create a film whose name an existing film already holds, ignoring case, is refused naming " +
+        "that film and nothing is saved, immediate or plan-only, as film create, Move to film and Rename refuse it.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task film_with_an_existing_name_is_not_created_again(bool planOnly)
+    {
+        // Arrange
+        UseEnabledFlag();
+        var name = _fixture.CreateTitle();
+        var existing = new Film(name) { Id = _fixture.CreateGuid(), Description = _fixture.Create<string>() };
+        _films.Add(existing);
+        var guard = NameGuard(new CatalogueParentNameCheck());
+        var url = TubiMovieUrl();
+        var source = FilmSource(url, DifferentCasing(name));
+
+        // Act
+        var result = await _mocker.CreateInstance<CatalogueKindSubmitter>()
+            .TrySubmit(Categorised(source), FilmOptions(url) with { PlanOnly = planOnly });
+
+        // Assert
+        result!.Rejected.Should().BeTrue();
+        result.RejectionMessage.Should().Be("A film with this name already exists");
+        result.FilmNameConflict.Should().Be(new FilmNameConflict(existing.Id, existing.Name));
+        result.ContentKind.Should().Be(SubmitClassification.Film);
+        result.Plan.Should().BeNull();
+        result.PlayableId.Should().BeNull();
+        _films.Should().ContainSingle().Which.Should().BeSameAs(existing);
+        guard.Verify(
+            x => x.Check(It.IsAny<CatalogueCreationKind>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     private void VerifyHeroPromoted(Guid playableId, bool expectPromoted) =>

@@ -106,8 +106,15 @@ public class CatalogueKindSubmitter(
                 return await AttachToFilm(targetFilmId, categorisedItem, submitOptions);
             }
 
-            // #1792: after the existing-film match and the attach target, before the language gate and any write.
+            // After the existing-film match and the attach target, before the language gate and any write. A name another
+            // film holds is refused first (as film create does), so the redirect guard (#1792) only sees unheld names.
             var filmName = RequiredTitle(source);
+            var nameClash = await RefuseIfFilmNameTaken(filmName);
+            if (nameClash != null)
+            {
+                return nameClash;
+            }
+
             var filmRefusal = await RefuseIfRedirectSource(
                 CatalogueCreationKind.Film, filmName, SubmitClassification.Film);
             if (filmRefusal != null)
@@ -238,6 +245,28 @@ public class CatalogueKindSubmitter(
             searchSource.Episode,
             playableId,
             submitOptions.CreationSource);
+    }
+
+    /// <summary>
+    /// Refuses (writing nothing) a new film whose name an existing film holds, ignoring case, with the same lookup as
+    /// film create, Move to film and Rename: <c>/film/{name}</c> is the film's address. Null when the name is free.
+    /// </summary>
+    private async Task<SubmitResult?> RefuseIfFilmNameTaken(string name)
+    {
+        var clashes = await PublisherNameAttachLookup.FindByName(films, name);
+        if (clashes.Count == 0)
+        {
+            return null;
+        }
+
+        var conflict = new FilmNameConflict(clashes[0].Id, clashes[0].Name);
+        return new SubmitResult(
+            SubmitResultState.None,
+            SubmitResultState.None,
+            ContentKind: SubmitClassification.Film,
+            Rejected: true,
+            RejectionMessage: conflict.Message,
+            FilmNameConflict: conflict);
     }
 
     /// <summary>
