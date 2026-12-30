@@ -1,9 +1,12 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using AutoFixture;
 using FluentAssertions;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.ContentPublisher.Builders;
+using RedditPodcastPoster.ContentPublisher.Models;
+using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
@@ -22,6 +25,7 @@ public class SearchSuggestionsIndexBuilderRules
     private TvShow[] _tvShows = [];
     private NewsOrganisation[] _newsOrganisations = [];
     private Film[] _films = [];
+    private Episode[] _episodes = [];
 
     public SearchSuggestionsIndexBuilderRules()
     {
@@ -35,6 +39,13 @@ public class SearchSuggestionsIndexBuilderRules
             .Returns(() => _newsOrganisations.ToAsyncEnumerable());
         _mocker.Setup<IFilmRepository, IAsyncEnumerable<Film>>(r => r.GetAll())
             .Returns(() => _films.ToAsyncEnumerable());
+        _mocker.GetMock<IEpisodeRepository>()
+            .Setup(r => r.GetAllBy(
+                It.IsAny<Expression<Func<Episode, bool>>>(),
+                It.IsAny<Expression<Func<Episode, SearchSuggestionEpisodeRow>>>()))
+            .Returns((Expression<Func<Episode, bool>> selector,
+                    Expression<Func<Episode, SearchSuggestionEpisodeRow>> projection) =>
+                _episodes.Where(selector.Compile()).Select(projection.Compile()).ToAsyncEnumerable());
     }
 
     private string CreateName() => $"Name {_fixture.Create<string>()}";
@@ -179,16 +190,15 @@ public class SearchSuggestionsIndexBuilderRules
     }
 
     [Fact(DisplayName =
-        "Search suggestions index: when a film is neither removed nor ignored, then it is indexed as a film row carrying the film id, and removed or ignored films are omitted, because the website links films to /film/{name}/{shortId}.")]
-    public void active_film_is_indexed_with_id_and_removed_or_ignored_are_omitted()
+        "Search suggestions index: when a film is not removed, then it is indexed as a film row carrying the film id, and a removed film is omitted, because the website links films to /film/{name}/{shortId}.")]
+    public void active_film_is_indexed_with_id_and_removed_is_omitted()
     {
         // Arrange
         var active = new Film(CreateName());
         var removed = new Film(CreateName()) { Removed = true };
-        var ignored = new Film(CreateName()) { Ignored = true };
 
         // Act
-        var corpus = SearchSuggestionsIndexBuilder.Build([], [], [], [], [active, removed, ignored]);
+        var corpus = SearchSuggestionsIndexBuilder.Build([], [], [], [], [active, removed]);
 
         // Assert
         corpus.Entries.Should().ContainSingle()
@@ -200,6 +210,46 @@ public class SearchSuggestionsIndexBuilderRules
                 Alias = (string?)null,
                 Id = active.Id.ToString()
             });
+    }
+
+    [Fact(DisplayName =
+        "Search suggestions index: when a film is ignored but not removed, then it is still suggested, because ignored keeps a film off the home page and social posts but search still shows it.")]
+    public void ignored_film_is_suggested()
+    {
+        // Arrange
+        var ignored = new Film(CreateName()) { Ignored = true };
+
+        // Act
+        var corpus = SearchSuggestionsIndexBuilder.Build([], [], [], [], [ignored]);
+
+        // Assert
+        corpus.Entries.Should().ContainSingle(e => e.Type == "film" && e.Id == ignored.Id.ToString());
+    }
+
+    [Fact(DisplayName =
+        "Search suggestions index: when every episode of a podcast has moved away, is removed, has a removed parent or is held for approval, then the podcast is not suggested, because its page shows nothing.")]
+    public async Task podcast_without_a_visible_episode_is_not_suggested()
+    {
+        // Arrange
+        var shown = new Podcast { Id = Guid.NewGuid(), Name = CreateName() };
+        var moved = new Podcast { Id = Guid.NewGuid(), Name = CreateName() };
+        var hidden = new Podcast { Id = Guid.NewGuid(), Name = CreateName() };
+        _podcasts = [shown, moved, hidden];
+        _episodes =
+        [
+            new Episode { PodcastId = shown.Id, Ignored = true },
+            new Episode { PodcastId = hidden.Id, Removed = true },
+            new Episode { PodcastId = hidden.Id, ParentRemoved = true },
+            new Episode { PodcastId = hidden.Id, ApprovalStatus = ApprovalStatus.AwaitingApproval }
+        ];
+        var sut = _mocker.CreateInstance<SearchSuggestionsIndexBuilder>();
+
+        // Act
+        var corpus = await sut.BuildAsync();
+
+        // Assert
+        corpus.Entries.Should().ContainSingle()
+            .Which.Canonical.Should().Be(shown.Name);
     }
 
     [Fact(DisplayName =
@@ -346,6 +396,7 @@ public class SearchSuggestionsIndexBuilderRules
         _tvShows = [new TvShow(CreateName())];
         _newsOrganisations = [new NewsOrganisation(CreateName())];
         _films = [new Film(CreateName())];
+        _episodes = [new Episode { PodcastId = _podcasts[0].Id }];
         var sut = _mocker.CreateInstance<SearchSuggestionsIndexBuilder>();
 
         // Act
