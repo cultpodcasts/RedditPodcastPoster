@@ -17,7 +17,7 @@ namespace RedditPodcastPoster.PodcastServices.Merging;
 /// <see cref="IEpisodePlatformMatcher"/>, <see cref="IEpisodeMergeCandidateScorer"/> may pick a clear winner;
 /// otherwise the incoming episode is recorded as failed. A single certain match (platform id, exact title,
 /// EpisodeMatchRegex) is never scored; a single heuristic match is scored and, below the minimum, treated as no match.
-/// A republished-audio match (#1889) counts only when no stored episode matches by another rule.
+/// A republished-audio (#1889) or late-video (#2298) match counts only when no stored episode matches by another rule.
 /// Audio a usual release interval or more after a video-only episode is not that episode (#2107,
 /// <see cref="UsualReleaseInterval"/>).
 /// </summary>
@@ -104,18 +104,18 @@ public class EpisodeMerger(
                 existingList)))
             .Where(x => x.Kind != EpisodeMatchKind.None)
             .ToList();
-        // #1889: republished audio is a fallback, so it cannot make a match by another rule ambiguous.
-        if (classified.Any(x => x.Kind != EpisodeMatchKind.RepublishedAudio))
+        // #1889, #2298: republished audio and late video are fallbacks, so they cannot make another match ambiguous.
+        if (classified.Any(x => !x.Kind.IsReleaselessFallback()))
         {
-            classified.RemoveAll(x => x.Kind == EpisodeMatchKind.RepublishedAudio);
+            classified.RemoveAll(x => x.Kind.IsReleaselessFallback());
         }
 
         // #2107: after the fallback above, so refusing last week's video does not hand the audio to an older one.
-        // Republished audio is its own rule (#1889) and keeps its own much longer gap.
+        // The fallbacks are their own rules (#1889, #2298) and keep their own much longer gap.
         for (var i = classified.Count - 1; i >= 0; i--)
         {
             var (candidate, kind) = classified[i];
-            if (kind == EpisodeMatchKind.RepublishedAudio ||
+            if (kind.IsReleaselessFallback() ||
                 !UsualReleaseInterval.IsLaterReleasesAudio(podcast, candidate, episodeToMerge, usualIntervalDays))
             {
                 continue;

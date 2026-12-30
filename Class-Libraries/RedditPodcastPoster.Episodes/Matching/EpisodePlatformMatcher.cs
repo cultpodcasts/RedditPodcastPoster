@@ -91,7 +91,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
                 // The releases cannot align for a late YouTube upload (#1806, #2076) or republished audio (#1889).
                 return MatchesByLateYouTubeUpload(existingEpisode, incomingEpisode, podcast)
                     ? EpisodeMatchKind.Heuristic
-                    : RepublishedAudio(existingEpisode, incomingEpisode, podcast);
+                    : ByReleaselessEvidence(existingEpisode, incomingEpisode, podcast);
             }
 
             return ByDefaultHeuristics(existingEpisode, incomingEpisode, podcast);
@@ -137,15 +137,44 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         Podcast podcast) =>
         MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast)
             ? EpisodeMatchKind.Heuristic
-            : RepublishedAudio(existingEpisode, incomingEpisode, podcast);
+            : ByReleaselessEvidence(existingEpisode, incomingEpisode, podcast);
 
-    private static EpisodeMatchKind RepublishedAudio(
+    /// <summary>The fallbacks for one recording published far apart: no release window is consulted.</summary>
+    private static EpisodeMatchKind ByReleaselessEvidence(
+        Episode existingEpisode,
+        Episode incomingEpisode,
+        Podcast podcast)
+    {
+        if (MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast))
+        {
+            return EpisodeMatchKind.RepublishedAudio;
+        }
+
+        return MatchesByLateVideo(existingEpisode, incomingEpisode, podcast)
+            ? EpisodeMatchKind.LateVideo
+            : EpisodeMatchKind.None;
+    }
+
+    /// <summary>
+    /// #2298: an incoming YouTube video released more than <see cref="RepublishedAudioMatch.MinReleaseGap"/> after a
+    /// stored Spotify or Apple episode that lacks YouTube, with no <c>Episode N</c> marker needed. The reverse of
+    /// <see cref="MatchesByRepublishedAudio"/>, on the same title evidence and a much tighter duration
+    /// (<see cref="RepublishedAudioMatch.IsSameRecordingLateVideo"/>). Not for news organisations or TV shows, whose
+    /// titles recur (#1161).
+    /// </summary>
+    private static bool MatchesByLateVideo(
         Episode existingEpisode,
         Episode incomingEpisode,
         Podcast podcast) =>
-        MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast)
-            ? EpisodeMatchKind.RepublishedAudio
-            : EpisodeMatchKind.None;
+        !podcast.CatalogueParentSameTitleMatching &&
+        IsYouTubeToMissingAudioPlatformPair(incomingEpisode, existingEpisode) &&
+        incomingEpisode.ReleaseUtc - existingEpisode.ReleaseUtc > RepublishedAudioMatch.MinReleaseGap &&
+        RepublishedAudioMatch.IsSameRecordingLateVideo(
+            incomingEpisode.Title,
+            incomingEpisode.Length,
+            existingEpisode.Title,
+            existingEpisode.Length,
+            podcast.Name);
 
     private bool MatchesByDefaultHeuristics(
         Episode existingEpisode,

@@ -215,14 +215,15 @@ public class LateYouTubeUploadEpisodeNumberRules
     }
 
     [Fact(DisplayName =
-        "A YouTube upload with no Episode N marker is not matched by the late-upload rule, " +
-        "because only a shared episode number makes a long release gap acceptable.")]
+        "A YouTube upload with no Episode N marker and a duration more than five seconds from the audio is not " +
+        "matched after a long release gap: the wider late-upload band needs a shared episode number (#2298).")]
     public void Late_youtube_upload_without_an_episode_marker_is_not_merged()
     {
         // Arrange
         var podcast = Podcast();
         var stored = StoredAudio(podcast, "Stories from the Stand", AudioLength);
-        var discovered = IncomingYouTube(_fixture.CreateYouTubeId(), "Stories from the Stand", YouTubeLength);
+        var discovered = IncomingYouTube(
+            _fixture.CreateYouTubeId(), "Stories from the Stand", AudioLength.Add(TimeSpan.FromSeconds(30)));
 
         // Act
         var result = _merger.MergeEpisodes(podcast, [stored], [discovered]);

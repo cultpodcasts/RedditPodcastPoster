@@ -34,6 +34,24 @@ public static partial class RepublishedAudioMatch
 
     public const double DurationToleranceFraction = 0.03;
 
+    /// <summary>
+    /// #2298: how far apart a late video and its audio may be. Much tighter than <see cref="DurationTolerance"/>,
+    /// because a new video under a recurring title must not attach to an old episode.
+    /// </summary>
+    public static readonly TimeSpan LateVideoDurationTolerance = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// <see cref="IsSameEpisode"/> with the durations also within <see cref="LateVideoDurationTolerance"/>.
+    /// </summary>
+    public static bool IsSameRecordingLateVideo(
+        string youTubeTitle,
+        TimeSpan youTubeLength,
+        string audioTitle,
+        TimeSpan audioLength,
+        string? podcastName) =>
+        (youTubeLength - audioLength).Duration() <= LateVideoDurationTolerance &&
+        IsSameEpisode(youTubeTitle, youTubeLength, audioTitle, audioLength, podcastName);
+
     /// <summary>Greater of 2 minutes and 3% of the longer length.</summary>
     public static TimeSpan DurationTolerance(TimeSpan left, TimeSpan right)
     {

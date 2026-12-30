@@ -103,7 +103,8 @@ for submit, discovery accept and staged commit). When the video is uploaded week
 window can hold, so `LateYouTubeUploadMatch` accepts the pair on a shared `Episode N` marker, the same title stem
 (podcast name and marker removed) and a duration inside the YouTube-audio band. It is `Heuristic`, so the merge scorer
 still guards it, and it only runs for a YouTube video enriching stored audio: Spotify/Apple lookups, the catalogue
-matcher and the enrichers are unchanged. Rule, guards, audit and limits: [docs/late-youtube-upload-matching.md](../../docs/late-youtube-upload-matching.md).
+matcher and the enrichers are unchanged. An unnumbered late upload (#2298) matches in the indexer only, on an equal
+title stem of 3 or more words and a duration within 5 seconds. Rule, guards, audit and limits: [docs/late-youtube-upload-matching.md](../../docs/late-youtube-upload-matching.md).
 
 ## How to adjust it
 

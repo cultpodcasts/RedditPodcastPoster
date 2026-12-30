@@ -104,6 +104,28 @@ short title) still does not match. Limits:
 
 The stored side must be a single match: when several stored episodes qualify, the existing fuzzy pick in `PodcastProcessor` chooses.
 
+## Late upload of an unnumbered episode (#2298)
+
+A channel added videos on 30 December for audio released in June and July: same titles, durations within about a
+second, no `Episode N` marker, so #1806 did not apply and each video became a second episode. In the indexer merge a
+YouTube video now enriches a stored Spotify/Apple episode (kind `LateVideo`) when all of these hold:
+
+- the stored episode has no YouTube and the video was released **more than 30 days** after it;
+- the title stems are equal (case, punctuation, podcast name, `Episode N` marker and a leading `N.` ordinal ignored),
+  with at least **3 words**, and no part, episode or ordinal number differs (`RepublishedAudioMatch`);
+- both durations are known and within **5 seconds** (`LateVideoDurationTolerance`);
+- the parent is a podcast, not a news organisation or TV show; a podcast `EpisodeMatchRegex` that says the numbers
+  differ wins.
+
+It is a fallback: any release-aligned match wins over it, and the merge scorer still guards it. Two stored episodes
+that both qualify are reported as ambiguous and nothing is added. The release date of the stored episode is kept.
+URL submit already matched an equal title and is unchanged.
+
+Limits (the video is added as a new episode, as before): a title of one or two words, a retitled upload, a video cut
+or padded by more than 5 seconds, or one released within 30 days but outside the release windows. Accepted risk: a
+new video whose audio is not indexed yet, under an old title of 3 or more words with a length within 5 seconds,
+attaches to the old episode.
+
 ## Title equality is case-insensitive (#1973)
 
 Submit matching (`EpisodeHelper.IsMatchingEpisode`, the cross-platform and republished-audio title checks) and the indexer
