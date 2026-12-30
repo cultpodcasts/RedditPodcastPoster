@@ -1,5 +1,7 @@
 using FluentAssertions;
+using RedditPodcastPoster.EntitySearchIndexer.Models;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.Services;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
 using Xunit;
@@ -58,7 +60,7 @@ public class StreamingServiceCatalogRules
 
     [Fact(DisplayName =
         "ImageCoalesceOrder after IndexIdImageOrder matches ImageCoalesceKeys (full enum incl. submit-retired), " +
-        "while SearchEncodedKeys is SubmitEligibleKeys only; iPlayer still precedes Sounds for cover-art preference.")]
+        "while SearchEncodedKeys is SubmitEligibleKeys plus link-only keys; iPlayer still precedes Sounds for cover-art preference.")]
     public void image_coalesce_includes_retired_keys_search_encoded_is_submit_eligible()
     {
         // Arrange
@@ -75,7 +77,8 @@ public class StreamingServiceCatalogRules
         // Assert
         coalesceStreaming.Should().Equal(StreamingServiceWire.ImageCoalesceKeys);
         coalesceStreaming.Should().Contain(huluKey);
-        encoded.Should().Equal(StreamingServiceWire.SubmitEligibleKeys);
+        encoded.Where(key => !StreamingServiceWire.IsLinkOnly(StreamingServiceWire.Parse(key)))
+            .Should().Equal(StreamingServiceWire.SubmitEligibleKeys);
         encoded.Should().NotContain(huluKey);
         iplayer.Should().BeGreaterThanOrEqualTo(0);
         sounds.Should().BeGreaterThan(iplayer);
@@ -116,6 +119,49 @@ public class StreamingServiceCatalogRules
         keys.Should().Contain(StreamingServiceWire.ToKey(StreamingService.Tubi));
         compact.Should().Be($"movies/{id}");
         expanded.Should().Be(new Uri($"https://tubitv.com/movies/{id}"));
+    }
+
+    [Fact(DisplayName =
+        "A kanopy.com link is stored under the kanopy key and named Kanopy, and a lookalike host is not, " +
+        "because Kanopy is a catalog streaming service rather than an unknown host.")]
+    public void try_resolve_key_maps_kanopy_url_to_kanopy()
+    {
+        // Arrange
+        var id = _fixture.CreateAppleId();
+        var url = new Uri($"https://www.kanopy.com/en/product/{id}");
+        var lookalike = new Uri($"https://notkanopy.com/en/product/{id}");
+
+        // Act
+        var key = StreamingServiceCatalog.TryResolveKey(url);
+        var lookalikeKey = StreamingServiceCatalog.TryResolveKey(lookalike);
+        var found = StreamingServiceCatalog.TryGet(StreamingServiceWire.ToKey(StreamingService.Kanopy), out var descriptor);
+
+        // Assert
+        key.Should().Be("kanopy");
+        lookalikeKey.Should().BeNull();
+        found.Should().BeTrue();
+        descriptor.DisplayName.Should().Be("Kanopy");
+        descriptor.Icon.Should().Be("kanopy");
+    }
+
+    [Fact(DisplayName =
+        "A Kanopy link is link-only: it is search-encoded with its full URL but is not submit-eligible, " +
+        "because there is no Kanopy page scraper.")]
+    public void kanopy_is_search_encoded_and_not_submit_eligible()
+    {
+        // Arrange
+        var key = StreamingServiceWire.ToKey(StreamingService.Kanopy);
+        var url = new Uri($"https://www.kanopy.com/en/product/{_fixture.CreateAppleId()}");
+
+        // Act
+        var svc = SearchEpisodeServices.Compact(
+            new Dictionary<string, ServiceLink> { [key] = new() { Url = url } });
+
+        // Assert
+        svc.Should().Be($"{key}:u{url}");
+        SearchEpisodeServices.Expand(svc).Should().Equal((key, url));
+        StreamingServiceCatalog.SearchEncodedKeys.Should().Contain(key);
+        StreamingServiceWire.SubmitEligibleKeys.Should().NotContain(key);
     }
 
     [Fact(DisplayName =

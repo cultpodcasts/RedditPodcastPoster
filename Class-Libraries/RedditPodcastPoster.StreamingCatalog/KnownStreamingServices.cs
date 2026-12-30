@@ -67,7 +67,8 @@ public static class KnownStreamingServices
         CanalPlusStreamingService.Registration,
         AbcIviewStreamingService.Registration,
         CbcGemStreamingService.Registration,
-        AbcListenStreamingService.Registration
+        AbcListenStreamingService.Registration,
+        KanopyStreamingService.Registration
     ];
 
     public static readonly string[] ImageCoalesceStreamingKeys = StreamingServiceWire.ImageCoalesceKeys;

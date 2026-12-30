@@ -139,7 +139,7 @@ dotnet test Class-Libraries/RedditPodcastPoster.UrlSubmission.Tests -c Release -
 Apply survey **`recommend`** first (HARD section). Then edit
 `Api/tests/fixtures/streaming-submit-contract.ts` **and** `.json`:
 
-- `streamingServiceKeys` (must equal `StreamingServiceWire.SubmitEligibleKeys` / registered `SearchEncodedKeys`; submit-retired enum members e.g. Hulu are excluded)
+- `streamingServiceKeys` (must equal `StreamingServiceWire.SubmitEligibleKeys` / registered `SearchEncodedKeys`; submit-retired enum members e.g. Hulu and `[StreamingServiceLinkOnly]` members e.g. Kanopy are excluded)
 - `streamingSpecimenUrls`
 - `scrapeProfiles` / `defaultBrowserRenderingServices` per survey recommend
 - membership + orchestration case ids (fixture generators usually expand)
