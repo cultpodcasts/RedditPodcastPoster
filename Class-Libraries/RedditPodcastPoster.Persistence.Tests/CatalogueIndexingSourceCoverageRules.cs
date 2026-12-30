@@ -34,8 +34,13 @@ public class CatalogueIndexingSourceCoverageRules
 
     private readonly DomainTestFixture _fixture = new();
 
+    /// <summary>The type and, for a podcast, the shared podcast parent; the publisher members are not indexing fields.</summary>
+    private static IEnumerable<Type> OwnTypes(Type type) =>
+        type == typeof(Podcast) ? [type, typeof(PodcastBase)] : [type];
+
     private static Dictionary<string, PropertyInfo> WireProperties(Type type) =>
-        type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        OwnTypes(type)
+            .SelectMany(t => t.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
             .Where(p => p.CanWrite && p.GetCustomAttribute<JsonIgnoreAttribute>() is not { Condition: JsonIgnoreCondition.Always })
             .Select(p => (Property: p, Name: p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name))
             .Where(x => x.Name is not null)
