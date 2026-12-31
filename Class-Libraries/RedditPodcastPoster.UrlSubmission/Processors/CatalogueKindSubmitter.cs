@@ -41,6 +41,7 @@ public class CatalogueKindSubmitter(
     IFileKeyAllocator fileKeyAllocator,
     ICatalogueParentNameGuard nameGuard,
     ICatalogueSubmitEnrichment enrichment,
+    IWbdSiblingLinkResolver siblingLinks,
     TimeProvider timeProvider,
     ILogger<HeroAutoPromote> heroLogger) : ICatalogueKindSubmitter
 {
@@ -159,7 +160,7 @@ public class CatalogueKindSubmitter(
                     filmAdmission.Admission.SetsDefaultLanguage);
             }
 
-            var film = CreateFilm(source);
+            var film = await CreateFilm(source);
             MergePlatformServices(film, categorisedItem);
             if (filmAdmission.Admission.LanguageCode != null)
             {
@@ -353,14 +354,14 @@ public class CatalogueKindSubmitter(
             CatalogueSearchSource: searchSource,
             DefaultLanguageFromDetection: defaultLanguageFromDetection);
 
-    private Film CreateFilm(ResolvedNonPodcastServiceItem source)
+    private async Task<Film> CreateFilm(ResolvedNonPodcastServiceItem source)
     {
         var film = new Film(RequiredTitle(source))
         {
             Description = source.Description ?? string.Empty,
             Length = source.Duration ?? TimeSpan.Zero,
             Explicit = source.Explicit,
-            Services = ServiceMap(source),
+            Services = await ServiceMap(source),
             PublisherName = TrimmedOrEmpty(source.Publisher)
         };
         CatalogueCreated.Stamp(film);
@@ -460,7 +461,7 @@ public class CatalogueKindSubmitter(
             Description = source.Description ?? string.Empty,
             Length = source.Duration ?? TimeSpan.Zero,
             Explicit = source.Explicit,
-            Services = ServiceMap(source)
+            Services = await ServiceMap(source)
         };
         CatalogueCreated.Stamp(episode);
         episode.SetTvShowProperties(show);
@@ -609,7 +610,7 @@ public class CatalogueKindSubmitter(
             Description = source.Description ?? string.Empty,
             Length = source.Duration ?? TimeSpan.Zero,
             Explicit = source.Explicit,
-            Services = ServiceMap(source)
+            Services = await ServiceMap(source)
         };
         CatalogueCreated.Stamp(report);
         report.SetNewsOrganisationProperties(organisation);
@@ -906,7 +907,10 @@ public class CatalogueKindSubmitter(
         return null;
     }
 
-    private Dictionary<string, ServiceLink> ServiceMap(ResolvedNonPodcastServiceItem source)
+    /// <summary>The submitted link, plus the Discovery+ / HBO Max sibling when <paramref name="existing"/> lacks it.</summary>
+    private async Task<Dictionary<string, ServiceLink>> ServiceMap(
+        ResolvedNonPodcastServiceItem source,
+        IPlayable? existing = null)
     {
         if (source.Url is null || source.StreamingService is null)
         {
@@ -925,11 +929,12 @@ public class CatalogueKindSubmitter(
             [StreamingServiceWire.ToKey(source.StreamingService.Value)] = link
         };
 
-        // Discovery+ / HBO Max share WBD catalogue UUIDs — store the sibling URL without copying the image.
-        if (WbdCatalogueSiblingUrls.TryGet(
-                source.StreamingService.Value, canonical, out var sibling, out var siblingUrl))
+        // Discovery+ / HBO Max share WBD catalogue UUIDs — store a sibling page that exists, without copying the image.
+        if (WbdCatalogueSiblingUrls.TryGet(source.StreamingService.Value, canonical, out var sibling, out _) &&
+            existing?.Services?.GetValueOrDefault(StreamingServiceWire.ToKey(sibling))?.Url is null &&
+            await siblingLinks.Find(source.StreamingService.Value, canonical) is { } found)
         {
-            map[StreamingServiceWire.ToKey(sibling)] = new ServiceLink { Url = siblingUrl };
+            map[found.ServiceKey] = new ServiceLink { Url = found.Url };
         }
 
         return map;
@@ -940,7 +945,7 @@ public class CatalogueKindSubmitter(
         ResolvedNonPodcastServiceItem source,
         SubmitOptions submitOptions)
     {
-        var map = ServiceMap(source);
+        var map = await ServiceMap(source, existing);
         if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly)
         {
             var previewChanged = MergeMissingServiceLinks(existing, map);
@@ -974,7 +979,7 @@ public class CatalogueKindSubmitter(
         ResolvedNonPodcastServiceItem source,
         SubmitOptions submitOptions)
     {
-        var map = ServiceMap(source);
+        var map = await ServiceMap(source, existing);
         if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly)
         {
             var previewChanged = MergeMissingServiceLinks(existing, map);
@@ -1046,7 +1051,7 @@ public class CatalogueKindSubmitter(
         ResolvedNonPodcastServiceItem source,
         SubmitOptions submitOptions)
     {
-        var map = ServiceMap(source);
+        var map = await ServiceMap(source, existing);
         if (!submitOptions.PersistToDatabase || submitOptions.PlanOnly)
         {
             var previewChanged = MergeMissingServiceLinks(existing, map);

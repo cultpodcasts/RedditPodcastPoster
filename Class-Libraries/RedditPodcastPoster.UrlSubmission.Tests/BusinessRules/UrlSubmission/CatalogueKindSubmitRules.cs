@@ -213,6 +213,13 @@ public class CatalogueKindSubmitRules
             .Setup(x => x.GetAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(_mocker.GetMock<ITitleCasingRulesProvider>().Object);
         _mocker.Use<ISubjectEnrichmentOptionsFactory>(_mocker.CreateInstance<SubjectEnrichmentOptionsFactory>());
+        // Every Discovery+ / HBO Max sibling page exists unless a test says otherwise.
+        _mocker.GetMock<IWbdSiblingLinkResolver>()
+            .Setup(x => x.Find(It.IsAny<StreamingService>(), It.IsAny<Uri>()))
+            .ReturnsAsync((StreamingService service, Uri url) =>
+                WbdCatalogueSiblingUrls.TryGet(service, url, out var sibling, out var siblingUrl)
+                    ? new WbdSiblingLink(StreamingServiceWire.ToKey(sibling), siblingUrl)
+                    : null);
         _mocker.Use<ICatalogueSubmitEnrichment>(_mocker.CreateInstance<CatalogueSubmitEnrichment>());
     }
 
@@ -1305,6 +1312,32 @@ public class CatalogueKindSubmitRules
         services["hboMax"].Url.Should().Be(
             new Uri($"https://www.max.com/show/{showId}/s1/e1-{slug}/{episodeId}"));
         services["hboMax"].Image.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "A TV episode submit does not store a Discovery+ / HBO Max sibling link whose page does not exist.")]
+    public async Task tv_submit_omits_sibling_without_a_page()
+    {
+        // Arrange
+        UseEnabledFlag();
+        _mocker.GetMock<IWbdSiblingLinkResolver>()
+            .Setup(x => x.Find(It.IsAny<StreamingService>(), It.IsAny<Uri>()))
+            .ReturnsAsync((WbdSiblingLink?)null);
+        var url = new Uri(
+            $"https://www.hbomax.com/show/{_fixture.CreateGuid()}/s1/e1-{_fixture.CreateYouTubeId()}/{_fixture.CreateGuid()}");
+        var source = new ResolvedNonPodcastServiceItem(
+            StreamingService.HboMax,
+            Url: url,
+            Title: _fixture.CreateTitle(),
+            Description: _fixture.Create<string>(),
+            ShowName: _fixture.CreateTitle());
+        var sut = _mocker.CreateInstance<CatalogueKindSubmitter>();
+
+        // Act
+        await sut.TrySubmit(Categorised(source), TvOptions(url));
+
+        // Assert
+        _episodes.Should().ContainSingle().Which.Services!.Keys.Should().Equal("hboMax");
     }
 
     [Fact(DisplayName =

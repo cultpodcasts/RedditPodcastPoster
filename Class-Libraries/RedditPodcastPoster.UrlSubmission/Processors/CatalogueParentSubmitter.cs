@@ -9,11 +9,13 @@ using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Episodes.Logging;
 using RedditPodcastPoster.PodcastServices.Abstractions.Heroes;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
+using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
 using RedditPodcastPoster.UrlSubmission.Categorisation;
 using RedditPodcastPoster.UrlSubmission.Languages;
 using RedditPodcastPoster.PodcastServices.YouTube.Resolvers;
 using RedditPodcastPoster.UrlSubmission.Models;
 using RedditPodcastPoster.UrlSubmission.Planning;
+using RedditPodcastPoster.UrlSubmission.Services;
 
 namespace RedditPodcastPoster.UrlSubmission.Processors;
 
@@ -43,6 +45,7 @@ public class CatalogueParentSubmitter(
     ITvShowEpisodeRepository tvShowEpisodes,
     ICatalogueLanguageGate languageGate,
     IHeroEpisodePromoter heroEpisodePromoter,
+    IWbdSiblingLinkResolver siblingLinks,
     TimeProvider timeProvider,
     ILogger<CatalogueParentSubmitter> logger,
     ILogger<HeroAutoPromote> heroLogger) : ICatalogueParentSubmitter
@@ -145,7 +148,8 @@ public class CatalogueParentSubmitter(
         var processed = await podcastProcessor.AddEpisodeToExistingPodcast(categorisedItem);
         if (processed.Episode is { } matched && stored.FirstOrDefault(x => x.Id == matched.Id) is { } existing)
         {
-            return await UpdateExisting(parent, transient, url, processed, matched, existing, submitOptions);
+            var missing = await FindMissingSibling(categorisedItem, existing.Services);
+            return await UpdateExisting(parent, transient, url, processed, matched, existing, missing, submitOptions);
         }
 
         if (processed is not { EpisodeResult: SubmitResultState.Created, Episode: { } episode })
@@ -182,6 +186,12 @@ public class CatalogueParentSubmitter(
                 SubmitResultState.None,
                 SubmitResultState.None,
                 ContentKind: parent.ContentKind);
+        }
+
+        // The same Discovery+ / HBO Max sibling a submit without a chosen parent stores.
+        if (await FindMissingSibling(categorisedItem, episode.Services) is { } sibling)
+        {
+            episode.Services = WithLink(episode.Services, sibling);
         }
 
         Playable playable = parent.Parent switch
@@ -236,9 +246,11 @@ public class CatalogueParentSubmitter(
         SubmitResult processed,
         Episode merged,
         Playable existing,
+        WbdSiblingLink? sibling,
         SubmitOptions submitOptions)
     {
-        if (processed.EpisodeResult != SubmitResultState.Enriched)
+        var enrichedByProcessor = processed.EpisodeResult == SubmitResultState.Enriched;
+        if (!enrichedByProcessor && sibling is null)
         {
             logger.LogInformation(
                 "Submit of '{Url}': {Kind} '{ParentName}' already has playable '{PlayableId}'.",
@@ -251,7 +263,17 @@ public class CatalogueParentSubmitter(
                 PlayableId: existing.Id);
         }
 
-        ApplyEnrichment(merged, existing);
+        if (enrichedByProcessor)
+        {
+            ApplyEnrichment(merged, existing);
+        }
+
+        if (sibling is not null)
+        {
+            existing.Services = WithLink(existing.Services, sibling);
+            merged.Services = WithLink(merged.Services, sibling);
+        }
+
         if (!submitOptions.PersistToDatabase)
         {
             logger.LogWarning("Bypassing persisting enriched {ContentKind} '{PlayableId}'.", parent.ContentKind,
@@ -282,6 +304,29 @@ public class CatalogueParentSubmitter(
             "Submit of '{Url}' enriched {ContentKind} '{PlayableId}' under {Kind} '{ParentName}' ({ParentId}).",
             url, parent.ContentKind, existing.Id, parent.Kind, parent.Parent.Name, parent.Parent.Id);
         return enriched;
+    }
+
+    private async Task<WbdSiblingLink?> FindMissingSibling(
+        CategorisedItem categorisedItem,
+        Dictionary<string, ServiceLink>? held)
+    {
+        if (categorisedItem.ResolvedNonPodcastServiceItem is not { StreamingService: { } service, Url: { } url } ||
+            !WbdCatalogueSiblingUrls.TryGet(service, url, out var sibling, out _) ||
+            held?.GetValueOrDefault(StreamingServiceWire.ToKey(sibling))?.Url is not null)
+        {
+            return null;
+        }
+
+        return await siblingLinks.Find(service, url);
+    }
+
+    private static Dictionary<string, ServiceLink> WithLink(
+        Dictionary<string, ServiceLink>? services,
+        WbdSiblingLink sibling)
+    {
+        services ??= new Dictionary<string, ServiceLink>();
+        services[sibling.ServiceKey] = new ServiceLink { Url = sibling.Url };
+        return services;
     }
 
     /// <summary>Same rule as <c>CategorisedItemProcessor</c> for a podcast: flag on, not ignored / removed, in the week window.</summary>
