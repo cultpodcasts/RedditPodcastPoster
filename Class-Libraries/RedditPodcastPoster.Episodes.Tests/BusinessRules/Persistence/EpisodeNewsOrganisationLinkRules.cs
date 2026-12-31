@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using RedditPodcastPoster.Episodes.TestSupport.Fakes;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using Xunit;
@@ -121,5 +122,29 @@ public class EpisodeNewsOrganisationLinkRules
         stored["newsOrganisationName"]!.GetValue<string>().Should().Be(organisationName);
         read.NewsOrganisationId.Should().Be(organisationId);
         read.NewsOrganisationName.Should().Be(organisationName);
+    }
+
+    [Fact(DisplayName =
+        "The in-memory episode repository returns a saved episode with its news organisation id and name, because " +
+        "rules that use it must see the same parent link a real repository would store (ADR 0008).")]
+    public async Task in_memory_repository_keeps_the_link()
+    {
+        // Arrange
+        var organisationId = _fixture.CreateGuid();
+        var organisationName = _fixture.CreateTitle();
+        var episode = _fixture.CreateEpisode(e =>
+        {
+            e.NewsOrganisationId = organisationId;
+            e.NewsOrganisationName = organisationName;
+        });
+        var sut = new InMemoryEpisodeRepository();
+
+        // Act
+        await sut.Save(episode);
+        var stored = sut.GetStored(episode.Id);
+
+        // Assert
+        stored.NewsOrganisationId.Should().Be(organisationId);
+        stored.NewsOrganisationName.Should().Be(organisationName);
     }
 }
