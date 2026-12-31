@@ -418,6 +418,22 @@ public class LatePublicationRules
         result.AddedEpisodes.Should().ContainSingle();
     }
 
+    [Fact(DisplayName =
+        "A TV show or news organisation has no late-publication suspects, so no owner is looked up for its uploads.")]
+    public void catalogue_parents_have_no_suspects()
+    {
+        // Arrange
+        _podcast.CatalogueParentSameTitleMatching = true;
+        var stored = Audio(_title, _length, _opening);
+        var upload = Upload(_title, _length, _opening);
+
+        // Act
+        var suspects = _merger.FindLatePublicationSuspects(_podcast, [stored], [upload]);
+
+        // Assert
+        suspects.Should().BeEmpty();
+    }
+
     private string Sentence() => _fixture.CreateTitle(12) + ".";
 
     /// <summary>The stored audio episode an upload built with the same <paramref name="agrees"/> is compared with.</summary>
