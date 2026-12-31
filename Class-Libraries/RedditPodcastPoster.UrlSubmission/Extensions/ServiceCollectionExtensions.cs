@@ -75,6 +75,15 @@ public static class ServiceCollectionExtensions
         // #1792: the redirect store is Api-only configuration, so a host without one never blocks a create. The Api
         // registers its redirect-backed guard after this, which replaces the default.
         services.TryAddScoped<ICatalogueParentNameGuard, NoOpCatalogueParentNameGuard>();
+        // Short timeout: the check runs inside a submit, and a link that cannot be checked is simply not stored.
+        services.AddHttpClient(nameof(WbdSiblingLinkResolver), client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:135.0) Gecko/20100101 Firefox/135.0");
+            client.DefaultRequestHeaders.Accept.ParseAdd("text/html");
+        });
+        services.AddScoped<IWbdSiblingLinkResolver, WbdSiblingLinkResolver>();
         return services
             .AddSingleton<ICatalogueLanguageDetector, CatalogueLanguageDetector>()
             .AddScoped<ISupportedLanguageRegistrar, UnconfiguredSupportedLanguageRegistrar>()

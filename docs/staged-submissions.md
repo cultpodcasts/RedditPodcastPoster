@@ -72,6 +72,7 @@ With the flag on, a supervised submitter's Discovery picks are staged directly
 - Who: a caller with `curate` and without `curate:supervised`. On a supervised submitter's item (including `supervisorCreates`) they must also be one of the submitter's supervisors, or an admin.
 - State: `Staged` or `AwaitingSupervisorReview`.
 - Answers: 202 saved; 400 unsupported language or a subject both added and removed; 403 not permitted; 404 not found; 409 being committed or finished; 412 stale `If-Match`; 428 no `If-Match`.
+- A Discovery "Keep as podcast" answer (`kindDecisions[resultId] = "continue"`) is saved as `keepAsPodcast` when the result is staged, for a curator's submit, a supervisor's apply or retry, and a supervised submitter's picks (#2284). It is saved only on an item guessed to be a podcast episode. If an active item already holds the link, a curator's answer is added to it, unless the item is a supervised submitter's. Held submissions do not store the submitter's answers, so converting them adds none.
 - Every commit route (commit, approve, bulk) applies the saved choices. They apply to podcast episodes only: committing another kind while choices are saved answers `InvalidDecision`.
 - Does not depend on `submitStaging`.
 

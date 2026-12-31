@@ -6,7 +6,7 @@ namespace RedditPodcastPoster.PodcastServices.Abstractions.Extensions;
 
 public static class PodcastExtensions
 {
-    public static bool DependsOnYouTubeForEpisodeDiscovery(this Podcast podcast)
+    public static bool DependsOnYouTubeForEpisodeDiscovery(this PodcastBase podcast)
     {
         return DependsOnYouTubeForEpisodeDiscovery(
             podcast.ReleaseAuthority,
@@ -16,7 +16,7 @@ public static class PodcastExtensions
             podcast.YouTubePlaylistId);
     }
 
-  public static bool IsScheduledYouTubeDiscoveryBypassed(this Podcast podcast, IndexingContext indexingContext)
+  public static bool IsScheduledYouTubeDiscoveryBypassed(this PodcastBase podcast, IndexingContext indexingContext)
     {
         return indexingContext.SkipYouTubeUrlResolving && podcast.DependsOnYouTubeForEpisodeDiscovery();
     }
@@ -61,7 +61,7 @@ public static class PodcastExtensions
     /// Podcasts with no Spotify or Apple id are never held: there is no audio episode to wait on.
     /// </para>
     /// </summary>
-    public static bool IsDelayedYouTubePublishing(this Podcast podcast, Episode episode)
+    public static bool IsDelayedYouTubePublishing(this PodcastBase podcast, Episode episode)
     {
         if (!HasAudioPlatformConfigured(podcast))
         {
@@ -76,12 +76,12 @@ public static class PodcastExtensions
         return GetYouTubePublishingDelayExpiry(podcast, episode.ReleaseUtc, episode.Length) > DateTime.UtcNow;
     }
 
-    private static bool HasAudioPlatformConfigured(Podcast podcast)
+    private static bool HasAudioPlatformConfigured(PodcastBase podcast)
     {
         return !string.IsNullOrWhiteSpace(podcast.SpotifyId) || podcast.AppleId != null;
     }
 
-    private static DateTime GetYouTubePublishingDelayExpiry(Podcast podcast, DateTime release, TimeSpan length)
+    private static DateTime GetYouTubePublishingDelayExpiry(PodcastBase podcast, DateTime release, TimeSpan length)
     {
         var youTubePublishingDelay = podcast.YouTubePublishingDelay();
         // Episode length extends the delay only for YouTube-authority podcasts (an audio-discovered
@@ -97,7 +97,7 @@ public static class PodcastExtensions
         return release.Add(youTubePublishingDelay);
     }
 
-    private static bool IsAudioPodcastAwaitingYouTubeRelease(Podcast podcast, Episode episode)
+    private static bool IsAudioPodcastAwaitingYouTubeRelease(PodcastBase podcast, Episode episode)
     {
         return !EpisodeServicePresence.HasUrl(episode, ServiceKeys.YouTube) &&
                podcast.YouTubePublishingDelay() > TimeSpan.Zero;

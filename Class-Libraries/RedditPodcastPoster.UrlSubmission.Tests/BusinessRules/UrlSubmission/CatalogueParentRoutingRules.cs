@@ -109,6 +109,12 @@ public class CatalogueParentRoutingRules
             .Returns((Guid id) => ToAsync(_tvEpisodes.Where(x => x.TvShowId == id)));
         _mocker.Use<ICatalogueParentLookup>(_mocker.CreateInstance<CatalogueParentLookup>());
         _mocker.Use<IEpisodeUrlRouter>(_mocker.CreateInstance<EpisodeUrlRouter>());
+        // The parent submitter's URL is categorised with nothing resolved unless a test says otherwise.
+        _mocker.GetMock<IUrlCategoriser>()
+            .Setup(c => c.Categorise(
+                It.IsAny<Podcast>(), It.IsAny<IReadOnlyList<Episode>>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>(),
+                It.IsAny<bool>(), It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()))
+            .ReturnsAsync(new CategorisedItem(null, null, null, null, null, null, null, Service.Other));
     }
 
     private Uri YouTubeUrl() => new($"https://www.youtube.com/watch?v={_fixture.CreateYouTubeId()}");

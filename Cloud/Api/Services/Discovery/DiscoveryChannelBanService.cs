@@ -37,7 +37,9 @@ public class DiscoveryChannelBanService(
 
     private async Task<DiscoveryChannelBanResult> BanCoreAsync(Guid resultId, CancellationToken cancellationToken)
     {
+        // Open reports: the curator's queue, and those held for a supervisor (the submission review page).
         var documents = await discoveryResultsRepository.GetAllUnprocessed().ToListAsync(cancellationToken);
+        documents.AddRange(await discoveryResultsRepository.GetAllPendingSupervisor().ToListAsync(cancellationToken));
         DiscoveryResult? result = null;
         foreach (var document in documents)
         {
@@ -51,7 +53,7 @@ public class DiscoveryChannelBanService(
         if (result == null)
         {
             return new DiscoveryChannelBanResult(DiscoveryChannelBanStatus.NotFound,
-                "Discovery result was not found in the current queue.");
+                "Discovery result was not found in an open report.");
         }
 
         var identity = await ResolveIdentity(result, cancellationToken);
@@ -125,14 +127,24 @@ public class DiscoveryChannelBanService(
         var dirty = false;
         foreach (var group in linked.GroupBy(x => x.Document))
         {
-            foreach (var (_, candidate) in group)
+            var candidateIds = group.Select(x => x.Candidate.Id).ToHashSet();
+            // Not a whole-document save: a held report can be applied or released while ids are being looked up.
+            if (await discoveryResultsRepository.TryUpdate(group.Key.Id, stored =>
+                {
+                    foreach (var candidate in stored.DiscoveryResults.Where(x => candidateIds.Contains(x.Id)))
+                    {
+                        ApplyIdentity(candidate, identity);
+                        LinkPodcast(candidate, podcast.Id);
+                    }
+                }, cancellationToken))
             {
-                ApplyIdentity(candidate, identity);
-                LinkPodcast(candidate, podcast.Id);
+                dirty = true;
             }
-
-            await discoveryResultsRepository.Save(group.Key);
-            dirty = true;
+            else
+            {
+                logger.LogWarning("Ban of discovery result '{ResultId}' could not stamp report '{DocumentId}'.",
+                    result.Id, group.Key.Id);
+            }
         }
 
         if (!dirty)

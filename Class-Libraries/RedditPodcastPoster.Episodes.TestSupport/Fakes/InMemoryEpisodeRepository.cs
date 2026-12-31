@@ -348,6 +348,8 @@ public sealed class InMemoryEpisodeRepository : IEpisodeRepository
         {
             Id = episode.Id,
             PodcastId = episode.PodcastId,
+            NewsOrganisationId = episode.NewsOrganisationId,
+            NewsOrganisationName = episode.NewsOrganisationName,
             AuditLog = episode.AuditLog?.ToList(),
             Title = episode.Title,
             Description = episode.Description,

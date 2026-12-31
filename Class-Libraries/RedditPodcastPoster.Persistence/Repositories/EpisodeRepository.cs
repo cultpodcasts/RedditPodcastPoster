@@ -50,6 +50,8 @@ public class EpisodeRepository(
             throw new ArgumentException("Episode Id and PodcastId must be set before replace.");
         }
 
+        EpisodeParentLink.Validate(episode);
+
         try
         {
             EpisodeServicePresence.FillYouTubeIdFromUrl(episode);
@@ -285,6 +287,8 @@ public class EpisodeRepository(
         {
             throw new InvalidOperationException("Episode.Id must be set before saving.");
         }
+
+        EpisodeParentLink.Validate(episode);
 
         // Save gate: any path that left services.youtube.url without ids.youtube (search reads the id only).
         EpisodeServicePresence.FillYouTubeIdFromUrl(episode);

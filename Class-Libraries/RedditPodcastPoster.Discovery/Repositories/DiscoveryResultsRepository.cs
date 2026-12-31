@@ -100,6 +100,43 @@ public class DiscoveryResultsRepository(
         }
     }
 
+    private const int MaxUpdateAttempts = 3;
+
+    public async Task<bool> TryUpdate(Guid documentId, Action<DiscoveryResultsDocument> change,
+        CancellationToken cancellationToken = default)
+    {
+        for (var attempt = 1; attempt <= MaxUpdateAttempts; attempt++)
+        {
+            ItemResponse<DiscoveryResultsDocument> read;
+            try
+            {
+                read = await discoveryContainer.ReadItemAsync<DiscoveryResultsDocument>(documentId.ToString(),
+                    new PartitionKey(documentId.ToString()), cancellationToken: cancellationToken);
+            }
+            catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                return false;
+            }
+
+            var document = read.Resource;
+            change(document);
+            try
+            {
+                await discoveryContainer.ReplaceItemAsync(document, documentId.ToString(),
+                    new PartitionKey(documentId.ToString()),
+                    new ItemRequestOptions { IfMatchEtag = read.ETag }, cancellationToken);
+                return true;
+            }
+            catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+            {
+                logger.LogWarning("{Method}: '{DocumentId}' changed concurrently (attempt {Attempt}).",
+                    nameof(TryUpdate), documentId, attempt);
+            }
+        }
+
+        return false;
+    }
+
     public async Task<IReadOnlyList<Guid>> GetOverdueUnprocessedIds(DateTime savedAtOrBeforeUtc,
         DateTime savedAtOrAfterUtc, CancellationToken cancellationToken = default)
     {

@@ -56,6 +56,8 @@ public class EpisodeDtoMapper(
             Id = episode.Id,
             PodcastName = podcast.Name,
             PodcastId = podcast.Id,
+            NewsOrganisationId = episode.NewsOrganisationId,
+            NewsOrganisationName = episode.NewsOrganisationName,
             Title = episode.Title,
             Description = episode.Description,
             Posted = episode.Posted,
