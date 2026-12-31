@@ -464,6 +464,11 @@ var discoveryReviewNotifications= {
     discoveryReviewNotifications__OverdueEnabled: 'true'
 }
 
+// Staged submits (#1211 / #1687). Only the Api host reads it (UrlSubmission is registered by Cloud/Api only). Rollback: set 'false' here and provision (not the portal; app-settings.bicep unions over portal edits). While off, pending items cannot be read; a full curator can still commit or discard one. They expire by ttl. See docs/deployment.md.
+var submitStaging= {
+    submitStaging__Enabled: 'true'
+}
+
 var reddit= {
     reddit__AppId: redditAppId
     reddit__AppSecret: redditAppSecret
@@ -671,6 +676,7 @@ var apiSettings= union(
     entra,
     indexer,
     postingCriteria,
+    submitStaging,
     youtubeChannel
 )
 
@@ -1034,6 +1040,47 @@ resource xPostingRefusedAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01
       ]
       customProperties: {
         category: 'XPostingRefused'
+      }
+    }
+  }
+}
+
+// Errors on the staged submit paths (#1687). A per-URL attach that failed is a warning. An error logged with an exception arrives in AppExceptions,
+// where the record's message is the exception's own and the log template is in Properties.OriginalFormat, so match the template first.
+resource stagedSubmissionErrorAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if (enableAlerts) {
+  name: 'functions-staged-error-alert-${suffix}'
+  location: location
+  properties: {
+    displayName: 'Staged submission errors'
+    description: 'Errors while staging, committing, approving or converting staged submissions.'
+    enabled: true
+    scopes: [
+      logAnalyticsWorkspace.id
+    ]
+    evaluationFrequency: 'PT1H'
+    windowSize: 'PT1H'
+    severity: 2
+    autoMitigate: true
+    criteria: {
+      allOf: [
+        {
+          query: 'union isfuzzy=true AppTraces, AppExceptions | extend Template = tostring(Properties.OriginalFormat), Category = tostring(Properties.CategoryName), Rendered = tostring(column_ifexists("Message", "")) | extend Text = coalesce(Template, tostring(Properties.FormattedMessage), Rendered) | where (SeverityLevel >= 3 and (Text startswith "Staged commit " or Text startswith "Bulk staged " or Text startswith "Failure staging " or Text startswith "Staged conversion failed" or Category startswith "RedditPodcastPoster.UrlSubmission.Staging." or Category endswith ".StagedSubmissionSearchUploader")) or (Text startswith "Staged commit " and (tostring(Properties.Outcome) == "Failed" or Rendered has "was Failed"))'
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        monitoringActionGroup.id
+      ]
+      customProperties: {
+        category: 'StagedSubmissionError'
       }
     }
   }
