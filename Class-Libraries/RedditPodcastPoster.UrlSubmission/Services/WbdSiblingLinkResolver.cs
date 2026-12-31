@@ -19,13 +19,21 @@ public sealed class WbdSiblingLinkResolver(
             return null;
         }
 
+        // Not always the last segment: a season path ends in "s1".
+        var catalogueId = siblingUrl.AbsolutePath
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .LastOrDefault(segment => Guid.TryParse(segment, out _));
+        if (catalogueId is null)
+        {
+            return null;
+        }
+
         try
         {
             using var client = httpClientFactory.CreateClient(nameof(WbdSiblingLinkResolver));
             using var response = await client.GetAsync(siblingUrl, HttpCompletionOption.ResponseHeadersRead);
             // A redirect to a home or landing page answers 200 but drops the catalogue id.
             var finalPath = response.RequestMessage?.RequestUri?.AbsolutePath ?? siblingUrl.AbsolutePath;
-            var catalogueId = siblingUrl.Segments[^1].Trim('/');
             if (response.IsSuccessStatusCode && finalPath.Contains(catalogueId, StringComparison.OrdinalIgnoreCase))
             {
                 return new WbdSiblingLink(StreamingServiceWire.ToKey(sibling), siblingUrl);

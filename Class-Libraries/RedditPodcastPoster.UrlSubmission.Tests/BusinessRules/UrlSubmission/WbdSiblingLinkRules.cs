@@ -113,8 +113,40 @@ public class WbdSiblingLinkRules
 
         // Assert
         result.EpisodeResult.Should().Be(SubmitResultState.Enriched);
-        stored.Services![_sibling.ServiceKey].Url.Should().Be(_sibling.Url);
+        _mocker.GetMock<ITvShowEpisodeRepository>().Verify(
+            x => x.Save(It.Is<TvShowEpisode>(saved =>
+                saved.Id == stored.Id && saved.Services![_sibling.ServiceKey].Url == _sibling.Url)),
+            Times.Once);
         result.CatalogueSearchSource!.Episode.Services![_sibling.ServiceKey].Url.Should().Be(_sibling.Url);
+    }
+
+    [Fact(DisplayName =
+        "Resubmitting an HBO Max URL for a stored episode that already holds a different Discovery+ link keeps " +
+        "that link, does not check the sibling page and saves nothing.")]
+    public async Task resubmit_keeps_the_stored_sibling()
+    {
+        // Arrange
+        var held = new Uri($"https://www.discoveryplus.com/video/{_fixture.CreateGuid()}");
+        var matched = SubmittedEpisode();
+        matched.Services![_sibling.ServiceKey] = new ServiceLink { Url = held };
+        var stored = new TvShowEpisode(matched.Title)
+        {
+            Id = matched.Id,
+            TvShowId = _show.Id,
+            Services = ServiceLinkMap.CloneWithoutNulls(matched.Services)
+        };
+        _episodes.Add(stored);
+
+        // Act
+        var result = await SubmitUnderShow(new SubmitResult(
+            SubmitResultState.EpisodeAlreadyExists, SubmitResultState.None, Episode: matched));
+
+        // Assert
+        result.EpisodeResult.Should().Be(SubmitResultState.EpisodeAlreadyExists);
+        stored.Services![_sibling.ServiceKey].Url.Should().Be(held);
+        _mocker.GetMock<IWbdSiblingLinkResolver>().Verify(
+            x => x.Find(It.IsAny<StreamingService>(), It.IsAny<Uri>()), Times.Never);
+        _mocker.GetMock<ITvShowEpisodeRepository>().Verify(x => x.Save(It.IsAny<TvShowEpisode>()), Times.Never);
     }
 
     [Theory(DisplayName =
@@ -142,11 +174,36 @@ public class WbdSiblingLinkRules
         found.Should().Be(offered ? _sibling : null);
     }
 
-    [Fact(DisplayName = "A sibling page that cannot be checked offers no link and does not fail the submit.")]
-    public async Task sibling_check_failure_offers_nothing()
+    [Fact(DisplayName =
+        "The catalogue id a sibling page must keep is the last id in the path, not the last path segment.")]
+    public async Task sibling_catalogue_id_is_the_last_id_in_the_path()
     {
         // Arrange
-        UsePage(_ => throw new HttpRequestException(_fixture.CreateTitle()));
+        var showId = _fixture.CreateGuid();
+        var url = new Uri($"https://www.hbomax.com/show/{showId}/s1");
+        UsePage(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            RequestMessage = new HttpRequestMessage(
+                HttpMethod.Get, new Uri($"https://www.discoveryplus.com/show/{showId}"))
+        });
+
+        // Act
+        var found = await _mocker.CreateInstance<WbdSiblingLinkResolver>().Find(StreamingService.HboMax, url);
+
+        // Assert
+        found!.Url.Should().Be(new Uri($"https://www.discoveryplus.com/show/{showId}/s1"));
+    }
+
+    [Theory(DisplayName =
+        "A sibling page that cannot be checked, or does not answer in time, offers no link and does not fail the submit.")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task sibling_check_failure_offers_nothing(bool timedOut)
+    {
+        // Arrange
+        UsePage(_ => throw (timedOut
+            ? new TaskCanceledException()
+            : new HttpRequestException(_fixture.CreateTitle())));
 
         // Act
         var found = await _mocker.CreateInstance<WbdSiblingLinkResolver>().Find(StreamingService.HboMax, _maxUrl);
