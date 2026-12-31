@@ -112,6 +112,10 @@ public static class Incidents
             Fixture("in-1837", "Synthetic", "The long story EP 6 Part 2", 3600, Late.Video),
             [Fixture("a", "Synthetic", "The long story EP 6 Part 1", 3600, Late.Audio)], null, Late.Video);
 
+        Add("#2301", "[3/6] against stored [6/6]", "synthetic, equal title stem and length",
+            Fixture("in-bracket", "Synthetic", "[3/6] The long story of the island", 1803, Late.Video),
+            [Fixture("b", "Synthetic", "[6/6] The long story of the island", 1803, Late.Audio)], null, Late.Video);
+
         var carney = await Show("Scott Carney Investigates");
         const string carneyTitle = "The brainwashing cult of Joe Dispenza";
         var carneyAudio = await FromApple(carney, carneyTitle, "Scott Carney Investigates");
