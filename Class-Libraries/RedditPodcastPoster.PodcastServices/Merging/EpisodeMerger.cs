@@ -32,7 +32,32 @@ public class EpisodeMerger(
     public EpisodeMergeResult MergeEpisodes(
         Podcast podcast,
         IEnumerable<Episode> existingEpisodes,
+        IEnumerable<Episode> episodesToMerge) =>
+        MergeEpisodes(podcast, existingEpisodes, episodesToMerge, []);
+
+    public IReadOnlyList<Episode> FindLatePublicationSuspects(
+        Podcast podcast,
+        IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge)
+    {
+        if (podcast.CatalogueParentSameTitleMatching)
+        {
+            return [];
+        }
+
+        // A merge only takes candidates away, so no episode can join later that has no clue now.
+        var corpus = new LatePublicationCorpus(podcast.Name, existingEpisodes);
+        var episodeMatchRegex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
+        return episodesToMerge
+            .Where(x => corpus.Decide(x, episodeMatchRegex).Outcome != LatePublicationOutcome.New)
+            .ToList();
+    }
+
+    public EpisodeMergeResult MergeEpisodes(
+        Podcast podcast,
+        IEnumerable<Episode> existingEpisodes,
+        IEnumerable<Episode> episodesToMerge,
+        IReadOnlyCollection<Episode> notToJoinLate)
     {
         var episodeMatchRegex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
 
@@ -60,7 +85,8 @@ public class EpisodeMerger(
                 continue;
             }
 
-            if (existingEpisode == null && !podcast.CatalogueParentSameTitleMatching)
+            if (existingEpisode == null && !podcast.CatalogueParentSameTitleMatching &&
+                !notToJoinLate.Contains(episodeToMerge, ReferenceEqualityComparer.Instance))
             {
                 existingEpisode = JoinLatePublication(
                     podcast, episodeToMerge, lateCorpus.Value, episodeMatchRegex);
@@ -227,6 +253,12 @@ public class EpisodeMerger(
         if (UsualReleaseInterval.IsAudioForStoredVideoOnly(target, incoming) &&
             sinceTarget > TimeSpan.Zero && sinceTarget <= RepublishedAudioMatch.MinReleaseGap)
         {
+            logger.LogInformation(
+                "Episode merge suspects a late publication: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' added as a new episode, too soon after the video-only episode to join; candidates: {Candidates}.",
+                podcast.Name,
+                podcast.Id,
+                incoming.Title,
+                FormatClues(decision.Candidates));
             return null;
         }
 

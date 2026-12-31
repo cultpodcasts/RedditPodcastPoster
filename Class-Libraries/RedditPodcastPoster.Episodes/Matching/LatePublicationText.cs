@@ -38,7 +38,8 @@ internal static partial class LatePublicationText
         var seasons = new HashSet<int>();
         var numbers = new HashSet<int>();
         var parts = new HashSet<int>();
-        var text = WebUtility.HtmlDecode(title);
+        // "S4E9pt1": a part glued to a number is split off, so both are read.
+        var text = GluedPart().Replace(WebUtility.HtmlDecode(title), " ");
 
         // "[3/6]" is a part number, only when the first number does not exceed the second ("[24/7]" is not one).
         text = BracketPart().Replace(text, m =>
@@ -135,9 +136,12 @@ internal static partial class LatePublicationText
     private static partial Regex Leading();
 
     [GeneratedRegex(
-        @"\b(?:part|pt)\b\.?\s*#?\s*(\d{1,3}|[ivx]{1,4}|one|two|three|four|five|six|seven|eight|nine|ten)\b|\((\d{1,2})\s*(?:/|of)\s*\d{1,2}\)|\((\d{1,2})\)\s*$",
+        @"\b(?:part|pt)(?![a-z])\.?\s*#?\s*(\d{1,3}|[ivx]{1,4}|one|two|three|four|five|six|seven|eight|nine|ten)\b|\((\d{1,2})\s*(?:/|of)\s*\d{1,2}\)|\((\d{1,2})\)\s*$",
         RegexOptions.IgnoreCase)]
     private static partial Regex Part();
+
+    [GeneratedRegex(@"(?<=\d)(?=(?:part|pt)(?:\.?\s*\d|(?:\.\s*|\s+)[ivx]+\b))", RegexOptions.IgnoreCase)]
+    private static partial Regex GluedPart();
 
     [GeneratedRegex(@"\[\s*(\d{1,2})\s*(?:/|of)\s*(\d{1,2})\s*\]", RegexOptions.IgnoreCase)]
     private static partial Regex BracketPart();

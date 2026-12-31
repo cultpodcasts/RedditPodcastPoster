@@ -101,6 +101,10 @@ differs (`[3/6]` is part 3; a podcast `EpisodeMatchRegex` verdict of `Different`
 
 Scope and limits:
 
+- An upload that a playlist-scoped sibling podcast holds, or whose URL a TV episode, news report or film owns, is
+  never joined; it is dropped as any other new find of another owner is.
+- A length that is zero or unknown cannot break the length limit, so the other clues still count.
+- Removed episodes stay in the comparison.
 - Index merge only. URL submit and the podcast merge preview (`EpisodeMerger.FindMatch`) are unchanged.
 - Podcasts only. TV shows and news organisations are unchanged: the replay did not measure them.
 - Audio released 30 days or less after a video-only episode is not joined to it by clues (#1889 / #2107: a week whose

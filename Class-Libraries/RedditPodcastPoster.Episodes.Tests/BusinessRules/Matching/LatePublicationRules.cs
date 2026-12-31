@@ -176,6 +176,9 @@ public class LatePublicationRules
     [InlineData("Episode 3 - ", "Episode 6 - ")]
     [InlineData("S1E3 ", "S2E3 ")]
     [InlineData("Part 1: ", "Part 2: ")]
+    [InlineData("S4E9pt1 ", "S4E9pt2 ")]
+    [InlineData("S4E9Part1 ", "S4E9Part2 ")]
+    [InlineData("pt1: ", "pt2: ")]
     public void different_numbers_never_join(string storedMarker, string uploadMarker)
     {
         // Arrange
@@ -325,6 +328,94 @@ public class LatePublicationRules
 
         // Assert
         lookup.Match.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "A part glued to an episode code is the same part as one written apart.")]
+    [InlineData("S4E9pt2 ", "S4E9 Part 2: ")]
+    [InlineData("S4E9 pt2 ", "S4E9pt2 ")]
+    public void glued_part_reads_as_part_number(string storedMarker, string uploadMarker)
+    {
+        // Arrange
+        var stored = Audio(storedMarker + _title, _length, _opening);
+        var upload = Upload(uploadMarker + _title, _length, _opening);
+
+        // Act
+        var result = _merger.MergeEpisodes(_podcast, [stored], [upload]);
+
+        // Assert
+        result.MergedEpisodes.Should().ContainSingle().Which.Existing.Id.Should().Be(stored.Id);
+    }
+
+    [Fact(DisplayName = "Running the merge again with the same upload changes nothing.")]
+    public void second_run_is_a_no_op()
+    {
+        // Arrange
+        var stored = Audio(_title, _length, _opening);
+        var upload = Upload(_title, _length, _opening);
+        var youTubeId = EpisodeServicePresence.YouTubeEpisodeId(upload)!;
+        _merger.MergeEpisodes(_podcast, [stored], [upload]);
+        var again = Episode(_title, _length, _opening, _late,
+            e => EpisodeServicePresence.SetYouTubeIdentity(e, youTubeId));
+
+        // Act
+        var result = _merger.MergeEpisodes(_podcast, [stored], [again]);
+
+        // Assert
+        result.AddedEpisodes.Should().BeEmpty();
+        result.MergedEpisodes.Should().BeEmpty();
+        result.EpisodesToSave.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName =
+        "When two uploads in one run both point at one episode, the first joins it and the second is added as new, " +
+        "because an episode takes one video.")]
+    public void two_uploads_competing_for_one_episode()
+    {
+        // Arrange
+        var stored = Audio(_title, _length, _opening);
+        var first = Upload(_title, _length, _opening);
+        var second = Upload(_title, _length, _opening);
+
+        // Act
+        var result = _merger.MergeEpisodes(_podcast, [stored], [first, second]);
+
+        // Assert
+        result.MergedEpisodes.Should().ContainSingle().Which.NewDetails.Should().BeSameAs(first);
+        result.AddedEpisodes.Should().ContainSingle().Which.Should().BeSameAs(second);
+    }
+
+    [Theory(DisplayName =
+        "A length that is unknown on either side does not rule an episode out, so two other clues still join.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void unknown_length_does_not_rule_out(bool storedUnknown)
+    {
+        // Arrange
+        var stored = Audio(_title, storedUnknown ? TimeSpan.Zero : _length, _opening);
+        var upload = Upload(_title, storedUnknown ? _length : TimeSpan.Zero, _opening);
+
+        // Act
+        var result = _merger.MergeEpisodes(_podcast, [stored], [upload]);
+
+        // Assert
+        result.MergedEpisodes.Should().ContainSingle().Which.Existing.Id.Should().Be(stored.Id);
+    }
+
+    [Fact(DisplayName = "An upload the caller holds back is added as new, even when two clues agree.")]
+    public void held_back_upload_is_not_joined()
+    {
+        // Arrange
+        var stored = Audio(_title, _length, _opening);
+        var upload = Upload(_title, _length, _opening);
+
+        // Act
+        var suspects = _merger.FindLatePublicationSuspects(_podcast, [stored], [upload]);
+        var result = _merger.MergeEpisodes(_podcast, [stored], [upload], suspects);
+
+        // Assert
+        suspects.Should().ContainSingle().Which.Should().BeSameAs(upload);
+        result.MergedEpisodes.Should().BeEmpty();
+        result.AddedEpisodes.Should().ContainSingle();
     }
 
     private string Sentence() => _fixture.CreateTitle(12) + ".";
