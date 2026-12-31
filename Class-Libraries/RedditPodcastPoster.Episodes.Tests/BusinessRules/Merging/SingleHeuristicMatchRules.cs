@@ -148,11 +148,12 @@ public class SingleHeuristicMatchRules
         "lookalike is untouched.")]
     public void Single_heuristic_below_min_score_is_added_as_new()
     {
-        // Arrange — same pair as the genuine merge Fact; threshold raised so scoring rejects it.
+        // Arrange — as the genuine merge Fact, but with only the title as a late-publication clue (#2298), and the
+        // threshold raised so scoring rejects it.
         var podcast = NotesToSelf444();
         var youTube = YouTubeOnly(podcast, "RY7nt6KFpdA", "TikTok Live chat about Sister Wives",
-            new TimeSpan(1, 35, 34), _incomingRelease.AddHours(1), TikTokIntro);
-        var incoming = IncomingSpotify("Sister Wives New Season TikTok Live chat about", new TimeSpan(1, 35, 31),
+            new TimeSpan(1, 35, 34), _incomingRelease.AddHours(1), HoldingOutHelpIntro);
+        var incoming = IncomingSpotify("Sister Wives New Season TikTok Live chat about", new TimeSpan(1, 35, 4),
             _incomingRelease, TikTokIntro);
 
         // Act
