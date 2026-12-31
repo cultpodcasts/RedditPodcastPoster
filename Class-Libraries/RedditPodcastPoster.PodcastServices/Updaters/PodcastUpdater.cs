@@ -600,7 +600,10 @@ public class PodcastUpdater(
         // Freeze Apple/Spotify membership before MergeInPlace mutates shared Episode refs from the merge read.
         // Filtering after merge would widen enrichment vs the old Cosmos re-read of unsaved documents.
         var episodesWithAssignedPlatformIds = platformIdentified.Where(HasAppleOrSpotifyId).ToList();
-        var mergeResult = episodeMerger.MergeEpisodes(podcast, mergeEpisodes, newEpisodes);
+        // #2298: an upload that would be dropped below as another owner's must not be merged by late-publication clues.
+        var heldElsewhere = await FindLateSuspectsHeldElsewhere(
+            podcast, mergeEpisodes, newEpisodes, repositoryReleasedSince, cancellationToken);
+        var mergeResult = episodeMerger.MergeEpisodes(podcast, mergeEpisodes, newEpisodes, heldElsewhere);
         // Channel-wide main and additional passes defer to playlist-scoped sibling podcasts on that channel (#1615 / #1370).
         await ExcludeSiblingPodcastVideos(
             podcast, podcast.YouTubeChannelId, podcast.YouTubePlaylistId, mergeResult.AddedEpisodes,
@@ -736,41 +739,8 @@ public class PodcastUpdater(
         DateTime releasedSince,
         CancellationToken cancellationToken)
     {
-        var addedYouTubeIds = added
-            .Select(EpisodeServicePresence.YouTubeEpisodeId)
-            .Where(id => id != null)
-            .ToHashSet();
-        if (string.IsNullOrWhiteSpace(channelId) || !string.IsNullOrWhiteSpace(playlistId) ||
-            addedYouTubeIds.Count == 0)
-        {
-            return;
-        }
-
-        var siblings = (await podcastRepository
-                .GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channelId))
-                .ToListAsync(cancellationToken))
-            .Where(p => p.Id != self.Id &&
-                        !string.IsNullOrWhiteSpace(CatalogueParentYouTubeChannels.Of(p).PlaylistIdOn(channelId)))
-            .ToList();
-        if (siblings.Count == 0)
-        {
-            return;
-        }
-
-        var held = new HashSet<string>();
-        foreach (var sibling in siblings)
-        {
-            await foreach (var episode in episodeRepository.GetByPodcastId(
-                               sibling.Id, EpisodeCosmosFilters.ReleasedOnOrAfter(releasedSince))
-                               .WithCancellation(cancellationToken))
-            {
-                if (EpisodeServicePresence.YouTubeEpisodeId(episode) is { } id && addedYouTubeIds.Contains(id))
-                {
-                    held.Add(id);
-                }
-            }
-        }
-
+        var (held, siblings) =
+            await FindSiblingHeldVideos(self, channelId, playlistId, added, releasedSince, cancellationToken);
         if (held.Count == 0)
         {
             return;
@@ -786,6 +756,89 @@ public class PodcastUpdater(
                 added.RemoveAt(i);
             }
         }
+    }
+
+    private async Task<(HashSet<string> Held, List<Podcast> Siblings)> FindSiblingHeldVideos(
+        Podcast self,
+        string? channelId,
+        string? playlistId,
+        IEnumerable<Episode> incoming,
+        DateTime releasedSince,
+        CancellationToken cancellationToken)
+    {
+        var held = new HashSet<string>();
+        var incomingYouTubeIds = incoming
+            .Select(EpisodeServicePresence.YouTubeEpisodeId)
+            .Where(id => id != null)
+            .ToHashSet();
+        if (string.IsNullOrWhiteSpace(channelId) || !string.IsNullOrWhiteSpace(playlistId) ||
+            incomingYouTubeIds.Count == 0)
+        {
+            return (held, []);
+        }
+
+        var siblings = (await podcastRepository
+                .GetAllBy(PodcastCosmosFilters.HoldsYouTubeChannel(channelId))
+                .ToListAsync(cancellationToken))
+            .Where(p => p.Id != self.Id &&
+                        !string.IsNullOrWhiteSpace(CatalogueParentYouTubeChannels.Of(p).PlaylistIdOn(channelId)))
+            .ToList();
+        foreach (var sibling in siblings)
+        {
+            await foreach (var episode in episodeRepository.GetByPodcastId(
+                               sibling.Id, EpisodeCosmosFilters.ReleasedOnOrAfter(releasedSince))
+                               .WithCancellation(cancellationToken))
+            {
+                if (EpisodeServicePresence.YouTubeEpisodeId(episode) is { } id && incomingYouTubeIds.Contains(id))
+                {
+                    held.Add(id);
+                }
+            }
+        }
+
+        return (held, siblings);
+    }
+
+    /// <summary>
+    /// The late-publication suspects (#2298) that a playlist-scoped sibling podcast already holds, or whose URL a TV
+    /// episode, news report or film owns. Writes and logs nothing: unmerged, they reach the checks on added episodes.
+    /// </summary>
+    private async Task<IReadOnlyCollection<Episode>> FindLateSuspectsHeldElsewhere(
+        Podcast podcast,
+        IList<Episode> existing,
+        IList<Episode> incoming,
+        DateTime releasedSince,
+        CancellationToken cancellationToken)
+    {
+        var suspects = episodeMerger.FindLatePublicationSuspects(podcast, existing, incoming);
+        if (suspects.Count == 0)
+        {
+            return [];
+        }
+
+        var siblingHeld = new HashSet<string>();
+        var channels = (podcast.AdditionalYouTubeChannels ?? [])
+            .Select(x => (x.YouTubeChannelId, x.YouTubePlaylistId))
+            .Prepend((podcast.YouTubeChannelId, podcast.YouTubePlaylistId));
+        foreach (var (channelId, playlistId) in channels)
+        {
+            var (held, _) = await FindSiblingHeldVideos(
+                podcast, channelId, playlistId, suspects, releasedSince, cancellationToken);
+            siblingHeld.UnionWith(held);
+        }
+
+        var heldElsewhere = new List<Episode>();
+        foreach (var suspect in suspects)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if ((EpisodeServicePresence.YouTubeEpisodeId(suspect) is { } id && siblingHeld.Contains(id)) ||
+                await FindCatalogueOwnedServiceUrl(suspect, cancellationToken) is not null)
+            {
+                heldElsewhere.Add(suspect);
+            }
+        }
+
+        return heldElsewhere;
     }
 
     private async Task DropAddedEpisodesOwnedByCatalogue(

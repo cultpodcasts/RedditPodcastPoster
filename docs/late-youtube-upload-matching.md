@@ -65,14 +65,51 @@ flowchart TD
 
 ## Limits
 
-The merge scorer still has the last word. A pair whose duration gap is near the 5 minute window scores below 36
+The merge scorer guards this rule. A pair whose duration gap is near the 5 minute window scores below 36
 (duration credit falls to zero, release credit is zero for a gap over 30 days) unless description or subjects agree,
-and is then added as a new episode as before. That is deliberate: a number plus a wide duration band must not
+and is then added as a new episode unless two clues agree (below, #2298). That is deliberate: a number plus a wide duration band must not
 attach a compilation. Episodes already duplicated need the data repair (`docs/merge-duplicate-episodes.md`); this
 rule only stops new duplicates.
 
 Log prefixes are unchanged: `Episode merge single heuristic match rejected:` and `Episode merge tie-broken:` in
 `EpisodeMerger`, and `Service-link conflict candidate` in `EpisodeHelper`. App Insights keys off them.
+
+## Two clues for any late upload (#2298)
+
+Jon, 31 Dec 2026, from the replay on #2301. Definition: `LatePublicationCorpus` (`RedditPodcastPoster.Episodes/Matching`).
+It covers a video published long after the audio and audio published long after the video. No release date is read.
+The index merge asks it only for an upload that the rules above would add as new.
+
+Candidates are the show's stored episodes without the incoming platform (video, or Spotify / Apple audio). The clues,
+each counted only when exactly one stored episode of the show has it:
+
+| Clue | Agrees when |
+|---|---|
+| Length | within 10 seconds |
+| Number | same episode number (`Episode N`, `Ep N`, `#N`, `S1E7`, leading `02` or `48.`, one to twenty spelled) |
+| Title | word overlap of 0.6 or more, or 80% of the shorter title's words (three or more); show name and series tags removed |
+| Opening | one of the first three sentences, or the first 12 words, are identical; sentences the show repeats removed |
+
+Never a candidate: lengths differ by more than the greater of 5 minutes and 10%, or the season, episode or part number
+differs (`[3/6]` is part 3; a podcast `EpisodeMatchRegex` verdict of `Different` also counts).
+
+| Result | Action |
+|---|---|
+| Two or more clues on one episode, ahead of every other | Enrich that episode. Logs `Episode merge joined a late publication:` |
+| Any other candidate (one clue, or a tie) | `HoldForPerson`. Until RPP#2308 it is added as new. Logs `Episode merge suspects a late publication:` |
+| No candidate | Add as new |
+
+Scope and limits:
+
+- An upload that a playlist-scoped sibling podcast holds, or whose URL a TV episode, news report or film owns, is
+  never joined; it is dropped as any other new find of another owner is.
+- A length that is zero or unknown cannot break the length limit, so the other clues still count.
+- Removed episodes stay in the comparison.
+- Index merge only. URL submit and the podcast merge preview (`EpisodeMerger.FindMatch`) are unchanged.
+- Podcasts only. TV shows and news organisations are unchanged: the replay did not measure them.
+- Audio released 30 days or less after a video-only episode is not joined to it by clues (#1889 / #2107: a week whose
+  video has not arrived does not attach to an earlier one).
+- Two agreeing clues join even where the merge scorer had rejected a weaker match above.
 
 ## Reverse direction: republished audio on a YouTube-only episode (#1888)
 
