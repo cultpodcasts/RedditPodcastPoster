@@ -20,6 +20,21 @@ public class Episode : Playable
     public Guid PodcastId { get; set; }
 
     /// <summary>
+    /// The news organisation that owns this episode's parent (ADR 0008). Set together with
+    /// <see cref="NewsOrganisationName"/> or not at all (<see cref="EpisodeParentLink"/>). Omitted while null.
+    /// </summary>
+    [JsonPropertyName("newsOrganisationId")]
+    [JsonPropertyOrder(3)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? NewsOrganisationId { get; set; }
+
+    /// <summary>Denormalised name of <see cref="NewsOrganisationId"/>. Omitted while null.</summary>
+    [JsonPropertyName("newsOrganisationName")]
+    [JsonPropertyOrder(90)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NewsOrganisationName { get; set; }
+
+    /// <summary>
     /// DateTime view of <see cref="Playable.Release"/> for podcast matching and enrichment.
     /// Gets/sets via <see cref="Playable.ReleaseSort"/> and <see cref="CatalogueRelease.FromDateTimeUtc"/>.
     /// Cosmos range filters use <see cref="Playable.ReleaseSort"/> (JSON <c>releaseSort</c>) —
@@ -194,6 +209,7 @@ public class Episode : Playable
     /// </param>
     public (bool, bool) SetPodcastProperties(PodcastBase podcast, bool inheritLanguageIfUnset = false)
     {
+        EpisodeParentLink.Validate(this);
         var updated = false;
         if (PodcastId != podcast.Id)
         {

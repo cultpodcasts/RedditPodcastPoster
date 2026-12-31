@@ -19,6 +19,19 @@ public sealed class D1SearchDocument
     [JsonPropertyName("newsShowId")] public string? NewsShowId { get; init; }
     /// <summary>Denormalised show name (searchable). Null for non-news kinds and desk reports.</summary>
     [JsonPropertyName("newsShowName")] public string? NewsShowName { get; init; }
+    /// <summary>
+    /// The news organisation that owns a podcast episode's parent (ADR 0008). Nothing fills it yet, and it is
+    /// omitted while null because the Worker rejects a field it does not know.
+    /// </summary>
+    [JsonPropertyName("newsOrganisationId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NewsOrganisationId { get; init; }
+
+    /// <summary>Denormalised organisation name, omitted like <see cref="NewsOrganisationId"/>.</summary>
+    [JsonPropertyName("newsOrganisationName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NewsOrganisationName { get; init; }
+
     [JsonPropertyName("description")] public string? Description { get; init; }
 
     /// <summary>ISO-8601 with a zone; the Worker stores it as UTC.</summary>

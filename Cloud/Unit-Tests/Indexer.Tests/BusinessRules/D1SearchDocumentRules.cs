@@ -67,6 +67,27 @@ public class D1SearchDocumentRules
     }
 
     [Fact(DisplayName =
+        "A D1 podcast-episode document does not send newsOrganisationId or newsOrganisationName, because nothing " +
+        "fills them yet and the search Worker rejects a field it does not know (ADR 0008).")]
+    public void news_organisation_fields_are_not_sent_yet()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateEpisode(e =>
+        {
+            e.NewsOrganisationId = _fixture.CreateGuid();
+            e.NewsOrganisationName = _fixture.CreateTitle();
+        });
+
+        // Act
+        var json = JsonSerializer.Serialize(D1SearchDocuments.For(podcast, episode));
+
+        // Assert
+        json.Should().NotContain("newsOrganisationId");
+        json.Should().NotContain("newsOrganisationName");
+    }
+
+    [Fact(DisplayName =
         "modifiedAt is the playable's Cosmos _ts in epoch milliseconds, because the search Worker drops an upsert older " +
         "than the stored document and a replay of the same change must apply as a retry.")]
     public void modified_at_is_cosmos_ts_in_milliseconds()

@@ -91,6 +91,8 @@ public static class EpisodeServiceLinks
             Id = SplitOffId(source),
             PodcastId = source.PodcastId,
             PodcastName = source.PodcastName,
+            NewsOrganisationId = source.NewsOrganisationId,
+            NewsOrganisationName = source.NewsOrganisationName,
             Title = source.Title,
             Description = source.Description,
             Length = source.Length,

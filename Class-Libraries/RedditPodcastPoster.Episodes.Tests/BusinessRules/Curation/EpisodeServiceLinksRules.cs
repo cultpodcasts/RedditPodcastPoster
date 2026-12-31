@@ -21,6 +21,33 @@ public class EpisodeServiceLinksRules
     }
 
     [Fact(DisplayName =
+        "A split-off keeps the source's news organisation id and name, because it stays under the same parent and " +
+        "without them it would be read as an ordinary podcast episode (ADR 0008).")]
+    public void split_off_keeps_the_news_organisation_link()
+    {
+        // Arrange
+        var organisationId = _fixture.CreateGuid();
+        var organisationName = _fixture.CreateTitle();
+        var spotifyId = _fixture.CreateSpotifyId();
+        var source = _fixture.BuildEpisode()
+            .WithPodcast(_podcast)
+            .WithSpotify(spotifyId, _fixture.DefaultSpotifyUrl(spotifyId))
+            .Customize(e =>
+            {
+                e.NewsOrganisationId = organisationId;
+                e.NewsOrganisationName = organisationName;
+            })
+            .Create();
+
+        // Act
+        var split = EpisodeServiceLinks.SplitOff(source, [ServiceKeys.Spotify]).Episode;
+
+        // Assert
+        split.NewsOrganisationId.Should().Be(organisationId);
+        split.NewsOrganisationName.Should().Be(organisationName);
+    }
+
+    [Fact(DisplayName =
         "Moving the Spotify and Apple links carries each id, url and image to the target and clears them from the " +
         "source, so the link lives on exactly one episode.")]
     public void move_carries_id_url_and_image_and_clears_source()
