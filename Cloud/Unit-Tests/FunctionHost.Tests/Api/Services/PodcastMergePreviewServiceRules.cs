@@ -41,7 +41,7 @@ public class PodcastMergePreviewServiceRules
             .Setup(x => x.GetByPodcastId(_source.Id))
             .Returns(() => _sourceEpisodes.ToAsyncEnumerable());
         _mocker.GetMock<IEpisodeMerger>()
-            .Setup(x => x.FindMatch(It.IsAny<Podcast>(), It.IsAny<Episode>(), It.IsAny<IReadOnlyList<Episode>>()))
+            .Setup(x => x.FindMatch(It.IsAny<PodcastBase>(), It.IsAny<Episode>(), It.IsAny<IReadOnlyList<Episode>>()))
             .Returns((Podcast _, Episode incoming, IReadOnlyList<Episode> _) =>
                 _matches.GetValueOrDefault(incoming.Id, new EpisodeMatchLookup(null, false)));
     }

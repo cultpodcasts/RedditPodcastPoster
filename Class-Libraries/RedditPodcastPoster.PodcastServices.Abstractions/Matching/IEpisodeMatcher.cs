@@ -6,5 +6,5 @@ namespace RedditPodcastPoster.PodcastServices.Abstractions.Matching;
 
 public interface IEpisodeMatcher
 {
-    bool IsMatch(Episode existingEpisode, Episode episodeToMerge, Regex? episodeMatchRegex, Podcast podcast);
+    bool IsMatch(Episode existingEpisode, Episode episodeToMerge, Regex? episodeMatchRegex, PodcastBase podcast);
 }

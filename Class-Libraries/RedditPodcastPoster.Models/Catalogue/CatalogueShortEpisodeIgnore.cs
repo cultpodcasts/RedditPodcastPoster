@@ -20,7 +20,7 @@ public static class CatalogueShortEpisodeIgnore
     /// </summary>
     /// <param name="postingMinimumDuration">The global floor (<c>PostingCriteria.MinimumDuration</c>), used when the
     /// podcast has no <see cref="Podcast.MinimumDuration"/>.</param>
-    public static bool IsLengthDerivedIgnored(Podcast podcast, Episode episode, TimeSpan postingMinimumDuration)
+    public static bool IsLengthDerivedIgnored(PodcastBase podcast, Episode episode, TimeSpan postingMinimumDuration)
     {
         ArgumentNullException.ThrowIfNull(podcast);
         ArgumentNullException.ThrowIfNull(episode);

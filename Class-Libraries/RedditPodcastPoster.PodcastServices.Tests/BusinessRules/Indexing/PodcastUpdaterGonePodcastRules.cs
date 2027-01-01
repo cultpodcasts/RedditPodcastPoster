@@ -94,7 +94,7 @@ public class PodcastUpdaterGonePodcastRules
 
         _harness.EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
@@ -104,7 +104,7 @@ public class PodcastUpdaterGonePodcastRules
             ]));
         _harness.PodcastFilter
             .Setup(x => x.Filter(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
             .Returns(new FilterResult([new FilteredEpisode(filtered, [_fixture.Create<string>()])]));
@@ -209,7 +209,7 @@ public class PodcastUpdaterGonePodcastRules
     {
         _harness.EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))

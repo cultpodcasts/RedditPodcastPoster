@@ -14,5 +14,5 @@ public interface IYouTubeSearchResultFinder
         IList<SearchResult> searchResults,
         TimeSpan? youTubePublishDelay,
         IndexingContext indexingContext,
-        Podcast? podcast = null);
+        PodcastBase? podcast = null);
 }

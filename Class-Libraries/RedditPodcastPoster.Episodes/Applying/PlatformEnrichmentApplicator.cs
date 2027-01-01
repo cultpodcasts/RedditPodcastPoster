@@ -15,7 +15,7 @@ public sealed class PlatformEnrichmentApplicator(
 {
     private readonly IReadOnlyList<IReleaseMergePolicy> _mergePolicies = mergePolicies.ToList();
 
-    public PlatformEnrichmentResult Apply(Podcast podcast, Episode target, EpisodeCandidate candidate)
+    public PlatformEnrichmentResult Apply(PodcastBase podcast, Episode target, EpisodeCandidate candidate)
     {
         if (candidate.SourceLink is not { } link)
         {
@@ -68,7 +68,7 @@ public sealed class PlatformEnrichmentApplicator(
             new EpisodePlatformPatch(null, candidateDescription, null));
     }
 
-    private bool ApplyReleaseBackfill(Podcast podcast, Episode target, Episode incoming)
+    private bool ApplyReleaseBackfill(PodcastBase podcast, Episode target, Episode incoming)
     {
         var context = new ReleaseMergeContext(podcast, target, incoming);
 

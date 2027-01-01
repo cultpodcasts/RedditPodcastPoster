@@ -46,7 +46,7 @@ public static class EpisodeReleaseTolerance
     /// </summary>
     public static readonly TimeSpan CatalogueParentSameTitleReleaseTolerance = SameReleaseThreshold;
 
-    public static long GetToleranceTicks(Podcast podcast, TimeSpan episodeLength)
+    public static long GetToleranceTicks(PodcastBase podcast, TimeSpan episodeLength)
     {
         var delay = podcast.YouTubePublishingDelay();
         if (delay == TimeSpan.Zero)
@@ -76,7 +76,7 @@ public static class EpisodeReleaseTolerance
     }
 
     public static long GetToleranceTicks(
-        Podcast? podcast,
+        PodcastBase? podcast,
         TimeSpan episodeLength,
         TimeSpan? youTubePublishingDelay,
         Service? releaseAuthority)
@@ -110,7 +110,7 @@ public static class EpisodeReleaseTolerance
         return YouTubeAuthorityToAudioReleaseConsiderationThreshold.Ticks;
     }
 
-    public static int GetSpotifyCatalogueDayTolerance(Podcast? podcast)
+    public static int GetSpotifyCatalogueDayTolerance(PodcastBase? podcast)
     {
         if (podcast is { CatalogueParentSameTitleMatching: true })
         {
@@ -171,7 +171,7 @@ public static class EpisodeReleaseTolerance
         DateTime spotifyCatalogueRelease,
         DateTime expectedRelease,
         long toleranceTicks,
-        Podcast? podcast)
+        PodcastBase? podcast)
     {
         var dayTolerance = GetSpotifyCatalogueDayTolerance(podcast);
         var spotifyDate = DateOnly.FromDateTime(spotifyCatalogueRelease);
@@ -210,7 +210,7 @@ public static class EpisodeReleaseTolerance
     public static bool IsAudioWithinNegativeDelayYouTubeToExpectedWindow(
         DateTime audioCatalogueRelease,
         DateTime expectedAudioRelease,
-        Podcast? podcast,
+        PodcastBase? podcast,
         int? dayTolerance = null)
     {
         if (podcast is not { ReleaseAuthority: Service.YouTube })
@@ -241,10 +241,10 @@ public static class EpisodeReleaseTolerance
         DateTime catalogueRelease,
         DateTime expectedRelease,
         long toleranceTicks,
-        Podcast? podcast) =>
+        PodcastBase? podcast) =>
         SpotifyCatalogueReleaseMatches(catalogueRelease, expectedRelease, toleranceTicks, podcast);
 
-    public static DateTime GetAudioReleaseForPlatformLookup(Podcast podcast, Episode episode)
+    public static DateTime GetAudioReleaseForPlatformLookup(PodcastBase podcast, Episode episode)
     {
         var delay = podcast.YouTubePublishingDelay();
         if (delay == TimeSpan.Zero)
@@ -269,7 +269,7 @@ public static class EpisodeReleaseTolerance
     }
 
     public static DateTime GetAudioReleaseForPlatformLookup(
-        Podcast podcast,
+        PodcastBase podcast,
         DateTime release,
         bool episodeHasYouTubeIdentity)
     {
@@ -292,10 +292,10 @@ public static class EpisodeReleaseTolerance
         return release;
     }
 
-    public static bool ShouldPreserveYouTubeAuthoritativeRelease(Podcast podcast, Episode episode) =>
+    public static bool ShouldPreserveYouTubeAuthoritativeRelease(PodcastBase podcast, Episode episode) =>
         podcast.ReleaseAuthority == Service.YouTube && HasYouTubeIdentity(episode);
 
-    public static bool ShouldEnrichDespiteReleaseWindow(Episode episode, Podcast podcast)
+    public static bool ShouldEnrichDespiteReleaseWindow(Episode episode, PodcastBase podcast)
     {
         var delay = podcast.YouTubePublishingDelay();
         if (podcast.ReleaseAuthority != Service.YouTube || delay.Ticks >= 0)
@@ -317,7 +317,7 @@ public static class EpisodeReleaseTolerance
         return now >= windowStart && now <= windowEnd;
     }
 
-    private static bool EpisodeMissingConfiguredPlatformIds(Episode episode, Podcast podcast)
+    private static bool EpisodeMissingConfiguredPlatformIds(Episode episode, PodcastBase podcast)
     {
         var needsSpotify = !string.IsNullOrWhiteSpace(podcast.SpotifyId) &&
                            string.IsNullOrWhiteSpace(EpisodeServicePresence.SpotifyEpisodeId(episode));
@@ -325,7 +325,7 @@ public static class EpisodeReleaseTolerance
         return needsSpotify || needsApple;
     }
 
-    private static bool IsReleaseAuthorityAudioIdentityMissing(Podcast podcast, Episode episode) =>
+    private static bool IsReleaseAuthorityAudioIdentityMissing(PodcastBase podcast, Episode episode) =>
         podcast.ReleaseAuthority switch
         {
             Service.Apple => EpisodeServicePresence.AppleEpisodeId(episode) is null or 0,
@@ -342,6 +342,6 @@ public static class EpisodeReleaseTolerance
         !string.IsNullOrWhiteSpace(EpisodeServicePresence.SpotifyEpisodeId(episode)) ||
         EpisodeServicePresence.HasUrl(episode, ServiceKeys.Spotify);
 
-    private static bool HasAudioPlatformConfigured(Podcast podcast) =>
+    private static bool HasAudioPlatformConfigured(PodcastBase podcast) =>
         !string.IsNullOrWhiteSpace(podcast.SpotifyId) || podcast.AppleId != null;
 }

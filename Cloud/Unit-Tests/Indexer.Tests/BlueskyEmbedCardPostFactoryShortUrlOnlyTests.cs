@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using Moq.AutoMock;
 using RedditPodcastPoster.Bluesky.Configuration;
 using RedditPodcastPoster.Bluesky.Factories;
 using RedditPodcastPoster.SocialPosting.Factories;
@@ -129,7 +130,8 @@ public class BlueskyEmbedCardPostFactoryShortUrlOnlyTests
 
     private BlueskyEmbedCardPostFactory CreateSut(bool withEpisodeUrl, bool shortUrlOnlyWhenShareImage)
     {
-        var textSanitiser = new Mock<ITextSanitiser>();
+        var mocker = new AutoMocker();
+        var textSanitiser = mocker.GetMock<ITextSanitiser>();
         textSanitiser
             .Setup(x => x.SanitiseTitle(It.IsAny<PostModel>()))
             .ReturnsAsync((PostModel pm) => pm.EpisodeTitle);
@@ -137,21 +139,21 @@ public class BlueskyEmbedCardPostFactoryShortUrlOnlyTests
             .Setup(x => x.SanitisePodcastName(It.IsAny<PostModel>()))
             .Returns((PostModel pm) => pm.PodcastName);
 
-        var hashTagEnricher = new Mock<IHashTagEnricher>();
+        var hashTagEnricher = mocker.GetMock<IHashTagEnricher>();
         hashTagEnricher
             .Setup(x => x.AddHashTag(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>()))
             .Returns((string input, string _, string? _) => (input, false));
 
-        var hashTagProvider = new Mock<IHashTagProvider>();
+        var hashTagProvider = mocker.GetMock<IHashTagProvider>();
         hashTagProvider
             .Setup(x => x.GetHashTags(It.IsAny<List<string>>()))
             .ReturnsAsync(new List<HashTag>());
 
-        var postModelFactory = new Mock<IPostModelFactory>();
+        var postModelFactory = mocker.GetMock<IPostModelFactory>();
         postModelFactory
-            .Setup(x => x.ToPostModel(It.IsAny<(Podcast, IEnumerable<Episode>)>(), It.IsAny<bool>()))
+            .Setup(x => x.ToPostModel(It.IsAny<(PodcastBase, IEnumerable<Episode>)>(), It.IsAny<bool>()))
             .Returns((
-                (Podcast Podcast, IEnumerable<Episode> Episodes) pe,
+                (PodcastBase Podcast, IEnumerable<Episode> Episodes) pe,
                 bool _) => new PostModel(
                 pe.Podcast.Name,
                 string.Empty,
@@ -173,7 +175,7 @@ public class BlueskyEmbedCardPostFactoryShortUrlOnlyTests
                 [],
                 []));
 
-        var personGuestHandleResolver = new Mock<IPersonGuestHandleResolver>();
+        var personGuestHandleResolver = mocker.GetMock<IPersonGuestHandleResolver>();
         personGuestHandleResolver
             .Setup(x => x.Resolve(It.IsAny<Episode>()))
             .ReturnsAsync((Array.Empty<string>(), Array.Empty<string>()));

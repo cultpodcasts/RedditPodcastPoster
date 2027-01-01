@@ -17,8 +17,8 @@ public interface IEpisodeServiceMaterialiser
     /// kept when the client returns none). Anything a client cannot supply falls back to a deterministic url from
     /// the id. Never throws for a client failure; honours cancellation.
     /// </summary>
-    Task MaterialiseAsync(Podcast podcast, Episode episode, CancellationToken cancellationToken = default);
+    Task MaterialiseAsync(PodcastBase podcast, Episode episode, CancellationToken cancellationToken = default);
 
     /// <summary><see cref="MaterialiseAsync(Podcast, Episode, CancellationToken)"/> for every episode, in order.</summary>
-    Task MaterialiseAsync(Podcast podcast, IEnumerable<Episode> episodes, CancellationToken cancellationToken = default);
+    Task MaterialiseAsync(PodcastBase podcast, IEnumerable<Episode> episodes, CancellationToken cancellationToken = default);
 }

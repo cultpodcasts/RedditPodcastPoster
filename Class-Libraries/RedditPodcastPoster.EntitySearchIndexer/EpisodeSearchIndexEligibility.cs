@@ -13,6 +13,6 @@ public static class EpisodeSearchIndexEligibility
     /// A removed parent stays out of public search (#1606); <c>IndexRemoved</c> does not change this
     /// predicate — it only opts the parent back into hourly/on-demand Index so Cosmos stays fresh.
     /// </remarks>
-    public static bool ShouldExcludeFromSearch(Podcast podcast, Episode episode) =>
+    public static bool ShouldExcludeFromSearch(PodcastBase podcast, Episode episode) =>
         episode.IsRemoved() || episode.IsHeldForApproval() || podcast.IsRemoved();
 }

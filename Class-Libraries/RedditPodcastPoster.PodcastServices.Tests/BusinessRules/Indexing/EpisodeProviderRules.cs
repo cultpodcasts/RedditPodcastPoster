@@ -46,7 +46,7 @@ public class EpisodeProviderRules
         // Assert
         discovered.Should().ContainSingle().Which.Should().BeSameAs(youTubeEpisode);
         harness.AppleHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
     }
 
@@ -66,10 +66,10 @@ public class EpisodeProviderRules
 
         // Assert
         harness.AppleHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
         harness.SpotifyHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
         discovered.Should().BeEmpty();
     }
@@ -90,10 +90,10 @@ public class EpisodeProviderRules
 
         // Assert
         harness.AppleHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
         harness.SpotifyHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
         discovered.Should().BeEmpty();
     }
@@ -127,7 +127,7 @@ public class EpisodeProviderRules
         // Assert
         discovered.Should().ContainSingle().Which.Should().BeSameAs(youTubeEpisode);
         harness.SpotifyHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
     }
 
@@ -150,7 +150,7 @@ public class EpisodeProviderRules
 
         // Assert
         harness.AppleHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
     }
 
@@ -171,7 +171,7 @@ public class EpisodeProviderRules
 
         // Assert
         harness.AppleHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
     }
 
@@ -197,7 +197,7 @@ public class EpisodeProviderRules
 
         // Assert
         harness.YouTubeHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()),
             Times.Never);
         discovered.Should().BeEmpty();

@@ -14,7 +14,7 @@ public class SpotifyEpisodeRetrievalHandler(
     ILogger<SpotifyEpisodeRetrievalHandler> logger
 ) : ISpotifyEpisodeRetrievalHandler
 {
-    public async Task<EpisodeRetrievalHandlerResponse> GetEpisodes(Podcast podcast, IndexingContext indexingContext)
+    public async Task<EpisodeRetrievalHandlerResponse> GetEpisodes(PodcastBase podcast, IndexingContext indexingContext)
     {
         var handled = false;
 

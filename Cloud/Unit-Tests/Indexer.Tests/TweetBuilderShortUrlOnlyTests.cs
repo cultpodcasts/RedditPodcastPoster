@@ -173,9 +173,9 @@ public class TweetBuilderShortUrlOnlyTests
             .ReturnsAsync(new List<HashTag>());
 
         mocker.GetMock<IPostModelFactory>()
-            .Setup(x => x.ToPostModel(It.IsAny<(Podcast, IEnumerable<Episode>)>(), It.IsAny<bool>()))
+            .Setup(x => x.ToPostModel(It.IsAny<(PodcastBase, IEnumerable<Episode>)>(), It.IsAny<bool>()))
             .Returns((
-                (Podcast Podcast, IEnumerable<Episode> Episodes) pe,
+                (PodcastBase Podcast, IEnumerable<Episode> Episodes) pe,
                 bool _) => new PostModel(
                 pe.Podcast.Name,
                 string.Empty,

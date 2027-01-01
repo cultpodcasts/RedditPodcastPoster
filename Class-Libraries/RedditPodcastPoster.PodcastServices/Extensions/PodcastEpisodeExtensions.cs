@@ -6,7 +6,7 @@ namespace RedditPodcastPoster.PodcastServices.Extensions;
 
 public static class PodcastEpisodeExtensions
 {
-    public static EpisodeImageUpdateRequest ToEpisodeImageUpdateRequest(this (Podcast Podcast, Episode Episode) podcastEpisode)
+    public static EpisodeImageUpdateRequest ToEpisodeImageUpdateRequest(this (PodcastBase Podcast, Episode Episode) podcastEpisode)
     {
         var episode = podcastEpisode.Episode;
         return new EpisodeImageUpdateRequest(

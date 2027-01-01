@@ -21,7 +21,7 @@ public class PreferringYouTubeSearchResultFinder(
         IList<SearchResult> searchResults,
         TimeSpan? youTubePublishDelay,
         IndexingContext indexingContext,
-        Podcast? podcast = null)
+        PodcastBase? podcast = null)
     {
         // The contenders the applier may swap in must not carry a different episode number either (#1675).
         searchResults = YouTubeEpisodeCandidateFilter.ExcludeConflictingEpisodeNumbers(

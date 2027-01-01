@@ -30,7 +30,7 @@ public class YouTubeEpisodeRetrievalHandler(
 
     private readonly YouTubeIndexingHintsOptions _hintsOptions = hintsOptions?.Value ?? new YouTubeIndexingHintsOptions();
 
-    public async Task<EpisodeRetrievalHandlerResponse> GetEpisodes(Podcast podcast, IEnumerable<EpisodeModel> episodes, IndexingContext indexingContext)
+    public async Task<EpisodeRetrievalHandlerResponse> GetEpisodes(PodcastBase podcast, IEnumerable<EpisodeModel> episodes, IndexingContext indexingContext)
     {
         var handled = false;
         IList<EpisodeModel> newEpisodes = new List<EpisodeModel>();
@@ -121,7 +121,7 @@ public class YouTubeEpisodeRetrievalHandler(
     }
 
     private async Task<(IList<EpisodeModel>? Episodes, string? FallbackReason)> TryUploadsHead(
-        Podcast podcast,
+        PodcastBase podcast,
         YouTubePlaylistId playlistId,
         IReadOnlyCollection<string> knownPlaylistIds,
         IndexingContext indexingContext)
@@ -161,7 +161,7 @@ public class YouTubeEpisodeRetrievalHandler(
     }
 
     private void ApplyFullWalkHints(
-        Podcast podcast,
+        PodcastBase podcast,
         GetPlaylistEpisodesResponse walk,
         DateTime startedUtc,
         string planReason)
@@ -222,7 +222,7 @@ public class YouTubeEpisodeRetrievalHandler(
                episode.ReleaseUtc.TimeOfDay == TimeSpan.Zero;
     }
 
-    private void LogDiscoveryPath(Podcast podcast, string discoveryPath, IndexingContext indexingContext,
+    private void LogDiscoveryPath(PodcastBase podcast, string discoveryPath, IndexingContext indexingContext,
         int episodesFound, int? knownSkipped)
     {
         // episodes-found counts new (not yet stored) episodes on both paths. known-skipped (playlist path only) counts

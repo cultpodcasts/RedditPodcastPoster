@@ -18,7 +18,7 @@ public class PostModelFactory(
     private readonly IEnumerable<Subject> subjects = subjectsProvider.GetAll().ToBlockingEnumerable().ToList();
 
     public PostModel ToPostModel(
-        (Podcast Podcast, IEnumerable<Episode> Episodes) podcastEpisodes,
+        (PodcastBase Podcast, IEnumerable<Episode> Episodes) podcastEpisodes,
         bool preferYouTube = false)
     {
         var subjectKnownTerms = podcastEpisodes.Episodes

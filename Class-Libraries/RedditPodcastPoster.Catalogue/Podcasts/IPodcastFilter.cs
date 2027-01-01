@@ -7,5 +7,5 @@ namespace RedditPodcastPoster.Catalogue.Podcasts;
 
 public interface IPodcastFilter
 {
-    FilterResult Filter(Podcast podcast, IEnumerable<Episode> episodes, List<string> eliminationTerms);
+    FilterResult Filter(PodcastBase podcast, IEnumerable<Episode> episodes, List<string> eliminationTerms);
 }

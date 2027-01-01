@@ -26,7 +26,7 @@ public static class YouTubeExpensiveQueryFlag
     /// Returns true when the stored flag value changed.
     /// </summary>
     public static bool Apply(
-        Podcast podcast,
+        PodcastBase podcast,
         bool? measuredExpensive,
         int orderSampleSize,
         ILogger? logger = null)
@@ -60,7 +60,7 @@ public static class YouTubeExpensiveQueryFlag
     /// Convenience overload when the caller only has a conclusive bool (sample already validated).
     /// </summary>
     public static bool Apply(
-        Podcast podcast,
+        PodcastBase podcast,
         bool measuredExpensive,
         ILogger? logger = null) =>
         Apply(podcast, measuredExpensive, MinimumOrderSampleSize, logger);

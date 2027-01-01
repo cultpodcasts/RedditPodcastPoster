@@ -6,13 +6,13 @@ namespace RedditPodcastPoster.SocialPosting.Episodes;
 public interface IPodcastEpisodeFilter
 {
     Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         bool youTubeRefreshed,
         int numberOfDays);
 
     Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays);
 
@@ -22,28 +22,28 @@ public interface IPodcastEpisodeFilter
     /// than the podcast YouTube/Spotify rule.
     /// </summary>
     Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedCataloguePlayables(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays);
 
     /// <summary>Bluesky counterpart of <see cref="GetMostRecentUntweetedCataloguePlayables"/>.</summary>
     Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyCataloguePlayables(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays);
 
     bool IsRecentlyExpiredDelayedPublishing(
-        Podcast podcast,
+        PodcastBase podcast,
         Episode episode);
 
     Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         bool youTubeRefreshed,
         int numberOfDays);
 
     Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays);
 }

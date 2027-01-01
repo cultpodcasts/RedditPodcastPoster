@@ -252,7 +252,7 @@ public class IndexingOrchestrationRules
                 podcast,
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IndexingContext>((indexedPodcast, _, _) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IndexingContext>((indexedPodcast, _, _) =>
             {
                 indexedPodcast.SpotifyEpisodesQueryIsExpensive = true;
                 indexedPodcast.YouTubePlaylistQueryIsExpensive = true;
@@ -290,7 +290,7 @@ public class IndexingOrchestrationRules
                 podcast,
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IndexingContext>((_, _, context) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IndexingContext>((_, _, context) =>
             {
                 context.SkipSpotifyUrlResolving = true;
             })
@@ -325,7 +325,7 @@ public class IndexingOrchestrationRules
                 podcast,
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IndexingContext>((_, _, context) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IndexingContext>((_, _, context) =>
             {
                 context.SkipYouTubeUrlResolving = true;
             })
@@ -401,11 +401,11 @@ public class IndexingOrchestrationRules
         var enrichedEpisodeIds = new List<Guid>();
         harness.EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, contextEpisodes, _, _) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, contextEpisodes, _, _) =>
             {
                 enrichedEpisodeIds.AddRange(contextEpisodes.Select(e => e.Id));
             })
@@ -546,7 +546,7 @@ public class IndexingOrchestrationRules
                 podcast,
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IndexingContext>((indexedPodcast, _, _) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IndexingContext>((indexedPodcast, _, _) =>
             {
                 indexedPodcast.YouTubeChannelSearchForbidden = true;
             })
@@ -616,7 +616,7 @@ public class IndexingOrchestrationRules
                 podcast,
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IndexingContext>((_, _, context) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IndexingContext>((_, _, context) =>
             {
                 context.SkipYouTubeUrlResolving = true;
             })

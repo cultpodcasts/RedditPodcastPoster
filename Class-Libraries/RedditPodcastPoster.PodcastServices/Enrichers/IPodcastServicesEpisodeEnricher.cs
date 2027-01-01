@@ -8,7 +8,7 @@ namespace RedditPodcastPoster.PodcastServices.Enrichers;
 public interface IPodcastServicesEpisodeEnricher
 {
     Task<EnrichmentResults> EnrichEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         IList<Episode> newEpisodes,
         IndexingContext indexingContext);

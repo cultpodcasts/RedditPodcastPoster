@@ -22,7 +22,7 @@ public sealed partial class EpisodePlatformMatcher
     public Episode? FindCatalogueMatchByLength(
         Episode probe,
         IEnumerable<Episode> candidates,
-        Podcast podcast,
+        PodcastBase podcast,
         Regex? episodeMatchRegex,
         CatalogueMatchByLengthOptions options,
         Func<Episode, bool>? reducer = null)
@@ -122,7 +122,7 @@ public sealed partial class EpisodePlatformMatcher
     public Episode? FindCatalogueMatchByDate(
         Episode probe,
         IEnumerable<Episode> candidates,
-        Podcast podcast,
+        PodcastBase podcast,
         Regex? episodeMatchRegex,
         Func<Episode, bool>? reducer = null)
     {
@@ -180,7 +180,7 @@ public sealed partial class EpisodePlatformMatcher
     /// Returns true when a catalogue item's release aligns with the probe for platform lookup filtering
     /// (replaces direct EpisodeReleaseMatchTolerance.SpotifyCatalogueReleaseMatches at enricher boundaries).
     /// </summary>
-    public bool CatalogueReleaseMatches(Episode probe, Episode catalogueItem, Podcast podcast)
+    public bool CatalogueReleaseMatches(Episode probe, Episode catalogueItem, PodcastBase podcast)
     {
         if (probe.ReleaseUtc == DateTime.MinValue)
         {
@@ -202,7 +202,7 @@ public sealed partial class EpisodePlatformMatcher
     public bool IsCatalogueMatch(
         Episode probe,
         Episode catalogueItem,
-        Podcast podcast,
+        PodcastBase podcast,
         Regex? episodeMatchRegex) =>
         IsMatch(probe, catalogueItem, episodeMatchRegex, podcast, []);
 
@@ -252,7 +252,7 @@ public sealed partial class EpisodePlatformMatcher
     private static Episode? SelectReleaseAlignedTitleMatch(
         Episode probe,
         IEnumerable<Episode> titleMatches,
-        Podcast podcast,
+        PodcastBase podcast,
         bool requireDayAlignment = false)
     {
         var candidates = titleMatches.ToList();

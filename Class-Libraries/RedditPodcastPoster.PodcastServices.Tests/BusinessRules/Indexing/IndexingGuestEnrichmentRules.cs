@@ -60,7 +60,7 @@ public class IndexingGuestEnrichmentRules
 
         _mocker.GetMock<ISubjectEnrichmentOptionsFactory>()
             .Setup(x => x.CreateAsync(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<Episode?>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SubjectEnrichmentOptions(null, null, null, string.Empty));

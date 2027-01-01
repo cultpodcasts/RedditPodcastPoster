@@ -47,7 +47,7 @@ public class YouTubeEpisodeProviderMembersOnlyRules
         var indexingContext = new IndexingContext();
 
         _mocker.GetMock<IYouTubeChannelVideoRetrievalPolicy>()
-            .Setup(x => x.GetUploadsPlaylistReason(It.IsAny<Podcast>()))
+            .Setup(x => x.GetUploadsPlaylistReason(It.IsAny<PodcastBase>()))
             .Returns("test forces uploads-playlist path");
 
         var playlistItems = new List<PlaylistItem>
@@ -114,7 +114,7 @@ public class YouTubeEpisodeProviderMembersOnlyRules
         const string zeroViewVideoId = "brand_new_vid_03";
 
         _mocker.GetMock<IYouTubeChannelVideoRetrievalPolicy>()
-            .Setup(x => x.GetUploadsPlaylistReason(It.IsAny<Podcast>()))
+            .Setup(x => x.GetUploadsPlaylistReason(It.IsAny<PodcastBase>()))
             .Returns("test forces uploads-playlist path");
 
         _mocker.GetMock<IYouTubeChannelVideosService>()

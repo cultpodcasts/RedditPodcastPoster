@@ -5,5 +5,5 @@ namespace RedditPodcastPoster.Catalogue.Episodes;
 
 public interface IFoundEpisodeFilter
 {
-    IList<Episode> ReduceEpisodes(Podcast podcast, IList<Episode> episodes);
+    IList<Episode> ReduceEpisodes(PodcastBase podcast, IList<Episode> episodes);
 }

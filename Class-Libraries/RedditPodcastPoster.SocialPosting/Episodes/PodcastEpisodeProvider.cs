@@ -113,7 +113,7 @@ public class PodcastEpisodeProvider(
         string methodName,
         DateTime releasedSince,
         Func<PodcastEpisode, bool> candidateFilter,
-        Func<Podcast, IEnumerable<Episode>, Task<IEnumerable<PodcastEpisode>>> getReadyEpisodes,
+        Func<PodcastBase, IEnumerable<Episode>, Task<IEnumerable<PodcastEpisode>>> getReadyEpisodes,
         IReadOnlyList<PodcastEpisode>? preloadedRecentCandidates = null)
     {
         logger.LogInformation("Exec {method} init. Released-since: '{releasedSince:O}'",

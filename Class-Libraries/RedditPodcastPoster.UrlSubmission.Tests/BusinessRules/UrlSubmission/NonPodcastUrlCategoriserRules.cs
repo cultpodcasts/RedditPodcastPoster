@@ -62,7 +62,7 @@ public class NonPodcastUrlCategoriserRules
         _mocker.GetMock<ISpotifyUrlCategoriser>()
             .Verify(
                 x => x.Resolve(
-                    It.IsAny<Podcast?>(),
+                    It.IsAny<PodcastBase?>(),
                     It.IsAny<IEnumerable<RedditPodcastPoster.Models.Episodes.Episode>>(),
                     It.IsAny<Uri>(),
                     It.IsAny<IndexingContext>()),

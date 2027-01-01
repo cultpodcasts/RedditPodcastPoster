@@ -4,6 +4,6 @@ using RedditPodcastPoster.Models.Podcasts;
 namespace RedditPodcastPoster.Episodes.Merging;
 
 public sealed record ReleaseMergeContext(
-    Podcast Podcast,
+    PodcastBase Podcast,
     Episode ExistingEpisode,
     Episode IncomingEpisode);

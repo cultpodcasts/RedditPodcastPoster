@@ -23,7 +23,7 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 /// </summary>
 public static class D1SearchDocuments
 {
-    public static D1SearchDocument For(Podcast podcast, Episode episode)
+    public static D1SearchDocument For(PodcastBase podcast, Episode episode)
     {
         ArgumentNullException.ThrowIfNull(podcast);
         ArgumentNullException.ThrowIfNull(episode);

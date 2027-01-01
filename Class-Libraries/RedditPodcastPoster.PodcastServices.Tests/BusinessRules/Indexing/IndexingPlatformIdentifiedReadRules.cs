@@ -68,11 +68,11 @@ public class IndexingPlatformIdentifiedReadRules
             .ReturnsAsync([]);
         _harness.EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, context, _, _) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, context, _, _) =>
             {
                 _enrichmentContext.Clear();
                 _enrichmentContext.AddRange(context);

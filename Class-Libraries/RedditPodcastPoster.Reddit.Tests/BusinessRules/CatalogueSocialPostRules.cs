@@ -67,8 +67,8 @@ public class CatalogueSocialPostRules
             .Setup(x => x.GetHashTags(It.IsAny<List<string>>()))
             .ReturnsAsync(new List<HashTag>());
         _mocker.GetMock<IPostModelFactory>()
-            .Setup(x => x.ToPostModel(It.IsAny<(Podcast, IEnumerable<Episode>)>(), It.IsAny<bool>()))
-            .Returns(((Podcast Podcast, IEnumerable<Episode> Episodes) pe, bool _) => new PostModel(
+            .Setup(x => x.ToPostModel(It.IsAny<(PodcastBase, IEnumerable<Episode>)>(), It.IsAny<bool>()))
+            .Returns(((PodcastBase Podcast, IEnumerable<Episode> Episodes) pe, bool _) => new PostModel(
                 pe.Podcast.Name, string.Empty, string.Empty,
                 pe.Episodes.Select(e => new EpisodePost(
                     e.Title, e.Urls.YouTube, e.Urls.Spotify, e.Urls.Apple,
@@ -100,13 +100,13 @@ public class CatalogueSocialPostRules
             NullLogger<PodcastEpisodeFilter>.Instance);
         _mocker.GetMock<IPodcastEpisodeFilter>()
             .Setup(x => x.GetMostRecentUntweetedCataloguePlayables(
-                It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
-            .Returns((Podcast podcast, IEnumerable<Episode> episodes, int days) =>
+                It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
+            .Returns((PodcastBase podcast, IEnumerable<Episode> episodes, int days) =>
                 realFilter.GetMostRecentUntweetedCataloguePlayables(podcast, episodes, days));
         _mocker.GetMock<IPodcastEpisodeFilter>()
             .Setup(x => x.GetMostRecentBlueskyReadyCataloguePlayables(
-                It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
-            .Returns((Podcast podcast, IEnumerable<Episode> episodes, int days) =>
+                It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
+            .Returns((PodcastBase podcast, IEnumerable<Episode> episodes, int days) =>
                 realFilter.GetMostRecentBlueskyReadyCataloguePlayables(podcast, episodes, days));
         // No news show is active unless a test says so (the candidate read always asks the show repository).
         _mocker.GetMock<INewsShowRepository>()
@@ -1059,8 +1059,8 @@ public class CatalogueSocialPostRules
         var unknownEpisodeId = _fixture.CreateGuid();
         _mocker.GetMock<IPodcastEpisodeFilter>()
             .Setup(x => x.GetMostRecentUntweetedCataloguePlayables(
-                It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
-            .ReturnsAsync((Podcast podcast, IEnumerable<Episode> _, int _) =>
+                It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<int>()))
+            .ReturnsAsync((PodcastBase podcast, IEnumerable<Episode> _, int _) =>
                 [new PodcastEpisode(podcast, new Episode { Id = unknownEpisodeId })]);
         var sut = _mocker.CreateInstance<CataloguePlayableSocialPosts>();
 
