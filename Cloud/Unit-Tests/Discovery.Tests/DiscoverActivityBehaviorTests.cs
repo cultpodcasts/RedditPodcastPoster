@@ -37,6 +37,7 @@ public class DiscoverActivityBehaviorTests
     private readonly Mock<IDiscoveryService> _discoveryService = new(MockBehavior.Strict);
     private readonly Mock<IDiscoveryResultsRepository> _repo = new(MockBehavior.Strict);
     private readonly Mock<IDiscoveryInfoContentPublisher> _publisher = new(MockBehavior.Strict);
+    private readonly Mock<IDiscoveryBadgeRefresher> _badges = new();
     private readonly Mock<INotificationPublisher> _notifications = new(MockBehavior.Strict);
     private readonly Mock<IMemoryProbeOrchestrator> _memory = new();
     private readonly Discover _sut;
@@ -58,6 +59,7 @@ public class DiscoverActivityBehaviorTests
             _repo.Object,
             _notifications.Object,
             _publisher.Object,
+            _badges.Object,
             _marshaller.Object,
             NullLogger<Discover>.Instance);
     }
