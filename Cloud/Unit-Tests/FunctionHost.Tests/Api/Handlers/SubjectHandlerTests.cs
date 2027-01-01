@@ -1,7 +1,8 @@
 using System.Linq.Expressions;
+using AutoFixture;
 using FluentAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Moq.AutoMock;
 using Api.Models;
 using Api.Services.Subjects;
 using RedditPodcastPoster.ContentPublisher.Publishers;
@@ -18,46 +19,41 @@ namespace FunctionHost.Tests.Api.Handlers;
 /// </summary>
 public class SubjectHandlerTests
 {
+    private readonly Fixture _fixture = new();
+    private readonly AutoMocker _mocker = new();
+
+    public SubjectHandlerTests()
+    {
+        _mocker.Use(_mocker.CreateInstance<SubjectChangeApplier>());
+    }
+
     [Fact(DisplayName =
         "Plain English rule: when a subject is created with a Reddit flair template id, then save the subject and publish subjects without live Reddit flair sync, because Reddit.NET is retired.")]
     public async Task create_with_flair_id_saves_subject_without_live_reddit()
     {
         // Arrange
-        var flairId = Guid.NewGuid();
-        var entity = new SubjectEntity("Topic") { Id = Guid.NewGuid() };
+        var name = _fixture.Create<string>();
+        var flairId = _fixture.Create<Guid>();
+        var entity = new SubjectEntity(name);
 
-        var subjectFactory = new Mock<ISubjectFactory>();
-        subjectFactory.Setup(x => x.Create("Topic", null, null, null)).ReturnsAsync(entity);
+        _mocker.GetMock<ISubjectFactory>().Setup(x => x.Create(name, null, null, null)).ReturnsAsync(entity);
+        _mocker.GetMock<ISubjectService>()
+            .Setup(x => x.Match(It.IsAny<SubjectEntity>()))
+            .ReturnsAsync((SubjectEntity?)null);
 
-        var subjectService = new Mock<ISubjectService>();
-        subjectService.Setup(x => x.Match(It.IsAny<SubjectEntity>())).ReturnsAsync((SubjectEntity?)null);
-
-        var subjectRepo = new Mock<ISubjectRepository>();
-        subjectRepo.Setup(r => r.Save(It.IsAny<SubjectEntity>())).Returns(Task.CompletedTask);
-
-        var publisher = new Mock<ISubjectsPublisher>();
-        publisher.Setup(p => p.PublishSubjects()).Returns(Task.CompletedTask);
-
-        var applier = CreateSubjectChangeApplier();
-        var service = new SubjectCreateService(
-            subjectRepo.Object,
-            subjectService.Object,
-            subjectFactory.Object,
-            publisher.Object,
-            applier,
-            NullLogger<SubjectCreateService>.Instance);
+        var service = _mocker.CreateInstance<SubjectCreateService>();
 
         // Act
         var result = await service.CreateAsync(
-            new SubjectChangeRequest { Name = "Topic", RedditFlairTemplateId = flairId },
+            new SubjectChangeRequest { Name = name, RedditFlairTemplateId = flairId },
             CancellationToken.None);
 
         // Assert
         result.Status.Should().Be(SubjectCreateStatus.Accepted);
-        subjectRepo.Verify(
+        _mocker.GetMock<ISubjectRepository>().Verify(
             x => x.Save(It.Is<SubjectEntity>(s => s.RedditFlairTemplateId == flairId)),
             Times.Once);
-        publisher.Verify(x => x.PublishSubjects(), Times.Once);
+        _mocker.GetMock<ISubjectsPublisher>().Verify(x => x.PublishSubjects(), Times.Once);
     }
 
     [Fact(DisplayName =
@@ -65,32 +61,23 @@ public class SubjectHandlerTests
     public async Task update_with_flair_id_saves_subject_without_live_reddit()
     {
         // Arrange
-        var subjectId = Guid.NewGuid();
-        var flairId = Guid.NewGuid();
-        var existing = new SubjectEntity("Topic") { Id = subjectId };
+        var flairId = _fixture.Create<Guid>();
+        var existing = new SubjectEntity(_fixture.Create<string>());
 
-        var subjectRepo = new Mock<ISubjectRepository>();
-        subjectRepo.Setup(x => x.GetBy(It.IsAny<Expression<Func<SubjectEntity, bool>>>()))
+        _mocker.GetMock<ISubjectRepository>()
+            .Setup(x => x.GetBy(It.IsAny<Expression<Func<SubjectEntity, bool>>>()))
             .ReturnsAsync(existing);
-        subjectRepo.Setup(r => r.Save(It.IsAny<SubjectEntity>())).Returns(Task.CompletedTask);
 
-        var applier = CreateSubjectChangeApplier();
-        var service = new SubjectUpdateService(
-            subjectRepo.Object,
-            applier,
-            NullLogger<SubjectUpdateService>.Instance);
+        var service = _mocker.CreateInstance<SubjectUpdateService>();
 
         // Act
         var result = await service.UpdateAsync(
-            new SubjectChangeRequestWrapper(subjectId, new SubjectChangeRequest { RedditFlairTemplateId = flairId }),
+            new SubjectChangeRequestWrapper(existing.Id, new SubjectChangeRequest { RedditFlairTemplateId = flairId }),
             CancellationToken.None);
 
         // Assert
         result.Status.Should().Be(SubjectUpdateStatus.Accepted);
         existing.RedditFlairTemplateId.Should().Be(flairId);
-        subjectRepo.Verify(x => x.Save(existing), Times.Once);
+        _mocker.GetMock<ISubjectRepository>().Verify(x => x.Save(existing), Times.Once);
     }
-
-    private static SubjectChangeApplier CreateSubjectChangeApplier() =>
-        new(NullLogger<SubjectChangeApplier>.Instance);
 }
