@@ -32,6 +32,9 @@ public class Tweeter(
     /// <summary>Stable log prefix for the hero-reserve rule (#1993); App Insights keys off it. Do not reword.</summary>
     public const string BudgetLogPrefix = "X post budget";
 
+    /// <summary>Stable log prefix for the spread of automatic posts over the day (#2268). Do not reword.</summary>
+    public const string SpacingLogPrefix = "X post spacing";
+
     private readonly TwitterOptions _options = options.Value;
 
     public async Task Tweet(
@@ -183,9 +186,37 @@ public class Tweeter(
             return false;
         }
 
+        // Spacing (#2268): automatic posts are spread over the day, one per window of 24 hours / DailyUrlPostCap. The
+        // claim is given back, like the budget slot, if no post went out.
+        var utcNow = timeProvider.GetUtcNow().UtcDateTime;
+        DateTime? nextDue;
+        try
+        {
+            nextDue = await dailyPostSpendStore.ClaimAutomaticPostAsync(utcNow, _options.DailyUrlPostCap);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "{Prefix}: unable to read or write the time of the last automatic post; stopping tweet run without posting (fail closed).",
+                SpacingLogPrefix);
+            run.Stop();
+            return false;
+        }
+
+        if (nextDue != null)
+        {
+            // Warning: the hosts filter this category below Warning, and this is why most hourly runs post nothing.
+            logger.LogWarning(
+                "{Prefix}: no automatic post is due before {NextDueUtc} ({DailyUrlPostCap} posts are spread over each UTC day); stopping tweet run. {ContentKind} with id '{EpisodeId}' is left untweeted.",
+                SpacingLogPrefix, nextDue.Value.ToString("yyyy-MM-ddTHH:mm:ss'Z'"), _options.DailyUrlPostCap,
+                podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id);
+            run.Stop();
+            return false;
+        }
+
         // Daily spend guard (#1203): every X post carries a URL and is billed at the Create-with-URL price, so a
         // slot of the persisted per-UTC-day budget is reserved before the send and given back if no post went out.
-        var utcDay = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+        var utcDay = DateOnly.FromDateTime(utcNow);
         bool slotReserved;
         try
         {
@@ -196,8 +227,14 @@ public class Tweeter(
             logger.LogError(ex,
                 "{Prefix}: unable to read or write the daily post count; stopping tweet run without posting (fail closed).",
                 DailySpendGuardLogPrefix);
+            await ReleaseAutomaticPost(utcNow);
             run.Stop();
             return false;
+        }
+
+        if (!slotReserved)
+        {
+            await ReleaseAutomaticPost(utcNow);
         }
 
         if (!slotReserved && dailyCap < _options.DailyUrlPostCap)
@@ -255,6 +292,7 @@ public class Tweeter(
             if (ReleasesDailySlot(tweetStatus.TweetSendStatus))
             {
                 await ReleaseDailySlot(utcDay);
+                await ReleaseAutomaticPost(utcNow);
             }
 
             if (StopsRun(tweetStatus.TweetSendStatus))
@@ -284,6 +322,7 @@ public class Tweeter(
         catch (Exception ex)
         {
             await ReleaseDailySlot(utcDay);
+            await ReleaseAutomaticPost(utcNow);
             logger.LogError(ex,
                 "Unable to tweet {ContentKind} with id '{EpisodeId}' with title '{EpisodeTitle}' from parent with id '{PodcastId}' and name '{PodcastName}'.",
                 podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id, podcastEpisode.Episode.Title,
@@ -311,6 +350,20 @@ public class Tweeter(
             // Leaving the slot reserved over-counts, which is the safe direction for a spend cap.
             logger.LogWarning(ex, "{Prefix}: unable to release a daily slot for UTC day {UtcDay}; it stays counted.",
                 DailySpendGuardLogPrefix, utcDay.ToString("yyyy-MM-dd"));
+        }
+    }
+
+    private async Task ReleaseAutomaticPost(DateTime claimedUtc)
+    {
+        try
+        {
+            await dailyPostSpendStore.ReleaseAutomaticPostAsync(claimedUtc);
+        }
+        catch (Exception ex)
+        {
+            // Leaving the claim only delays the next automatic post, which is the safe direction.
+            logger.LogWarning(ex, "{Prefix}: unable to release the automatic post claimed at {ClaimedUtc}.",
+                SpacingLogPrefix, claimedUtc.ToString("yyyy-MM-ddTHH:mm:ss'Z'"));
         }
     }
 
