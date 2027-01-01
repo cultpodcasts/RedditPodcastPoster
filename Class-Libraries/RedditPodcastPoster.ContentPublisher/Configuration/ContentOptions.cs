@@ -15,6 +15,11 @@ public class ContentOptions
     public required string DiscoveryInfoKey { get; set; }
     public required string SearchSuggestionsKey { get; set; }
 
+    /// <summary>R2 keys of the Discovery badge data (#2261). Defaulted like <see cref="SitemapKeyPrefix"/>.</summary>
+    public string DiscoverySubmissionBadgesKey { get; set; } = "discovery-submission-badges";
+
+    public string DiscoveryHoldBadgesKey { get; set; } = "discovery-hold-badges";
+
     /// <summary>
     /// R2 key prefix (folder) of the hubs-only sitemap files in <see cref="BucketName"/>: <c>{prefix}/sitemap.xml</c>
     /// and <c>{prefix}/sitemap-hubs-{n}.xml</c> (#1771). Defaulted, not <c>required</c>, so a host with no <c>content:SitemapKeyPrefix</c>
