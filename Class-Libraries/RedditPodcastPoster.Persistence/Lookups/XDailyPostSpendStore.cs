@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Microsoft.Azure.Cosmos;
+using RedditPodcastPoster.Models.Serialization;
 using RedditPodcastPoster.Models.Social;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
@@ -93,6 +94,77 @@ public sealed class XDailyPostSpendStore(Container lookUpsContainer) : IXDailyPo
             }
 
             doc.Posts--;
+            if (await TryReplace(doc, etag, cancellationToken))
+            {
+                return;
+            }
+        }
+    }
+
+    public async Task<DateTime?> ClaimAutomaticPostAsync(DateTime utcNow, int postsPerDay,
+        CancellationToken cancellationToken = default)
+    {
+        if (postsPerDay <= 0)
+        {
+            return null;
+        }
+
+        var now = UtcDateTimes.ToUtc(utcNow);
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            var (doc, etag) = await Read(cancellationToken);
+            if (doc == null)
+            {
+                var created = new XDailyPostSpend
+                {
+                    Day = DateOnly.FromDateTime(now).ToString(DayFormat, CultureInfo.InvariantCulture),
+                    LastAutomaticPostUtc = now
+                };
+                try
+                {
+                    await lookUpsContainer.CreateItemAsync(created, new PartitionKey(Id),
+                        cancellationToken: cancellationToken);
+                    return null;
+                }
+                catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+                {
+                    continue;
+                }
+            }
+
+            if (doc.LastAutomaticPostUtc is { } last)
+            {
+                var nextDue = XPostSpacing.NextDueUtc(UtcDateTimes.ToUtc(last), postsPerDay);
+                if (now < nextDue)
+                {
+                    return nextDue;
+                }
+            }
+
+            doc.PreviousAutomaticPostUtc = doc.LastAutomaticPostUtc;
+            doc.LastAutomaticPostUtc = now;
+            if (await TryReplace(doc, etag, cancellationToken))
+            {
+                return null;
+            }
+        }
+
+        return now;
+    }
+
+    public async Task ReleaseAutomaticPostAsync(DateTime claimedUtc, CancellationToken cancellationToken = default)
+    {
+        var claimed = UtcDateTimes.ToUtc(claimedUtc);
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            var (doc, etag) = await Read(cancellationToken);
+            if (doc?.LastAutomaticPostUtc is not { } last || UtcDateTimes.ToUtc(last) != claimed)
+            {
+                return;
+            }
+
+            doc.LastAutomaticPostUtc = doc.PreviousAutomaticPostUtc;
+            doc.PreviousAutomaticPostUtc = null;
             if (await TryReplace(doc, etag, cancellationToken))
             {
                 return;

@@ -74,6 +74,8 @@ The list is a pure function `rank(eligibleItems, heroIds, curatorOrder) -> order
 
 Greedy posting spends the day early (section 1). Options for Jon (D3): (a) greedy, accept it; (b) reserve the last K slots of the day for heroes (heroes may use any free slot, non-heroes only the first `cap - K`); (c) post only inside configured UTC hours so the curator has time to order. Recommendation: (b) with K a setting, defaulting to 0 (identical to greedy), because it needs one extra counter and no new schedule. Not decided here.
 
+Since #2268 automatic posts are also spread over the UTC day, whatever K is: see [x-daily-spend-guard.md](x-daily-spend-guard.md#spread-over-the-day-2268). The queue read's `fitsTodaysBudget` still forecasts the budget only, not the spacing.
+
 ### 3.6 Skipped for budget
 
 A skipped item is simply left untweeted (`Tweeted` false), as the guard already does. It stays eligible until it leaves the 2-day window (`TweetDays`), so unposted items carry over to tomorrow for up to the window and then age out silently. That is the current behaviour and needs no code. Alternatives: a hard drop (mark not-tweetable via `PromotableTweetSkip.ApplyNotTweetable`) or a longer window. This is D4.
