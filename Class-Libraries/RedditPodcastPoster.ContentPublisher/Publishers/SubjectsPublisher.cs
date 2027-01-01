@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Flair = RedditPodcastPoster.ContentPublisher.Models.Flair;
+using PublishedSubject = RedditPodcastPoster.ContentPublisher.Models.PublishedSubject;
 using RedditPodcastPoster.ContentPublisher.Configuration;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
@@ -27,8 +28,8 @@ public class SubjectsPublisher(
     public async Task PublishSubjects()
     {
         var subjects = await subjectRepository.GetAll()
-            .Select(x => new { name = x.Name })
-            .OrderBy(x => x.name)
+            .Select(x => PublishedSubject.From(x))
+            .OrderBy(x => x.Name)
             .ToListAsync();
 
         var request = new PutObjectRequest
