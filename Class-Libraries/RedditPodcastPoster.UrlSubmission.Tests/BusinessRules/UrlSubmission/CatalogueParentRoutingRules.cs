@@ -208,6 +208,20 @@ public class CatalogueParentRoutingRules
             Times.Never);
 
     [Fact(DisplayName =
+        "A NewsPodcast parent is not a submit parent yet: looking one up by id finds nothing, even when a TV show has that id, because it must never be filed as a TV show.")]
+    public async Task news_podcast_kind_finds_no_parent()
+    {
+        // Arrange
+        var show = AddShow();
+
+        // Act
+        var match = await _mocker.Get<ICatalogueParentLookup>().FindById(CatalogueParentKind.NewsPodcast, show.Id);
+
+        // Assert
+        match.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
         "A YouTube URL whose channel no podcast owns, but a news organisation's indexing does, is stored under the organisation and never reaches the podcast pipeline.")]
     public async Task channel_owned_by_news_organisation_routes_there()
     {

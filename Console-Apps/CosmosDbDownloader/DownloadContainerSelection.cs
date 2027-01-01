@@ -20,6 +20,7 @@ public sealed class DownloadContainerSelection
     public const string TvShowEpisodesName = "tvshowepisodes";
     public const string NewsOrganisationsName = "newsorganisations";
     public const string NewsShowsName = "newsshows";
+    public const string NewsPodcastsName = "newspodcasts";
     public const string NewsReportsName = "newsreports";
     public const string StagedSubmissionsName = "stagedsubmissions";
     public const string DiscoverySubmissionsName = "discoverysubmissions";
@@ -42,6 +43,7 @@ public sealed class DownloadContainerSelection
         new(TvShowEpisodesName, ["tvshowepisode", "tv-show-episodes"]),
         new(NewsOrganisationsName, ["newsorg", "newsorganisation", "news-organisation"]),
         new(NewsShowsName, ["newsshow", "news-show", "news-shows"]),
+        new(NewsPodcastsName, ["newspodcast", "news-podcast", "news-podcasts"]),
         new(NewsReportsName, ["newsreport", "news-reports"]),
         new(StagedSubmissionsName, ["stagedsubmission", "staged-submissions", "staged"]),
         new(DiscoverySubmissionsName, ["discoverysubmission", "discovery-submissions", "discovery-submission"]),
@@ -53,7 +55,7 @@ public sealed class DownloadContainerSelection
     private static readonly (string Alias, IReadOnlyList<string> CanonicalNames)[] FamilyAliases =
     [
         ("tv", [TvShowsName, TvShowEpisodesName]),
-        ("news", [NewsOrganisationsName, NewsShowsName, NewsReportsName])
+        ("news", [NewsOrganisationsName, NewsShowsName, NewsPodcastsName, NewsReportsName])
     ];
 
     private static readonly Dictionary<string, IReadOnlyList<string>> Aliases = BuildAliases();
@@ -82,6 +84,7 @@ public sealed class DownloadContainerSelection
     public bool TvShowEpisodes => Includes(TvShowEpisodesName);
     public bool NewsOrganisations => Includes(NewsOrganisationsName);
     public bool NewsShows => Includes(NewsShowsName);
+    public bool NewsPodcasts => Includes(NewsPodcastsName);
     public bool NewsReports => Includes(NewsReportsName);
     public bool StagedSubmissions => Includes(StagedSubmissionsName);
     public bool DiscoverySubmissions => Includes(DiscoverySubmissionsName);
