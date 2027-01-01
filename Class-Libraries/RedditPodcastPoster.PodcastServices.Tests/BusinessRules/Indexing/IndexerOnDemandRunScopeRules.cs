@@ -78,7 +78,7 @@ public class IndexerOnDemandRunScopeRules
             .Setup(x => x.EnrichGuests(It.IsAny<Episode>(), It.IsAny<GuestEnrichmentOptions?>()))
             .ReturnsAsync(new EnrichGuestsResult([], []));
         _mocker.GetMock<ISubjectEnrichmentOptionsFactory>()
-            .Setup(x => x.CreateAsync(It.IsAny<Podcast>(), It.IsAny<Episode?>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.CreateAsync(It.IsAny<PodcastBase>(), It.IsAny<Episode?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SubjectEnrichmentOptions(null, null, null, string.Empty));
     }
 

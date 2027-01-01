@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Azure;
 using Azure.Search.Documents;
 using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
+using PodcastBase = RedditPodcastPoster.Models.Podcasts.PodcastBase;
 using RedditPodcastPoster.EntitySearchIndexer.D1Search;
 using RedditPodcastPoster.EntitySearchIndexer.Extensions;
 using RedditPodcastPoster.EntitySearchIndexer.Models;
@@ -41,13 +42,13 @@ public class EpisodeSearchIndexerService(
         }, episodeId, c);
 
     public Task<EntitySearchIndexerResponse> IndexEpisode(
-        Podcast podcast,
+        PodcastBase podcast,
         Episode episode,
         CancellationToken c) =>
         IndexEpisode(podcast, episode, c, youTubeAlternatesCleared: false);
 
     public Task<EntitySearchIndexerResponse> IndexEpisode(
-        Podcast podcast,
+        PodcastBase podcast,
         Episode episode,
         CancellationToken c,
         bool youTubeAlternatesCleared) =>

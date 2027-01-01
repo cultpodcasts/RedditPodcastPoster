@@ -114,12 +114,12 @@ public class CatalogueParentAudioServiceCatchUpRules
 
         // By default no discovery and no merge: the catch-up step alone must fill the gap.
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .Callback((PodcastBase _, IEnumerable<Episode> _, IndexingContext context) =>
                 _providerLookupFlow = context.LookupFlow)
             .ReturnsAsync(() => [.. _discovered]);
         _mocker.GetMock<IEpisodeMerger>()
-            .Setup(x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
+            .Setup(x => x.MergeEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
             .Returns((PodcastBase _, IEnumerable<Episode> existing, IEnumerable<Episode> _) =>
             {
                 var existingList = existing.ToList();
@@ -127,7 +127,7 @@ public class CatalogueParentAudioServiceCatchUpRules
                 return new EpisodeMergeResult(existingList, [.. _discovered], [.. _merged], []);
             });
         _mocker.GetMock<IPodcastFilter>()
-            .Setup(x => x.Filter(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
+            .Setup(x => x.Filter(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
             .Returns(new FilterResult([]));
         _mocker.GetMock<IPodcastRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
@@ -716,10 +716,10 @@ public class CatalogueParentAudioServiceCatchUpRules
         var saved = _savedReports.Should().ContainSingle().Subject;
         saved.Services![ServiceKeys.Spotify].Url.Should().Be(_fixture.DefaultSpotifyUrl(spotifyId));
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         _mocker.GetMock<IEpisodeMerger>().Verify(
-            x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()),
+            x => x.MergeEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()),
             Times.Never);
     }
 
@@ -745,7 +745,7 @@ public class CatalogueParentAudioServiceCatchUpRules
         organisation.LastIndexed.Should().Be(lastIndexedBefore);
         organisation.Indexing!.IndexAllEpisodes.Should().BeFalse();
         _mocker.GetMock<IPodcastFilter>().Verify(
-            x => x.Filter(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()),
+            x => x.Filter(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()),
             Times.Never);
     }
 
@@ -834,7 +834,7 @@ public class CatalogueParentAudioServiceCatchUpRules
         result.Status.Should().Be(CatalogueParentIndexStatus.Indexed);
         result.EnrichOnly.Should().BeFalse();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.AtLeastOnce);
     }
 

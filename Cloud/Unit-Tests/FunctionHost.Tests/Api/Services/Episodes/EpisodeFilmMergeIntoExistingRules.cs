@@ -396,7 +396,7 @@ public class EpisodeFilmMergeIntoExistingRules
 
         // Assert
         _mocker.GetMock<IEpisodeServiceMaterialiser>().Verify(
-            m => m.MaterialiseAsync(It.IsAny<Podcast>(), It.Is<Episode>(e => e.Id == episode.Id), It.IsAny<CancellationToken>()),
+            m => m.MaterialiseAsync(It.IsAny<PodcastBase>(), It.Is<Episode>(e => e.Id == episode.Id), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 

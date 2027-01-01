@@ -53,7 +53,7 @@ public class YouTubeAlternateAttachServiceRules
         _mocker.Use<IEpisodeRepository>(_episodes);
         _mocker.Use(NullLogger<YouTubeAlternateAttachService>.Instance);
         _mocker.GetMock<IEpisodeServiceMaterialiser>()
-            .Setup(m => m.MaterialiseAsync(It.IsAny<Podcast>(), It.IsAny<Episode>(), It.IsAny<CancellationToken>()))
+            .Setup(m => m.MaterialiseAsync(It.IsAny<PodcastBase>(), It.IsAny<Episode>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _mocker.GetMock<IPlayableSearchDocumentSwap>()
             .Setup(s => s.UploadAsync(It.IsAny<IReadOnlyList<EpisodeSearchRecord>>(), It.IsAny<CancellationToken>()))

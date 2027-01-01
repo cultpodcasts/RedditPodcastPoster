@@ -71,7 +71,7 @@ public class RecentCataloguePlayableCategoriserRules
             .Returns(Task.CompletedTask);
 
         _mocker.GetMock<ICategoriser>()
-            .Setup(x => x.Categorise(It.IsAny<Episode>(), It.IsAny<Podcast>()))
+            .Setup(x => x.Categorise(It.IsAny<Episode>(), It.IsAny<PodcastBase>()))
             .ReturnsAsync((Episode episode, Podcast podcast) =>
             {
                 _categorisedAgainst.Add(podcast);
@@ -189,7 +189,7 @@ public class RecentCataloguePlayableCategoriserRules
         _shows.Add(show);
         _tvEpisodes.Add(episode);
         _mocker.GetMock<ICategoriser>()
-            .Setup(x => x.Categorise(It.IsAny<Episode>(), It.IsAny<Podcast>()))
+            .Setup(x => x.Categorise(It.IsAny<Episode>(), It.IsAny<PodcastBase>()))
             .ReturnsAsync(false);
 
         // Act

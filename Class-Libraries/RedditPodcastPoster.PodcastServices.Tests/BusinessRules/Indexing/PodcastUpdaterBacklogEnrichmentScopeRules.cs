@@ -40,7 +40,7 @@ public class PodcastUpdaterBacklogEnrichmentScopeRules
         _harness.PodcastRepository.Seed(_podcast);
         _harness.EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
@@ -53,7 +53,7 @@ public class PodcastUpdaterBacklogEnrichmentScopeRules
             .ReturnsAsync(new EnrichmentResults([]));
         _harness.PodcastFilter
             .Setup(x => x.Filter(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
             .Callback<PodcastBase, IEnumerable<Episode>, List<string>>((_, targets, _) =>
@@ -148,7 +148,7 @@ public class PodcastUpdaterBacklogEnrichmentScopeRules
         var context = BacklogContext with { PreviewedEpisodes = handoff };
         _harness.EpisodeEnricher
             .SetupSequence(x => x.EnrichEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))

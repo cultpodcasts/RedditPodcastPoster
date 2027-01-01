@@ -239,7 +239,7 @@ public class SubmitSplitOffReviewRules
         enricherMocker.Use(NullLogger<EpisodeEnricher>.Instance);
         _mocker.Use<IEpisodeEnricher>(enricherMocker.CreateInstance<EpisodeEnricher>());
         _mocker.GetMock<ISubjectEnrichmentOptionsFactory>()
-            .Setup(x => x.CreateAsync(It.IsAny<Podcast>(), It.IsAny<Episode?>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.CreateAsync(It.IsAny<PodcastBase>(), It.IsAny<Episode?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SubjectEnrichmentOptions(null, null, null, string.Empty));
         _mocker.GetMock<ISubjectEnricher>()
             .Setup(x => x.EnrichSubjects(It.IsAny<Episode>(), It.IsAny<SubjectEnrichmentOptions?>()))

@@ -38,7 +38,7 @@ public class EpisodeProviderTests
 
         // Assert — Spotify-primary discovery handles the podcast; Apple merge pass must not run
         harness.AppleHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
         discovered.Should().ContainSingle().Which.Should().BeSameAs(spotifyEpisode);
     }
@@ -62,7 +62,7 @@ public class EpisodeProviderTests
 
         // Assert
         harness.SpotifyHandler.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()),
             Times.Never);
     }
 

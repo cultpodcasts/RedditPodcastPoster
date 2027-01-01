@@ -401,7 +401,7 @@ public class IndexingOrchestrationRules
         var enrichedEpisodeIds = new List<Guid>();
         harness.EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))

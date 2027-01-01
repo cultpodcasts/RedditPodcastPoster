@@ -66,7 +66,7 @@ public class YouTubeEpisodeRetrievalHandlerRules
         PlaylistOrder? forwardedOrder = null;
         mocker.GetMock<IYouTubeEpisodeProvider>()
             .Setup(x => x.GetPlaylistEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<YouTubePlaylistId>(),
                 It.IsAny<IndexingContext>(),
                 It.IsAny<PlaylistOrder?>(),
@@ -163,7 +163,7 @@ public class YouTubeEpisodeRetrievalHandlerRules
         var mocker = new AutoMocker();
         mocker.GetMock<IYouTubeEpisodeProvider>()
             .Setup(x => x.GetPlaylistEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<YouTubePlaylistId>(),
                 It.IsAny<IndexingContext>(),
                 It.IsAny<PlaylistOrder?>(),

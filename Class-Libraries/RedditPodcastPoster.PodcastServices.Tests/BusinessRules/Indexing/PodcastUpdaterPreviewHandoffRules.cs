@@ -49,7 +49,7 @@ public class PodcastUpdaterPreviewHandoffRules
             .ReturnsAsync([eliminated, kept]);
         _harness.PodcastFilter
             .Setup(x => x.Filter(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
             .Returns(() =>
@@ -86,7 +86,7 @@ public class PodcastUpdaterPreviewHandoffRules
             .ReturnsAsync([eliminated, kept]);
         _harness.PodcastFilter
             .Setup(x => x.Filter(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
             .Returns((PodcastBase _, IEnumerable<Episode> eps, List<string> _) =>
@@ -234,7 +234,7 @@ public class PodcastUpdaterPreviewHandoffRules
             .Should().Be(expectedYouTubeId);
         _harness.EpisodeRepository.SavedEpisodes.Should().ContainSingle(x => x.Id == stored.Id);
         _harness.EpisodeProvider.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Once);
     }
 
@@ -257,7 +257,7 @@ public class PodcastUpdaterPreviewHandoffRules
         result.MergeResult.AddedEpisodes.Select(x => x.Id).Should().BeEquivalentTo([first.Id, second.Id]);
         _harness.EpisodeRepository.SavedEpisodes.Select(x => x.Id).Should().BeEquivalentTo([first.Id, second.Id]);
         _harness.EpisodeProvider.Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         PodcastUpdater.PreviewHandoffUsedMessagePrefix.Should().Be("IndexerPreviewHandoffUsed");
         _logger.Entries.Should().Contain(entry =>

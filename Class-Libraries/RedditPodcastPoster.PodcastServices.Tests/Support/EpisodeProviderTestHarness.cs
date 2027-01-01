@@ -15,17 +15,17 @@ internal sealed class EpisodeProviderTestHarness
     {
         YouTubeHandler
             .Setup(x => x.GetEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([], Handled: false));
 
         SpotifyHandler
-            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([], Handled: false));
 
         AppleHandler
-            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync(new EpisodeRetrievalHandlerResponse([], Handled: false));
     }
 

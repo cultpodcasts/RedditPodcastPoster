@@ -101,18 +101,18 @@ public class CatalogueParentIndexingRules
             .Returns(Task.CompletedTask);
 
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync((PodcastBase _, IEnumerable<Episode> existing, IndexingContext _) =>
             {
                 _existingPassedToProvider = existing.ToList();
                 return _discovered.ToList();
             });
         _mocker.GetMock<IEpisodeMerger>()
-            .Setup(x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
+            .Setup(x => x.MergeEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
             .Returns((PodcastBase _, IEnumerable<Episode> existing, IEnumerable<Episode> incoming) =>
                 _merge(existing.ToList(), incoming.ToList()));
         _mocker.GetMock<IPodcastFilter>()
-            .Setup(x => x.Filter(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
+            .Setup(x => x.Filter(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
             .Returns((PodcastBase _, IEnumerable<Episode> episodes, List<string> _) => _filter(episodes));
 
         _mocker.GetMock<IPodcastRepository>()
@@ -254,7 +254,7 @@ public class CatalogueParentIndexingRules
         _savedReports.Should().BeEmpty();
         _organisationPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
     }
 
@@ -599,7 +599,7 @@ public class CatalogueParentIndexingRules
         _savedReports.Should().BeEmpty();
         _organisationPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
     }
 
@@ -725,7 +725,7 @@ public class CatalogueParentIndexingRules
         var show = SeedTvShow(podcast);
         PodcastBase? transient = null;
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .Callback((PodcastBase p, IEnumerable<Episode> _, IndexingContext _) => transient = p)
             .ReturnsAsync([]);
 
@@ -750,7 +750,7 @@ public class CatalogueParentIndexingRules
         var organisation = SeedOrganisation(AutoIndexedYouTubePodcast());
         organisation.Indexing!.YouTubePlaylistQueryIsExpensive = false;
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .Callback((PodcastBase p, IEnumerable<Episode> _, IndexingContext _) => p.YouTubePlaylistQueryIsExpensive = true)
             .ReturnsAsync([]);
 
@@ -819,7 +819,7 @@ public class CatalogueParentIndexingRules
             PlaylistItemCount = 400
         };
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .Callback((PodcastBase p, IEnumerable<Episode> _, IndexingContext _) => p.YouTubeIndexingHints = hints)
             .ReturnsAsync([]);
 
@@ -849,7 +849,7 @@ public class CatalogueParentIndexingRules
         _discovered = [_fixture.CreateYouTubeCatalogueEpisode()];
         _merge = (_, incoming) => new EpisodeMergeResult([], [], [], [incoming]);
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .Callback((PodcastBase p, IEnumerable<Episode> _, IndexingContext _) =>
                 p.YouTubeIndexingHints = previous with { PlaylistItemCount = 401 })
             .ReturnsAsync(() => _discovered.ToList());
@@ -1297,7 +1297,7 @@ public class CatalogueParentIndexingRules
         _savedReports.Should().BeEmpty();
         _organisationPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         await AssertLeaseReleased(organisation.Id);
     }
@@ -1322,7 +1322,7 @@ public class CatalogueParentIndexingRules
         _savedTvEpisodes.Should().BeEmpty();
         _showPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         await AssertLeaseReleased(show.Id);
     }
@@ -1353,7 +1353,7 @@ public class CatalogueParentIndexingRules
         _savedReports.Should().BeEmpty();
         _organisationPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         await AssertLeaseReleased(organisation.Id);
     }
@@ -1493,7 +1493,7 @@ public class CatalogueParentIndexingRules
         _savedTvEpisodes.Should().BeEmpty();
         _showPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         await AssertLeaseReleased(show.Id);
     }
@@ -1530,7 +1530,7 @@ public class CatalogueParentIndexingRules
         _savedReports.Should().BeEmpty();
         _organisationPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         await AssertLeaseReleased(organisation.Id);
     }
@@ -1566,7 +1566,7 @@ public class CatalogueParentIndexingRules
         _savedReports.Should().BeEmpty();
         _organisationPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         await AssertLeaseReleased(organisation.Id);
     }
@@ -1592,7 +1592,7 @@ public class CatalogueParentIndexingRules
         _savedReports.Should().BeEmpty();
         _organisationPatches.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         await AssertLeaseReleased(organisation.Id);
     }

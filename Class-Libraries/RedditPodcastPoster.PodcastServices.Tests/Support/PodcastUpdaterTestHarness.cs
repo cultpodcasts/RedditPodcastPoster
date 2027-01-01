@@ -87,7 +87,7 @@ internal sealed class PodcastUpdaterTestHarness
 
         EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
@@ -95,7 +95,7 @@ internal sealed class PodcastUpdaterTestHarness
 
         PodcastFilter
             .Setup(x => x.Filter(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
             .Returns(new FilterResult([]));

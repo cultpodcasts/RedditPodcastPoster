@@ -47,7 +47,7 @@ public class UrlCategoriserReleasedSinceRules
         IndexingContext? capturedContext = null;
         _mocker.GetMock<IAppleUrlCategoriser>()
             .Setup(x => x.Resolve(
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 appleUrl,
                 It.IsAny<IndexingContext>()))
@@ -56,7 +56,7 @@ public class UrlCategoriserReleasedSinceRules
         _mocker.GetMock<ISpotifyUrlCategoriser>()
             .Setup(x => x.Resolve(
                 It.IsAny<PodcastServiceSearchCriteria>(),
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IndexingContext>()))
             .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
@@ -87,7 +87,7 @@ public class UrlCategoriserReleasedSinceRules
 
         _mocker.GetMock<IYouTubeUrlCategoriser>()
             .Setup(x => x.Resolve(
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IList<Episode>>(),
                 youTubeUrl,
                 It.IsAny<IndexingContext>()))
@@ -96,7 +96,7 @@ public class UrlCategoriserReleasedSinceRules
         _mocker.GetMock<ISpotifyUrlCategoriser>()
             .Setup(x => x.Resolve(
                 It.IsAny<PodcastServiceSearchCriteria>(),
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IndexingContext>()))
             .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
@@ -131,7 +131,7 @@ public class UrlCategoriserReleasedSinceRules
 
         _mocker.GetMock<IYouTubeUrlCategoriser>()
             .Setup(x => x.Resolve(
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IList<Episode>>(),
                 youTubeUrl,
                 It.IsAny<IndexingContext>()))
@@ -140,7 +140,7 @@ public class UrlCategoriserReleasedSinceRules
         _mocker.GetMock<ISpotifyUrlCategoriser>()
             .Setup(x => x.Resolve(
                 It.IsAny<PodcastServiceSearchCriteria>(),
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IndexingContext>()))
             .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
@@ -171,7 +171,7 @@ public class UrlCategoriserReleasedSinceRules
 
         _mocker.GetMock<IYouTubeUrlCategoriser>()
             .Setup(x => x.Resolve(
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IList<Episode>>(),
                 youTubeUrl,
                 It.IsAny<IndexingContext>()))
@@ -180,7 +180,7 @@ public class UrlCategoriserReleasedSinceRules
         _mocker.GetMock<IAppleUrlCategoriser>()
             .Setup(x => x.Resolve(
                 It.IsAny<PodcastServiceSearchCriteria>(),
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IndexingContext>()))
             .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
@@ -189,7 +189,7 @@ public class UrlCategoriserReleasedSinceRules
         _mocker.GetMock<ISpotifyUrlCategoriser>()
             .Setup(x => x.Resolve(
                 It.IsAny<PodcastServiceSearchCriteria>(),
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IndexingContext>()))
             .ReturnsAsync((ResolvedSpotifyItem?)null);
 
@@ -223,7 +223,7 @@ public class UrlCategoriserReleasedSinceRules
 
         _mocker.GetMock<ISpotifyUrlCategoriser>()
             .Setup(x => x.Resolve(
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 spotifyUrl,
                 It.IsAny<IndexingContext>()))
@@ -232,7 +232,7 @@ public class UrlCategoriserReleasedSinceRules
         _mocker.GetMock<IAppleUrlCategoriser>()
             .Setup(x => x.Resolve(
                 It.IsAny<PodcastServiceSearchCriteria>(),
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IndexingContext>()))
             .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
@@ -268,7 +268,7 @@ public class UrlCategoriserReleasedSinceRules
 
         _mocker.GetMock<ISpotifyUrlCategoriser>()
             .Setup(x => x.Resolve(
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 spotifyUrl,
                 It.IsAny<IndexingContext>()))
@@ -277,7 +277,7 @@ public class UrlCategoriserReleasedSinceRules
         _mocker.GetMock<IYouTubeUrlCategoriser>()
             .Setup(x => x.Resolve(
                 It.IsAny<PodcastServiceSearchCriteria>(),
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
             .Callback<PodcastServiceSearchCriteria, PodcastBase?, IList<Episode>, IndexingContext>((_, _, _, ctx) =>
@@ -287,7 +287,7 @@ public class UrlCategoriserReleasedSinceRules
         _mocker.GetMock<IAppleUrlCategoriser>()
             .Setup(x => x.Resolve(
                 It.IsAny<PodcastServiceSearchCriteria>(),
-                It.IsAny<Podcast?>(),
+                It.IsAny<PodcastBase?>(),
                 It.IsAny<IndexingContext>()))
             .ReturnsAsync((ResolvedAppleItem?)null);
 

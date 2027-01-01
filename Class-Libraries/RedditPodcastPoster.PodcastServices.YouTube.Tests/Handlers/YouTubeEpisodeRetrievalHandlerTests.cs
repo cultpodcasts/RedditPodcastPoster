@@ -56,7 +56,7 @@ public class YouTubeEpisodeRetrievalHandlerTests
             Times.Once);
         _mocker.GetMock<IYouTubeEpisodeProvider>().Verify(
             x => x.GetPlaylistEpisodes(
-                It.IsAny<Podcast>(),
+                It.IsAny<PodcastBase>(),
                 It.IsAny<YouTubePlaylistId>(),
                 It.IsAny<IndexingContext>(),
                 It.IsAny<PlaylistOrder?>(),
@@ -222,7 +222,7 @@ public class YouTubeEpisodeRetrievalHandlerTests
         result.Handled.Should().BeTrue();
         result.Episodes.Should().BeEquivalentTo(expectedEpisodes);
         _mocker.GetMock<IYouTubeEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IndexingContext>(), It.IsAny<IEnumerable<string>>()),
+            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IndexingContext>(), It.IsAny<IEnumerable<string>>()),
             Times.Never);
     }
 
