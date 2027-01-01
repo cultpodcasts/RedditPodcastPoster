@@ -351,6 +351,28 @@ public class StagedSubmissionsCommandAuthTests
             s => s.Discard(id, "no longer relevant", new StagedSubmissionActor(Curator, true), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory(DisplayName =
+        "A discard body with no reason or an empty one gets an empty 202 and is passed on to the service (#2332).")]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task discard_without_a_reason_is_accepted(string? reason)
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        SetupDiscard(DiscardOutcome.Discarded);
+        var sut = Build(enabled: true, scopes: ["curate"], subject: Curator, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+
+        // Act
+        var result = await sut.Discard(req.Object, id, Reason(reason), req.Object.FunctionContext,
+            CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.Discard(id, reason, new StagedSubmissionActor(Curator, true), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact(DisplayName =
         "A submitter discards their own staged item with a reason and gets an empty 202, so they can withdraw it.")]
     public async Task submitter_discards_their_own_item()
@@ -415,8 +437,7 @@ public class StagedSubmissionsCommandAuthTests
     }
 
     [Theory(DisplayName =
-        "A discard outcome maps to its HTTP status: reason required 400, already finished 409, changed 412, not found 404.")]
-    [InlineData(DiscardOutcome.ReasonRequired, HttpStatusCode.BadRequest)]
+        "A discard outcome maps to its HTTP status: already finished 409, changed 412, not found 404.")]
     [InlineData(DiscardOutcome.AlreadyFinished, HttpStatusCode.Conflict)]
     [InlineData(DiscardOutcome.Conflict, HttpStatusCode.PreconditionFailed)]
     [InlineData(DiscardOutcome.NotFound, HttpStatusCode.NotFound)]
@@ -504,7 +525,7 @@ public class StagedSubmissionsCommandAuthTests
         }
     };
 
-    private static StagedSubmissionDiscardRequest Reason(string reason) => new() { Reason = reason };
+    private static StagedSubmissionDiscardRequest Reason(string? reason) => new() { Reason = reason };
 
     private void VerifyNoCommit()
     {
@@ -530,7 +551,7 @@ public class StagedSubmissionsCommandAuthTests
 
     private void SetupDiscard(DiscardOutcome outcome) =>
         _mocker.GetMock<IStagedSubmissionService>()
-            .Setup(s => s.Discard(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<StagedSubmissionActor>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.Discard(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<StagedSubmissionActor>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(outcome);
 
     private static StagedSubmission StagedFor(string subject) => new()

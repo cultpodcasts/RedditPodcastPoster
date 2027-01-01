@@ -735,7 +735,7 @@ public class StagedSubmissionsController(
         var actor = new StagedSubmissionActor(
             ctx.Subject, IsCurator(ctx) && !ctx.HasScope(SupervisedCuratorScope), IsSupervisor(ctx), IsAdmin(ctx));
         var outcome = await stagedSubmissionService.Discard(
-            stagedSubmissionId, body?.Reason ?? string.Empty, actor, ct);
+            stagedSubmissionId, body?.Reason, actor, ct);
         return outcome switch
         {
             DiscardOutcome.Discarded => ctx.Accepted(),
@@ -744,8 +744,6 @@ public class StagedSubmissionsController(
                 new { Message = "This item is discarded by one of the submitter's supervisors, or an admin." }, ct),
             DiscardOutcome.AlreadyFinished => await ctx.Conflict(
                 new { Message = "The staged submission is already committed or discarded." }, ct),
-            DiscardOutcome.ReasonRequired => await ctx.BadRequest(
-                new { Message = "A discard needs a non-blank reason." }, ct),
             DiscardOutcome.Conflict => await ctx.Json(HttpStatusCode.PreconditionFailed,
                 new { Message = "The item changed while it was being discarded; read it again." }, ct),
             _ => ctx.InternalError()
