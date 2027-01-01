@@ -80,7 +80,11 @@ public class EpisodeFactory(
             Description = description
         };
         CatalogueCreated.Stamp(newEpisode);
-        if (categorisedItem.ResolvedSpotifyItem != null)
+        // #1637 / #2337: never stamp a catalogue id another episode on this podcast already holds.
+        // Match should have enriched that holder; if it did not, create the episode without that service.
+        if (categorisedItem.ResolvedSpotifyItem is { } resolvedSpotify &&
+            !IsHeldBySibling(categorisedItem, ServiceKeys.Spotify, resolvedSpotify.EpisodeId,
+                existing => EpisodeServicePresence.SpotifyEpisodeId(existing) == resolvedSpotify.EpisodeId, title))
         {
             EpisodeServicePresence.SetSpotifyIdentity(newEpisode, categorisedItem.ResolvedSpotifyItem.EpisodeId);
             EpisodeServicePresence.Upsert(
@@ -90,7 +94,9 @@ public class EpisodeFactory(
                 categorisedItem.ResolvedSpotifyItem.Image);
         }
 
-        if (categorisedItem.ResolvedAppleItem != null)
+        if (categorisedItem.ResolvedAppleItem is { } resolvedApple &&
+            !IsHeldBySibling(categorisedItem, ServiceKeys.Apple, resolvedApple.EpisodeId?.ToString(),
+                existing => resolvedApple.EpisodeId is { } appleId && EpisodeServicePresence.AppleEpisodeId(existing) == appleId, title))
         {
             EpisodeServicePresence.SetAppleIdentity(newEpisode, categorisedItem.ResolvedAppleItem.EpisodeId);
             EpisodeServicePresence.Upsert(
@@ -103,20 +109,8 @@ public class EpisodeFactory(
         if (categorisedItem.ResolvedYouTubeItem != null)
         {
             var youTubeId = categorisedItem.ResolvedYouTubeItem.EpisodeId;
-            // #1637: never stamp a YouTube id another episode on this podcast already holds.
-            // Match should have enriched that holder; if it did not, create Spotify/Apple-only.
-            var heldBySibling = categorisedItem.MatchingPodcastEpisodes?.Any(existing =>
-                string.Equals(
-                    EpisodeServicePresence.YouTubeEpisodeId(existing),
-                    youTubeId,
-                    StringComparison.Ordinal)) == true;
-            if (heldBySibling)
-            {
-                logger.LogWarning(
-                    "Skipping YouTube id '{YouTubeId}' on new episode '{EpisodeTitle}': another episode on podcast '{PodcastName}' already holds it.",
-                    youTubeId, title, categorisedItem.MatchingPodcast?.Name ?? "(none)");
-            }
-            else
+            if (!IsHeldBySibling(categorisedItem, ServiceKeys.YouTube, youTubeId,
+                    existing => EpisodeServicePresence.YouTubeEpisodeId(existing) == youTubeId, title))
             {
                 EpisodeServicePresence.SetYouTubeIdentity(newEpisode, youTubeId);
                 EpisodeServicePresence.Upsert(
@@ -171,6 +165,24 @@ public class EpisodeFactory(
             categorisedItem.ResolvedSpotifyItem?.EpisodeId, categorisedItem.ResolvedAppleItem?.EpisodeId,
             categorisedItem.ResolvedYouTubeItem?.EpisodeId, newEpisode.Id);
         return newEpisode;
+    }
+
+    private bool IsHeldBySibling(
+        CategorisedItem categorisedItem,
+        string serviceKey,
+        string? serviceId,
+        Func<Episode, bool> holds,
+        string episodeTitle)
+    {
+        if (categorisedItem.MatchingPodcastEpisodes?.Any(holds) != true)
+        {
+            return false;
+        }
+
+        logger.LogWarning(
+            "Skipping '{Service}' id '{ServiceId}' on new episode '{EpisodeTitle}': another episode on podcast '{PodcastName}' already holds it.",
+            serviceKey, serviceId, episodeTitle, categorisedItem.MatchingPodcast?.Name ?? "(none)");
+        return true;
     }
 
     private bool IsShorterThanPostingMinimum(CategorisedItem categorisedItem, TimeSpan length)

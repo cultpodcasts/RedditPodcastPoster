@@ -75,4 +75,42 @@ public class EpisodeFactoryYouTubeUniquenessRules
         EpisodeServicePresence.YouTubeEpisodeId(created).Should().BeNullOrEmpty();
         EpisodeServicePresence.HasUrl(created, ServiceKeys.YouTube).Should().BeFalse();
     }
+
+    [Fact(DisplayName =
+        "When CreateEpisode would stamp a Spotify or Apple id already held by a sibling on the same podcast, " +
+        "the new episode keeps YouTube only, because two catalogue rows must not share one catalogue id (#2337).")]
+    public void create_episode_skips_spotify_and_apple_ids_held_by_sibling()
+    {
+        // Arrange
+        var length = _fixture.CreateDuration();
+        var sibling = _fixture.CreateStoredEpisodeWithSpotifyOnly(
+            _podcast, DomainTestFixture.UtcToday, length, _fixture.CreateTitle());
+        var appleId = _fixture.CreateAppleId();
+        EpisodeServicePresence.SetAppleIdentity(sibling, appleId);
+        var spotifyId = EpisodeServicePresence.SpotifyEpisodeId(sibling)!;
+        var youTubeId = _fixture.CreateYouTubeId();
+        var spotify = new CategorisedSpotifyItem(
+            _fixture.CreateSpotifyId(), spotifyId, _podcast.Name, string.Empty, string.Empty,
+            _fixture.CreateTitle(), string.Empty, DomainTestFixture.UtcToday, length,
+            _fixture.DefaultSpotifyUrl(spotifyId), false, null);
+        var apple = new CategorisedAppleItem(
+            _fixture.CreateAppleId(), appleId, _podcast.Name, string.Empty, string.Empty, _fixture.CreateTitle(),
+            string.Empty, DomainTestFixture.UtcToday, length, _fixture.DefaultAppleUrl(appleId), false, null);
+        var youTube = new CategorisedYouTubeItem(
+            _fixture.CreateYouTubeChannelId(), youTubeId, _podcast.Name, string.Empty, string.Empty,
+            _fixture.CreateTitle(), string.Empty, DomainTestFixture.UtcToday, length,
+            _fixture.DefaultYouTubeUrl(youTubeId), false, null, null);
+        var item = new CategorisedItem(
+            _podcast, [sibling], null, spotify, apple, youTube, null, Service.YouTube);
+
+        // Act
+        var created = Sut.CreateEpisode(item);
+
+        // Assert
+        EpisodeServicePresence.YouTubeEpisodeId(created).Should().Be(youTubeId);
+        EpisodeServicePresence.SpotifyEpisodeId(created).Should().BeNullOrEmpty();
+        EpisodeServicePresence.HasUrl(created, ServiceKeys.Spotify).Should().BeFalse();
+        EpisodeServicePresence.AppleEpisodeId(created).Should().BeNull();
+        EpisodeServicePresence.HasUrl(created, ServiceKeys.Apple).Should().BeFalse();
+    }
 }

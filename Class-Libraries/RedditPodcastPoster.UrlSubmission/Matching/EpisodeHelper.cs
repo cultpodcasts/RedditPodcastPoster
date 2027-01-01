@@ -29,6 +29,12 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
     /// <summary>Proportional duration band for a YouTube↔audio pair, as a fraction of the longer length.</summary>
     public const double CrossPlatformDurationToleranceFraction = 0.03;
 
+    /// <summary>
+    /// Duration bound for a match made on secondary Spotify/Apple ids with no title evidence (#2337). A few seconds, so a
+    /// same-day sibling of similar length is not joined (#1445).
+    /// </summary>
+    public static readonly TimeSpan SecondaryIdOnlyDurationTolerance = TimeSpan.FromSeconds(5);
+
     /// <summary>Greater of <see cref="CrossPlatformDurationToleranceFloor"/> and 3% of the longer length.</summary>
     public static TimeSpan CrossPlatformDurationTolerance(TimeSpan left, TimeSpan right)
     {
@@ -111,6 +117,15 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
                 IsYouTubeAudioPair(episode, authority.Service) &&
                 !EpisodeTitlePartMarkers.Conflict(authority.Title, NormaliseTitle(episode.Title)) &&
                 ReleaseAndDurationAgree(episode, authority, categorisedItem.MatchingPodcast))
+            {
+                return true;
+            }
+
+            // #2337: the mirror of #1637. A YouTube submit resolved the Spotify/Apple id of a stored audio episode
+            // whose title differs (the upload was retitled).
+            if ((matchingSpotify || matchingApple) &&
+                authority is { Service: Service.YouTube } &&
+                IsRetitledYouTubeUploadOfStoredAudio(episode, authority, categorisedItem.MatchingPodcast))
             {
                 return true;
             }
@@ -326,6 +341,23 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
 
         return RepublishedAudioMatch.IsSameEpisode(
             episodeTitle, episode.Length, authority.Title, authority.Duration, podcast?.Name);
+    }
+
+    /// <summary>
+    /// #2337: a YouTube submit against stored audio without YouTube, reached only through a matching Spotify or Apple
+    /// id. There is no title evidence, so release and duration must agree, the lengths must be within
+    /// <see cref="SecondaryIdOnlyDurationTolerance"/>, and neither part nor episode numbers may conflict.
+    /// </summary>
+    private static bool IsRetitledYouTubeUploadOfStoredAudio(Episode episode, ResolvedAuthority authority,
+        Podcast? podcast)
+    {
+        var episodeTitle = NormaliseTitle(episode.Title);
+        var regex = EpisodeMatchRegexes.TryCreate(podcast?.EpisodeMatchRegex);
+        return IsYouTubeAudioPair(episode, authority.Service) &&
+               !EpisodeTitlePartMarkers.Conflict(authority.Title, episodeTitle) &&
+               EpisodeNumbers.Compare(authority.Title, episodeTitle, regex) != EpisodeNumberVerdict.Different &&
+               ReleaseAndDurationAgree(episode, authority, podcast) &&
+               (authority.Duration - episode.Length).Duration() <= SecondaryIdOnlyDurationTolerance;
     }
 
     /// <summary>

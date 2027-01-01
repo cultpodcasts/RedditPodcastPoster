@@ -465,6 +465,103 @@ public class SubmitYouTubeAudioEpisodeMatchRules
         result.Should().BeFalse();
     }
 
+    // #2337 prod pair: the audio title and the retitled YouTube upload. Kept verbatim so the fuzzy score below the
+    // cross-platform bar stays the regression signal.
+    private const string InterviewSpotifyTitle =
+        "Andrew Lownie: Why Andrew May Never Have His Day in Court | New Year's Eve Special";
+
+    private const string InterviewYouTubeTitle =
+        "Royal Secrets: Andrew in Court Would Be \"the End of the Monarchy\" | Andrew Lownie";
+
+    private static readonly TimeSpan InterviewAudioLength = TimeSpan.FromSeconds(2875.742);
+    private static readonly TimeSpan InterviewVideoLength = TimeSpan.FromSeconds(2876);
+    private static readonly TimeSpan InterviewVideoLag = TimeSpan.FromSeconds(12);
+
+    [Fact(DisplayName =
+        "When a YouTube URL is submitted and the lookup returns the Spotify and Apple ids already on a stored " +
+        "audio episode with a different title, the same release day and a duration within seconds, it matches, " +
+        "because two catalogue ids and the length identify the recording (#2337).")]
+    public void youtube_submit_matches_retitled_audio_episode_by_secondary_ids()
+    {
+        // Arrange
+        var (stored, item) = RetitledYouTubeSubmit(InterviewSpotifyTitle, InterviewYouTubeTitle, InterviewVideoLength);
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        FuzzyMatcher.Score(InterviewYouTubeTitle, InterviewSpotifyTitle)
+            .Should().BeLessThan(EpisodeHelper.MinCrossPlatformFuzzyTitleMatch);
+        result.Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "When the secondary ids match a retitled stored audio episode but the titles carry conflicting part " +
+        "numbers, it does not match, because different parts are different episodes (#2337).")]
+    public void youtube_submit_does_not_match_conflicting_parts_by_secondary_ids()
+    {
+        // Arrange
+        var (stored, item) = RetitledYouTubeSubmit(
+            InterviewSpotifyTitle + " (Part 1)", InterviewYouTubeTitle + " (Part 2)", InterviewVideoLength);
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        result.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When the secondary ids match a retitled stored audio episode but the durations differ by more than a few " +
+        "seconds, it does not match, because without title evidence only a near-identical length will do (#2337).")]
+    public void youtube_submit_does_not_match_by_secondary_ids_outside_the_tight_duration_bound()
+    {
+        // Arrange
+        var (stored, item) = RetitledYouTubeSubmit(
+            InterviewSpotifyTitle, InterviewYouTubeTitle,
+            InterviewAudioLength + EpisodeHelper.SecondaryIdOnlyDurationTolerance + TimeSpan.FromSeconds(1));
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        result.Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
+        "When the secondary ids match a stored audio episode that already holds a different YouTube id, it does " +
+        "not match, because a stored YouTube identity is not overwritten on submit (#2337).")]
+    public void youtube_submit_does_not_match_episode_with_another_youtube_id()
+    {
+        // Arrange
+        var (stored, item) = RetitledYouTubeSubmit(InterviewSpotifyTitle, InterviewYouTubeTitle, InterviewVideoLength);
+        EpisodeServicePresence.SetYouTubeIdentity(stored, _fixture.CreateYouTubeId());
+
+        // Act
+        var result = Sut.IsMatchingEpisode(stored, item);
+
+        // Assert
+        result.Should().BeFalse();
+    }
+
+    private (Episode Stored, CategorisedItem Item) RetitledYouTubeSubmit(
+        string audioTitle, string videoTitle, TimeSpan videoLength)
+    {
+        var stored = _fixture.CreateStoredEpisodeWithSpotifyOnly(
+            _podcast, _audioRelease, InterviewAudioLength, audioTitle);
+        var appleId = _fixture.CreateAppleId();
+        EpisodeServicePresence.SetAppleIdentity(stored, appleId);
+        var spotifyId = EpisodeServicePresence.SpotifyEpisodeId(stored)!;
+        var spotify = new CategorisedSpotifyItem(
+            _fixture.CreateSpotifyId(), spotifyId, _podcast.Name, string.Empty, string.Empty, audioTitle,
+            string.Empty, _audioRelease, InterviewAudioLength, _fixture.DefaultSpotifyUrl(spotifyId), false, null);
+        var youTube = YouTubeItem(
+            _fixture.CreateYouTubeId(), videoTitle, _audioRelease.Add(InterviewVideoLag), videoLength);
+        var item = new CategorisedItem(
+            _podcast, [stored], null, spotify, AppleItem(appleId), youTube, null, Service.YouTube);
+        return (stored, item);
+    }
+
     private Episode StoredYouTubeEpisode(DateTime release, TimeSpan length) =>
         _fixture.CreateStoredEpisodeWithYouTubeOnly(_podcast, release, length, YouTubeTitle);
 
