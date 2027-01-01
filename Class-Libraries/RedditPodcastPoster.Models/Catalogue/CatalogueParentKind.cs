@@ -4,7 +4,9 @@ namespace RedditPodcastPoster.Models.Catalogue;
 
 /// <summary>
 /// Curator transfer / submit target of a catalogue parent. Film is not a parent and is not a member.
-/// JSON names match the enum identifiers (<c>TvShow</c>, <c>NewsOrganisation</c>, <c>NewsShow</c>).
+/// JSON names match the enum identifiers (<c>TvShow</c>, <c>NewsOrganisation</c>, <c>NewsShow</c>, <c>NewsPodcast</c>).
+/// <c>NewsPodcast</c> (ADR 0008) is declared for the transfer write path; no submit, routing or transfer request
+/// accepts it yet.
 /// Integer JSON values are rejected (<c>allowIntegerValues: false</c>).
 /// Note: a Podcast kind-transfer target is only <c>TvShow</c> or <c>NewsOrganisation</c>
 /// (<c>PodcastKindTransferEnqueueService</c>); <c>NewsShow</c> is a submit/routing target and the
@@ -16,7 +18,8 @@ public enum CatalogueParentKind
 {
     TvShow,
     NewsOrganisation,
-    NewsShow
+    NewsShow,
+    NewsPodcast
 }
 
 /// <summary>
