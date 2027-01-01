@@ -193,7 +193,7 @@ public sealed class StagedSubmissionPromotePreviewParent
     public string? Name { get; init; }
 }
 
-/// <summary>Body of POST StagedSubmissions/{id}/discard (proposal §4.2). The reason is required.</summary>
+/// <summary>Body of POST StagedSubmissions/{id}/discard (proposal §4.2). The reason is optional.</summary>
 public sealed class StagedSubmissionDiscardRequest
 {
     [JsonPropertyName("reason")]

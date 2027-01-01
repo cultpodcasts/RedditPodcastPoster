@@ -14,7 +14,7 @@ Platform links (Spotify, Apple, YouTube) with an unrecognised owner needed a cur
 Option A: hold a submit in a dedicated `StagedSubmissions` Cosmos container until a curator confirms **Add**; nothing is written to the catalogue until then.
 
 1. **Container and lifecycle.** One document per submit (partition `/id`). States Staged, AwaitingSupervisorReview, Committing, Committed, Discarded. Close keeps an item pending for **14 days** from its last write;
-   discard is explicit and needs a reason; finished items are kept 7 days. Expiry is Cosmos per-item `ttl` set by the repository from the state.
+   discard is explicit and its reason is optional (amended 1 Jan 2027, #2332; a return still needs one); finished items are kept 7 days. Expiry is Cosmos per-item `ttl` set by the repository from the state.
 2. **Claims.** `StagedSubmissionClaims` holds a 120-second lease per normalised URL so concurrent submits of one link stage once (#1698). It is kept out of backups, DatabasePublisher and search.
 3. **Roles.** A SupervisedCurator's Add creates a supervisor review (AwaitingSupervisorReview) rather than committing; a supervisor (`supervise` or `admin`) approves or returns it.
 4. **Commit.** ETag-guarded (`If-Match`), with a `Committing` lease and pre-allocated ids (`StagedSubmissionPlanIds`) so a retry of a committed item writes nothing new (`AlreadyCommitted`). Every stored URL is attached with one outcome per URL (#1686).
