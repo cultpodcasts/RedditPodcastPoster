@@ -105,6 +105,12 @@ window can hold, so `LateYouTubeUploadMatch` accepts the pair on a shared `Episo
 still guards it, and it only runs for a YouTube video enriching stored audio: Spotify/Apple lookups, the catalogue
 matcher and the enrichers are unchanged. Rule, guards, audit and limits: [docs/late-youtube-upload-matching.md](../../docs/late-youtube-upload-matching.md).
 
+## Two clues for any late upload (#2298)
+
+The index merge also joins an upload published long after its episode, in either direction, when two of length, episode
+number, title and description opening agree (`LatePublicationCorpus`). It is not used by these lookups or by URL submit.
+Rule and limits: [docs/late-youtube-upload-matching.md](../../docs/late-youtube-upload-matching.md#two-clues-for-any-late-upload-2298).
+
 ## How to adjust it
 
 | Change | Where | Test to add first |

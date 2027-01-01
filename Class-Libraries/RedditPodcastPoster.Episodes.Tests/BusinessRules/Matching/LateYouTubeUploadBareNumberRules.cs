@@ -80,6 +80,8 @@ public class LateYouTubeUploadBareNumberRules
         // Arrange
         var podcast = Podcast();
         var stored = StoredAudio(podcast, audioTitle);
+        // Outside the ten seconds that would make the shared number a second clue (#2298).
+        stored.Length += TimeSpan.FromMinutes(1);
 
         // Act
         var result = _merger.MergeEpisodes(

@@ -20,6 +20,8 @@ namespace RedditPodcastPoster.PodcastServices.Merging;
 /// A republished-audio match (#1889) counts only when no stored episode matches by another rule.
 /// Audio a usual release interval or more after a video-only episode is not that episode (#2107,
 /// <see cref="UsualReleaseInterval"/>).
+/// An upload that would otherwise be added is joined to a stored episode when two late-publication clues agree
+/// (#2298, <see cref="LatePublicationCorpus"/>). That step is the index merge only, not <see cref="FindMatch"/>.
 /// </summary>
 public class EpisodeMerger(
     IEpisodePlatformMatcher platformMatcher,
@@ -30,7 +32,32 @@ public class EpisodeMerger(
     public EpisodeMergeResult MergeEpisodes(
         Podcast podcast,
         IEnumerable<Episode> existingEpisodes,
+        IEnumerable<Episode> episodesToMerge) =>
+        MergeEpisodes(podcast, existingEpisodes, episodesToMerge, []);
+
+    public IReadOnlyList<Episode> FindLatePublicationSuspects(
+        Podcast podcast,
+        IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge)
+    {
+        if (podcast.CatalogueParentSameTitleMatching)
+        {
+            return [];
+        }
+
+        // A merge only takes candidates away, so no episode can join later that has no clue now.
+        var corpus = new LatePublicationCorpus(podcast.Name, existingEpisodes);
+        var episodeMatchRegex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
+        return episodesToMerge
+            .Where(x => corpus.Decide(x, episodeMatchRegex).Outcome != LatePublicationOutcome.New)
+            .ToList();
+    }
+
+    public EpisodeMergeResult MergeEpisodes(
+        Podcast podcast,
+        IEnumerable<Episode> existingEpisodes,
+        IEnumerable<Episode> episodesToMerge,
+        IReadOnlyCollection<Episode> notToJoinLate)
     {
         var episodeMatchRegex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
 
@@ -42,6 +69,10 @@ public class EpisodeMerger(
         var episodesToSave = new List<Episode>();
         // Taken before anything is added, so this batch does not change what counts as usual.
         var usualIntervalDays = UsualReleaseInterval.Days(existingList);
+        // #2298: read before anything is added, for the same reason. Not for TV shows and news organisations: only
+        // podcasts were measured, and their pass holds a release window, not the whole show.
+        var storedAtStart = existingList.ToList();
+        var lateCorpus = new Lazy<LatePublicationCorpus>(() => new LatePublicationCorpus(podcast.Name, storedAtStart));
 
         foreach (var episodeToMerge in episodesToMerge)
         {
@@ -52,6 +83,13 @@ public class EpisodeMerger(
                 failedEpisodes.Add(ambiguity.Candidates);
                 failedMerges.Add(ToFailedMerge(episodeToMerge, ambiguity.Candidates, ambiguity.Decision));
                 continue;
+            }
+
+            if (existingEpisode == null && !podcast.CatalogueParentSameTitleMatching &&
+                !notToJoinLate.Contains(episodeToMerge, ReferenceEqualityComparer.Instance))
+            {
+                existingEpisode = JoinLatePublication(
+                    podcast, episodeToMerge, lateCorpus.Value, episodeMatchRegex);
             }
 
             if (existingEpisode == null)
@@ -183,6 +221,60 @@ public class EpisodeMerger(
 
         return (existingEpisode, null);
     }
+
+    /// <summary>
+    /// The stored episode <paramref name="incoming"/> is a late publication of, or null when it is to be added. A
+    /// suspicion (<see cref="LatePublicationOutcome.HoldForPerson"/>) is only logged and added until RPP#2308.
+    /// </summary>
+    private Episode? JoinLatePublication(
+        Podcast podcast,
+        Episode incoming,
+        LatePublicationCorpus corpus,
+        Regex? episodeMatchRegex)
+    {
+        var decision = corpus.Decide(incoming, episodeMatchRegex);
+        if (decision.Outcome == LatePublicationOutcome.HoldForPerson)
+        {
+            logger.LogInformation(
+                "Episode merge suspects a late publication: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' added as a new episode; candidates: {Candidates}.",
+                podcast.Name,
+                podcast.Id,
+                incoming.Title,
+                FormatClues(decision.Candidates));
+        }
+
+        if (decision.Target is not { } target)
+        {
+            return null;
+        }
+
+        // #1889 / #2107 still hold: a week whose video has not arrived does not attach to an earlier video.
+        var sinceTarget = incoming.ReleaseUtc - target.ReleaseUtc;
+        if (UsualReleaseInterval.IsAudioForStoredVideoOnly(target, incoming) &&
+            sinceTarget > TimeSpan.Zero && sinceTarget <= RepublishedAudioMatch.MinReleaseGap)
+        {
+            logger.LogInformation(
+                "Episode merge suspects a late publication: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' added as a new episode, too soon after the video-only episode to join; candidates: {Candidates}.",
+                podcast.Name,
+                podcast.Id,
+                incoming.Title,
+                FormatClues(decision.Candidates));
+            return null;
+        }
+
+        logger.LogInformation(
+            "Episode merge joined a late publication: podcast '{PodcastName}' ({PodcastId}) incoming '{IncomingTitle}' merged into '{TargetTitle}' ({TargetId}); clues: {Candidates}.",
+            podcast.Name,
+            podcast.Id,
+            incoming.Title,
+            target.Title,
+            target.Id,
+            FormatClues(decision.Candidates));
+        return target;
+    }
+
+    private static string FormatClues(IEnumerable<LatePublicationCandidate> candidates) =>
+        string.Join("; ", candidates.Select(c => $"'{c.Episode.Title}' ({c.Episode.Id})={c.Clues}"));
 
     private sealed record Ambiguity(List<Episode> Candidates, EpisodeMergeTieBreakDecision Decision);
 

@@ -115,8 +115,8 @@ public class LateYouTubeUploadEpisodeNumberRules
     }
 
     [Fact(DisplayName =
-        "A late YouTube upload with the same Episode N but a different title stem is added as a new episode, " +
-        "because the number alone does not identify an episode (another season reuses it).")]
+        "A late YouTube upload with the same Episode N but a different title stem and length is added as a new " +
+        "episode, because the number alone does not identify an episode (another season reuses it).")]
     public void Late_youtube_upload_with_the_same_number_and_a_different_stem_is_not_merged()
     {
         // Arrange
@@ -124,7 +124,7 @@ public class LateYouTubeUploadEpisodeNumberRules
         var stored = StoredAudio(podcast, AudioTitle, AudioLength);
         var discovered = IncomingYouTube(
             _fixture.CreateYouTubeId(), "The Cult on the Cape | Episode 44 - Gardening Basics Revisited",
-            YouTubeLength);
+            YouTubeLength + TimeSpan.FromMinutes(1));
 
         // Act
         var result = _merger.MergeEpisodes(podcast, [stored], [discovered]);
@@ -215,14 +215,15 @@ public class LateYouTubeUploadEpisodeNumberRules
     }
 
     [Fact(DisplayName =
-        "A YouTube upload with no Episode N marker is not matched by the late-upload rule, " +
-        "because only a shared episode number makes a long release gap acceptable.")]
+        "A YouTube upload with no Episode N marker and only the same title is added as a new episode, " +
+        "because one clue does not make a long release gap acceptable.")]
     public void Late_youtube_upload_without_an_episode_marker_is_not_merged()
     {
         // Arrange
         var podcast = Podcast();
         var stored = StoredAudio(podcast, "Stories from the Stand", AudioLength);
-        var discovered = IncomingYouTube(_fixture.CreateYouTubeId(), "Stories from the Stand", YouTubeLength);
+        var discovered = IncomingYouTube(
+            _fixture.CreateYouTubeId(), "Stories from the Stand", YouTubeLength + TimeSpan.FromMinutes(1));
 
         // Act
         var result = _merger.MergeEpisodes(podcast, [stored], [discovered]);
