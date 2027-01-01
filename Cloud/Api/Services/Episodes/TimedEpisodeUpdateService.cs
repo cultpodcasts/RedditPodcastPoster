@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using Api.Models;
 using Microsoft.Extensions.Logging;
+using Episode = RedditPodcastPoster.Models.Episodes.Episode;
+using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 
 namespace Api.Services.Episodes;
 
@@ -14,6 +16,14 @@ public sealed class TimedEpisodeUpdateService(
 {
     // Flip to true to wrap IEpisodeUpdateService with this decorator and emit EpisodeUpdateTiming.
     public const bool EnableDiagnosticTiming = false;
+
+    public Task<EpisodeUpdateResult> UpdateIfAsync(
+        Podcast podcast,
+        Guid episodeId,
+        EpisodeChangeRequest request,
+        Func<Episode, bool> condition,
+        CancellationToken cancellationToken) =>
+        inner.UpdateIfAsync(podcast, episodeId, request, condition, cancellationToken);
 
     public async Task<EpisodeUpdateResult> UpdateAsync(
         EpisodeChangeRequestWrapper episodeChangeRequestWrapper,

@@ -37,6 +37,8 @@ using Api.Services.Episodes;
 using Api.Services.Films;
 using Api.Services.Homepage;
 using Api.Services.People;
+using Api.Handlers.Proposals;
+using Api.Services.Proposals;
 using Api.Services.Podcasts;
 using Api.Services.Public;
 using Api.Services.PushSubscriptions;
@@ -57,6 +59,13 @@ namespace Api.Extensions;
 /// </summary>
 public static class ApiAreaServiceCollectionExtensions
 {
+    /// <summary>Applying approved edit proposals (cultpodcasts/Api#603).</summary>
+    public static IServiceCollection AddApiProposals(this IServiceCollection services)
+    {
+        services.AddHttpClient<IProposalReader, ProposalReader>(client => client.Timeout = TimeSpan.FromSeconds(10));
+        return services.AddScoped<IPostProposalApplyHandler, PostProposalApplyHandler>();
+    }
+
     public static IServiceCollection AddApiEpisodes(this IServiceCollection services) =>
         services
             .AddCatalogueEditing()
