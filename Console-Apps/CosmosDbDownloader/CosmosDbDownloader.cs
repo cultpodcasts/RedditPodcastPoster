@@ -28,6 +28,7 @@ public class CosmosDbDownloader(
     ITvShowEpisodeRepository tvShowEpisodeRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     INewsShowRepository newsShowRepository,
+    INewsPodcastRepository newsPodcastRepository,
     INewsReportRepository newsReportRepository,
     IStagedSubmissionRepository stagedSubmissionRepository,
     IDiscoverySubmissionsRepository discoverySubmissionsRepository,
@@ -143,6 +144,11 @@ public class CosmosDbDownloader(
                     downloads.Add(DownloadNewsShows(ctx.AddTask("NewsShows")));
                 }
 
+                if (selection.NewsPodcasts)
+                {
+                    downloads.Add(DownloadNewsPodcasts(ctx.AddTask("NewsPodcasts")));
+                }
+
                 if (selection.NewsReports)
                 {
                     downloads.Add(DownloadNewsReports(ctx.AddTask("NewsReports")));
@@ -253,6 +259,15 @@ public class CosmosDbDownloader(
                 newsShowRepository.GetAll().Select(n => n.FileKey),
                 "NewsShows",
                 ctx.AddTask("File-key check: NewsShows", maxValue: 1)));
+        }
+
+        if (selection.NewsPodcasts &&
+            await OptionalContainer.CountOrNullWhenMissing(newsPodcastRepository.Count) is not null)
+        {
+            checks.Add(ValidateFileKeys(
+                newsPodcastRepository.GetAll().Select(n => n.FileKey),
+                "NewsPodcasts",
+                ctx.AddTask("File-key check: NewsPodcasts", maxValue: 1)));
         }
 
         if (checks.Count > 0)
@@ -424,6 +439,24 @@ public class CosmosDbDownloader(
 
     private Task DownloadNewsShows(ProgressTask progress) =>
         DownloadFileKeyed(progress, newsShowRepository, "newsshow", show => show.FileKey);
+
+    /// <summary>
+    /// News podcasts (ADR 0008), named by file key. The container is created by IaC after this code can ship, so a
+    /// missing container is skipped with a warning.
+    /// </summary>
+    private async Task DownloadNewsPodcasts(ProgressTask progress)
+    {
+        if (await OptionalContainer.CountOrNullWhenMissing(newsPodcastRepository.Count) is null)
+        {
+            AnsiConsole.MarkupLine(
+                "[yellow]NewsPodcasts container not found; skipped (it is created by the infrastructure deploy).[/]");
+            progress.Increment(1);
+            progress.StopTask();
+            return;
+        }
+
+        await DownloadFileKeyed(progress, newsPodcastRepository, "newspodcast", podcast => podcast.FileKey);
+    }
 
     private Task DownloadTvShowEpisodes(ProgressTask progress) =>
         DownloadFileKeyed(progress, tvShowEpisodeRepository, "tvshowepisode", episode => episode.Id.ToString());

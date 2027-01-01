@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Configuration.Extensions;
 using RedditPodcastPoster.DependencyInjection;
+using RedditPodcastPoster.Models.News;
+using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Subjects;
 using RedditPodcastPoster.Persistence.Abstractions.Factories;
 using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
@@ -56,8 +58,31 @@ public static class ServiceCollectionExtensions
                     return new PodcastRepository(
                         containerFactory.CreatePodcastsContainer(),
                         logger,
-                        s.GetRequiredService<IFileKeyClaimStore>());
+                        s.GetRequiredService<IFileKeyClaimStore>(),
+                        containerFactory.CreateNewsPodcastsContainer(),
+                        s.GetRequiredService<IParentKindTransferLockStore>(),
+                        s.GetRequiredService<IParentKindTransferJobStore>());
                 })
+                .AddSingleton<IParentKindTransferWriter<Podcast>>(s =>
+                    s.GetRequiredService<IPodcastRepository>() as IParentKindTransferWriter<Podcast>
+                    ?? throw new InvalidOperationException(
+                        $"{nameof(IPodcastRepository)} is not a transfer writer."))
+                .AddSingleton<INewsPodcastRepository>(s =>
+                {
+                    var containerFactory = s.GetRequiredService<ICosmosDbContainerFactory>();
+                    var logger = s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<NewsPodcastRepository>>();
+                    return new NewsPodcastRepository(
+                        containerFactory.CreateNewsPodcastsContainer(),
+                        logger,
+                        s.GetRequiredService<IFileKeyClaimStore>(),
+                        containerFactory.CreatePodcastsContainer(),
+                        s.GetRequiredService<IParentKindTransferLockStore>(),
+                        s.GetRequiredService<IParentKindTransferJobStore>());
+                })
+                .AddSingleton<IParentKindTransferWriter<NewsPodcast>>(s =>
+                    s.GetRequiredService<INewsPodcastRepository>() as IParentKindTransferWriter<NewsPodcast>
+                    ?? throw new InvalidOperationException(
+                        $"{nameof(INewsPodcastRepository)} is not a transfer writer."))
                 .AddSingleton<ILookupRepository>(s =>
                 {
                     var containerFactory = s.GetRequiredService<ICosmosDbContainerFactory>();
