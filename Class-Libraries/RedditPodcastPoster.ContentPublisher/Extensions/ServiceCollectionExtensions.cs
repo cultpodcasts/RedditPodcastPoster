@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Cloudflare.Extensions;
 using RedditPodcastPoster.Configuration.Extensions;
@@ -18,6 +19,7 @@ public static class ServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddContentPublishing(this IServiceCollection services)
     {
+        services.TryAddSingleton(TimeProvider.System);
         return services
             .AddPeopleServices()
             .AddScoped<ISearchSuggestionsIndexBuilder, SearchSuggestionsIndexBuilder>()
@@ -36,6 +38,7 @@ public static class ServiceCollectionExtensions
             .AddScoped<IPeoplePublisher, PeoplePublisher>()
             .AddScoped<IDiscoveryPublisher, DiscoveryPublisher>()
             .AddScoped<IDiscoveryInfoContentPublisher, DiscoveryInfoContentPublisher>()
+            .AddScoped<IDiscoveryBadgePublisher, DiscoveryBadgePublisher>()
             .AddScoped<ILanguagesPublisher, LanguagesPublisher>()
             .AddScoped<ISearchSuggestionsPublisher, SearchSuggestionsPublisher>()
             .AddScoped<ISitemapPublisher, SitemapPublisher>()

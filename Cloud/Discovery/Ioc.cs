@@ -11,6 +11,7 @@ using iTunesSearch.Library;
 using RedditPodcastPoster.Cloudflare.Extensions;
 using RedditPodcastPoster.Configuration.Extensions;
 using RedditPodcastPoster.ContentPublisher.Extensions;
+using RedditPodcastPoster.ContentPublisher.Publishers;
 using RedditPodcastPoster.Discovery;
 using RedditPodcastPoster.Discovery.Extensions;
 using RedditPodcastPoster.Episodes.Extensions;
@@ -45,6 +46,8 @@ public static class Ioc
             .AddDiscoveryReviewNotifications()
             .AddScoped<IDiscoveryReviewOverdueSweeper, DiscoveryReviewOverdueSweeper>()
             .AddContentPublishing()
+            .AddDiscoverySubmissionsRepository()
+            .AddScoped<IDiscoveryBadgeRefresher, DiscoveryBadgeRefresher>()
             .AddCloudflareClients()
             .AddHttpClient()
             .BindConfiguration<DiscoverOptions>("discover")

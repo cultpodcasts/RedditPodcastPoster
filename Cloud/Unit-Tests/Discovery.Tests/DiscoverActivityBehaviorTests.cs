@@ -37,6 +37,7 @@ public class DiscoverActivityBehaviorTests
     private readonly Mock<IDiscoveryService> _discoveryService = new(MockBehavior.Strict);
     private readonly Mock<IDiscoveryResultsRepository> _repo = new(MockBehavior.Strict);
     private readonly Mock<IDiscoveryInfoContentPublisher> _publisher = new(MockBehavior.Strict);
+    private readonly Mock<IDiscoveryBadgeRefresher> _badges = new();
     private readonly Mock<INotificationPublisher> _notifications = new(MockBehavior.Strict);
     private readonly Mock<IMemoryProbeOrchestrator> _memory = new();
     private readonly Discover _sut;
@@ -58,6 +59,7 @@ public class DiscoverActivityBehaviorTests
             _repo.Object,
             _notifications.Object,
             _publisher.Object,
+            _badges.Object,
             _marshaller.Object,
             NullLogger<Discover>.Instance);
     }
@@ -156,6 +158,26 @@ public class DiscoverActivityBehaviorTests
         ex.Which.InnerException.Should().BeOfType<InvalidOperationException>();
         _marshaller.Verify(m => m.Complete(_operationId, nameof(Discover)), Times.Once);
         _publisher.VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when a Discovery run completes, then it republishes the badge data once, because the run is its backfill and the repair of a missed publish (#2261).")]
+    public async Task Discover_completed_run_refreshes_badge_data_once()
+    {
+        // Arrange
+        ArrangeSuccessfulLookback();
+        ArrangeMarshallerInitiated();
+        ArrangeDiscoveryConfig();
+        ArrangeDiscoveryResults([]);
+        _repo.Setup(r => r.Save(It.IsAny<DiscoveryResultsDocument>())).Returns(Task.CompletedTask);
+        _publisher.Setup(p => p.PublishUnprocessedSummaryAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiscoveryInfo { DocumentCount = 0 });
+
+        // Act
+        await _sut.Run(new DiscoveryContext(_operationId));
+
+        // Assert
+        _badges.Verify(x => x.Refresh(), Times.Once);
     }
 
     private void ArrangeSuccessfulLookback()
