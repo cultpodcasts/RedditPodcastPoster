@@ -32,6 +32,7 @@ public class Discover(
     IDiscoveryResultsRepository discoveryResultsRepository,
     INotificationPublisher notificationPublisher,
     IDiscoveryInfoContentPublisher discoveryInfoContentPublisher,
+    IDiscoveryBadgeRefresher discoveryBadgeRefresher,
     IActivityMarshaller activityMarshaller,
     ILogger<Discover> logger)
 {
@@ -151,6 +152,9 @@ public class Discover(
                     "Failure to persist {DiscoveryResultsDocument}. Failure to send-notification/publish-discovery-info.",
                     nameof(DiscoveryResultsDocument));
             }
+
+            // #2261: first publication of the badge data, and repair of a missed publish. Never throws.
+            await discoveryBadgeRefresher.Refresh();
 
             logger.LogWarning(
                 "{method} complete. {nameofDiscoveryBegan}='{discoveryBegan:O}' document-id='{discoveryResultsDocumentId}' results-count='{discoveryResultsCount}' operation-id='{operationId}'.",
