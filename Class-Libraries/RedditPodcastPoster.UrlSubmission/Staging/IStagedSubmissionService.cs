@@ -66,12 +66,12 @@ public interface IStagedSubmissionService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Discards an active item with a reason; the item then lives for the finished 7-day ttl. Only the submitter, or a
+    /// Discards an active item, storing the reason when one is given; the item then lives for the finished 7-day ttl. Only the submitter, or a
     /// curator for another submitter's item, may discard: anyone else gets <see cref="DiscardOutcome.NotFound"/>, so the
     /// existence of another subject's item is not revealed (#1699). The actor is recorded on the item.
     /// </summary>
     Task<DiscardOutcome> Discard(
-        Guid id, string reason, StagedSubmissionActor actor, CancellationToken cancellationToken = default);
+        Guid id, string? reason, StagedSubmissionActor actor, CancellationToken cancellationToken = default);
 }
 
 public enum StageOutcomeKind
@@ -137,9 +137,6 @@ public enum DiscardOutcome
 
     /// <summary>The item is already Committed or Discarded.</summary>
     AlreadyFinished,
-
-    /// <summary>A discard needs a non-blank reason.</summary>
-    ReasonRequired,
 
     /// <summary>The item changed while it was being discarded; read it again.</summary>
     Conflict,

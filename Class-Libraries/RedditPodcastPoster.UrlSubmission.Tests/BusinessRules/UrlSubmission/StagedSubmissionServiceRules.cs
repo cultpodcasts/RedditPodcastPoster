@@ -657,19 +657,32 @@ public class StagedSubmissionServiceRules
         StagedSubmissionTtl.SecondsFor(item.State).Should().Be(7 * 24 * 60 * 60);
     }
 
-    [Fact(DisplayName = "discarding needs a non-blank reason and writes nothing without one")]
-    public async Task DiscardNeedsReason()
+    [Theory(DisplayName = "a discard with no reason or a blank one succeeds and stores no reason (#2332)")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task DiscardNeedsNoReason(string? reason)
     {
         // Arrange
+        var subject = _fixture.Create<string>();
+        var item = StagedItem(subject, StagedSubmissionState.Staged);
+        item.ETag = _fixture.Create<string>();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(item.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(item);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.TryReplace(item, item.ETag!, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(_fixture.Create<string>());
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Discard(_fixture.Create<Guid>(), "   ", AnyActor());
+        var outcome = await sut.Discard(item.Id, reason, new StagedSubmissionActor(subject, false));
 
         // Assert
-        outcome.Should().Be(DiscardOutcome.ReasonRequired);
-        _mocker.GetMock<IStagedSubmissionRepository>()
-            .Verify(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        outcome.Should().Be(DiscardOutcome.Discarded);
+        item.State.Should().Be(StagedSubmissionState.Discarded);
+        item.DiscardReason.Should().BeNull();
+        item.DiscardedBy.Should().Be(subject);
     }
 
     [Fact(DisplayName = "discarding an item that is already committed or discarded is refused and changes nothing")]

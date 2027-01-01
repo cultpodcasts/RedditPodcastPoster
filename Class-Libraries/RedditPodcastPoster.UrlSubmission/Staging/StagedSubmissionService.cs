@@ -465,13 +465,8 @@ public sealed partial class StagedSubmissionService(
     }
 
     public async Task<DiscardOutcome> Discard(
-        Guid id, string reason, StagedSubmissionActor actor, CancellationToken cancellationToken = default)
+        Guid id, string? reason, StagedSubmissionActor actor, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return DiscardOutcome.ReasonRequired;
-        }
-
         var current = await repository.GetById(id, cancellationToken);
         if (current is null)
         {
@@ -506,7 +501,7 @@ public sealed partial class StagedSubmissionService(
         }
 
         current.State = StagedSubmissionState.Discarded;
-        current.DiscardReason = reason.Trim();
+        current.DiscardReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
         current.DiscardedBy = actor.Subject;
         var etag = await repository.TryReplace(current, current.ETag, cancellationToken);
         return etag is null ? DiscardOutcome.Conflict : DiscardOutcome.Discarded;
