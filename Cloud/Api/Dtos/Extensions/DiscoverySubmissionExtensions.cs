@@ -71,16 +71,7 @@ public static class DiscoverySubmissionExtensions
     public static DiscoverySubmissionDetailResponse ToDto(this DiscoverySubmissionDetail detail)
     {
         var s = detail.Submission;
-        var podcasts = detail.Podcasts.ToDictionary(
-            kv => kv.Key,
-            kv => new DiscoveryResponse.Item.MatchingPodcast
-            {
-                Name = kv.Value.Name,
-                IsVisible = kv.Value.IsVisible,
-                VisibleEpisodes = kv.Value.VisibleEpisodes,
-                DefaultSubject = kv.Value.DefaultSubject,
-                Language = kv.Value.Language
-            });
+        var podcasts = detail.Podcasts.ToMatchingPodcasts();
         return new DiscoverySubmissionDetailResponse
         {
             Id = s.Id,
