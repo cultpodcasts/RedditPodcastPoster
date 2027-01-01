@@ -85,6 +85,9 @@ public class TweeterSpacingRules
             Times.Exactly(releases));
     }
 
+    private static bool IsSpendGuardLine(object? state) =>
+        state?.ToString()?.StartsWith(Tweeter.DailySpendGuardLogPrefix, StringComparison.Ordinal) == true;
+
     private void VerifyClaimReleased() =>
         _mocker.GetMock<IXDailyPostSpendStore>().Verify(
             x => x.ReleaseAutomaticPostAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -169,7 +172,7 @@ public class TweeterSpacingRules
             x => x.Log(
                 LogLevel.Error,
                 It.IsAny<EventId>(),
-                It.Is<It.IsAnyType>((state, _) => state.ToString()!.StartsWith(Tweeter.DailySpendGuardLogPrefix)),
+                It.Is<It.IsAnyType>((state, _) => IsSpendGuardLine(state)),
                 It.IsAny<Exception?>(),
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
