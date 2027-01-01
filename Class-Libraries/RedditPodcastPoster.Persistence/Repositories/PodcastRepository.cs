@@ -13,8 +13,11 @@ namespace RedditPodcastPoster.Persistence.Repositories;
 public class PodcastRepository(
     Container podcastsContainer,
     ILogger<PodcastRepository> logger,
-    IFileKeyClaimStore fileKeyClaims)
-    : IPodcastRepository
+    IFileKeyClaimStore fileKeyClaims,
+    Container newsPodcastsContainer,
+    IParentKindTransferLockStore transferLocks,
+    IParentKindTransferJobStore transferJobs)
+    : IPodcastRepository, IParentKindTransferWriter<Podcast>
 {
     public async Task<Podcast?> GetPodcast(Guid podcastId)
     {
@@ -29,6 +32,18 @@ public class PodcastRepository(
     }
 
     public async Task Save(Podcast podcast)
+    {
+        await OneParentContainerGuard.EnsureAbsent(newsPodcastsContainer, "NewsPodcasts", podcast.Id);
+        await Write(podcast);
+    }
+
+    public async Task SaveForTransfer(Podcast podcast, ParentKindTransferLockHandle handle)
+    {
+        await OneParentContainerGuard.EnsureTransferHeld(transferLocks, transferJobs, podcast.Id, handle);
+        await Write(podcast);
+    }
+
+    private async Task Write(Podcast podcast)
     {
         var partitionKey = new PartitionKey(podcast.Id.ToString());
         var stored = await StoredDocument.Read(podcastsContainer, podcast.Id.ToString(), partitionKey);
