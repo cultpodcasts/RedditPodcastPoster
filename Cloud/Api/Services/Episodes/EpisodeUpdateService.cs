@@ -99,6 +99,56 @@ public class EpisodeUpdateService(
         }
     }
 
+    public async Task<EpisodeUpdateResult> UpdateIfAsync(
+        Podcast podcast,
+        Guid episodeId,
+        EpisodeChangeRequest request,
+        Func<Episode, bool> condition,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; attempt <= FilmDocumentUpdate.MaxAttempts; attempt++)
+        {
+            ETagged<Episode>? latest;
+            try
+            {
+                latest = await episodeRepository.GetEpisodeWithETag(podcast.Id, episodeId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "{method}: Failed to read episode '{episodeId}'; not saved.",
+                    nameof(UpdateIfAsync), episodeId);
+                return new EpisodeUpdateResult(EpisodeUpdateStatus.NotWritten);
+            }
+
+            if (latest is null)
+            {
+                logger.LogWarning("{method}: Episode '{episodeId}' not found in podcast '{podcastId}'.",
+                    nameof(UpdateIfAsync), episodeId, podcast.Id);
+                return new EpisodeUpdateResult(EpisodeUpdateStatus.NotFound);
+            }
+
+            if (!condition(latest.Item))
+            {
+                return new EpisodeUpdateResult(EpisodeUpdateStatus.Conflict);
+            }
+
+            var splitOff = EpisodeChangeApplier.SplitOffReviewError(latest.Item, request);
+            if (splitOff != null)
+            {
+                return new EpisodeUpdateResult(EpisodeUpdateStatus.BadRequest, Message: splitOff);
+            }
+
+            var saved = await ApplySaveAndPublish(podcast, latest.Item, request, latest.ETag, cancellationToken);
+            if (saved is not null)
+            {
+                return saved;
+            }
+        }
+
+        logger.LogWarning("{method}: Episode '{episodeId}' kept changing; not saved.", nameof(UpdateIfAsync), episodeId);
+        return new EpisodeUpdateResult(EpisodeUpdateStatus.NotWritten);
+    }
+
     private async Task<EpisodeUpdateResult> UpdateAdditionalYouTube(
         Podcast podcast,
         Episode firstRead,
