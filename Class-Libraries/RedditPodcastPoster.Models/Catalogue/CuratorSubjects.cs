@@ -14,6 +14,8 @@ public static class CuratorSubjects
         List<PlayableSubjectMatch> matches,
         IEnumerable<string> newSubjects)
     {
+        // A stored "subjects": null is no subjects (cultpodcasts/Api#603 reads it as []).
+        subjects ??= [];
         var newList = newSubjects.ToList();
         if (subjects.SequenceEqual(newList))
         {

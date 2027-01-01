@@ -89,6 +89,7 @@ public static class Ioc
             .AddHttpClient()
             .AddEpisodeSearchIndexerService()
             .AddApiEpisodes()
+            .AddApiProposals()
             .AddApiPodcasts()
             .AddApiTvShows()
             .AddApiNews()
