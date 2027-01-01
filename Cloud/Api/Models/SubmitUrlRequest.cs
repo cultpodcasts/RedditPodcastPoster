@@ -94,7 +94,9 @@ public class SubmitUrlRequest
         var kindText = ParentKind?.Trim();
         if (string.IsNullOrEmpty(kindText) || kindText.Any(char.IsDigit) ||
             !Enum.TryParse<CatalogueParentKind>(kindText, ignoreCase: true, out var kind) ||
-            !Enum.IsDefined(kind))
+            !Enum.IsDefined(kind) ||
+            // Declared for the news podcast move only (ADR 0008); no submit route handles it yet.
+            kind == CatalogueParentKind.NewsPodcast)
         {
             error = "parentKind must be 'NewsOrganisation', 'TvShow' or 'NewsShow'.";
             return null;

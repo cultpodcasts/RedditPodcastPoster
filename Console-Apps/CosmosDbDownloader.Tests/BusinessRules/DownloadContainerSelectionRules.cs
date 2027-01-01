@@ -63,8 +63,8 @@ public class DownloadContainerSelectionRules
     }
 
     [Fact(DisplayName =
-        "Cosmos dump: when --only names the news family alias, then newsorganisations, newsshows and " +
-        "newsreports are selected together, because News is parent plus playable.")]
+        "Cosmos dump: when --only names the news family alias, then newsorganisations, newsshows, " +
+        "newspodcasts and newsreports are selected together, because News is parent plus playable.")]
     public void only_news_selects_news_organisations_and_reports()
     {
         // Arrange
@@ -78,6 +78,7 @@ public class DownloadContainerSelectionRules
         [
             DownloadContainerSelection.NewsOrganisationsName,
             DownloadContainerSelection.NewsShowsName,
+            DownloadContainerSelection.NewsPodcastsName,
             DownloadContainerSelection.NewsReportsName
         ]);
     }
@@ -114,8 +115,8 @@ public class DownloadContainerSelectionRules
     }
 
     [Fact(DisplayName =
-        "Cosmos dump: when --skip names the news family alias, then news organisations, news shows and " +
-        "news reports are all omitted, because family aliases apply to every container in that family.")]
+        "Cosmos dump: when --skip names the news family alias, then news organisations, news shows, " +
+        "news podcasts and news reports are all omitted, because family aliases apply to every container in that family.")]
     public void skip_news_omits_news_organisations_and_reports()
     {
         // Arrange
