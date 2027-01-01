@@ -146,6 +146,12 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.IndexPreviewHandoffsContainer)} must not be null or empty (config key: cosmosdb__IndexPreviewHandoffsContainer).");
         }
 
+        if (string.IsNullOrWhiteSpace(options.NewsPodcastsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.NewsPodcastsContainer)} must not be blank when set (config key: cosmosdb__NewsPodcastsContainer; omit it to use '{CosmosDbSettings.DefaultNewsPodcastsContainer}').");
+        }
+
         if (string.IsNullOrWhiteSpace(options.StagedSubmissionsContainer))
         {
             return ValidateOptionsResult.Fail(

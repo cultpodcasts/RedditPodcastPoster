@@ -12,7 +12,7 @@ namespace RedditPodcastPoster.Models.News;
 /// the show (<see cref="NewsReport.NewsShowId"/> = null).
 /// </summary>
 [CosmosSelector(ModelType.NewsShow)]
-public sealed class NewsShow : Publisher, IHasYouTubeIndexingSettings
+public sealed class NewsShow : Publisher, IHasYouTubeIndexingSettings, INewsOrganisationChild
 {
     private List<AdditionalYouTubeChannel>? _additionalYouTubeChannels;
 

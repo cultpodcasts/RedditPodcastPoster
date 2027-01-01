@@ -95,6 +95,11 @@ public class CatalogueParentLookup(
             return newsShow == null ? null : await MatchNewsShow(newsShow);
         }
 
+        if (kind != CatalogueParentKind.TvShow)
+        {
+            return null;
+        }
+
         var show = await tvShows.GetTvShow(id);
         return show == null ? null : CatalogueParentMatch.For(show);
     }
