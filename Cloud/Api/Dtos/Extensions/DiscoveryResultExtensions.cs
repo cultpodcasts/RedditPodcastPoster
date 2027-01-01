@@ -9,18 +9,7 @@ public static class DiscoveryResultExtensions
 {
     public static DiscoveryResponse ToDto(this DiscoveryCurationData data)
     {
-        var podcastsLookup = data.Podcasts.ToDictionary(
-            kv => kv.Key,
-            kv => new DiscoveryResponse.Item.MatchingPodcast
-            {
-                Id = kv.Key,
-                Name = kv.Value.Name,
-                IsVisible = kv.Value.IsVisible,
-                VisibleEpisodes = kv.Value.VisibleEpisodes,
-                Kind = kv.Value.Kind,
-                DefaultSubject = kv.Value.DefaultSubject,
-                Language = kv.Value.Language
-            });
+        var podcastsLookup = data.Podcasts.ToMatchingPodcasts();
 
         return new DiscoveryResponse
         {
@@ -45,6 +34,22 @@ public static class DiscoveryResultExtensions
                 .ToArray()
         };
     }
+
+    /// <summary>The one mapping of matching parents, shared by the curation and held-submission reads (#2312).</summary>
+    public static Dictionary<Guid, DiscoveryResponse.Item.MatchingPodcast> ToMatchingPodcasts(
+        this IReadOnlyDictionary<Guid, DiscoveryPodcastInfo> podcasts) =>
+        podcasts.ToDictionary(
+            kv => kv.Key,
+            kv => new DiscoveryResponse.Item.MatchingPodcast
+            {
+                Id = kv.Key,
+                Name = kv.Value.Name,
+                IsVisible = kv.Value.IsVisible,
+                VisibleEpisodes = kv.Value.VisibleEpisodes,
+                Kind = kv.Value.Kind,
+                DefaultSubject = kv.Value.DefaultSubject,
+                Language = kv.Value.Language
+            });
 
     public static DiscoveryResponse.Item ToDiscoveryResponseItem(
         this DiscoveryResult item,
