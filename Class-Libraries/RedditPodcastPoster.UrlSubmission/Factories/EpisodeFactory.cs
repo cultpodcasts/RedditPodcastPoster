@@ -162,8 +162,8 @@ public class EpisodeFactory(
 
         logger.LogInformation(
             "Created episode with spotify-id '{EpisodeId}', apple-id '{L}', youtube-id '{S}' and episode-id '{NewEpisodeId}'.",
-            categorisedItem.ResolvedSpotifyItem?.EpisodeId, categorisedItem.ResolvedAppleItem?.EpisodeId,
-            categorisedItem.ResolvedYouTubeItem?.EpisodeId, newEpisode.Id);
+            EpisodeServicePresence.SpotifyEpisodeId(newEpisode), EpisodeServicePresence.AppleEpisodeId(newEpisode),
+            EpisodeServicePresence.YouTubeEpisodeId(newEpisode), newEpisode.Id);
         return newEpisode;
     }
 

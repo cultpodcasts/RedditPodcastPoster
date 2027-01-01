@@ -125,7 +125,9 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
             // whose title differs (the upload was retitled).
             if ((matchingSpotify || matchingApple) &&
                 authority is { Service: Service.YouTube } &&
-                IsRetitledYouTubeUploadOfStoredAudio(episode, authority, categorisedItem.MatchingPodcast))
+                !HasDisagreeingAudioId(episode, categorisedItem) &&
+                IsRetitledYouTubeUploadOfStoredAudio(episode, authority, categorisedItem.MatchingPodcast) &&
+                !AnotherEpisodeAlsoFits(episode, authority, categorisedItem))
             {
                 return true;
             }
@@ -359,6 +361,29 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
                ReleaseAndDurationAgree(episode, authority, podcast) &&
                (authority.Duration - episode.Length).Duration() <= SecondaryIdOnlyDurationTolerance;
     }
+
+    /// <summary>
+    /// The resolved Spotify or Apple id differs from the one stored on the episode. The two lookups then disagree, so
+    /// at least one picked another recording (#2337).
+    /// </summary>
+    private static bool HasDisagreeingAudioId(Episode episode, CategorisedItem categorisedItem) =>
+        (categorisedItem.ResolvedSpotifyItem is { } spotify &&
+         EpisodeServicePresence.SpotifyEpisodeId(episode) is { Length: > 0 } storedSpotifyId &&
+         storedSpotifyId != spotify.EpisodeId) ||
+        (categorisedItem.ResolvedAppleItem is { } apple &&
+         EpisodeServicePresence.AppleEpisodeId(episode) is { } storedAppleId &&
+         storedAppleId != apple.EpisodeId);
+
+    /// <summary>
+    /// Another stored episode of the podcast also passes the release and length rule, so neither it nor the id hit
+    /// says which recording this is (#2337).
+    /// </summary>
+    private static bool AnotherEpisodeAlsoFits(Episode episode, ResolvedAuthority authority,
+        CategorisedItem categorisedItem) =>
+        categorisedItem.MatchingPodcastEpisodes?.Any(other =>
+            other.Id != episode.Id &&
+            ReleaseAndDurationAgree(other, authority, categorisedItem.MatchingPodcast) &&
+            (authority.Duration - other.Length).Duration() <= SecondaryIdOnlyDurationTolerance) == true;
 
     /// <summary>
     /// A secondary-id hit needs title evidence: equal, contained, or fuzzy at the cross-platform bar,
