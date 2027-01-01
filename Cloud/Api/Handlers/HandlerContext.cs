@@ -11,6 +11,8 @@ public sealed class HandlerContext(
 {
     public string? Subject => principal?.Subject;
 
+    public bool IsMachine => principal?.IsMachine ?? false;
+
     public bool HasScope(string scope) => principal?.HasScope(scope) ?? false;
 
     public IReadOnlyList<string> ClaimValues(string type) => ClaimValueParser.Parse(
