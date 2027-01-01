@@ -71,7 +71,7 @@ public class YouTubeEpisodeRetrievalHandlerRules
                 It.IsAny<IndexingContext>(),
                 It.IsAny<PlaylistOrder?>(),
                 It.IsAny<IEnumerable<string>?>()))
-            .Callback<Podcast, YouTubePlaylistId, IndexingContext, PlaylistOrder?, IEnumerable<string>?>(
+            .Callback<PodcastBase, YouTubePlaylistId, IndexingContext, PlaylistOrder?, IEnumerable<string>?>(
                 (_, _, _, playlistOrder, _) => forwardedOrder = playlistOrder)
             .ReturnsAsync(new GetPlaylistEpisodesResponse([], IsExpensiveQuery: true));
         var sut = mocker.CreateInstance<YouTubeEpisodeRetrievalHandler>();

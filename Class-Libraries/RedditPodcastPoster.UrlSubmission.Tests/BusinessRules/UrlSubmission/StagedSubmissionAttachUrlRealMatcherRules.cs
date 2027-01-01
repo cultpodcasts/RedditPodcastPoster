@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Podcasts;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -527,12 +528,12 @@ public class StagedSubmissionAttachUrlRealMatcherRules
 
         public void ServeSearch(ResolvedSpotifyItem item) => _searchFinds = item;
 
-        public Task<ResolvedSpotifyItem> Resolve(Podcast? podcast, IEnumerable<Episode> episodes, Uri url,
+        public Task<ResolvedSpotifyItem> Resolve(PodcastBase? podcast, IEnumerable<Episode> episodes, Uri url,
             IndexingContext indexingContext) => _byUrl.TryGetValue(url, out var item)
             ? Task.FromResult(item)
             : throw new InvalidOperationException($"Spotify was not asked for '{url}'.");
 
-        public Task<ResolvedSpotifyItem?> Resolve(PodcastServiceSearchCriteria criteria, Podcast? matchingPodcast,
+        public Task<ResolvedSpotifyItem?> Resolve(PodcastServiceSearchCriteria criteria, PodcastBase? matchingPodcast,
             IndexingContext indexingContext) => Task.FromResult(_searchFinds);
     }
 
@@ -543,10 +544,10 @@ public class StagedSubmissionAttachUrlRealMatcherRules
 
         public void Serve(Uri url, ResolvedAppleItem item) => _byUrl[url] = item;
 
-        public Task<ResolvedAppleItem> Resolve(Podcast? podcasts, IEnumerable<Episode> episodes, Uri url,
+        public Task<ResolvedAppleItem> Resolve(PodcastBase? podcasts, IEnumerable<Episode> episodes, Uri url,
             IndexingContext indexingContext) => Task.FromResult(_byUrl[url]);
 
-        public Task<ResolvedAppleItem?> Resolve(PodcastServiceSearchCriteria criteria, Podcast? matchingPodcast,
+        public Task<ResolvedAppleItem?> Resolve(PodcastServiceSearchCriteria criteria, PodcastBase? matchingPodcast,
             IndexingContext indexingContext) => Task.FromResult<ResolvedAppleItem?>(null);
     }
 
@@ -557,10 +558,10 @@ public class StagedSubmissionAttachUrlRealMatcherRules
 
         public void Serve(Uri url, ResolvedYouTubeItem item) => _byUrl[url] = item;
 
-        public Task<ResolvedYouTubeItem?> Resolve(Podcast? podcasts, IList<Episode> podcastEpisodes, Uri url,
+        public Task<ResolvedYouTubeItem?> Resolve(PodcastBase? podcasts, IList<Episode> podcastEpisodes, Uri url,
             IndexingContext indexingContext) => Task.FromResult<ResolvedYouTubeItem?>(_byUrl[url]);
 
-        public Task<ResolvedYouTubeItem?> Resolve(PodcastServiceSearchCriteria criteria, Podcast? matchingPodcast,
+        public Task<ResolvedYouTubeItem?> Resolve(PodcastServiceSearchCriteria criteria, PodcastBase? matchingPodcast,
             IList<Episode> episodes, IndexingContext indexingContext) => Task.FromResult<ResolvedYouTubeItem?>(null);
     }
 }

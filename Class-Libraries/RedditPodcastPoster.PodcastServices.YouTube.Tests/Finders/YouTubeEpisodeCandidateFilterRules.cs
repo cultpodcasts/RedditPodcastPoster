@@ -329,7 +329,7 @@ public class YouTubeEpisodeCandidateFilterRules
                 It.IsAny<EpisodeModel>(), It.IsAny<IList<PlaylistItem>>(), It.IsAny<TimeSpan?>(),
                 It.IsAny<IndexingContext>(), It.IsAny<RedditPodcastPoster.Models.Podcasts.Podcast?>()))
             .Callback((EpisodeModel _, IList<PlaylistItem> items, TimeSpan? _, IndexingContext _,
-                RedditPodcastPoster.Models.Podcasts.Podcast? _) => offered = items)
+                RedditPodcastPoster.Models.Podcasts.PodcastBase? _) => offered = items)
             .ReturnsAsync((FindEpisodeResponse?)null);
         return () => offered;
     }

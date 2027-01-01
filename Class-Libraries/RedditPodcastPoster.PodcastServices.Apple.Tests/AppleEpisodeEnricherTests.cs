@@ -180,7 +180,7 @@ public class AppleEpisodeEnricherTests
 
     private sealed class StubApplePodcastEnricher : IApplePodcastEnricher
     {
-        public Task AddId(Podcast podcast) => Task.CompletedTask;
+        public Task AddId(PodcastBase podcast) => Task.CompletedTask;
     }
 
     private sealed class CapturingAppleEpisodeResolver(

@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
@@ -46,23 +47,24 @@ public class TweetBuilderEpisodeHashTagRules
         });
         var podcastEpisode = new PodcastEpisode(podcast, episode);
 
-        var textSanitiser = new Mock<ITextSanitiser>();
+        var mocker = new AutoMocker();
+        var textSanitiser = mocker.GetMock<ITextSanitiser>();
         textSanitiser.Setup(x => x.SanitiseTitle(It.IsAny<PostModel>())).ReturnsAsync(title);
         textSanitiser.Setup(x => x.SanitisePodcastName(It.IsAny<PostModel>())).Returns(podcast.Name);
 
-        var hashTagEnricher = new Mock<IHashTagEnricher>();
+        var hashTagEnricher = mocker.GetMock<IHashTagEnricher>();
         hashTagEnricher
             .Setup(x => x.AddHashTag(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>()))
             .Returns((string input, string _, string? _) => (input, false));
 
-        var hashTagProvider = new Mock<IHashTagProvider>();
+        var hashTagProvider = mocker.GetMock<IHashTagProvider>();
         hashTagProvider.Setup(x => x.GetHashTags(It.IsAny<List<string>>()))
             .ReturnsAsync(new List<HashTag>());
 
-        var postModelFactory = new Mock<IPostModelFactory>();
+        var postModelFactory = mocker.GetMock<IPostModelFactory>();
         postModelFactory
-            .Setup(x => x.ToPostModel(It.IsAny<(RedditPodcastPoster.Models.Podcasts.Podcast, IEnumerable<Episode>)>(), It.IsAny<bool>()))
-            .Returns((ValueTuple<RedditPodcastPoster.Models.Podcasts.Podcast, IEnumerable<Episode>> pe, bool _) =>
+            .Setup(x => x.ToPostModel(It.IsAny<(RedditPodcastPoster.Models.Podcasts.PodcastBase, IEnumerable<Episode>)>(), It.IsAny<bool>()))
+            .Returns((ValueTuple<RedditPodcastPoster.Models.Podcasts.PodcastBase, IEnumerable<Episode>> pe, bool _) =>
                 new PostModel(
                     pe.Item1.Name,
                     string.Empty,
@@ -86,7 +88,7 @@ public class TweetBuilderEpisodeHashTagRules
                     [],
                     []));
 
-        var guestResolver = new Mock<IPersonGuestHandleResolver>();
+        var guestResolver = mocker.GetMock<IPersonGuestHandleResolver>();
         guestResolver.Setup(x => x.Resolve(It.IsAny<Episode>())).ReturnsAsync((Array.Empty<string>(), Array.Empty<string>()));
 
         var options = Options.Create(new TwitterOptions

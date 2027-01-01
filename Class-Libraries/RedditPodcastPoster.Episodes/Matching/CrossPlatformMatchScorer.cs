@@ -51,7 +51,7 @@ public static class CrossPlatformMatchScorer
     public static int Score(
         Episode existingEpisode,
         Episode incomingEpisode,
-        Podcast podcast)
+        PodcastBase podcast)
     {
         var score = DurationWithinBandPoints;
         score += ScoreReleaseStrength(existingEpisode, incomingEpisode, podcast);
@@ -63,13 +63,13 @@ public static class CrossPlatformMatchScorer
     public static bool MeetsMatchThreshold(
         Episode existingEpisode,
         Episode incomingEpisode,
-        Podcast podcast) =>
+        PodcastBase podcast) =>
         Score(existingEpisode, incomingEpisode, podcast) >= MatchThreshold;
 
     private static int ScoreReleaseStrength(
         Episode existingEpisode,
         Episode incomingEpisode,
-        Podcast podcast)
+        PodcastBase podcast)
     {
         if (!TryGetYouTubeAndAudioSides(existingEpisode, incomingEpisode, out var youTubeSide, out var audioSide))
         {
@@ -119,7 +119,7 @@ public static class CrossPlatformMatchScorer
         return 0;
     }
 
-    private static int ScoreTitle(Episode existingEpisode, Episode incomingEpisode, Podcast podcast)
+    private static int ScoreTitle(Episode existingEpisode, Episode incomingEpisode, PodcastBase podcast)
     {
         if (RegexEpisodeNumberIsTitleEvidence(existingEpisode, incomingEpisode, podcast))
         {
@@ -161,7 +161,7 @@ public static class CrossPlatformMatchScorer
     private static bool RegexEpisodeNumberIsTitleEvidence(
         Episode existingEpisode,
         Episode incomingEpisode,
-        Podcast podcast)
+        PodcastBase podcast)
     {
         var regex = EpisodeMatchRegexes.TryCreate(podcast.EpisodeMatchRegex);
         if (regex == null ||
@@ -185,7 +185,7 @@ public static class CrossPlatformMatchScorer
     private static int ScoreSubjects(
         Episode existingEpisode,
         Episode incomingEpisode,
-        Podcast podcast)
+        PodcastBase podcast)
     {
         var filters = new CatalogueSubjectScoreFilters(
             podcast.DefaultSubject,

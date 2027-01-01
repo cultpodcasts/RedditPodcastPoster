@@ -21,7 +21,7 @@ public class AppleUrlCategoriser(
 {
     public async Task<ResolvedAppleItem?> Resolve(
         PodcastServiceSearchCriteria criteria,
-        Podcast? matchingPodcast,
+        PodcastBase? matchingPodcast,
         IndexingContext indexingContext)
     {
         var publisher = matchingPodcast != null && !string.IsNullOrWhiteSpace(matchingPodcast.PublisherName)
@@ -82,7 +82,7 @@ public class AppleUrlCategoriser(
     }
     
     private async Task<ResolvedAppleItem?> FindEpisode(
-        Podcast? matchingPodcast, 
+        PodcastBase? matchingPodcast, 
         iTunesSearch.Library.Models.Podcast podcast,
         PodcastServiceSearchCriteria criteria,
         IndexingContext indexingContext)
@@ -122,7 +122,7 @@ public class AppleUrlCategoriser(
         return null;
     }
 
-    public async Task<ResolvedAppleItem> Resolve(Podcast? podcast,IEnumerable<Episode> episodes, Uri url, IndexingContext indexingContext)
+    public async Task<ResolvedAppleItem> Resolve(PodcastBase? podcast,IEnumerable<Episode> episodes, Uri url, IndexingContext indexingContext)
     {
         if (podcast != null && episodes.Any(x =>
                 EpisodeServicePresence.TryGetUrl(x, ServiceKeys.Apple) == url))

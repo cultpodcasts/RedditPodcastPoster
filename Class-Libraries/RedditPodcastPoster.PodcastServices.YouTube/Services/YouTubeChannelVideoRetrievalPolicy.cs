@@ -7,10 +7,10 @@ namespace RedditPodcastPoster.PodcastServices.YouTube.Services;
 public class YouTubeChannelVideoRetrievalPolicy(IOptions<YouTubeChannelOptions> options)
     : IYouTubeChannelVideoRetrievalPolicy
 {
-    public bool ShouldUseUploadsPlaylist(Podcast podcast) =>
+    public bool ShouldUseUploadsPlaylist(PodcastBase podcast) =>
         GetUploadsPlaylistReason(podcast) != null;
 
-    public string? GetUploadsPlaylistReason(Podcast podcast)
+    public string? GetUploadsPlaylistReason(PodcastBase podcast)
     {
         if (podcast.HasYouTubeChannelSearchForbidden())
         {

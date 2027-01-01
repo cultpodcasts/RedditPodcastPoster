@@ -17,7 +17,7 @@ public class EpisodeProvider(
     : IEpisodeProvider
 
 {
-    public async Task<IList<Episode>> GetEpisodes(Podcast podcast, IEnumerable<Episode> episodes,
+    public async Task<IList<Episode>> GetEpisodes(PodcastBase podcast, IEnumerable<Episode> episodes,
         IndexingContext indexingContext)
 
     {
@@ -89,7 +89,7 @@ public class EpisodeProvider(
     // Policy (Jon, 18 Dec 2026; YouTube-only #1910): a YouTube-sourced episode whose title carries the 📱 mobile-version indicator is never indexed. See docs/mobile-version-titles.md.
     // A re-seen 📱 episode that a STORED episode already holds (same service id, or same title) is kept: the caller merges
     // it into the stored one (platform-id fill-in) and it is not added. Nothing stored is ever removed here.
-    private IList<Episode> RemoveMobileVersions(Podcast podcast, IList<Episode> discovered,
+    private IList<Episode> RemoveMobileVersions(PodcastBase podcast, IList<Episode> discovered,
         IEnumerable<Episode> stored)
     {
         var storedEpisodes = stored.ToList();
@@ -125,7 +125,7 @@ public class EpisodeProvider(
     }
 
     private async Task<(IList<Episode>? NewEpisodes, bool Handled)> RetrieveYouTubeEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         IndexingContext indexingContext,
         IList<Episode>? existingEpisodes)

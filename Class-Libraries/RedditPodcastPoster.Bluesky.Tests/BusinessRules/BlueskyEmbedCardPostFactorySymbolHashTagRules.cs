@@ -72,8 +72,8 @@ public class BlueskyEmbedCardPostFactorySymbolHashTagRules
             .Setup(x => x.SanitisePodcastName(It.IsAny<PostModel>()))
             .Returns(podcast.Name);
         _mocker.GetMock<IPostModelFactory>()
-            .Setup(x => x.ToPostModel(It.IsAny<(Podcast, IEnumerable<Episode>)>(), It.IsAny<bool>()))
-            .Returns((ValueTuple<Podcast, IEnumerable<Episode>> pe, bool _) =>
+            .Setup(x => x.ToPostModel(It.IsAny<(PodcastBase, IEnumerable<Episode>)>(), It.IsAny<bool>()))
+            .Returns((ValueTuple<PodcastBase, IEnumerable<Episode>> pe, bool _) =>
                 new PostModel(
                     pe.Item1.Name,
                     string.Empty,
@@ -134,8 +134,8 @@ public class BlueskyEmbedCardPostFactorySymbolHashTagRules
             .Setup(x => x.SanitisePodcastName(It.IsAny<PostModel>()))
             .Returns(podcast.Name);
         _mocker.GetMock<IPostModelFactory>()
-            .Setup(x => x.ToPostModel(It.IsAny<(Podcast, IEnumerable<Episode>)>(), It.IsAny<bool>()))
-            .Returns((ValueTuple<Podcast, IEnumerable<Episode>> pe, bool _) =>
+            .Setup(x => x.ToPostModel(It.IsAny<(PodcastBase, IEnumerable<Episode>)>(), It.IsAny<bool>()))
+            .Returns((ValueTuple<PodcastBase, IEnumerable<Episode>> pe, bool _) =>
                 new PostModel(
                     pe.Item1.Name,
                     string.Empty,
@@ -197,8 +197,8 @@ public class BlueskyEmbedCardPostFactorySymbolHashTagRules
             .Setup(x => x.SanitisePodcastName(It.IsAny<PostModel>()))
             .Returns(podcast.Name);
         _mocker.GetMock<IPostModelFactory>()
-            .Setup(x => x.ToPostModel(It.IsAny<(Podcast, IEnumerable<Episode>)>(), It.IsAny<bool>()))
-            .Returns((ValueTuple<Podcast, IEnumerable<Episode>> pe, bool _) =>
+            .Setup(x => x.ToPostModel(It.IsAny<(PodcastBase, IEnumerable<Episode>)>(), It.IsAny<bool>()))
+            .Returns((ValueTuple<PodcastBase, IEnumerable<Episode>> pe, bool _) =>
                 new PostModel(
                     pe.Item1.Name,
                     string.Empty,

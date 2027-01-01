@@ -24,7 +24,7 @@ public class PodcastServicesEpisodeEnricher(
 ) : IPodcastServicesEpisodeEnricher
 {
     public async Task<EnrichmentResults> EnrichEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IEnumerable<Episode> episodes,
         IList<Episode> newEpisodes,
         IndexingContext indexingContext

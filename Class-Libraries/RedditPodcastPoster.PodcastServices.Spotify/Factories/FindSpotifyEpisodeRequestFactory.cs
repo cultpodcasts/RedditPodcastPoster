@@ -10,7 +10,7 @@ namespace RedditPodcastPoster.PodcastServices.Spotify.Factories;
 
 public static class FindSpotifyEpisodeRequestFactory
 {
-    public static FindSpotifyEpisodeRequest Create(Podcast? podcast, PodcastServiceSearchCriteria criteria)
+    public static FindSpotifyEpisodeRequest Create(PodcastBase? podcast, PodcastServiceSearchCriteria criteria)
     {
         var criteriaFromYouTube = criteria.SourceAuthority == Service.YouTube;
         var release = criteria.Release;
@@ -43,11 +43,11 @@ public static class FindSpotifyEpisodeRequestFactory
             EpisodeMatchRegex: podcast?.EpisodeMatchRegex);
     }
 
-    public static FindSpotifyEpisodeRequest Create(Podcast podcast, Episode episode) =>
+    public static FindSpotifyEpisodeRequest Create(PodcastBase podcast, Episode episode) =>
         Create(podcast, episode, knownMisses: null);
 
     public static FindSpotifyEpisodeRequest Create(
-        Podcast podcast,
+        PodcastBase podcast,
         Episode episode,
         IReadOnlyList<EpisodeLookupMiss>? knownMisses)
     {

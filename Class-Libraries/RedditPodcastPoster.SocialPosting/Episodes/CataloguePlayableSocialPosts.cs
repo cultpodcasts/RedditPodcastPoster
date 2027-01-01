@@ -196,7 +196,7 @@ public class CataloguePlayableSocialPosts(
     private async Task<IReadOnlyList<PodcastEpisode>> FilterReady(
         IReadOnlyList<PodcastEpisode> candidates,
         int numberOfDays,
-        Func<Podcast, IEnumerable<Episode>, int, Task<IEnumerable<PodcastEpisode>>> filter)
+        Func<PodcastBase, IEnumerable<Episode>, int, Task<IEnumerable<PodcastEpisode>>> filter)
     {
         if (candidates.Count == 0)
         {

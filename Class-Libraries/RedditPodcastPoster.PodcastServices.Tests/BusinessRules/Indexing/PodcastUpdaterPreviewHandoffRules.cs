@@ -89,7 +89,7 @@ public class PodcastUpdaterPreviewHandoffRules
                 It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
-            .Returns((Podcast _, IEnumerable<Episode> eps, List<string> _) =>
+            .Returns((PodcastBase _, IEnumerable<Episode> eps, List<string> _) =>
             {
                 var target = eps.FirstOrDefault(x =>
                     EpisodeServicePresence.SpotifyEpisodeId(x) == eliminatedSpotifyId);
@@ -299,7 +299,7 @@ public class PodcastUpdaterPreviewHandoffRules
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, contextEps, targetEps, _) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, contextEps, targetEps, _) =>
             {
                 enrichmentContextSeen = contextEps.ToList();
                 enrichedTargetsSeen = targetEps.ToList();
@@ -310,7 +310,7 @@ public class PodcastUpdaterPreviewHandoffRules
                 _podcast,
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
-            .Callback<Podcast, IEnumerable<Episode>, List<string>>((_, targetEps, _) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, List<string>>((_, targetEps, _) =>
             {
                 filteredTargetsSeen = targetEps.ToList();
             })

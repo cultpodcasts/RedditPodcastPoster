@@ -6,6 +6,6 @@ namespace RedditPodcastPoster.PodcastServices.Abstractions.Handlers;
 
 public interface IYouTubeEpisodeRetrievalHandler
 {
-    Task<EpisodeRetrievalHandlerResponse> GetEpisodes(Podcast podcast, IEnumerable<Episode> episodes,
+    Task<EpisodeRetrievalHandlerResponse> GetEpisodes(PodcastBase podcast, IEnumerable<Episode> episodes,
         IndexingContext indexingContext);
 }

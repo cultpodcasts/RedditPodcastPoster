@@ -10,7 +10,7 @@ public interface IEpisodePlatformMatcher
         Episode existingEpisode,
         Episode incomingEpisode,
         Regex? episodeMatchRegex,
-        Podcast podcast,
+        PodcastBase podcast,
         IReadOnlyList<Episode> existingEpisodes);
 
     /// <summary>
@@ -23,13 +23,13 @@ public interface IEpisodePlatformMatcher
         Episode existingEpisode,
         Episode incomingEpisode,
         Regex? episodeMatchRegex,
-        Podcast podcast,
+        PodcastBase podcast,
         IReadOnlyList<Episode> existingEpisodes);
 
     Episode? FindCatalogueMatchByLength(
         Episode probe,
         IEnumerable<Episode> candidates,
-        Podcast podcast,
+        PodcastBase podcast,
         Regex? episodeMatchRegex,
         CatalogueMatchByLengthOptions options,
         Func<Episode, bool>? reducer = null);
@@ -37,15 +37,15 @@ public interface IEpisodePlatformMatcher
     Episode? FindCatalogueMatchByDate(
         Episode probe,
         IEnumerable<Episode> candidates,
-        Podcast podcast,
+        PodcastBase podcast,
         Regex? episodeMatchRegex,
         Func<Episode, bool>? reducer = null);
 
-    bool CatalogueReleaseMatches(Episode probe, Episode catalogueItem, Podcast podcast);
+    bool CatalogueReleaseMatches(Episode probe, Episode catalogueItem, PodcastBase podcast);
 
     bool IsCatalogueMatch(
         Episode probe,
         Episode catalogueItem,
-        Podcast podcast,
+        PodcastBase podcast,
         Regex? episodeMatchRegex);
 }

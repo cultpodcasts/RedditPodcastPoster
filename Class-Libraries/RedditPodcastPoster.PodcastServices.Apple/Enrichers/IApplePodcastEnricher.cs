@@ -4,5 +4,5 @@ namespace RedditPodcastPoster.PodcastServices.Apple.Enrichers;
 
 public interface IApplePodcastEnricher
 {
-    Task AddId(Podcast podcast);
+    Task AddId(PodcastBase podcast);
 }

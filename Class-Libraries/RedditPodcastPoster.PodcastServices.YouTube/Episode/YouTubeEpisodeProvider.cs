@@ -36,7 +36,7 @@ public class YouTubeEpisodeProvider(
     : IYouTubeEpisodeProvider
 {
     public async Task<IList<EpisodeModel>?> GetEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IndexingContext indexingContext,
         IEnumerable<string> knownIds)
     {
@@ -101,7 +101,7 @@ public class YouTubeEpisodeProvider(
     }
 
     private async Task<IList<EpisodeModel>?> GetEpisodesFromChannelUploadsPlaylist(
-        Podcast podcast,
+        PodcastBase podcast,
         YouTubeChannelId request,
         IndexingContext indexingContext,
         IEnumerable<string> knownIds)
@@ -201,7 +201,7 @@ public class YouTubeEpisodeProvider(
         return episodeFromCandidateFactory.Create(candidate, isExplicit);
     }
 
-    public async Task<GetPlaylistEpisodesResponse> GetPlaylistEpisodes(Podcast podcast, YouTubePlaylistId youTubePlaylistId,
+    public async Task<GetPlaylistEpisodesResponse> GetPlaylistEpisodes(PodcastBase podcast, YouTubePlaylistId youTubePlaylistId,
         IndexingContext indexingContext,
         PlaylistOrder? playlistOrder = null, IEnumerable<string>? knownIds = null)
     {
@@ -239,7 +239,7 @@ public class YouTubeEpisodeProvider(
     }
 
     public async Task<GetPlaylistEpisodesResponse> BuildPlaylistEpisodes(
-        Podcast podcast,
+        PodcastBase podcast,
         IndexingContext indexingContext,
         IList<PlaylistItem> playlistItems,
         IEnumerable<string>? knownIds = null)

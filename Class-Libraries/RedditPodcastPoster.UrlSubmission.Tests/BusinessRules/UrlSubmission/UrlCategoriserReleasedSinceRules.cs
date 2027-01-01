@@ -58,7 +58,7 @@ public class UrlCategoriserReleasedSinceRules
                 It.IsAny<PodcastServiceSearchCriteria>(),
                 It.IsAny<Podcast?>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<PodcastServiceSearchCriteria, Podcast?, IndexingContext>((_, _, ctx) =>
+            .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
             .ReturnsAsync((ResolvedSpotifyItem?)null);
 
@@ -98,7 +98,7 @@ public class UrlCategoriserReleasedSinceRules
                 It.IsAny<PodcastServiceSearchCriteria>(),
                 It.IsAny<Podcast?>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<PodcastServiceSearchCriteria, Podcast?, IndexingContext>((_, _, ctx) =>
+            .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
             .ReturnsAsync((ResolvedSpotifyItem?)null);
 
@@ -142,7 +142,7 @@ public class UrlCategoriserReleasedSinceRules
                 It.IsAny<PodcastServiceSearchCriteria>(),
                 It.IsAny<Podcast?>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<PodcastServiceSearchCriteria, Podcast?, IndexingContext>((_, _, ctx) =>
+            .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
             .ReturnsAsync((ResolvedSpotifyItem?)null);
 
@@ -182,7 +182,7 @@ public class UrlCategoriserReleasedSinceRules
                 It.IsAny<PodcastServiceSearchCriteria>(),
                 It.IsAny<Podcast?>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<PodcastServiceSearchCriteria, Podcast?, IndexingContext>((_, _, ctx) =>
+            .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
             .ReturnsAsync((ResolvedAppleItem?)null);
 
@@ -234,7 +234,7 @@ public class UrlCategoriserReleasedSinceRules
                 It.IsAny<PodcastServiceSearchCriteria>(),
                 It.IsAny<Podcast?>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<PodcastServiceSearchCriteria, Podcast?, IndexingContext>((_, _, ctx) =>
+            .Callback<PodcastServiceSearchCriteria, PodcastBase?, IndexingContext>((_, _, ctx) =>
                 capturedContext = ctx)
             .ReturnsAsync((ResolvedAppleItem?)null);
 
@@ -280,7 +280,7 @@ public class UrlCategoriserReleasedSinceRules
                 It.IsAny<Podcast?>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<PodcastServiceSearchCriteria, Podcast?, IList<Episode>, IndexingContext>((_, _, _, ctx) =>
+            .Callback<PodcastServiceSearchCriteria, PodcastBase?, IList<Episode>, IndexingContext>((_, _, _, ctx) =>
                 capturedContext = ctx)
             .ReturnsAsync((ResolvedYouTubeItem?)null);
 

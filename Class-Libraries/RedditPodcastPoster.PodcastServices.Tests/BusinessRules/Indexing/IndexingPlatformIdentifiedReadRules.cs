@@ -72,7 +72,7 @@ public class IndexingPlatformIdentifiedReadRules
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, context, _, _) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, context, _, _) =>
             {
                 _enrichmentContext.Clear();
                 _enrichmentContext.AddRange(context);

@@ -33,7 +33,7 @@ public class YouTubeIndexingHintsSaveRules
         };
         harness.EpisodeProvider
             .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IndexingContext>((indexed, _, context) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IndexingContext>((indexed, _, context) =>
             {
                 indexed.YouTubeIndexingHints = hints;
                 context.SkipSpotifyUrlResolving = true;
@@ -76,7 +76,7 @@ public class YouTubeIndexingHintsSaveRules
         var discovered = _fixture.CreateAmbiguousMatchSpotifyIncoming(sharedRelease, sharedLength, sharedTitle);
         harness.EpisodeProvider
             .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .Callback<Podcast, IEnumerable<Episode>, IndexingContext>((indexed, _, _) =>
+            .Callback<PodcastBase, IEnumerable<Episode>, IndexingContext>((indexed, _, _) =>
                 indexed.YouTubeIndexingHints = previous with
                 {
                     PlaylistItemCount = 401,

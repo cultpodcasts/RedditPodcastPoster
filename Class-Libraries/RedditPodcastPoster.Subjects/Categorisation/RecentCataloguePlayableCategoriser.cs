@@ -97,7 +97,7 @@ public class RecentCataloguePlayableCategoriser(
     /// Discovery settings (including the description regex) live on <c>indexing</c>. The post
     /// projection only copies publisher fields, so the default subject is on both.
     /// </summary>
-    private static Podcast PodcastForCategorisation(Publisher parent, Podcast projected)
+    private static PodcastBase PodcastForCategorisation(Publisher parent, PodcastBase projected)
     {
         var indexing = parent switch
         {

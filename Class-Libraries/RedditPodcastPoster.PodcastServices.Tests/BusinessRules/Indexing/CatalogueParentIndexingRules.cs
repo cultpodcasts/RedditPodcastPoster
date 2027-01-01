@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Podcasts;
 using System.Linq.Expressions;
 using FluentAssertions;
 using Microsoft.Extensions.Options;
@@ -101,18 +102,18 @@ public class CatalogueParentIndexingRules
 
         _mocker.GetMock<IEpisodeProvider>()
             .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .ReturnsAsync((Podcast _, IEnumerable<Episode> existing, IndexingContext _) =>
+            .ReturnsAsync((PodcastBase _, IEnumerable<Episode> existing, IndexingContext _) =>
             {
                 _existingPassedToProvider = existing.ToList();
                 return _discovered.ToList();
             });
         _mocker.GetMock<IEpisodeMerger>()
             .Setup(x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
-            .Returns((Podcast _, IEnumerable<Episode> existing, IEnumerable<Episode> incoming) =>
+            .Returns((PodcastBase _, IEnumerable<Episode> existing, IEnumerable<Episode> incoming) =>
                 _merge(existing.ToList(), incoming.ToList()));
         _mocker.GetMock<IPodcastFilter>()
             .Setup(x => x.Filter(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
-            .Returns((Podcast _, IEnumerable<Episode> episodes, List<string> _) => _filter(episodes));
+            .Returns((PodcastBase _, IEnumerable<Episode> episodes, List<string> _) => _filter(episodes));
 
         _mocker.GetMock<IPodcastRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
@@ -722,10 +723,10 @@ public class CatalogueParentIndexingRules
         podcast.IndexAllEpisodes = false;
         podcast.EpisodeIncludeTitleRegex = "Episode \\d+";
         var show = SeedTvShow(podcast);
-        Podcast? transient = null;
+        PodcastBase? transient = null;
         _mocker.GetMock<IEpisodeProvider>()
             .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .Callback((Podcast p, IEnumerable<Episode> _, IndexingContext _) => transient = p)
+            .Callback((PodcastBase p, IEnumerable<Episode> _, IndexingContext _) => transient = p)
             .ReturnsAsync([]);
 
         // Act
@@ -750,7 +751,7 @@ public class CatalogueParentIndexingRules
         organisation.Indexing!.YouTubePlaylistQueryIsExpensive = false;
         _mocker.GetMock<IEpisodeProvider>()
             .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .Callback((Podcast p, IEnumerable<Episode> _, IndexingContext _) => p.YouTubePlaylistQueryIsExpensive = true)
+            .Callback((PodcastBase p, IEnumerable<Episode> _, IndexingContext _) => p.YouTubePlaylistQueryIsExpensive = true)
             .ReturnsAsync([]);
 
         // Act
@@ -819,7 +820,7 @@ public class CatalogueParentIndexingRules
         };
         _mocker.GetMock<IEpisodeProvider>()
             .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .Callback((Podcast p, IEnumerable<Episode> _, IndexingContext _) => p.YouTubeIndexingHints = hints)
+            .Callback((PodcastBase p, IEnumerable<Episode> _, IndexingContext _) => p.YouTubeIndexingHints = hints)
             .ReturnsAsync([]);
 
         // Act
@@ -849,7 +850,7 @@ public class CatalogueParentIndexingRules
         _merge = (_, incoming) => new EpisodeMergeResult([], [], [], [incoming]);
         _mocker.GetMock<IEpisodeProvider>()
             .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .Callback((Podcast p, IEnumerable<Episode> _, IndexingContext _) =>
+            .Callback((PodcastBase p, IEnumerable<Episode> _, IndexingContext _) =>
                 p.YouTubeIndexingHints = previous with { PlaylistItemCount = 401 })
             .ReturnsAsync(() => _discovered.ToList());
 

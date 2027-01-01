@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Podcasts;
 using Api.Dtos.Mapping;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.PodcastServices.Abstractions.Streaming;
@@ -8,7 +9,7 @@ public static class PublicEpisodeExtension
 {
     public static PublicEpisodeDto ToDto(
         this RedditPodcastPoster.Models.Episodes.Episode episode,
-        RedditPodcastPoster.Models.Podcasts.Podcast podcast)
+        RedditPodcastPoster.Models.Podcasts.PodcastBase podcast)
     {
         EpisodeServicePresence.NormalizeCatalog(episode);
         return new PublicEpisodeDto

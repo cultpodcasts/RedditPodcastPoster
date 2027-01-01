@@ -17,7 +17,7 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 /// </summary>
 public static class D1SearchEligibility
 {
-    public static bool ShouldExclude(Podcast podcast, Episode episode) =>
+    public static bool ShouldExclude(PodcastBase podcast, Episode episode) =>
         EpisodeSearchIndexEligibility.ShouldExcludeFromSearch(podcast, episode) ||
         episode.ParentRemoved == true;
 

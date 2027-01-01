@@ -8,13 +8,13 @@ namespace RedditPodcastPoster.PodcastServices.YouTube.Services;
 
 public interface IYouTubeUrlCategoriser
 {
-    Task<ResolvedYouTubeItem?> Resolve(Podcast? podcasts, 
+    Task<ResolvedYouTubeItem?> Resolve(PodcastBase? podcasts, 
         IList<EpisodeModel> podcastEpisodes,
         Uri url, 
         IndexingContext indexingContext);
 
     Task<ResolvedYouTubeItem?> Resolve(PodcastServiceSearchCriteria criteria, 
-        Podcast? matchingPodcast,
+        PodcastBase? matchingPodcast,
         IList<EpisodeModel> episodes,
         IndexingContext indexingContext);
 }

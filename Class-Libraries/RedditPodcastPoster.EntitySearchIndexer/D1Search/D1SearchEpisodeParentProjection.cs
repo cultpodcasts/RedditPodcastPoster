@@ -25,7 +25,7 @@ namespace RedditPodcastPoster.EntitySearchIndexer.D1Search;
 /// </summary>
 public static class D1SearchEpisodeParentProjection
 {
-    public static bool IsBehind(Podcast podcast, Episode episode)
+    public static bool IsBehind(PodcastBase podcast, Episode episode)
     {
         var mismatch = EpisodePodcastProjectionHydration.Describe(podcast, episode);
         return mismatch.PodcastName || mismatch.PublisherSearchTerms

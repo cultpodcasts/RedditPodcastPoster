@@ -7,5 +7,5 @@ namespace RedditPodcastPoster.PodcastServices.Spotify.Enrichers;
 
 public interface ISpotifyPodcastEnricher
 {
-    Task<bool> AddIdAndUrls(Podcast podcast, IEnumerable<Episode> episodes, IndexingContext indexingContext);
+    Task<bool> AddIdAndUrls(PodcastBase podcast, IEnumerable<Episode> episodes, IndexingContext indexingContext);
 }

@@ -1,3 +1,4 @@
+using RedditPodcastPoster.Models.Podcasts;
 using System.Linq.Expressions;
 using FluentAssertions;
 using Microsoft.Extensions.Options;
@@ -114,12 +115,12 @@ public class CatalogueParentAudioServiceCatchUpRules
         // By default no discovery and no merge: the catch-up step alone must fill the gap.
         _mocker.GetMock<IEpisodeProvider>()
             .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .Callback((Podcast _, IEnumerable<Episode> _, IndexingContext context) =>
+            .Callback((PodcastBase _, IEnumerable<Episode> _, IndexingContext context) =>
                 _providerLookupFlow = context.LookupFlow)
             .ReturnsAsync(() => [.. _discovered]);
         _mocker.GetMock<IEpisodeMerger>()
             .Setup(x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
-            .Returns((Podcast _, IEnumerable<Episode> existing, IEnumerable<Episode> _) =>
+            .Returns((PodcastBase _, IEnumerable<Episode> existing, IEnumerable<Episode> _) =>
             {
                 var existingList = existing.ToList();
                 _onMerge(existingList);
