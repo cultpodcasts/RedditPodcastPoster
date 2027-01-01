@@ -11,8 +11,8 @@ using RedditPodcastPoster.Auth0.Models;
 namespace Api;
 
 /// <summary>
-/// Base for the discovery controllers that also take a supervised curator's MCP sign-in (#2224). It is apart from the
-/// shared bases so that no other function can use it.
+/// Base for the controllers with a route that also takes a supervised curator's MCP sign-in (#2224): the two discovery
+/// controllers and the episode controller. It is apart from the shared bases so that no other controller can use it.
 /// </summary>
 public abstract class SupervisedDiscoveryHttpFunction(
     IClientPrincipalFactory clientPrincipalFactory,
@@ -26,7 +26,8 @@ public abstract class SupervisedDiscoveryHttpFunction(
 
     /// <summary>
     /// The only routes where an MCP-resource token may do more than read what <see cref="HandleMcpReadRequest{T}"/>
-    /// allows (#2224): the discovery room read, the caller's own submissions (list and one) and the supervised submit.
+    /// allows (#2224): the discovery room read, the caller's own submissions (list and one), the supervised submit and
+    /// an episode's proposable fields (<c>GET episode/{podcast}/{episodeId}</c>).
     /// Such a token must be a person's sign-in, not a machine (client-credentials) token (#2242). It needs <c>use:mcp</c>, <c>curate</c> and <c>curate:supervised</c>, and must carry neither
     /// <c>supervise</c> nor <c>admin</c>, so a submit is held for a supervisor and only the caller's own submissions
     /// are shown. Every other caller is handled by

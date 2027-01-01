@@ -35,7 +35,7 @@ public class EpisodeController(
     ILogger<EpisodeController> logger,
     IOptions<HostingOptions> hostingOptions,
     IMemoryProbeOrchestrator memoryProbeOrchestrator)
-    : MemoryProbedHttpBaseClass(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
+    : SupervisedDiscoveryHttpFunction(clientPrincipalFactory, hostingOptions, memoryProbeOrchestrator, logger)
 {
     private const string? Route = "episode/{episodeId:guid}";
     private const string? PodcastIdentifierRoute = "episode/{podcastIdentifier}/{episodeId:guid}";
@@ -68,11 +68,13 @@ public class EpisodeController(
         var podcastEpisodeGetRequest = Guid.TryParse(podcastIdentifier, out var podcastId)
             ? new PodcastEpisodeRequestWrapper(podcastId, episodeId)
             : new PodcastEpisodeRequestWrapper(podcastIdentifier, episodeId);
-        return HandleRequest(
+        // A supervised curator's MCP sign-in gets the proposable fields only.
+        return HandleSupervisedDiscoveryRequest(
             req,
             ["curate"],
             podcastEpisodeGetRequest,
             getEpisodeHandler.Handle,
+            getEpisodeHandler.HandleEditFields,
             Unauthorised,
             ct);
     }

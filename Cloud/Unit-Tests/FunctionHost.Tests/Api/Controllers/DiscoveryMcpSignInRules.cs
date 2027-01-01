@@ -6,11 +6,14 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Api;
 using Api.Configuration;
+using Api.Dtos.Mapping;
 using Api.Factories;
 using Api.Handlers.Discovery;
 using Api.Handlers.DiscoverySubmissions;
+using Api.Handlers.Episodes;
 using Api.Models;
 using Api.Services.Discovery;
+using Api.Services.Episodes;
 using Azure.Diagnostics;
 using AutoFixture;
 using AutoFixture.Kernel;
@@ -25,8 +28,12 @@ using Moq.AutoMock;
 using RedditPodcastPoster.Auth0.Configuration;
 using RedditPodcastPoster.Auth0.Validators;
 using RedditPodcastPoster.DependencyInjection;
+using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
+using RedditPodcastPoster.Models.ContentKinds;
 using RedditPodcastPoster.Models.Discovery;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
+using RedditPodcastPoster.Subjects.Providers;
+using RedditPodcastPoster.Text.Sanitisers;
 using RedditPodcastPoster.UrlSubmission.Staging;
 using Xunit;
 
@@ -45,7 +52,8 @@ public class DiscoveryMcpSignInRules
     /// <summary>The functions an MCP-resource token may reach beyond the MCP read routes.</summary>
     private static readonly string[] SupervisedDiscoveryFunctions =
     [
-        "DiscoveryCurationGet", "DiscoveryCurationPost", "DiscoverySubmissionsGet", "DiscoverySubmissionGet"
+        "DiscoveryCurationGet", "DiscoveryCurationPost", "DiscoverySubmissionsGet", "DiscoverySubmissionGet",
+        "PodcastNameEpisodeGet", "PodcastNameEpisodeGetSlash"
     ];
 
     /// <summary>Takes any caller, with or without a token.</summary>
@@ -65,9 +73,9 @@ public class DiscoveryMcpSignInRules
     }
 
     [Fact(DisplayName =
-        "Only the discovery controllers are built on the base that takes a supervised curator's MCP sign-in; the " +
+        "Only the discovery and episode controllers are built on the base that takes a supervised curator's MCP sign-in; the " +
         "shared bases of every other function do not have it (#2224).")]
-    public void only_the_discovery_controllers_can_take_the_sign_in()
+    public void only_the_discovery_and_episode_controllers_can_take_the_sign_in()
     {
         // Arrange
         var functions = typeof(BaseHttpFunction).Assembly.GetTypes().Where(x => !x.IsAbstract);
@@ -79,12 +87,14 @@ public class DiscoveryMcpSignInRules
         taking.Should().BeEquivalentTo(
         [
             typeof(global::Api.Controllers.DiscoveryCurationController),
-            typeof(global::Api.Controllers.DiscoverySubmissionsController)
+            typeof(global::Api.Controllers.DiscoverySubmissionsController),
+            typeof(global::Api.Controllers.EpisodeController)
         ]);
     }
 
     [Fact(DisplayName = "A supervised curator's MCP sign-in (use:mcp, curate, curate:supervised) reaches the " +
-                        "discovery room, the own-submissions reads and the supervised submit, and no other route.")]
+                        "discovery room, the own-submissions reads, the supervised submit and the episode read, and " +
+                        "no other route.")]
     public async Task supervised_mcp_token_reaches_only_discovery()
     {
         // Arrange
@@ -178,11 +188,18 @@ public class DiscoveryMcpSignInRules
 
     [Theory(DisplayName = "Api-audience callers reach the discovery routes as before: a curator's web sign-in, an " +
                           "admin and a supervised machine client.")]
-    [InlineData(false, new[] { Curate }, new[] { "DiscoveryCurationGet", "DiscoveryCurationPost" })]
-    [InlineData(false, new[] { "admin", Curate },
-        new[] { "DiscoveryCurationGet", "DiscoveryCurationPost", "DiscoverySubmissionsGet", "DiscoverySubmissionGet" })]
-    [InlineData(true, new[] { Curate, Supervised },
-        new[] { "DiscoveryCurationGet", "DiscoveryCurationPost", "DiscoverySubmissionsGet", "DiscoverySubmissionGet" })]
+    [InlineData(false, new[] { Curate }, new[]
+        { "DiscoveryCurationGet", "DiscoveryCurationPost", "PodcastNameEpisodeGet", "PodcastNameEpisodeGetSlash" })]
+    [InlineData(false, new[] { "admin", Curate }, new[]
+    {
+        "DiscoveryCurationGet", "DiscoveryCurationPost", "DiscoverySubmissionsGet", "DiscoverySubmissionGet",
+        "PodcastNameEpisodeGet", "PodcastNameEpisodeGetSlash"
+    })]
+    [InlineData(true, new[] { Curate, Supervised }, new[]
+    {
+        "DiscoveryCurationGet", "DiscoveryCurationPost", "DiscoverySubmissionsGet", "DiscoverySubmissionGet",
+        "PodcastNameEpisodeGet", "PodcastNameEpisodeGetSlash"
+    })]
     public async Task api_audience_callers_are_unchanged(bool machine, string[] permissions, string[] expected)
     {
         // Arrange
@@ -272,6 +289,50 @@ public class DiscoveryMcpSignInRules
         hold.Verify(x => x.HoldAsync(It.IsAny<DiscoverySubmitRequest>(), It.IsAny<string>(),
                 It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()),
             expected == HttpStatusCode.Accepted ? Times.Once() : Times.Never());
+    }
+
+    [Theory(DisplayName =
+        "The episode read answers a supervised curator's MCP sign-in with the proposable fields only; an " +
+        "Api-audience curator gets the full episode as before (cultpodcasts/Api#569).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task episode_read_answers_the_edit_fields_over_mcp(bool mcp)
+    {
+        // Arrange
+        var domain = new DomainTestFixture();
+        var podcast = domain.CreatePodcast();
+        var episode = domain.CreateStoredEpisode(podcast);
+        var mocker = Mocker(new HostingOptions { UserRoles = [] });
+        mocker.GetMock<IEpisodeGetService>()
+            .Setup(x => x.GetAsync(It.IsAny<PodcastEpisodeRequestWrapper>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EpisodeGetResult(EpisodeGetStatus.Ok, episode, podcast, [],
+                new PlayableKind(ContentKind.Episode, podcast.Id, podcast.Name, _fixture.Create<string>(),
+                    _fixture.Create<string>())));
+        mocker.Use(new EpisodeDtoMapper(Mock.Of<ITextSanitiser>(), Mock.Of<IPlayableGuestDtoEnricher>(),
+            Mock.Of<ICachedSubjectProvider>()));
+        mocker.Use<IGetEpisodeHandler>(mocker.CreateInstance<GetEpisodeHandler>());
+        var controller = mocker.CreateInstance<global::Api.Controllers.EpisodeController>();
+        var token = mcp ? McpToken(UseMcp, Curate, Supervised) : Token(_audience, false, Curate);
+
+        // Act
+        var response = await controller.GetByPodcastIdentifier(
+            Request(token), podcast.Id.ToString(), episode.Id, null!, CancellationToken.None);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(response.Body);
+        var names = body.RootElement.EnumerateObject().Select(x => x.Name);
+        if (mcp)
+        {
+            names.Should().BeEquivalentTo(
+                "id", "podcastId", "podcastName", "contentKind", "title", "description", "subjects", "searchTerms",
+                "ignored", "removed");
+        }
+        else
+        {
+            names.Should().Contain(["tweeted", "urls", "displayTitle", "displayDescription"]);
+        }
     }
 
     private string McpAudience => _audience + "/mcp";

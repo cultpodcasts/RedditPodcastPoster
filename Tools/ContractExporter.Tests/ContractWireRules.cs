@@ -39,6 +39,7 @@ public class ContractWireRules
                 "DiscoveryIdentityHoldsResponse",
                 "EpisodeDtoMatchResult",
                 "EpisodeDtoPersonMatch",
+                "EpisodeEditFieldsDto",
                 "EpisodeIdsDto",
                 "EpisodeImagesDto",
                 "EpisodeMergeRequest",
