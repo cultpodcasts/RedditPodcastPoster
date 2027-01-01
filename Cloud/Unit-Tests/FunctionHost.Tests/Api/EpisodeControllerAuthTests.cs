@@ -115,4 +115,11 @@ internal static class HttpTestHelpers
 
         return (req, response);
     }
+
+    /// <summary>Puts <paramref name="body"/> on the request stream as JSON, for routes that read the body themselves.</summary>
+    public static HttpRequestData WithJsonBody(this Mock<HttpRequestData> req, object? body)
+    {
+        req.Setup(r => r.Body).Returns(new MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(body)));
+        return req.Object;
+    }
 }

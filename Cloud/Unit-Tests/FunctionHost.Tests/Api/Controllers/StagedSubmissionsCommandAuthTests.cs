@@ -99,7 +99,7 @@ public class StagedSubmissionsCommandAuthTests
         // Act
         var commit = await sut.Commit(commitReq.Object, Guid.NewGuid(), ValidBody(),
             commitReq.Object.FunctionContext, CancellationToken.None);
-        var discard = await sut.Discard(discardReq.Object, Guid.NewGuid(), Reason("not allowed"),
+        var discard = await sut.Discard(discardReq.WithJsonBody(Reason("not allowed")), Guid.NewGuid(),
             discardReq.Object.FunctionContext, CancellationToken.None);
 
         // Assert
@@ -342,7 +342,7 @@ public class StagedSubmissionsCommandAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, id, Reason("no longer relevant"),
+        var result = await sut.Discard(req.WithJsonBody(Reason("no longer relevant")), id,
             req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
@@ -364,13 +364,57 @@ public class StagedSubmissionsCommandAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, id, Reason(reason), req.Object.FunctionContext,
+        var result = await sut.Discard(req.WithJsonBody(Reason(reason)), id, req.Object.FunctionContext,
             CancellationToken.None);
 
         // Assert
         result.StatusCode.Should().Be(HttpStatusCode.Accepted);
         _mocker.GetMock<IStagedSubmissionService>().Verify(
             s => s.Discard(id, reason, new StagedSubmissionActor(Curator, true), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory(DisplayName =
+        "A discard needs no body: an empty body, {}, null or a null reason, with no Content-Type, gets a 202 with no reason (#2332).")]
+    [InlineData("")]
+    [InlineData("{}")]
+    [InlineData("null")]
+    [InlineData("{\"reason\":null}")]
+    public async Task discard_with_no_body_is_accepted(string body)
+    {
+        // Arrange
+        var id = Guid.NewGuid();
+        SetupDiscard(DiscardOutcome.Discarded);
+        var sut = Build(enabled: true, scopes: ["curate"], subject: Curator, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+        req.Setup(r => r.Body).Returns(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body)));
+
+        // Act
+        var result = await sut.Discard(req.Object, id, req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        _mocker.GetMock<IStagedSubmissionService>().Verify(
+            s => s.Discard(id, null, new StagedSubmissionActor(Curator, true), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory(DisplayName =
+        "A discard body that is not a JSON object with a text reason is a 400 and discards nothing (#2332).")]
+    [InlineData("{")]
+    [InlineData("[]")]
+    [InlineData("{\"reason\":1}")]
+    public async Task discard_with_a_malformed_body_is_rejected(string body)
+    {
+        // Arrange
+        var sut = Build(enabled: true, scopes: ["curate"], subject: Curator, principalPresent: true);
+        var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
+        req.Setup(r => r.Body).Returns(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body)));
+
+        // Act
+        var result = await sut.Discard(req.Object, Guid.NewGuid(), req.Object.FunctionContext, CancellationToken.None);
+
+        // Assert
+        result.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        VerifyNoDiscard();
     }
 
     [Fact(DisplayName =
@@ -385,7 +429,7 @@ public class StagedSubmissionsCommandAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, item.Id, Reason("submitted by mistake"),
+        var result = await sut.Discard(req.WithJsonBody(Reason("submitted by mistake")), item.Id,
             req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
@@ -405,7 +449,7 @@ public class StagedSubmissionsCommandAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, item.Id, Reason("not mine"), req.Object.FunctionContext,
+        var result = await sut.Discard(req.WithJsonBody(Reason("not mine")), item.Id, req.Object.FunctionContext,
             CancellationToken.None);
 
         // Assert
@@ -425,7 +469,7 @@ public class StagedSubmissionsCommandAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, id, Reason("duplicate of a catalogue item"),
+        var result = await sut.Discard(req.WithJsonBody(Reason("duplicate of a catalogue item")), id,
             req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
@@ -449,7 +493,7 @@ public class StagedSubmissionsCommandAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, Guid.NewGuid(), Reason(" "), req.Object.FunctionContext,
+        var result = await sut.Discard(req.WithJsonBody(Reason(" ")), Guid.NewGuid(), req.Object.FunctionContext,
             CancellationToken.None);
 
         // Assert
@@ -465,7 +509,7 @@ public class StagedSubmissionsCommandAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, Guid.NewGuid(), Reason("no subject"),
+        var result = await sut.Discard(req.WithJsonBody(Reason("no subject")), Guid.NewGuid(),
             req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
