@@ -81,5 +81,14 @@ public class CosmosDbSettings
 
     public const string DefaultParentMergeBackupsContainer = "ParentMergeBackups";
 
+    /// <summary>
+    /// News podcasts (ADR 0008). Defaults like <see cref="StagedSubmissionsContainer"/> so the code can ship before the
+    /// <c>cosmosdb__NewsPodcastsContainer</c> app setting exists. In backups. Created by Bicep, never by the
+    /// application.
+    /// </summary>
+    public string NewsPodcastsContainer { get; set; } = DefaultNewsPodcastsContainer;
+
+    public const string DefaultNewsPodcastsContainer = "NewsPodcasts";
+
     public bool? UseGateway { get; set; }
 }

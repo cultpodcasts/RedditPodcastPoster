@@ -61,6 +61,11 @@ public class CosmosDbContainerFactory(
         return GetContainer(cosmosDbSettings.NewsShowsContainer, "cosmosdb:NewsShowsContainer");
     }
 
+    public Container CreateNewsPodcastsContainer()
+    {
+        return GetContainer(cosmosDbSettings.NewsPodcastsContainer, "cosmosdb:NewsPodcastsContainer");
+    }
+
     public Container CreateNewsReportsContainer()
     {
         return GetContainer(cosmosDbSettings.NewsReportsContainer, "cosmosdb:NewsReportsContainer");

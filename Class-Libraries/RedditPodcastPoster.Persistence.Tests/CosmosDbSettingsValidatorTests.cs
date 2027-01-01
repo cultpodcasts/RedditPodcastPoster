@@ -171,6 +171,36 @@ public class CosmosDbSettingsValidatorTests
         result.FailureMessage.Should().Contain("NewsShowsContainer");
     }
 
+    [Fact(DisplayName = "Fails when NewsPodcastsContainer is blank")]
+    public void Fails_when_NewsPodcastsContainer_is_blank()
+    {
+        // Arrange
+        var options = ValidOptions();
+        options.NewsPodcastsContainer = " ";
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("NewsPodcastsContainer");
+    }
+
+    [Fact(DisplayName =
+        "An unset NewsPodcastsContainer is NewsPodcasts, so a host without the app setting still starts.")]
+    public void Unset_NewsPodcastsContainer_defaults_to_NewsPodcasts()
+    {
+        // Arrange
+        var options = ValidOptions();
+
+        // Act
+        var result = _validator.Validate(null, options);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        options.NewsPodcastsContainer.Should().Be("NewsPodcasts");
+    }
+
     [Fact(DisplayName = "Fails when NewsReportsContainer is blank")]
     public void Fails_when_NewsReportsContainer_is_blank()
     {

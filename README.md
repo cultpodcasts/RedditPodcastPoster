@@ -95,6 +95,7 @@ dotnet user-secrets set "cosmosdb:LookUpsContainer" "LookUps" --project Cloud/In
   "cosmosdb:FilmsContainer": "Films",
   "cosmosdb:NewsOrganisationsContainer": "NewsOrganisations",
   "cosmosdb:NewsShowsContainer": "NewsShows",
+  "cosmosdb:NewsPodcastsContainer": "NewsPodcasts",
   "cosmosdb:NewsReportsContainer": "NewsReports",
   "cosmosdb:SubjectsContainer": "Subjects",
   "cosmosdb:PeopleContainer": "People",

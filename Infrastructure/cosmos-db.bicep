@@ -198,6 +198,23 @@ resource newsShowsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/
   }
 }
 
+// News podcasts (ADR 0008), partitioned like Podcasts. No TTL: durable catalogue data. Serverless account: no standing
+// RU cost.
+resource newsPodcastsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'NewsPodcasts'
+  properties: {
+    resource: {
+      id: 'NewsPodcasts'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+    }
+    options: {}
+  }
+}
+
 resource newsReportsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
   parent: database
   name: 'NewsReports'
