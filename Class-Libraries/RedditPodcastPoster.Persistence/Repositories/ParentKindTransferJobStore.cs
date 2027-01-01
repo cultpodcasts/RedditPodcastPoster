@@ -35,6 +35,21 @@ public sealed class ParentKindTransferJobStore(
         }
     }
 
+    /// <remarks>
+    /// The container holds only jobs and each expires after a week, so the query is small. The kind is stored by name.
+    /// </remarks>
+    public IAsyncEnumerable<ParentKindTransferJob> GetByTargetKind(CatalogueParentKind targetKind)
+    {
+        var query = new QueryDefinition("SELECT * FROM c WHERE c.targetKind = @targetKind")
+            .WithParameter("@targetKind", targetKind.ToString());
+
+        return CatalogueFeed.Read(
+            jobsContainer.GetItemQueryIterator<ParentKindTransferJob>(query),
+            ex => logger.LogError(
+                ex, "{method}: Failed to read kind-transfer jobs to '{targetKind}'.",
+                nameof(GetByTargetKind), targetKind));
+    }
+
     public async Task Save(ParentKindTransferJob job)
     {
         job.Id = ParentKindTransferJob.IdFor(job.PodcastId);

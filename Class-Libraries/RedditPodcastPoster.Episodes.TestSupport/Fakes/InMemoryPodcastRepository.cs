@@ -1,10 +1,11 @@
 using System.Linq.Expressions;
+using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace RedditPodcastPoster.Episodes.TestSupport.Fakes;
 
-public sealed class InMemoryPodcastRepository : IPodcastRepository
+public sealed class InMemoryPodcastRepository : IPodcastRepository, IAllPodcastRepository
 {
     private readonly Dictionary<Guid, Podcast> _podcasts = new();
 
@@ -85,6 +86,55 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository
     public async IAsyncEnumerable<TProjection> GetAllBy<TProjection>(
         Expression<Func<Podcast, bool>> selector,
         Expression<Func<Podcast, TProjection>> projection)
+    {
+        var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
+        var project = CosmosLinqInMemoryRewriter.ForInMemory(projection).Compile();
+        foreach (var podcast in _podcasts.Values.Where(predicate))
+        {
+            yield return project(podcast);
+        }
+
+        await Task.CompletedTask;
+    }
+
+    // The all-kinds view of the same rows. It holds podcasts only; news podcasts have no fake yet.
+    async Task<PodcastBase?> IAllPodcastRepository.GetPodcast(Guid podcastId) => await GetPodcast(podcastId);
+
+    async Task<PodcastBase?> IAllPodcastRepository.GetParent(Episode episode) =>
+        await GetPodcast(episode.PodcastId);
+
+    Task IRepository<PodcastBase>.Save(PodcastBase entity) => Save((Podcast) entity);
+
+    async IAsyncEnumerable<PodcastBase> IRepository<PodcastBase>.GetAll()
+    {
+        await foreach (var podcast in GetAll())
+        {
+            yield return podcast;
+        }
+    }
+
+    Task<PodcastBase?> IFilterableRepository<PodcastBase>.GetBy(Expression<Func<PodcastBase, bool>> selector)
+    {
+        var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
+        var match = _podcasts.Values.FirstOrDefault(predicate);
+        return Task.FromResult<PodcastBase?>(match is null ? null : Clone(match));
+    }
+
+    async IAsyncEnumerable<PodcastBase> IFilterableRepository<PodcastBase>.GetAllBy(
+        Expression<Func<PodcastBase, bool>> selector)
+    {
+        var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
+        foreach (var podcast in _podcasts.Values.Where(predicate).Select(Clone))
+        {
+            yield return podcast;
+        }
+
+        await Task.CompletedTask;
+    }
+
+    async IAsyncEnumerable<TProjection> IFilterableRepository<PodcastBase>.GetAllBy<TProjection>(
+        Expression<Func<PodcastBase, bool>> selector,
+        Expression<Func<PodcastBase, TProjection>> projection)
     {
         var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
         var project = CosmosLinqInMemoryRewriter.ForInMemory(projection).Compile();
