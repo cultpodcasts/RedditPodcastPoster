@@ -381,7 +381,7 @@ public class StagedSubmissionsControllerAuthTests
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        await sut.Discard(req.Object, id, new StagedSubmissionDiscardRequest { Reason = "no" },
+        await sut.Discard(req.WithJsonBody(new StagedSubmissionDiscardRequest { Reason = "no" }), id,
             req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
