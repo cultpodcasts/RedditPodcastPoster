@@ -973,3 +973,53 @@ Unprocessed report is curated).
   `disableScheduledFunctions` in `functions.bicep`).
 - Log prefixes (App Insights keys off them): Information: `Discovery review overdue sweep alerted ...`, `... skipped ...`, `... found no overdue reports ...`; Warning: `... failed ...`, `... failed to claim report ...`, `... push failed ...`.
 - Cost: 288 executions/day, each one cross-partition projection query; RU not yet measured. Do not go below 5 minutes without re-checking.
+
+## Toolbar badge data (published to R2, #2261)
+
+Storage: R2 bucket `content` (the one holding `discovery-info`; the api Worker already binds it as `Content`), two objects, `application/json`. Each is a full snapshot rewritten from Cosmos, so the latest object is the whole state.
+
+| Key | Holds | Published after |
+|-----|-------|-----------------|
+| `discovery-submission-badges` | the open supervisor queue | every submission write: held, review saved, state changed, apply or retry finished or failed, released, discarded |
+| `discovery-hold-badges` | open identity holds | every hold write: added or refreshed, resolved, dismissed |
+
+Keys can be overridden with `content:DiscoverySubmissionBadgesKey` and `content:DiscoveryHoldBadgesKey`; production uses the defaults.
+
+### `discovery-submission-badges`
+
+```json
+{
+  "version": 1,
+  "publishedAt": "2027-01-01T09:30:00.1234567Z",
+  "entries": [
+    { "submitter": "<hash>", "count": 2 },
+    { "submitter": "<hash>", "supervisors": ["<hash>", "<hash>"], "count": 1 }
+  ]
+}
+```
+
+- `<hash>` is the lower-case hex SHA-256 of the UTF-8 bytes of the Auth0 `sub`. Raw subjects, ids and comments are not published.
+- `count` is the number of submissions in status Pending, ApplyFailed, PartiallyApplied or Applying with that submitter and supervisor list.
+- `supervisors` is omitted when any supervisor may review. No entries means `"entries": []`.
+
+The caller's count (the same rule as `DiscoverySubmissionRules.CanReview`). `supervised` means the token has `curate:supervised`:
+
+1. Admin (`admin` and not supervised): the sum of every `count`.
+2. Else supervisor (`supervise` and not supervised): with `me` = hash of the caller's `sub`, the sum of `count` where `submitter != me` and (`supervisors` is absent or contains `me`).
+3. Else: no submission badge.
+
+### `discovery-hold-badges`
+
+```json
+{ "version": 1, "publishedAt": "2027-01-01T09:30:00Z", "expiresAt": ["2027-01-29T08:00:00Z", "2027-01-31T09:30:00Z"] }
+```
+
+One UTC time per open hold (Cosmos `_ts` + `ttl`). The count is the number of entries later than now, because holds expire with no write. Shown to callers allowed `GET DiscoveryCuration/holds` (`curate`).
+
+### Not yet published, backfill and staleness
+
+- A missing object means **unknown**, not zero. The reader says so and does not fall back to Azure on every poll. Treat an unrecognised `version` the same way.
+- Backfill: the Discovery function republishes both objects at the end of every run, so the first scheduled run after deploy publishes the existing data. Any submission or hold write also publishes its object. No script or manual step.
+- Publishing is best effort (10 second limit, errors logged as `Failed to publish discovery badge data`). A missed publish leaves the old object until the next write or Discovery run.
+- Writes on different instances can overlap: the HTTP and apply-queue functions may run on separate ones, and publishing is ordered only within an instance, so the older snapshot can be the one left in R2 even though both publishes succeeded. The reader must treat a count as possibly stale until the next write or Discovery run.
+- Bulk conversion of held submissions to staged (`ConvertHeldToStaged`) publishes once per submission it claims, so that request is slower in proportion to the number held.
