@@ -1,4 +1,6 @@
+using System.Net;
 using System.Text.Json;
+using Microsoft.Azure.Cosmos;
 using AutoFixture;
 using FluentAssertions;
 using Moq;
@@ -71,6 +73,44 @@ public sealed class DurableContainerDownloadRules : IDisposable
         // Assert
         Directory.GetFiles("newsshow").Select(Path.GetFileNameWithoutExtension)
             .Should().BeEquivalentTo(shows.Select(s => s.FileKey));
+    }
+
+    [Fact(DisplayName =
+        "Cosmos dump: when newspodcasts is downloaded, then one file per news podcast is written under newspodcast/ named " +
+        "by its file key, because news podcasts are durable catalogue parents like podcasts.")]
+    public async Task news_podcasts_are_written_named_by_file_key()
+    {
+        // Arrange
+        var podcasts = _fixture.CreateMany<Guid>(2)
+            .Select(id => new NewsPodcast { Id = id, FileKey = id.ToString("N") })
+            .ToList();
+        var repository = _mocker.GetMock<INewsPodcastRepository>();
+        repository.Setup(x => x.Count()).ReturnsAsync(podcasts.Count);
+        repository.Setup(x => x.GetAll()).Returns(() => AsAsync(podcasts));
+
+        // Act
+        await Run(DownloadContainerSelection.NewsPodcastsName);
+
+        // Assert
+        Directory.GetFiles("newspodcast").Select(Path.GetFileNameWithoutExtension)
+            .Should().BeEquivalentTo(podcasts.Select(s => s.FileKey));
+    }
+
+    [Fact(DisplayName =
+        "Cosmos dump: when the NewsPodcasts container is not provisioned yet, then it is skipped and the run succeeds, " +
+        "because the code can ship before the infrastructure deploy creates it.")]
+    public async Task missing_news_podcasts_container_is_skipped()
+    {
+        // Arrange
+        _mocker.GetMock<INewsPodcastRepository>()
+            .Setup(x => x.Count())
+            .ThrowsAsync(new CosmosException("synthetic", HttpStatusCode.NotFound, 0, string.Empty, 0));
+
+        // Act
+        await Run(DownloadContainerSelection.NewsPodcastsName);
+
+        // Assert
+        Directory.Exists("newspodcast").Should().BeFalse();
     }
 
     [Fact(DisplayName =

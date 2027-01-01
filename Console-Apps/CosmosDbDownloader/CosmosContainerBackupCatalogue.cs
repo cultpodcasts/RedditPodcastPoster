@@ -19,6 +19,7 @@ public static class CosmosContainerBackupCatalogue
             ["FilmsContainer"] = DownloadContainerSelection.FilmsName,
             ["NewsOrganisationsContainer"] = DownloadContainerSelection.NewsOrganisationsName,
             ["NewsShowsContainer"] = DownloadContainerSelection.NewsShowsName,
+            ["NewsPodcastsContainer"] = DownloadContainerSelection.NewsPodcastsName,
             ["NewsReportsContainer"] = DownloadContainerSelection.NewsReportsName,
             ["SubjectsContainer"] = DownloadContainerSelection.SubjectsName,
             ["PeopleContainer"] = DownloadContainerSelection.PeopleName,

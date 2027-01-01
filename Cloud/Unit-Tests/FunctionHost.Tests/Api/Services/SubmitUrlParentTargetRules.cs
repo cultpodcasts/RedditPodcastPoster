@@ -110,10 +110,11 @@ public class SubmitUrlParentTargetRules
     }
 
     [Theory(DisplayName =
-        "An unknown or numeric parentKind, or a parent with no parentId, is a 400 and nothing is submitted.")]
+        "An unknown, numeric or not-yet-submittable (NewsPodcast) parentKind, or a parent with no parentId, is a 400 and nothing is submitted.")]
     [InlineData("Podcast", true)]
     [InlineData("1", true)]
     [InlineData("Film", true)]
+    [InlineData("NewsPodcast", true)]
     [InlineData("TvShow", false)]
     public async Task invalid_parent_target_is_bad_request(string parentKind, bool withId)
     {
