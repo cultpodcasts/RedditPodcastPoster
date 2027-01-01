@@ -8,6 +8,7 @@ namespace RedditPodcastPoster.Models.Podcasts;
 /// The members the podcast pipeline needs, shared by the podcast kinds (ADR 0008). Abstract and never stored by
 /// itself: each concrete kind declares its own Cosmos selector and model type.
 /// </summary>
+[JsonConverter(typeof(PodcastBaseJsonConverter))]
 public abstract class PodcastBase : Publisher, IYouTubeIndexingSettings, IHasYouTubeIndexingSettings
 {
     private List<AdditionalYouTubeChannel>? _additionalYouTubeChannels;
