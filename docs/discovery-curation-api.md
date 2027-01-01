@@ -50,7 +50,7 @@ Base URL is your deployed API host (production: `api-infra` function app). Exact
 
 ### MCP sign-in of a supervised curator (#2224)
 
-A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` **and** `curate:supervised` and neither `supervise` nor `admin`, is accepted on four functions and no others. It must be a person's sign-in: a machine (client-credentials) token for the MCP resource is refused (#2242), and machine clients use the Api audience:
+A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` **and** `curate:supervised` and neither `supervise` nor `admin`, is accepted on the routes below and no others. It must be a person's sign-in: a machine (client-credentials) token for the MCP resource is refused (#2242), and machine clients use the Api audience:
 
 | Function | Why |
 | --- | --- |
@@ -58,6 +58,7 @@ A token for the MCP resource (`<api audience>/mcp`) holding `use:mcp`, `curate` 
 | `POST DiscoveryCuration` | supervised submit: held for a supervisor, or staged with `submitStaging` on |
 | `GET DiscoverySubmissions` | the caller's own submissions |
 | `GET DiscoverySubmissions/{submissionId}` | one of the caller's own submissions (403 for another's) |
+| `GET episode/{podcast}/{episodeId}` | for proposals (cultpodcasts/Api#569), these fields only: `id`, `podcastId`, `podcastName`, `contentKind`, `title`, `description` (both as stored), `subjects`, `searchTerms`, `ignored`, `removed` |
 
 A submit is never applied (held, or staged with `submitStaging` on) and only the caller's own submissions are shown. There is no review, apply or merge. One submit carries at most **50 reports** (`ids`); a larger request is refused with **400** `{ message }` and nothing is held (#2241). Api-audience callers (web and machine clients) are unchanged.
 

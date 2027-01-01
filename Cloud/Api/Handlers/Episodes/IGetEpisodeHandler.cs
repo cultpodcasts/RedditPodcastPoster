@@ -9,4 +9,10 @@ public interface IGetEpisodeHandler
         IHandlerContext ctx,
         PodcastEpisodeRequestWrapper podcastEpisodeRequestWrapper,
         CancellationToken c);
+
+    /// <summary>As <see cref="Handle"/>, but answers only what <see cref="Dtos.EpisodeEditFieldsDto"/> holds.</summary>
+    Task<HttpResponseData> HandleEditFields(
+        IHandlerContext ctx,
+        PodcastEpisodeRequestWrapper podcastEpisodeRequestWrapper,
+        CancellationToken c);
 }
