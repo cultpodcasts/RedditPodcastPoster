@@ -1020,3 +1020,5 @@ One UTC time per open hold (Cosmos `_ts` + `ttl`). The count is the number of en
 - A missing object means **unknown**, not zero. The reader says so and does not fall back to Azure on every poll. Treat an unrecognised `version` the same way.
 - Backfill: the Discovery function republishes both objects at the end of every run, so the first scheduled run after deploy publishes the existing data. Any submission or hold write also publishes its object. No script or manual step.
 - Publishing is best effort (10 second limit, errors logged as `Failed to publish discovery badge data`). A missed publish leaves the old object until the next write or Discovery run.
+- Writes on different instances can overlap: the HTTP and apply-queue functions may run on separate ones, and publishing is ordered only within an instance, so the older snapshot can be the one left in R2 even though both publishes succeeded. The reader must treat a count as possibly stale until the next write or Discovery run.
+- Bulk conversion of held submissions to staged (`ConvertHeldToStaged`) publishes once per submission it claims, so that request is slower in proportion to the number held.

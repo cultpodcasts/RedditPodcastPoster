@@ -160,6 +160,26 @@ public class DiscoverActivityBehaviorTests
         _publisher.VerifyNoOtherCalls();
     }
 
+    [Fact(DisplayName =
+        "Plain English rule: when a Discovery run completes, then it republishes the badge data once, because the run is its backfill and the repair of a missed publish (#2261).")]
+    public async Task Discover_completed_run_refreshes_badge_data_once()
+    {
+        // Arrange
+        ArrangeSuccessfulLookback();
+        ArrangeMarshallerInitiated();
+        ArrangeDiscoveryConfig();
+        ArrangeDiscoveryResults([]);
+        _repo.Setup(r => r.Save(It.IsAny<DiscoveryResultsDocument>())).Returns(Task.CompletedTask);
+        _publisher.Setup(p => p.PublishUnprocessedSummaryAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DiscoveryInfo { DocumentCount = 0 });
+
+        // Act
+        await _sut.Run(new DiscoveryContext(_operationId));
+
+        // Assert
+        _badges.Verify(x => x.Refresh(), Times.Once);
+    }
+
     private void ArrangeSuccessfulLookback()
     {
         _lookback.Setup(r => r.ResolveAsync(It.IsAny<CancellationToken>()))
