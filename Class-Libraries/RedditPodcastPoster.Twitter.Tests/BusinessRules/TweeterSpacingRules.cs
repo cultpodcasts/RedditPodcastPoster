@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Moq.AutoMock;
@@ -82,5 +83,95 @@ public class TweeterSpacingRules
         _mocker.GetMock<IXDailyPostSpendStore>().Verify(
             x => x.ReleaseAutomaticPostAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()),
             Times.Exactly(releases));
+    }
+
+    private void VerifyClaimReleased() =>
+        _mocker.GetMock<IXDailyPostSpendStore>().Verify(
+            x => x.ReleaseAutomaticPostAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Once);
+
+    private void VerifyNothingSent() =>
+        _mocker.GetMock<ITweetPoster>().Verify(
+            x => x.PostTweet(It.IsAny<PodcastEpisode>(), It.IsAny<Uri?>(), It.IsAny<bool>()), Times.Never);
+
+    [Fact(DisplayName =
+        "When the daily slot is refused, for example a non-hero at the hero reserve line, then the claim is released and nothing is sent, because a refused item must not use up the window a hero could post in.")]
+    public async Task refused_daily_slot_releases_the_claim()
+    {
+        // Arrange
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        var sut = _mocker.CreateInstance<Tweeter>();
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true);
+
+        // Assert
+        VerifyClaimReleased();
+        VerifyNothingSent();
+    }
+
+    [Fact(DisplayName =
+        "When reserving the daily slot throws, then the claim is released and nothing is sent, because no post went out.")]
+    public async Task throwing_reservation_releases_the_claim()
+    {
+        // Arrange
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException());
+        var sut = _mocker.CreateInstance<Tweeter>();
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true);
+
+        // Assert
+        VerifyClaimReleased();
+        VerifyNothingSent();
+    }
+
+    [Fact(DisplayName =
+        "When the send throws, then the claim is released, because a failed send does not use up the window.")]
+    public async Task throwing_send_releases_the_claim()
+    {
+        // Arrange
+        _mocker.GetMock<ITweetPoster>()
+            .Setup(x => x.PostTweet(It.IsAny<PodcastEpisode>(), It.IsAny<Uri?>(), It.IsAny<bool>()))
+            .ThrowsAsync(new InvalidOperationException());
+        var sut = _mocker.CreateInstance<Tweeter>();
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true);
+
+        // Assert
+        VerifyClaimReleased();
+    }
+
+    [Fact(DisplayName =
+        "When the claim cannot be read or written, then nothing is sent, no daily slot is reserved and the error is logged under 'X daily spend guard', because it is the same store and the run fails closed.")]
+    public async Task throwing_claim_fails_closed()
+    {
+        // Arrange
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.ClaimAutomaticPostAsync(It.IsAny<DateTime>(), It.IsAny<int>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException());
+        var sut = _mocker.CreateInstance<Tweeter>();
+
+        // Act
+        await sut.Tweet(youTubeRefreshed: true);
+
+        // Assert
+        VerifyNothingSent();
+        _mocker.GetMock<IXDailyPostSpendStore>().Verify(
+            x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mocker.GetMock<ILogger<Tweeter>>().Verify(
+            x => x.Log(
+                LogLevel.Error,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((state, _) => state.ToString()!.StartsWith(Tweeter.DailySpendGuardLogPrefix)),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
     }
 }

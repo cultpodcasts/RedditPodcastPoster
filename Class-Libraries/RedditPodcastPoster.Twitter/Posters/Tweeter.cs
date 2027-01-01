@@ -198,7 +198,7 @@ public class Tweeter(
         {
             logger.LogError(ex,
                 "{Prefix}: unable to read or write the time of the last automatic post; stopping tweet run without posting (fail closed).",
-                SpacingLogPrefix);
+                DailySpendGuardLogPrefix);
             run.Stop();
             return false;
         }
