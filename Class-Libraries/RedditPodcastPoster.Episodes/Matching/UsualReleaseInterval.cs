@@ -43,7 +43,7 @@ public static class UsualReleaseInterval
     /// The rule: <paramref name="stored"/> is video-only and <paramref name="incoming"/> audio is a later release's.
     /// False when the show has no usual interval. Used by the merger and by Spotify / Apple enrichment (#2141).
     /// </summary>
-    public static bool IsLaterReleasesAudio(PodcastBase podcast, Episode stored, Episode incoming, int? intervalDays) =>
+    public static bool IsLaterReleasesAudio(Podcast podcast, Episode stored, Episode incoming, int? intervalDays) =>
         intervalDays is { } days &&
         IsAudioForStoredVideoOnly(stored, incoming) &&
         IsAtLeastOneIntervalLater(podcast, stored, incoming, days);
@@ -57,7 +57,7 @@ public static class UsualReleaseInterval
     /// True when the incoming audio is <paramref name="intervalDays"/> or more calendar days after the audio of the
     /// stored video was expected (the video's release, moved by the podcast's publishing offset).
     /// </summary>
-    public static bool IsAtLeastOneIntervalLater(PodcastBase podcast, Episode stored, Episode incoming, int intervalDays)
+    public static bool IsAtLeastOneIntervalLater(Podcast podcast, Episode stored, Episode incoming, int intervalDays)
     {
         if (stored.ReleaseUtc == DateTime.MinValue || incoming.ReleaseUtc == DateTime.MinValue)
         {

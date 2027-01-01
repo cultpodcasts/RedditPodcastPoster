@@ -14,7 +14,7 @@ namespace RedditPodcastPoster.PodcastServices.YouTube.Services;
 public static class YouTubeEpisodeCandidateFilter
 {
     /// <summary>The podcast's compiled <see cref="Podcast.EpisodeMatchRegex"/>; null when it has none (no veto applies).</summary>
-    public static Regex? CreateRegex(PodcastBase? podcast) => EpisodeMatchRegexes.TryCreate(podcast?.EpisodeMatchRegex);
+    public static Regex? CreateRegex(Podcast? podcast) => EpisodeMatchRegexes.TryCreate(podcast?.EpisodeMatchRegex);
 
     /// <summary>
     /// For a podcast with a regex, drops candidates whose title is <see cref="EpisodeNumberVerdict.Different"/> from

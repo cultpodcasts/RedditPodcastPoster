@@ -59,7 +59,7 @@ public static class YouTubeEnrichmentCandidate
             playlistItem.GetVideoId());
     }
 
-    public static PodcastBase ScoringPodcast(PodcastBase? podcast, TimeSpan? youTubePublishDelay)
+    public static Podcast ScoringPodcast(Podcast? podcast, TimeSpan? youTubePublishDelay)
     {
         if (podcast != null)
         {
@@ -75,6 +75,6 @@ public static class YouTubeEnrichmentCandidate
     public static bool MeetsStrongMatch(
         EpisodeModel existingEpisode,
         EpisodeModel youTubeCandidate,
-        PodcastBase podcast) =>
+        Podcast podcast) =>
         CrossPlatformMatchScorer.MeetsMatchThreshold(existingEpisode, youTubeCandidate, podcast);
 }

@@ -35,7 +35,7 @@ public partial class YouTubeSearchResultFinder(
         IList<SearchResult> searchResults,
         TimeSpan? youTubePublishDelay,
         IndexingContext indexingContext,
-        PodcastBase? podcast = null)
+        Podcast? podcast = null)
     {
         var scoringPodcast = YouTubeEnrichmentCandidate.ScoringPodcast(podcast, youTubePublishDelay);
         var episodeMatchRegex = YouTubeEpisodeCandidateFilter.CreateRegex(podcast);
@@ -120,7 +120,7 @@ public partial class YouTubeSearchResultFinder(
         EpisodeModel episode,
         IList<SearchResult> searchResults,
         IList<Google.Apis.YouTube.v3.Data.Video>? videoDetails,
-        PodcastBase scoringPodcast)
+        Podcast scoringPodcast)
     {
         var videosWithDuration = videoDetails?
             .Where(x => YouTubeVideoDurationMatcher.HasDuration(x.GetLength()))
@@ -175,7 +175,7 @@ public partial class YouTubeSearchResultFinder(
         EpisodeModel episode,
         IList<SearchResult> searchResults,
         IndexingContext indexingContext,
-        PodcastBase scoringPodcast,
+        Podcast scoringPodcast,
         Regex? episodeMatchRegex)
     {
         var match = MatchOnEpisodeNumber(episode, searchResults, episodeMatchRegex);
@@ -192,7 +192,7 @@ public partial class YouTubeSearchResultFinder(
         EpisodeModel episode,
         IList<SearchResult> searchResults,
         IndexingContext indexingContext,
-        PodcastBase scoringPodcast)
+        Podcast scoringPodcast)
     {
         var match = MatchOnTextCloseness(episode, searchResults);
         if (match == null)
@@ -282,7 +282,7 @@ public partial class YouTubeSearchResultFinder(
         EpisodeModel episode,
         IList<SearchResult> searchResults,
         IndexingContext indexingContext,
-        PodcastBase scoringPodcast)
+        Podcast scoringPodcast)
     {
         var match = MatchOnExactTitle(episode, searchResults);
         if (match == null)
@@ -299,7 +299,7 @@ public partial class YouTubeSearchResultFinder(
         SearchResult match,
         string matchKind,
         IndexingContext indexingContext,
-        PodcastBase? scoringPodcast,
+        Podcast? scoringPodcast,
         bool requireStrongScore)
     {
         var videoDetails =

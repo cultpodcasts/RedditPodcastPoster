@@ -8,8 +8,8 @@ namespace RedditPodcastPoster.PodcastServices.Apple.Categorisers;
 
 public interface IAppleUrlCategoriser
 {
-    Task<ResolvedAppleItem> Resolve(PodcastBase? podcasts, IEnumerable<Episode> episodes, Uri url, IndexingContext indexingContext);
+    Task<ResolvedAppleItem> Resolve(Podcast? podcasts, IEnumerable<Episode> episodes, Uri url, IndexingContext indexingContext);
 
-    Task<ResolvedAppleItem?> Resolve(PodcastServiceSearchCriteria criteria, PodcastBase? matchingPodcast,
+    Task<ResolvedAppleItem?> Resolve(PodcastServiceSearchCriteria criteria, Podcast? matchingPodcast,
         IndexingContext indexingContext);
 }

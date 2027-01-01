@@ -5,5 +5,5 @@ namespace RedditPodcastPoster.Subjects.Categorisation;
 
 public interface ICategoriser
 {
-    Task<bool> Categorise(Episode episode, PodcastBase podcast);
+    Task<bool> Categorise(Episode episode, Podcast podcast);
 }

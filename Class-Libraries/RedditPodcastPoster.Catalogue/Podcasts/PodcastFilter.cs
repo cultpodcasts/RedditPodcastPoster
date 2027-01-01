@@ -8,7 +8,7 @@ namespace RedditPodcastPoster.Catalogue.Podcasts;
 
 public class PodcastFilter(ILogger<PodcastFilter> logger) : IPodcastFilter
 {
-    public FilterResult Filter(PodcastBase podcast, IEnumerable<Episode> episodes, List<string> eliminationTerms)
+    public FilterResult Filter(Podcast podcast, IEnumerable<Episode> episodes, List<string> eliminationTerms)
     {
         logger.LogInformation(
             "{method}: Filtering episodes for podcast '{podcastName}'. Count: {Count}. Elimination-terms count: {EliminationTermsCount}. Episode-ids: {EpisodeIds}",

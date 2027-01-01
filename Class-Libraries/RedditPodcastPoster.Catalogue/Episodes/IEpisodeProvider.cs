@@ -1,4 +1,3 @@
-using RedditPodcastPoster.Models.Podcasts;
 using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.PodcastServices.Abstractions;
@@ -9,7 +8,7 @@ namespace RedditPodcastPoster.Catalogue.Episodes;
 public interface IEpisodeProvider
 {
     Task<IList<Episode>> GetEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         IndexingContext indexingContext);
 }

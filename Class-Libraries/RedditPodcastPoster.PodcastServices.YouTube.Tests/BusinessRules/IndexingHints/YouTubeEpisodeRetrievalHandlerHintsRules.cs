@@ -52,11 +52,11 @@ public class YouTubeEpisodeRetrievalHandlerHintsRules
         _mocker.Use<IOptions<YouTubeIndexingHintsOptions>>(Options.Create(_options));
         _mocker.Use<TimeProvider>(new FixedTimeProvider(_now));
         _mocker.GetMock<IYouTubeEpisodeProvider>()
-            .Setup(x => x.GetPlaylistEpisodes(It.IsAny<PodcastBase>(), It.IsAny<YouTubePlaylistId>(), It.IsAny<IndexingContext>(),
+            .Setup(x => x.GetPlaylistEpisodes(It.IsAny<Podcast>(), It.IsAny<YouTubePlaylistId>(), It.IsAny<IndexingContext>(),
                 It.IsAny<PlaylistOrder?>(), It.IsAny<IEnumerable<string>?>()))
             .ReturnsAsync(() => _walk);
         _mocker.GetMock<IYouTubeEpisodeProvider>()
-            .Setup(x => x.BuildPlaylistEpisodes(It.IsAny<PodcastBase>(),
+            .Setup(x => x.BuildPlaylistEpisodes(It.IsAny<Podcast>(),
                 It.IsAny<IndexingContext>(), It.IsAny<IList<PlaylistItem>>(), It.IsAny<IEnumerable<string>?>()))
             .ReturnsAsync(() => _built);
         _mocker.GetMock<IYouTubeUploadsHeadCheck>()
@@ -70,7 +70,7 @@ public class YouTubeEpisodeRetrievalHandlerHintsRules
         _mocker.CreateInstance<YouTubeEpisodeRetrievalHandler>().GetEpisodes(_podcast, [], context ?? _context);
 
     private void VerifyFullWalk(Times times) =>
-        _mocker.GetMock<IYouTubeEpisodeProvider>().Verify(x => x.GetPlaylistEpisodes(It.IsAny<PodcastBase>(),
+        _mocker.GetMock<IYouTubeEpisodeProvider>().Verify(x => x.GetPlaylistEpisodes(It.IsAny<Podcast>(),
             It.IsAny<YouTubePlaylistId>(), It.IsAny<IndexingContext>(),
             It.IsAny<PlaylistOrder?>(), It.IsAny<IEnumerable<string>?>()), times);
 

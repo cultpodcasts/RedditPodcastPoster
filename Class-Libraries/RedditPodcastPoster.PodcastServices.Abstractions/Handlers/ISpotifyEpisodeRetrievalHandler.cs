@@ -5,5 +5,5 @@ namespace RedditPodcastPoster.PodcastServices.Abstractions.Handlers;
 
 public interface ISpotifyEpisodeRetrievalHandler
 {
-    Task<EpisodeRetrievalHandlerResponse> GetEpisodes(PodcastBase podcast, IndexingContext indexingContext);
+    Task<EpisodeRetrievalHandlerResponse> GetEpisodes(Podcast podcast, IndexingContext indexingContext);
 }

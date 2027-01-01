@@ -8,5 +8,5 @@ namespace RedditPodcastPoster.PodcastServices.Updaters;
 
 public interface IImageUpdater
 {
-    Task<bool> UpdateImages(PodcastBase podcast, Episode episode, EpisodeImageUpdateRequest updateRequest, IndexingContext indexingContext);
+    Task<bool> UpdateImages(Podcast podcast, Episode episode, EpisodeImageUpdateRequest updateRequest, IndexingContext indexingContext);
 }

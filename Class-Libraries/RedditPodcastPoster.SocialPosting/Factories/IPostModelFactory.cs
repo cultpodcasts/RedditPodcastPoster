@@ -7,6 +7,6 @@ namespace RedditPodcastPoster.SocialPosting.Factories;
 public interface IPostModelFactory
 {
     PostModel ToPostModel(
-        (PodcastBase Podcast, IEnumerable<Episode> Episodes) podcastEpisodes,
+        (Podcast Podcast, IEnumerable<Episode> Episodes) podcastEpisodes,
         bool preferYouTube = false);
 }

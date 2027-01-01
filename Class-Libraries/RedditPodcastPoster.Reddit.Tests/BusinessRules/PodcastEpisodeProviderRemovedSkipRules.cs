@@ -32,7 +32,7 @@ public class PodcastEpisodeProviderRemovedSkipRules
         }));
         _mocker.GetMock<IPodcastEpisodeFilter>()
             .Setup(x => x.GetMostRecentUntweetedEpisodes(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<bool>(),
                 It.IsAny<int>()))
@@ -69,14 +69,14 @@ public class PodcastEpisodeProviderRemovedSkipRules
         ready.Should().NotContain(x => x.Episode.Id == removedEpisode.Id);
         _mocker.GetMock<IPodcastEpisodeFilter>().Verify(
             x => x.GetMostRecentUntweetedEpisodes(
-                It.Is<PodcastBase>(p => p.Id == removed.Id),
+                It.Is<Podcast>(p => p.Id == removed.Id),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<bool>(),
                 It.IsAny<int>()),
             Times.Never);
         _mocker.GetMock<IPodcastEpisodeFilter>().Verify(
             x => x.GetMostRecentUntweetedEpisodes(
-                It.Is<PodcastBase>(p => p.Id == active.Id),
+                It.Is<Podcast>(p => p.Id == active.Id),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<bool>(),
                 It.IsAny<int>()),

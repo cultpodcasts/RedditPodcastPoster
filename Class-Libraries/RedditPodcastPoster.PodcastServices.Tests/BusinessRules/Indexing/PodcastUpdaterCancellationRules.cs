@@ -45,7 +45,7 @@ public class PodcastUpdaterCancellationRules
         // Arrange
         _harness.EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IList<Episode>>(),
+                It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
             .Callback(() => _budget.Cancel())
             .ReturnsAsync(new EnrichmentResults([]));
@@ -70,7 +70,7 @@ public class PodcastUpdaterCancellationRules
         var release = new TaskCompletionSource<EnrichmentResults>();
         _harness.EpisodeEnricher
             .Setup(x => x.EnrichEpisodes(
-                It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IList<Episode>>(),
+                It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
             .Returns(release.Task);
         using var runScope = PodcastRunScope.Enter(new PodcastRunScope(_budget.Token));

@@ -4,6 +4,6 @@ using RedditPodcastPoster.Models.Podcasts;
 namespace RedditPodcastPoster.PodcastServices.Abstractions.Models;
 
 public record EnrichmentResult(
-    PodcastBase Podcast,
+    Podcast Podcast,
     Episode Episode,
     EnrichmentContext EnrichmentContext);

@@ -108,14 +108,14 @@ public class ParentIndexingLockRules
             .Setup(x => x.Save(It.IsAny<IEnumerable<NewsReport>>()))
             .Returns(Task.CompletedTask);
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync(() => [.. _discovered]);
         _mocker.GetMock<IEpisodeMerger>()
-            .Setup(x => x.MergeEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
+            .Setup(x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
             .Returns((Podcast _, IEnumerable<Episode> existing, IEnumerable<Episode> added) =>
                 new EpisodeMergeResult(existing.ToList(), added.ToList(), [], []));
         _mocker.GetMock<IPodcastFilter>()
-            .Setup(x => x.Filter(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
+            .Setup(x => x.Filter(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
             .Returns(new FilterResult([]));
         _mocker.GetMock<IEliminationTermsProvider>()
             .Setup(x => x.GetEliminationTerms())
@@ -132,7 +132,7 @@ public class ParentIndexingLockRules
             .ReturnsAsync(new People.Models.EnrichGuestsResult([], []));
         _mocker.GetMock<ISubjectEnrichmentOptionsFactory>()
             .Setup(x => x.CreateAsync(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<Episode?>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SubjectEnrichmentOptions(null, null, null, string.Empty));
@@ -206,7 +206,7 @@ public class ParentIndexingLockRules
         result.Status.Should().Be(CatalogueParentIndexStatus.AlreadyRunning);
         result.Changed.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         _catalogueLogger.Entries.Should().Contain(entry =>
             entry.Message.StartsWith(CatalogueParentsUpdater.AlreadyRunningMessagePrefix) &&
@@ -232,7 +232,7 @@ public class ParentIndexingLockRules
         result.Status.Should().Be(CatalogueParentIndexStatus.AlreadyRunning);
         result.Changed.Should().BeEmpty();
         _mocker.GetMock<IEpisodeProvider>().Verify(
-            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         _catalogueLogger.Entries.Should().Contain(entry =>
             entry.Message.StartsWith(CatalogueParentsUpdater.AlreadyRunningMessagePrefix) &&

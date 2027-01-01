@@ -20,7 +20,7 @@ public class EpisodeMatcher(
         Episode existingEpisode,
         Episode episodeToMerge,
         Regex? episodeMatchRegex,
-        PodcastBase podcast) =>
+        Podcast podcast) =>
         platformMatcher.IsMatch(
             existingEpisode,
             episodeToMerge,

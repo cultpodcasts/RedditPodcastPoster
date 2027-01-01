@@ -19,7 +19,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         Episode existingEpisode,
         Episode incomingEpisode,
         Regex? episodeMatchRegex,
-        PodcastBase podcast,
+        Podcast podcast,
         IReadOnlyList<Episode> existingEpisodes) =>
         Classify(existingEpisode, incomingEpisode, episodeMatchRegex, podcast, existingEpisodes) !=
         EpisodeMatchKind.None;
@@ -28,7 +28,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         Episode existingEpisode,
         Episode incomingEpisode,
         Regex? episodeMatchRegex,
-        PodcastBase podcast,
+        Podcast podcast,
         IReadOnlyList<Episode> existingEpisodes)
     {
         if (EpisodeIdentityExtensions.SpotifyEpisodesMatch(existingEpisode, incomingEpisode))
@@ -73,7 +73,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
         Episode existingEpisode,
         Episode incomingEpisode,
         Regex? episodeMatchRegex,
-        PodcastBase podcast)
+        Podcast podcast)
     {
         if (episodeMatchRegex == null)
         {
@@ -134,7 +134,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     private EpisodeMatchKind ByDefaultHeuristics(
         Episode existingEpisode,
         Episode incomingEpisode,
-        PodcastBase podcast) =>
+        Podcast podcast) =>
         MatchesByDefaultHeuristics(existingEpisode, incomingEpisode, podcast)
             ? EpisodeMatchKind.Heuristic
             : RepublishedAudio(existingEpisode, incomingEpisode, podcast);
@@ -142,7 +142,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     private static EpisodeMatchKind RepublishedAudio(
         Episode existingEpisode,
         Episode incomingEpisode,
-        PodcastBase podcast) =>
+        Podcast podcast) =>
         MatchesByRepublishedAudio(existingEpisode, incomingEpisode, podcast)
             ? EpisodeMatchKind.RepublishedAudio
             : EpisodeMatchKind.None;
@@ -150,7 +150,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     private bool MatchesByDefaultHeuristics(
         Episode existingEpisode,
         Episode incomingEpisode,
-        PodcastBase podcast)
+        Podcast podcast)
     {
         if (MatchesByFuzzyTitleAndDuration(existingEpisode, incomingEpisode, podcast))
         {
@@ -176,7 +176,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     private static bool MatchesByRepublishedAudio(
         Episode existingEpisode,
         Episode incomingEpisode,
-        PodcastBase podcast) =>
+        Podcast podcast) =>
         IsYouTubeToMissingAudioPlatformPair(existingEpisode, incomingEpisode) &&
         incomingEpisode.ReleaseUtc - existingEpisode.ReleaseUtc > RepublishedAudioMatch.MinReleaseGap &&
         RepublishedAudioMatch.IsSameEpisode(
@@ -196,7 +196,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     private static bool MatchesByLateYouTubeUpload(
         Episode existingEpisode,
         Episode incomingEpisode,
-        PodcastBase podcast) =>
+        Podcast podcast) =>
         IsYouTubeToMissingAudioPlatformPair(incomingEpisode, existingEpisode) &&
         LateYouTubeUploadMatch.IsSameEpisode(
             existingEpisode.Title,
@@ -208,7 +208,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     private bool MatchesByFuzzyTitleAndDuration(
         Episode existingEpisode,
         Episode incomingEpisode,
-        PodcastBase podcast)
+        Podcast podcast)
     {
         if (!FuzzyMatcher.IsMatch(existingEpisode.Title, incomingEpisode, e => e.Title, MinFuzzyTitleScore))
         {
@@ -229,7 +229,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     private bool MatchesByReleaseAndDuration(
         Episode existingEpisode,
         Episode incomingEpisode,
-        PodcastBase podcast)
+        Podcast podcast)
     {
         if (!EpisodesReleaseMatch(existingEpisode, incomingEpisode, podcast))
         {
@@ -261,7 +261,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     private bool EpisodesReleaseMatch(
         Episode existingEpisode,
         Episode incomingEpisode,
-        PodcastBase podcast)
+        Podcast podcast)
     {
         var context = new ReleaseMatchContext(podcast, existingEpisode, incomingEpisode);
 
@@ -334,7 +334,7 @@ public sealed partial class EpisodePlatformMatcher(IEnumerable<IReleaseMatchStra
     internal static bool CalendarDaysWithinSpotifyCatalogueDayTolerance(
         DateTime left,
         DateTime right,
-        PodcastBase podcast)
+        Podcast podcast)
     {
         if (left == DateTime.MinValue || right == DateTime.MinValue)
         {

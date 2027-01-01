@@ -34,7 +34,7 @@ public class EpisodeDtoMapper(
 
     public async Task<EpisodeDto> ToDto(
         DomainEpisode episode,
-        RedditPodcastPoster.Models.Podcasts.PodcastBase podcast,
+        DomainPodcast podcast,
         IEnumerable<DomainSubject> subjects,
         bool includeGuestSuggestions = false,
         CancellationToken cancellationToken = default)

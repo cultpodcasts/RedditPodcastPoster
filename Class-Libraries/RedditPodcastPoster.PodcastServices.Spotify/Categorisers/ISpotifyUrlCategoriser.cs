@@ -8,11 +8,11 @@ namespace RedditPodcastPoster.PodcastServices.Spotify.Categorisers;
 
 public interface ISpotifyUrlCategoriser
 {
-    Task<ResolvedSpotifyItem> Resolve(PodcastBase? podcast, IEnumerable<Episode> episodes, Uri url,
+    Task<ResolvedSpotifyItem> Resolve(Podcast? podcast, IEnumerable<Episode> episodes, Uri url,
         IndexingContext indexingContext);
 
     Task<ResolvedSpotifyItem?> Resolve(
         PodcastServiceSearchCriteria criteria,
-        PodcastBase? matchingPodcast,
+        Podcast? matchingPodcast,
         IndexingContext indexingContext);
 }

@@ -11,14 +11,14 @@ namespace RedditPodcastPoster.Models.Episodes;
 /// </summary>
 public static class EpisodePodcastProjectionHydration
 {
-    public static bool NeedsHydration(PodcastBase podcast, Episode episode)
+    public static bool NeedsHydration(Podcast podcast, Episode episode)
     {
         ArgumentNullException.ThrowIfNull(podcast);
         ArgumentNullException.ThrowIfNull(episode);
         return Describe(podcast, episode).Any;
     }
 
-    public static EpisodePodcastProjectionMismatch Describe(PodcastBase podcast, Episode episode)
+    public static EpisodePodcastProjectionMismatch Describe(Podcast podcast, Episode episode)
     {
         ArgumentNullException.ThrowIfNull(podcast);
         ArgumentNullException.ThrowIfNull(episode);

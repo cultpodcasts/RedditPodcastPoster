@@ -225,7 +225,7 @@ public class IndexingPersistenceRules
         // Assert the episode provider is never asked for new catalogue episodes
         harness.EpisodeProvider.Verify(
             x => x.GetEpisodes(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IndexingContext>()),
             Times.Never);

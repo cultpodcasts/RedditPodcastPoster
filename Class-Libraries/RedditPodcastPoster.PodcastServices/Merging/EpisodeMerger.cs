@@ -30,13 +30,13 @@ public class EpisodeMerger(
     ILogger<EpisodeMerger> logger) : IEpisodeMerger
 {
     public EpisodeMergeResult MergeEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge) =>
         MergeEpisodes(podcast, existingEpisodes, episodesToMerge, []);
 
     public IReadOnlyList<Episode> FindLatePublicationSuspects(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge)
     {
@@ -54,7 +54,7 @@ public class EpisodeMerger(
     }
 
     public EpisodeMergeResult MergeEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge,
         IReadOnlyCollection<Episode> notToJoinLate)
@@ -116,7 +116,7 @@ public class EpisodeMerger(
         return new EpisodeMergeResult(episodesToSave, addedEpisodes, mergedEpisodes, failedEpisodes, failedMerges);
     }
 
-    public EpisodeMatchLookup FindMatch(PodcastBase podcast, Episode incoming, IReadOnlyList<Episode> existingEpisodes)
+    public EpisodeMatchLookup FindMatch(Podcast podcast, Episode incoming, IReadOnlyList<Episode> existingEpisodes)
     {
         // Silent: a preview merges and adds nothing, so it must not log that it did.
         var (match, ambiguity) = Resolve(
@@ -126,7 +126,7 @@ public class EpisodeMerger(
     }
 
     private (Episode? Match, Ambiguity? Ambiguity) Resolve(
-        PodcastBase podcast,
+        Podcast podcast,
         Episode episodeToMerge,
         List<Episode> existingList,
         int? usualIntervalDays,
@@ -227,7 +227,7 @@ public class EpisodeMerger(
     /// suspicion (<see cref="LatePublicationOutcome.HoldForPerson"/>) is only logged and added until RPP#2308.
     /// </summary>
     private Episode? JoinLatePublication(
-        PodcastBase podcast,
+        Podcast podcast,
         Episode incoming,
         LatePublicationCorpus corpus,
         Regex? episodeMatchRegex)

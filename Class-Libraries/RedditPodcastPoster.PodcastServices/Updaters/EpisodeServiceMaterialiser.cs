@@ -32,7 +32,7 @@ public class EpisodeServiceMaterialiser(
 {
     private sealed record Found(Uri? Url, Uri? Image);
 
-    public async Task MaterialiseAsync(PodcastBase podcast, IEnumerable<Episode> episodes,
+    public async Task MaterialiseAsync(Podcast podcast, IEnumerable<Episode> episodes,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(podcast);
@@ -43,7 +43,7 @@ public class EpisodeServiceMaterialiser(
         }
     }
 
-    public async Task MaterialiseAsync(PodcastBase podcast, Episode episode, CancellationToken cancellationToken = default)
+    public async Task MaterialiseAsync(Podcast podcast, Episode episode, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(podcast);
         ArgumentNullException.ThrowIfNull(episode);
@@ -90,7 +90,7 @@ public class EpisodeServiceMaterialiser(
         EpisodeServicePresence.EnsureServiceUrlsFromIds(episode, podcast.AppleId);
     }
 
-    private async Task<Found?> FindSpotify(PodcastBase podcast, Episode episode, CancellationToken cancellationToken)
+    private async Task<Found?> FindSpotify(Podcast podcast, Episode episode, CancellationToken cancellationToken)
     {
         var id = EpisodeServicePresence.SpotifyEpisodeId(episode)!;
         var request = FindSpotifyEpisodeRequestFactory.Create(id) with { Market = podcast.SpotifyMarket };

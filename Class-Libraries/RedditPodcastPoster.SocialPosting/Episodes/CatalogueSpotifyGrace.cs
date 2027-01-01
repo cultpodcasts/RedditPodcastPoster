@@ -42,7 +42,7 @@ public static class CatalogueSpotifyGrace
         Postable
     }
 
-    public static AppleUrlDecision Evaluate(PodcastBase parent, Episode episode, DateTime nowUtc)
+    public static AppleUrlDecision Evaluate(Podcast parent, Episode episode, DateTime nowUtc)
     {
         if (!EpisodeServicePresence.TryGetPreferredSocialPost(episode, out _, out var serviceKey, out _) ||
             serviceKey != ServiceKeys.Apple)

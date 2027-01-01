@@ -14,5 +14,5 @@ public interface IPlaylistItemFinder
         IList<PlaylistItem> searchResults,
         TimeSpan? youTubePublishDelay,
         IndexingContext indexingContext,
-        PodcastBase? podcast = null);
+        Podcast? podcast = null);
 }

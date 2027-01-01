@@ -11,7 +11,7 @@ public sealed class EpisodePlatformMerger(
 {
     private readonly IReadOnlyList<IReleaseMergePolicy> _mergePolicies = mergePolicies.ToList();
 
-    public bool MergeInPlace(Episode existingEpisode, Episode incomingEpisode, PodcastBase podcast)
+    public bool MergeInPlace(Episode existingEpisode, Episode incomingEpisode, Podcast podcast)
     {
         var updated = false;
 
@@ -24,7 +24,7 @@ public sealed class EpisodePlatformMerger(
         return updated;
     }
 
-    private bool ApplyReleaseMerge(Episode existingEpisode, Episode incomingEpisode, PodcastBase podcast)
+    private bool ApplyReleaseMerge(Episode existingEpisode, Episode incomingEpisode, Podcast podcast)
     {
         var context = new ReleaseMergeContext(podcast, existingEpisode, incomingEpisode);
 

@@ -48,7 +48,7 @@ public class PodcastUpdaterPreviewRules
         _harness.PodcastRepository.SavedPodcasts.Should().BeEmpty();
         _harness.EpisodeEnricher.Verify(
             x => x.EnrichEpisodes(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()),
@@ -159,7 +159,7 @@ public class PodcastUpdaterPreviewRules
         ProviderFinds(podcast, eliminated, kept);
         _harness.PodcastFilter
             .Setup(x => x.Filter(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
             .Returns(new FilterResult([new FilteredEpisode(eliminated, [_fixture.Create<string>()])]));

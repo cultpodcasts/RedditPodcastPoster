@@ -50,7 +50,7 @@ public class PodcastAdditionalYouTubeChannelIndexingRules
 
         var providerCalls = new List<string>();
         harness.EpisodeProvider
-            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync((Podcast source, IEnumerable<Episode> _, IndexingContext __) =>
             {
                 providerCalls.Add(source.YouTubeChannelId);
@@ -123,7 +123,7 @@ public class PodcastAdditionalYouTubeChannelIndexingRules
         ]);
 
         harness.EpisodeProvider
-            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync((Podcast source, IEnumerable<Episode> _, IndexingContext __) =>
             {
                 if (string.Equals(source.YouTubeChannelId, mainChannelId, StringComparison.Ordinal))

@@ -42,7 +42,7 @@ public class YouTubeFindersEpisodeMatchRegexRules
             .Setup(x => x.IsCatalogueMatch(
                 It.IsAny<EpisodeModel>(),
                 It.IsAny<EpisodeModel>(),
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<Regex>()))
             .Returns((EpisodeModel e1, EpisodeModel e2, Podcast p, Regex r) =>
                 realMatcher.IsCatalogueMatch(e1, e2, p, r));

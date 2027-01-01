@@ -57,7 +57,7 @@ public static class CatalogueParentKindMapper
     /// A TV show or news organisation keeps the podcast's own name (trimmed). No curator rename map
     /// applies: the migration-era name lists were retired (#1359).
     /// </summary>
-    public static string ParentName(PodcastBase podcast)
+    public static string ParentName(Podcast podcast)
     {
         ArgumentNullException.ThrowIfNull(podcast);
         return podcast.Name?.Trim() ?? string.Empty;

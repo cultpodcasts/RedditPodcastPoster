@@ -16,7 +16,7 @@ namespace RedditPodcastPoster.EntitySearchIndexer.Extensions;
 public static class CatalogueSearchDocuments
 {
     public static IReadOnlyList<EpisodeSearchRecord> FromPodcastEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         string contentKind)
     {

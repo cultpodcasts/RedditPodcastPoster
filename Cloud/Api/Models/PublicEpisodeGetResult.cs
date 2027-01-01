@@ -1,5 +1,5 @@
-using RedditPodcastPoster.Models.Podcasts;
 using Episode = RedditPodcastPoster.Models.Episodes.Episode;
+using Podcast = RedditPodcastPoster.Models.Podcasts.Podcast;
 
 namespace Api.Models;
 
@@ -13,5 +13,5 @@ public enum PublicEpisodeGetStatus
 public record PublicEpisodeGetResult(
     PublicEpisodeGetStatus Status,
     Episode? Episode = null,
-    PodcastBase? Podcast = null,
+    Podcast? Podcast = null,
     PlayableKind? Kind = null);

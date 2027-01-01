@@ -10,7 +10,7 @@ namespace RedditPodcastPoster.Models.Episodes;
 /// (or the film itself), and <see cref="Episode"/> for the playable. Projections are never saved as
 /// podcasts or episodes.
 /// </summary>
-public record PodcastEpisode(PodcastBase Podcast, Episode Episode)
+public record PodcastEpisode(Podcast Podcast, Episode Episode)
 {
     /// <summary>Null for a podcast episode; otherwise <c>TvShowEpisode</c>, <c>NewsReport</c> or <c>Film</c>.</summary>
     public string? ContentKind { get; init; }

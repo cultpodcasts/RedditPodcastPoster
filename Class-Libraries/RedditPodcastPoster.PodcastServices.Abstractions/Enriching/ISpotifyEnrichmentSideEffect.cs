@@ -7,5 +7,5 @@ public interface ISpotifyEnrichmentSideEffect
     /// <param name="isExpensiveQuery">
     /// Catalogue-order probe: true = oldest-first, false = newest-first, null = inconclusive (do not change flag).
     /// </param>
-    void OnFindComplete(PodcastBase podcast, bool? isExpensiveQuery);
+    void OnFindComplete(Podcast podcast, bool? isExpensiveQuery);
 }

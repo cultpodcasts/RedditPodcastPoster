@@ -1,4 +1,3 @@
-using RedditPodcastPoster.Models.Podcasts;
 using System.Linq.Expressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -224,7 +223,7 @@ public class EpisodeTvShowMoveServiceRules
                 It.IsAny<RedditPodcastPoster.Models.Podcasts.Podcast>(),
                 It.IsAny<Episode>(),
                 It.IsAny<CancellationToken>()))
-            .Callback<RedditPodcastPoster.Models.Podcasts.PodcastBase, Episode, CancellationToken>((_, item, _) =>
+            .Callback<RedditPodcastPoster.Models.Podcasts.Podcast, Episode, CancellationToken>((_, item, _) =>
             {
                 foreach (var (key, (url, image)) in materialised)
                 {

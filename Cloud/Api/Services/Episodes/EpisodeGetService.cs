@@ -1,4 +1,3 @@
-using RedditPodcastPoster.Models.Podcasts;
 using Api.Extensions;
 using Api.Models;
 using Api.Resolvers;
@@ -67,7 +66,7 @@ public class EpisodeGetService(
 
     private async Task<EpisodeGetResult> Found(
         RedditPodcastPoster.Models.Episodes.Episode episode,
-        RedditPodcastPoster.Models.Podcasts.PodcastBase podcast,
+        RedditPodcastPoster.Models.Podcasts.Podcast podcast,
         PlayableKind kind,
         CancellationToken cancellationToken)
     {

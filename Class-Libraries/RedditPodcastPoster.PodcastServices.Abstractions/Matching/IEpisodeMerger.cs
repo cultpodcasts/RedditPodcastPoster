@@ -7,7 +7,7 @@ namespace RedditPodcastPoster.PodcastServices.Abstractions.Matching;
 public interface IEpisodeMerger
 {
     EpisodeMergeResult MergeEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge);
 
@@ -16,7 +16,7 @@ public interface IEpisodeMerger
     /// late-publication clues (#2298).
     /// </summary>
     EpisodeMergeResult MergeEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge,
         IReadOnlyCollection<Episode> notToJoinLate);
@@ -26,14 +26,14 @@ public interface IEpisodeMerger
     /// holds them before the merge. Changes nothing.
     /// </summary>
     IReadOnlyList<Episode> FindLatePublicationSuspects(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> existingEpisodes,
         IEnumerable<Episode> episodesToMerge);
 
     /// <summary>
     /// The stored episode <see cref="MergeEpisodes"/> would merge <paramref name="incoming"/> into, changing nothing.
     /// </summary>
-    EpisodeMatchLookup FindMatch(PodcastBase podcast, Episode incoming, IReadOnlyList<Episode> existingEpisodes);
+    EpisodeMatchLookup FindMatch(Podcast podcast, Episode incoming, IReadOnlyList<Episode> existingEpisodes);
 }
 
 /// <param name="Match">The episode that would be merged into; null when the incoming one is new or ambiguous.</param>

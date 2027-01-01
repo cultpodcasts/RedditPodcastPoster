@@ -52,7 +52,7 @@ public class EpisodeUpdateServiceTests
             .Callback<Episode>(episode => _saved = episode)
             .Returns(Task.CompletedTask);
         _mocker.GetMock<IEpisodeSearchIndexerService>()
-            .Setup(s => s.IndexEpisode(It.IsAny<PodcastBase>(), It.IsAny<Episode>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.IndexEpisode(It.IsAny<Podcast>(), It.IsAny<Episode>(), It.IsAny<CancellationToken>()))
             .Returns((Podcast _, Episode _, CancellationToken _) => _index());
     }
 
@@ -468,7 +468,7 @@ public class EpisodeUpdateServiceTests
         episode.Removed.Should().BeTrue();
         episode.IsHeldForApproval().Should().BeTrue();
         _mocker.GetMock<IEpisodeSearchIndexerService>().Verify(
-            s => s.IndexEpisode(It.IsAny<PodcastBase>(), It.IsAny<Episode>(), It.IsAny<CancellationToken>()), Times.Never);
+            s => s.IndexEpisode(It.IsAny<Podcast>(), It.IsAny<Episode>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory(DisplayName =

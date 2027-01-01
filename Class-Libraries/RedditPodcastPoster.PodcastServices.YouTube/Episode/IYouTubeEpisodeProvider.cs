@@ -10,7 +10,7 @@ namespace RedditPodcastPoster.PodcastServices.YouTube.Episode;
 public interface IYouTubeEpisodeProvider
 {
     Task<IList<EpisodeModel>?> GetEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IndexingContext indexingContext,
         IEnumerable<string> knownIds);
 
@@ -23,7 +23,7 @@ public interface IYouTubeEpisodeProvider
         Google.Apis.YouTube.v3.Data.Video videoDetails);
 
     Task<GetPlaylistEpisodesResponse> GetPlaylistEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         YouTubePlaylistId youTubePlaylistId,
         IndexingContext indexingContext,
         PlaylistOrder? playlistOrder = null,
@@ -37,7 +37,7 @@ public interface IYouTubeEpisodeProvider
     /// build failed.
     /// </summary>
     Task<GetPlaylistEpisodesResponse> BuildPlaylistEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IndexingContext indexingContext,
         IList<PlaylistItem> playlistItems,
         IEnumerable<string>? knownIds = null);

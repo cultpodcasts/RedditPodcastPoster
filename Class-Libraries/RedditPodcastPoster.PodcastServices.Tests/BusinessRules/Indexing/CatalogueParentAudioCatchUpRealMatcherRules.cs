@@ -97,14 +97,14 @@ public class CatalogueParentAudioCatchUpRealMatcherRules
             .Returns(Task.CompletedTask);
 
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync([]);
         _mocker.GetMock<IEpisodeMerger>()
-            .Setup(x => x.MergeEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
+            .Setup(x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
             .Returns((Podcast _, IEnumerable<Episode> existing, IEnumerable<Episode> _) =>
                 new EpisodeMergeResult(existing.ToList(), [], [], []));
         _mocker.GetMock<IPodcastFilter>()
-            .Setup(x => x.Filter(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
+            .Setup(x => x.Filter(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
             .Returns(new FilterResult([]));
         _mocker.GetMock<IPodcastRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))

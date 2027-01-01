@@ -14,7 +14,7 @@ public class Categoriser(
 #pragma warning restore CS9113 // Parameter is unread.
     : ICategoriser
 {
-    public async Task<bool> Categorise(Episode episode, PodcastBase podcast)
+    public async Task<bool> Categorise(Episode episode, Podcast podcast)
     {
         var originalSubject = episode.Subjects.ToArray();
         var options = await subjectEnrichmentOptionsFactory.CreateAsync(podcast, episode);

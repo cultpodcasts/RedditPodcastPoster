@@ -21,19 +21,19 @@ public class PodcastEpisodeFilter(
         delayedYouTubePublicationSettings.Value;
 
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays) =>
         GetMostRecentUntweeted(podcast, episodes, numberOfDays, cataloguePlayable: false);
 
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedCataloguePlayables(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays) =>
         GetMostRecentUntweeted(podcast, episodes, numberOfDays, cataloguePlayable: true);
 
     private Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweeted(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays,
         bool cataloguePlayable)
@@ -67,7 +67,7 @@ public class PodcastEpisodeFilter(
         return Task.FromResult<IEnumerable<PodcastEpisode>>(podcastEpisodes);
     }
 
-    public bool IsRecentlyExpiredDelayedPublishing(PodcastBase podcast, Episode episode)
+    public bool IsRecentlyExpiredDelayedPublishing(Podcast podcast, Episode episode)
     {
         var youTubePublishingDelay = podcast.YouTubePublishingDelay();
         if (youTubePublishingDelay > TimeSpan.Zero)
@@ -88,7 +88,7 @@ public class PodcastEpisodeFilter(
     }
 
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentUntweetedEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         bool youTubeRefreshed,
         int numberOfDays)
@@ -124,7 +124,7 @@ public class PodcastEpisodeFilter(
     }
 
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         bool youTubeRefreshed,
         int numberOfDays)
@@ -162,19 +162,19 @@ public class PodcastEpisodeFilter(
     }
 
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyEpisodes(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays) =>
         GetMostRecentBlueskyReady(podcast, episodes, numberOfDays, cataloguePlayable: false);
 
     public Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReadyCataloguePlayables(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays) =>
         GetMostRecentBlueskyReady(podcast, episodes, numberOfDays, cataloguePlayable: true);
 
     private Task<IEnumerable<PodcastEpisode>> GetMostRecentBlueskyReady(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> episodes,
         int numberOfDays,
         bool cataloguePlayable)
@@ -214,7 +214,7 @@ public class PodcastEpisodeFilter(
     /// Podcast rule: YouTube release-authority podcasts must have a YouTube URL before social posting; other
     /// authorities may post with Spotify or YouTube.
     /// </summary>
-    private static bool HasPodcastPostableUrl(PodcastBase podcast, Episode episode)
+    private static bool HasPodcastPostableUrl(Podcast podcast, Episode episode)
     {
         if (podcast.ReleaseAuthority == Service.YouTube)
         {
@@ -233,7 +233,7 @@ public class PodcastEpisodeFilter(
     /// #1929 narrows the Apple case: a post that would use an Apple URL needs <c>Created</c> and may be held 6 hours
     /// from it (see <see cref="CatalogueSpotifyGrace"/>).
     /// </summary>
-    private bool HasCataloguePostableUrl(PodcastBase podcast, Episode episode)
+    private bool HasCataloguePostableUrl(Podcast podcast, Episode episode)
     {
         if (podcast.ReleaseAuthority == Service.YouTube)
         {
@@ -264,7 +264,7 @@ public class PodcastEpisodeFilter(
         return true;
     }
 
-    private bool HasSocialPostableUrl(PodcastBase podcast, Episode episode, bool cataloguePlayable) =>
+    private bool HasSocialPostableUrl(Podcast podcast, Episode episode, bool cataloguePlayable) =>
         cataloguePlayable
             ? HasCataloguePostableUrl(podcast, episode)
             : HasPodcastPostableUrl(podcast, episode);

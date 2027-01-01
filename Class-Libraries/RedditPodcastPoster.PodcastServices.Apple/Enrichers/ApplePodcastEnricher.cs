@@ -12,7 +12,7 @@ public class ApplePodcastEnricher(
 #pragma warning restore CS9113 // Parameter is unread.
     : IApplePodcastEnricher
 {
-    public async Task AddId(PodcastBase podcast)
+    public async Task AddId(Podcast podcast)
     {
         if (podcast.AppleId == null)
         {

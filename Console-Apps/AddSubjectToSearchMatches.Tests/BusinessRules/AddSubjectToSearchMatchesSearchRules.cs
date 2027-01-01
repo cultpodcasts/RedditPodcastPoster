@@ -101,7 +101,7 @@ public class AddSubjectToSearchMatchesSearchRules
 
         // Assert
         _mocker.GetMock<ISubjectEnrichmentOptionsFactory>().Verify(x => x.CreateAsync(
-            It.Is<PodcastBase>(p => p.Id == _podcast.Id),
+            It.Is<Podcast>(p => p.Id == _podcast.Id),
             It.Is<Episode>(e => e.Id == _episode.Id && e.Title == title && e.Description == description)));
         _mocker.GetMock<IEpisodeRepository>()
             .Verify(x => x.Save(It.Is<Episode>(e => e.Id == _episode.Id && e.Subjects.Contains(_subject.Name))),

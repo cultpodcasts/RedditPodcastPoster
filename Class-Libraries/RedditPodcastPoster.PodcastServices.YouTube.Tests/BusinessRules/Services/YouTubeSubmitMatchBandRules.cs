@@ -47,7 +47,7 @@ public class YouTubeSubmitMatchBandRules
                 It.IsAny<IList<PlaylistItem>>(),
                 It.IsAny<TimeSpan?>(),
                 It.IsAny<IndexingContext>(),
-                It.IsAny<PodcastBase?>()))
+                It.IsAny<Podcast?>()))
             .ReturnsAsync((EpisodeModel episode, IList<PlaylistItem> items, TimeSpan? _, IndexingContext _, Podcast? _) =>
             {
                 var match = items.FirstOrDefault(item =>

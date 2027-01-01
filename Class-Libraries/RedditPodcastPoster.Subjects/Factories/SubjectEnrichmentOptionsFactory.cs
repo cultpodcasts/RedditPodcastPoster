@@ -11,7 +11,7 @@ public class SubjectEnrichmentOptionsFactory(
     : ISubjectEnrichmentOptionsFactory
 {
     public async Task<SubjectEnrichmentOptions> CreateAsync(
-        PodcastBase podcast,
+        Podcast podcast,
         Episode? episode = null,
         CancellationToken cancellationToken = default)
     {

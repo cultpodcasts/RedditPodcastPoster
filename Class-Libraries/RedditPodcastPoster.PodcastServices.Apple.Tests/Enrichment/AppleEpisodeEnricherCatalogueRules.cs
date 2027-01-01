@@ -412,12 +412,12 @@ public class AppleEpisodeEnricherCatalogueRules
 
     private sealed class StubApplePodcastEnricher : IApplePodcastEnricher
     {
-        public Task AddId(PodcastBase podcast) => Task.CompletedTask;
+        public Task AddId(Podcast podcast) => Task.CompletedTask;
     }
 
     private sealed class ResolvingApplePodcastEnricher(long appleId) : IApplePodcastEnricher
     {
-        public Task AddId(PodcastBase podcast)
+        public Task AddId(Podcast podcast)
         {
             // Arrange
             podcast.AppleId = appleId;

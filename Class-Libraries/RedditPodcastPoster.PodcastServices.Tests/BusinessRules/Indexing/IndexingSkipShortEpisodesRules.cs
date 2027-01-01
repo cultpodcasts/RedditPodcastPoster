@@ -118,7 +118,7 @@ public class IndexingSkipShortEpisodesRules
 
         mocker.GetMock<ISubjectEnrichmentOptionsFactory>()
             .Setup(x => x.CreateAsync(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<Episode?>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SubjectEnrichmentOptions(null, null, null, string.Empty));

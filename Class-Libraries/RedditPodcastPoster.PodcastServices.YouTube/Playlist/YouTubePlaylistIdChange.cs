@@ -23,7 +23,7 @@ public static class YouTubePlaylistIdChange
     /// Returns true when the stored id changed.
     /// </summary>
     public static bool Apply(
-        PodcastBase podcast,
+        Podcast podcast,
         string? newPlaylistId,
         ILogger? logger = null,
         DateTime? replacedAtUtc = null)

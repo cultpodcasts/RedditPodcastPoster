@@ -24,7 +24,7 @@ public class SpotifyUrlCategoriser(
 {
     public async Task<ResolvedSpotifyItem?> Resolve(
         PodcastServiceSearchCriteria criteria,
-        PodcastBase? matchingPodcast,
+        Podcast? matchingPodcast,
         IndexingContext indexingContext)
     {
         var skip = matchingPodcast != null &&
@@ -66,7 +66,7 @@ public class SpotifyUrlCategoriser(
     }
 
     private async Task<ResolvedSpotifyItem?> FindEpisode(
-        PodcastBase? matchingPodcast,
+        Podcast? matchingPodcast,
         PodcastServiceSearchCriteria criteria,
         IndexingContext indexingContext)
     {
@@ -124,7 +124,7 @@ public class SpotifyUrlCategoriser(
     }
 
     public async Task<ResolvedSpotifyItem> Resolve(
-        PodcastBase? podcast,
+        Podcast? podcast,
         IEnumerable<Episode> episodes,
         Uri url,
         IndexingContext indexingContext)

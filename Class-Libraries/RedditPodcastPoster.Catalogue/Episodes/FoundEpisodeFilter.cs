@@ -7,7 +7,7 @@ namespace RedditPodcastPoster.Catalogue.Episodes;
 
 public class FoundEpisodeFilter(ILogger<FoundEpisodeFilter> logger) : IFoundEpisodeFilter
 {
-    public IList<Episode> ReduceEpisodes(PodcastBase podcast, IList<Episode> episodes)
+    public IList<Episode> ReduceEpisodes(Podcast podcast, IList<Episode> episodes)
     {
         var includeEpisodeRegex = new Regex(podcast.EpisodeIncludeTitleRegex, Podcast.EpisodeIncludeTitleFlags);
         var eliminatedEpisodes = episodes.Where(x => !includeEpisodeRegex.IsMatch(x.Title));

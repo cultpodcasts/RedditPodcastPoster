@@ -113,7 +113,7 @@ public class CatalogueParentAdditionalYouTubeChannelRules
             .Returns(Task.CompletedTask);
 
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .ReturnsAsync((Podcast podcast, IEnumerable<Episode> _, IndexingContext context) =>
             {
                 _providerCalls.Add(podcast);
@@ -123,11 +123,11 @@ public class CatalogueParentAdditionalYouTubeChannelRules
                     : _discoveredByChannel.GetValueOrDefault(podcast.YouTubeChannelId, []).ToList();
             });
         _mocker.GetMock<IEpisodeMerger>()
-            .Setup(x => x.MergeEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
+            .Setup(x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
             .Returns((Podcast _, IEnumerable<Episode> existing, IEnumerable<Episode> incoming) =>
                 _merge(existing.ToList(), incoming.ToList()));
         _mocker.GetMock<IPodcastFilter>()
-            .Setup(x => x.Filter(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
+            .Setup(x => x.Filter(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
             .Returns((Podcast _, IEnumerable<Episode> episodes, List<string> _) => _filter(episodes));
 
         _mocker.GetMock<IPodcastRepository>()

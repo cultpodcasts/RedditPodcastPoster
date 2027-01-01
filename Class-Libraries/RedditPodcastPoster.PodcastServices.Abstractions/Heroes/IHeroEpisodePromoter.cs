@@ -35,7 +35,7 @@ public static class HeroAutoPromoteSelector
     public static readonly TimeSpan WeekWindow = TimeSpan.FromDays(7);
 
     public static IReadOnlyList<Guid> SelectEpisodeIds(
-        PodcastBase podcast,
+        Podcast podcast,
         IEnumerable<Episode> addedEpisodes,
         DateTime utcNow)
     {
@@ -50,7 +50,7 @@ public static class HeroAutoPromoteSelector
     /// Explains why an episode would not be auto-promoted (or <see cref="HeroAutoPromoteSkipReason.None"/> if eligible).
     /// </summary>
     public static HeroAutoPromoteSkipReason GetSkipReason(
-        PodcastBase podcast,
+        Podcast podcast,
         Episode episode,
         DateTime utcNow)
     {

@@ -79,7 +79,7 @@ public class CatalogueParentIndexingBudgetRules
             .Returns(Task.CompletedTask);
 
         _mocker.GetMock<IEpisodeProvider>()
-            .Setup(x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
+            .Setup(x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
             .Returns((Podcast podcast, IEnumerable<Episode> _, IndexingContext _) =>
             {
                 // Discovery runs several awaits into the parent's update; the run scope flows down to it.
@@ -90,11 +90,11 @@ public class CatalogueParentIndexingBudgetRules
                     : Task.FromResult<IList<Episode>>(_discovered.ToList());
             });
         _mocker.GetMock<IEpisodeMerger>()
-            .Setup(x => x.MergeEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
+            .Setup(x => x.MergeEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IEnumerable<Episode>>()))
             .Returns((Podcast _, IEnumerable<Episode> _, IEnumerable<Episode> incoming) =>
                 new EpisodeMergeResult(incoming.ToList(), incoming.ToList(), [], []));
         _mocker.GetMock<IPodcastFilter>()
-            .Setup(x => x.Filter(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
+            .Setup(x => x.Filter(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<List<string>>()))
             .Returns(new FilterResult([]));
         _mocker.GetMock<IPodcastRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))

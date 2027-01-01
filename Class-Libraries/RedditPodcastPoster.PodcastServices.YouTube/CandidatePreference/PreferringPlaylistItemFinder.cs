@@ -22,7 +22,7 @@ public class PreferringPlaylistItemFinder(
         IList<PlaylistItem> searchResults,
         TimeSpan? youTubePublishDelay,
         IndexingContext indexingContext,
-        PodcastBase? podcast = null)
+        Podcast? podcast = null)
     {
         // The contenders the applier may swap in must not carry a different episode number either (#1675).
         searchResults = YouTubeEpisodeCandidateFilter.ExcludeConflictingEpisodeNumbers(

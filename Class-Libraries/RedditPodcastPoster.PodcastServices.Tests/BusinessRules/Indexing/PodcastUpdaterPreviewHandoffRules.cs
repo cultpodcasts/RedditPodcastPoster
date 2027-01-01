@@ -49,7 +49,7 @@ public class PodcastUpdaterPreviewHandoffRules
             .ReturnsAsync([eliminated, kept]);
         _harness.PodcastFilter
             .Setup(x => x.Filter(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
             .Returns(() =>
@@ -86,10 +86,10 @@ public class PodcastUpdaterPreviewHandoffRules
             .ReturnsAsync([eliminated, kept]);
         _harness.PodcastFilter
             .Setup(x => x.Filter(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
-            .Returns((PodcastBase _, IEnumerable<Episode> eps, List<string> _) =>
+            .Returns((Podcast _, IEnumerable<Episode> eps, List<string> _) =>
             {
                 var target = eps.FirstOrDefault(x =>
                     EpisodeServicePresence.SpotifyEpisodeId(x) == eliminatedSpotifyId);
@@ -234,7 +234,7 @@ public class PodcastUpdaterPreviewHandoffRules
             .Should().Be(expectedYouTubeId);
         _harness.EpisodeRepository.SavedEpisodes.Should().ContainSingle(x => x.Id == stored.Id);
         _harness.EpisodeProvider.Verify(
-            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Once);
     }
 
@@ -257,7 +257,7 @@ public class PodcastUpdaterPreviewHandoffRules
         result.MergeResult.AddedEpisodes.Select(x => x.Id).Should().BeEquivalentTo([first.Id, second.Id]);
         _harness.EpisodeRepository.SavedEpisodes.Select(x => x.Id).Should().BeEquivalentTo([first.Id, second.Id]);
         _harness.EpisodeProvider.Verify(
-            x => x.GetEpisodes(It.IsAny<PodcastBase>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
+            x => x.GetEpisodes(It.IsAny<Podcast>(), It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()),
             Times.Never);
         PodcastUpdater.PreviewHandoffUsedMessagePrefix.Should().Be("IndexerPreviewHandoffUsed");
         _logger.Entries.Should().Contain(entry =>
@@ -299,7 +299,7 @@ public class PodcastUpdaterPreviewHandoffRules
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<IList<Episode>>(),
                 It.IsAny<IndexingContext>()))
-            .Callback<PodcastBase, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, contextEps, targetEps, _) =>
+            .Callback<Podcast, IEnumerable<Episode>, IList<Episode>, IndexingContext>((_, contextEps, targetEps, _) =>
             {
                 enrichmentContextSeen = contextEps.ToList();
                 enrichedTargetsSeen = targetEps.ToList();
@@ -310,7 +310,7 @@ public class PodcastUpdaterPreviewHandoffRules
                 _podcast,
                 It.IsAny<IEnumerable<Episode>>(),
                 It.IsAny<List<string>>()))
-            .Callback<PodcastBase, IEnumerable<Episode>, List<string>>((_, targetEps, _) =>
+            .Callback<Podcast, IEnumerable<Episode>, List<string>>((_, targetEps, _) =>
             {
                 filteredTargetsSeen = targetEps.ToList();
             })

@@ -11,7 +11,7 @@ public interface ISubjectEnrichmentOptionsFactory
     /// ignored subjects from the title-casing document for the episode/podcast language.
     /// </summary>
     Task<SubjectEnrichmentOptions> CreateAsync(
-        PodcastBase podcast,
+        Podcast podcast,
         Episode? episode = null,
         CancellationToken cancellationToken = default);
 }

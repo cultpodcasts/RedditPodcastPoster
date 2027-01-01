@@ -59,11 +59,11 @@ public class EpisodeYouTubeAlternateUpdateRules
             .Callback<Episode, string>((episode, _) => _saved = episode)
             .ReturnsAsync(true);
         _mocker.GetMock<IEpisodeSearchIndexerService>()
-            .Setup(s => s.IndexEpisode(It.IsAny<PodcastBase>(), It.IsAny<Episode>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.IndexEpisode(It.IsAny<Podcast>(), It.IsAny<Episode>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntitySearchIndexerResponse { IndexerState = IndexerState.Executed });
         _mocker.GetMock<IEpisodeSearchIndexerService>()
             .Setup(s => s.IndexEpisode(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<Episode>(),
                 It.IsAny<CancellationToken>(),
                 It.IsAny<bool>()))

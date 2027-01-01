@@ -7,5 +7,5 @@ namespace RedditPodcastPoster.Episodes.Merging;
 
 public interface IEpisodePlatformMerger
 {
-    bool MergeInPlace(Episode existingEpisode, Episode incomingEpisode, PodcastBase podcast);
+    bool MergeInPlace(Episode existingEpisode, Episode incomingEpisode, Podcast podcast);
 }

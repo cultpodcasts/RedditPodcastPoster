@@ -8,7 +8,7 @@ namespace RedditPodcastPoster.PodcastServices.Spotify.Enrichers;
 public sealed class SpotifyExpensiveQuerySideEffect(ILogger<SpotifyExpensiveQuerySideEffect> logger)
     : ISpotifyEnrichmentSideEffect
 {
-    public void OnFindComplete(PodcastBase podcast, bool? isExpensiveQuery)
+    public void OnFindComplete(Podcast podcast, bool? isExpensiveQuery)
     {
         // Enrichment always receives a probe that already required a conclusive sample size, or null.
         SpotifyExpensiveQueryFlag.Apply(

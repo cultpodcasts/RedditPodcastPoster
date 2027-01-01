@@ -27,7 +27,7 @@ public class ImageUpdater(
     IBBCPageMetaDataExtractor bbcPageMetaDataExtractor,
     ILogger<ImageUpdater> logger) : IImageUpdater
 {
-    public async Task<bool> UpdateImages(PodcastBase podcast, Episode episode, EpisodeImageUpdateRequest updateRequest,
+    public async Task<bool> UpdateImages(Podcast podcast, Episode episode, EpisodeImageUpdateRequest updateRequest,
         IndexingContext indexingContext)
     {
         if (episode.IsImageRemoved())

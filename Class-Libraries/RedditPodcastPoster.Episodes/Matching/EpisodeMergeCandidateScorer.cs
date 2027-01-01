@@ -27,7 +27,7 @@ public sealed class EpisodeMergeCandidateScorer(IOptions<EpisodeMergeTieBreakOpt
 
     private readonly EpisodeMergeTieBreakOptions _options = options.Value;
 
-    public EpisodeMergeTieBreakDecision Decide(PodcastBase podcast, Episode incoming, IReadOnlyList<Episode> candidates)
+    public EpisodeMergeTieBreakDecision Decide(Podcast podcast, Episode incoming, IReadOnlyList<Episode> candidates)
     {
         if (candidates.Count < 2)
         {
@@ -68,7 +68,7 @@ public sealed class EpisodeMergeCandidateScorer(IOptions<EpisodeMergeTieBreakOpt
         return new EpisodeMergeTieBreakDecision(best.Candidate, scores, TieBrokenReason);
     }
 
-    public EpisodeMergeSingleMatchDecision DecideSingleHeuristic(PodcastBase podcast, Episode incoming, Episode candidate)
+    public EpisodeMergeSingleMatchDecision DecideSingleHeuristic(Podcast podcast, Episode incoming, Episode candidate)
     {
         if (!_options.Enabled || !_options.ScoreSingleHeuristicMatches)
         {
@@ -81,7 +81,7 @@ public sealed class EpisodeMergeCandidateScorer(IOptions<EpisodeMergeTieBreakOpt
             : new EpisodeMergeSingleMatchDecision(false, score, SingleRejectedReason, _options.SingleHeuristicMinScore);
     }
 
-    internal int Score(PodcastBase podcast, Episode existing, Episode incoming)
+    internal int Score(Podcast podcast, Episode existing, Episode incoming)
     {
         var score = Graded(_options.DurationWeight, (existing.Length - incoming.Length).Duration(), _options.DurationWindow);
         score += Graded(_options.ReleaseWeight, ReleaseDistance(podcast, existing, incoming), _options.ReleaseWindow);
@@ -99,7 +99,7 @@ public sealed class EpisodeMergeCandidateScorer(IOptions<EpisodeMergeTieBreakOpt
     /// |YouTube release - (audio release + YouTube publication offset)| for a YouTube/audio pair;
     /// plain release distance otherwise.
     /// </summary>
-    private static TimeSpan ReleaseDistance(PodcastBase podcast, Episode existing, Episode incoming)
+    private static TimeSpan ReleaseDistance(Podcast podcast, Episode existing, Episode incoming)
     {
         var existingYouTube = existing.HasYouTubeIdentity();
         var incomingYouTube = incoming.HasYouTubeIdentity();
@@ -125,7 +125,7 @@ public sealed class EpisodeMergeCandidateScorer(IOptions<EpisodeMergeTieBreakOpt
             : trimmed[.._options.DescriptionCompareMaxChars];
     }
 
-    private double ScoreSubjects(PodcastBase podcast, Episode existing, Episode incoming)
+    private double ScoreSubjects(Podcast podcast, Episode existing, Episode incoming)
     {
         var shared = CatalogueMatchScorer.CountSharedSubjects(
             existing.Subjects,

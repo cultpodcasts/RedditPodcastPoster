@@ -74,7 +74,7 @@ public class IndexerSkipsCatalogueOwnedUrlsRules
         harness.EpisodeRepository.SavedEpisodes.Should().NotContain(episode => episode.Id == discovered.Id);
         harness.EpisodeEnricher.Verify(
             x => x.EnrichEpisodes(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<IEnumerable<Episode>>(),
                 It.Is<IList<Episode>>(episodes => episodes.All(episode => episode.Id != discovered.Id)),
                 It.IsAny<IndexingContext>()),

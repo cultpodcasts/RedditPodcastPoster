@@ -302,7 +302,7 @@ public class UrlSubmissionGuestEnrichmentRules
         var subjectEnrichmentOptionsFactory = _mocker.GetMock<ISubjectEnrichmentOptionsFactory>();
         subjectEnrichmentOptionsFactory
             .Setup(x => x.CreateAsync(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<Episode?>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SubjectEnrichmentOptions(null, null, null, string.Empty));

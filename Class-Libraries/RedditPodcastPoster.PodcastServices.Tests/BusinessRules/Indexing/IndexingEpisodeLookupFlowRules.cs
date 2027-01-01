@@ -33,7 +33,7 @@ public class IndexingEpisodeLookupFlowRules
         EpisodeLookupFlow? seen = null;
         harness.EpisodeProvider
             .Setup(x => x.GetEpisodes(podcast, It.IsAny<IEnumerable<Episode>>(), It.IsAny<IndexingContext>()))
-            .Callback((PodcastBase _, IEnumerable<Episode> _, IndexingContext c) => seen = c.LookupFlow)
+            .Callback((Podcast _, IEnumerable<Episode> _, IndexingContext c) => seen = c.LookupFlow)
             .ReturnsAsync([]);
 
         // Act

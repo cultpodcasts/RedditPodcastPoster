@@ -17,7 +17,7 @@ public class SpotifyPodcastEnricher(
     ILogger<SpotifyPodcastEnricher> logger)
     : ISpotifyPodcastEnricher
 {
-    public async Task<bool> AddIdAndUrls(PodcastBase podcast, IEnumerable<Episode> episodes, IndexingContext indexingContext)
+    public async Task<bool> AddIdAndUrls(Podcast podcast, IEnumerable<Episode> episodes, IndexingContext indexingContext)
     {
         var podcastShouldUpdate = false;
         if (string.IsNullOrWhiteSpace(podcast.SpotifyId))

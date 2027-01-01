@@ -1,4 +1,3 @@
-using RedditPodcastPoster.Models.Podcasts;
 using Microsoft.Extensions.Logging;
 using RedditPodcastPoster.Discovery.Models;
 using RedditPodcastPoster.Models.Catalogue;

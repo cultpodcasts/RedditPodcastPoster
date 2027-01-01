@@ -10,11 +10,11 @@ namespace RedditPodcastPoster.PodcastServices.Apple.Factories;
 
 public static class FindAppleEpisodeRequestFactory
 {
-    public static FindAppleEpisodeRequest Create(PodcastBase podcast, Episode episode) =>
+    public static FindAppleEpisodeRequest Create(Podcast podcast, Episode episode) =>
         Create(podcast, episode, knownMisses: null);
 
     public static FindAppleEpisodeRequest Create(
-        PodcastBase podcast,
+        Podcast podcast,
         Episode episode,
         IReadOnlyList<EpisodeLookupMiss>? knownMisses)
     {
@@ -46,7 +46,7 @@ public static class FindAppleEpisodeRequestFactory
     }
 
     public static FindAppleEpisodeRequest Create(
-        PodcastBase? podcast,
+        Podcast? podcast,
         iTunesSearch.Library.Models.Podcast applePodcast,
         PodcastServiceSearchCriteria criteria)
     {

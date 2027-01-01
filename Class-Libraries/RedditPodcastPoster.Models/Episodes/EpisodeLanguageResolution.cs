@@ -1,5 +1,3 @@
-using RedditPodcastPoster.Models.Podcasts;
-
 namespace RedditPodcastPoster.Models.Episodes;
 
 /// <summary>
@@ -22,7 +20,7 @@ public static class EpisodeLanguageResolution
     /// <summary>
     /// Read-time language for enrichment / matching when an episode document may or may not be present.
     /// </summary>
-    public static string? ForRead(Podcasts.PodcastBase podcast, Episode? episode) =>
+    public static string? ForRead(Podcasts.Podcast podcast, Episode? episode) =>
         episode is not null ? episode.Language : podcast.Language;
 
     /// <summary>

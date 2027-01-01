@@ -13,7 +13,7 @@ public static class YouTubePlaylistFetchFailureLoggingExtensions
     /// </summary>
     public static void LogPlaylistFetchFailure(
         this ILogger logger,
-        PodcastBase podcast,
+        Podcast podcast,
         YouTubePlaylistFetchFailure? failure,
         YouTubePlaylistId playlistId)
     {

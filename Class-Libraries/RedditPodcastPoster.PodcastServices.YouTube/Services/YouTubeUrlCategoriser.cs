@@ -38,7 +38,7 @@ public class YouTubeUrlCategoriser(
     private static readonly TimeSpan PublishThreshold = TimeSpan.FromDays(2);
 
     public async Task<ResolvedYouTubeItem?> Resolve(
-        PodcastBase? podcast,
+        Podcast? podcast,
         IList<EpisodeModel> podcastEpisodes,
         Uri url,
         IndexingContext indexingContext)
@@ -198,7 +198,7 @@ public class YouTubeUrlCategoriser(
 
     public async Task<ResolvedYouTubeItem?> Resolve(
         PodcastServiceSearchCriteria criteria,
-        PodcastBase? matchingPodcast,
+        Podcast? matchingPodcast,
         IList<EpisodeModel> episodes,
         IndexingContext indexingContext)
     {
@@ -327,7 +327,7 @@ public class YouTubeUrlCategoriser(
     }
 
     private async Task<IList<PlaylistItem>?> LoadSubmitMatchCandidates(
-        PodcastBase matchingPodcast,
+        Podcast matchingPodcast,
         IndexingContext indexingContext,
         DateTimeOffset publishedAfter,
         DateTimeOffset publishedBefore)
@@ -392,7 +392,7 @@ public class YouTubeUrlCategoriser(
     /// Items newer than the band end are dropped here.
     /// </summary>
     private async Task<IList<PlaylistItem>?> LoadBandBoundedPlaylist(
-        PodcastBase matchingPodcast,
+        Podcast matchingPodcast,
         IndexingContext indexingContext,
         DateTimeOffset publishedAfter,
         DateTimeOffset publishedBefore,
@@ -424,7 +424,7 @@ public class YouTubeUrlCategoriser(
     }
 
     private async Task<YouTubePlaylistId?> ResolveFallbackPlaylistId(
-        PodcastBase matchingPodcast,
+        Podcast matchingPodcast,
         IndexingContext indexingContext)
     {
         if (!string.IsNullOrWhiteSpace(matchingPodcast.YouTubePlaylistId))
@@ -493,7 +493,7 @@ public class YouTubeUrlCategoriser(
     /// calls, and Save upserts the whole document, so the loaded instance is not what gets written.
     /// Rows this cannot reconcile stay for <see cref="HasInconsistentYouTubeIdAndUrl"/>.
     /// </summary>
-    private async Task HealYouTubeIdsExtractableFromUrls(PodcastBase podcast, IList<EpisodeModel> episodes, // pragma: allowlist secret
+    private async Task HealYouTubeIdsExtractableFromUrls(Podcast podcast, IList<EpisodeModel> episodes, // pragma: allowlist secret
         bool saveNothing)
     {
         foreach (var episode in episodes) // pragma: allowlist secret

@@ -37,12 +37,12 @@ public class YouTubeEpisodeRetrievalHandlerPlaylistCostRules
         _mocker.Use<ILogger<YouTubeEpisodeRetrievalHandler>>(_logger);
         _mocker.GetMock<IYouTubeEpisodeProvider>()
             .Setup(x => x.GetPlaylistEpisodes(
-                It.IsAny<PodcastBase>(),
+                It.IsAny<Podcast>(),
                 It.IsAny<YouTubePlaylistId>(),
                 It.IsAny<IndexingContext>(),
                 It.IsAny<PlaylistOrder?>(),
                 It.IsAny<IEnumerable<string>?>()))
-            .Callback<PodcastBase, YouTubePlaylistId, IndexingContext, PlaylistOrder?,
+            .Callback<Podcast, YouTubePlaylistId, IndexingContext, PlaylistOrder?,
                 IEnumerable<string>?>((_, _, _, _, knownIds) => _knownIds = knownIds)
             .ReturnsAsync(() => _response);
     }

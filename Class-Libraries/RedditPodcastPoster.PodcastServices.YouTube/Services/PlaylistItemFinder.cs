@@ -36,7 +36,7 @@ public partial class PlaylistItemFinder(
         IList<PlaylistItem> playlistItems,
         TimeSpan? youTubePublishDelay,
         IndexingContext indexingContext,
-        PodcastBase? podcast = null)
+        Podcast? podcast = null)
     {
         var scoringPodcast = YouTubeEnrichmentCandidate.ScoringPodcast(podcast, youTubePublishDelay);
         var episodeMatchRegex = YouTubeEpisodeCandidateFilter.CreateRegex(podcast);
@@ -120,7 +120,7 @@ public partial class PlaylistItemFinder(
         EpisodeModel episode,
         IList<PlaylistItem> searchResults,
         IList<Google.Apis.YouTube.v3.Data.Video>? videoDetails,
-        PodcastBase scoringPodcast)
+        Podcast scoringPodcast)
     {
         var videosWithDuration = videoDetails?
             .Where(x => YouTubeVideoDurationMatcher.HasDuration(x.GetLength()))
@@ -245,7 +245,7 @@ public partial class PlaylistItemFinder(
         EpisodeModel episode,
         IList<PlaylistItem> playlistItems,
         IndexingContext indexingContext,
-        PodcastBase scoringPodcast,
+        Podcast scoringPodcast,
         Regex? episodeMatchRegex)
     {
         var match = MatchOnEpisodeNumber(episode, playlistItems, episodeMatchRegex);
@@ -262,7 +262,7 @@ public partial class PlaylistItemFinder(
         EpisodeModel episode,
         IList<PlaylistItem> playlistItems,
         IndexingContext indexingContext,
-        PodcastBase scoringPodcast)
+        Podcast scoringPodcast)
     {
         var match = MatchOnTextCloseness(episode, playlistItems);
         if (match == null)
@@ -278,7 +278,7 @@ public partial class PlaylistItemFinder(
         EpisodeModel episode,
         IList<PlaylistItem> playlistItems,
         IndexingContext indexingContext,
-        PodcastBase scoringPodcast)
+        Podcast scoringPodcast)
     {
         var match = MatchOnExactTitle(episode, playlistItems);
         if (match == null)
@@ -295,7 +295,7 @@ public partial class PlaylistItemFinder(
         PlaylistItem match,
         string matchKind,
         IndexingContext indexingContext,
-        PodcastBase? scoringPodcast,
+        Podcast? scoringPodcast,
         bool requireStrongScore)
     {
         var videoDetails = await videoService.GetVideoContentDetails(

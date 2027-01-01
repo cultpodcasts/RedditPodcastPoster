@@ -120,7 +120,7 @@ public class YouTubeItemResolverFetchFailureRules
                 It.IsAny<PlaylistOrder?>()))
             .ReturnsAsync(new GetPlaylistVideoSnippetsResponse(null, Failure: playlistFailure));
         _mocker.GetMock<IYouTubeChannelVideoRetrievalPolicy>()
-            .Setup(x => x.GetUploadsPlaylistReason(It.IsAny<PodcastBase>()))
+            .Setup(x => x.GetUploadsPlaylistReason(It.IsAny<Podcast>()))
             .Returns(_fixture.CreateTitle());
         _mocker.GetMock<IYouTubeChannelVideosService>()
             .Setup(x => x.GetChannelVideos(It.IsAny<YouTubeChannelId>(), It.IsAny<IndexingContext>()))

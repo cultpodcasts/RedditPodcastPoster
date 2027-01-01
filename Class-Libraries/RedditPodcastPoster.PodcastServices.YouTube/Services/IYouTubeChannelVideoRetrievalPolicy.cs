@@ -4,7 +4,7 @@ namespace RedditPodcastPoster.PodcastServices.YouTube.Services;
 
 public interface IYouTubeChannelVideoRetrievalPolicy
 {
-    bool ShouldUseUploadsPlaylist(PodcastBase podcast);
+    bool ShouldUseUploadsPlaylist(Podcast podcast);
 
-    string? GetUploadsPlaylistReason(PodcastBase podcast);
+    string? GetUploadsPlaylistReason(Podcast podcast);
 }

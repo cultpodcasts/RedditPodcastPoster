@@ -34,7 +34,7 @@ public partial class YouTubeCandidatePreferenceApplier(
         IList<TItem> items,
         FindEpisodeResponse? chosenResponse,
         TItem? chosenItem,
-        PodcastBase scoringPodcast,
+        Podcast scoringPodcast,
         IndexingContext indexingContext,
         Func<TItem, string> videoIdOf,
         Func<TItem, string> titleOf,
