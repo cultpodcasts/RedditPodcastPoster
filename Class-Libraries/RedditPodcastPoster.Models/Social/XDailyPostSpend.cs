@@ -30,4 +30,17 @@ public sealed class XDailyPostSpend : CosmosSelector
     [JsonPropertyName("posts")]
     [JsonPropertyOrder(11)]
     public int Posts { get; set; }
+
+    /// <summary>
+    /// When the latest automatic post was claimed, for <see cref="XPostSpacing"/> (#2268). Kept when the day rolls, so
+    /// spacing holds across midnight. Null until the first automatic post.
+    /// </summary>
+    [JsonPropertyName("lastAutomaticPostUtc")]
+    [JsonPropertyOrder(12)]
+    public DateTime? LastAutomaticPostUtc { get; set; }
+
+    /// <summary>The value to put back when the latest claim sends nothing.</summary>
+    [JsonPropertyName("previousAutomaticPostUtc")]
+    [JsonPropertyOrder(13)]
+    public DateTime? PreviousAutomaticPostUtc { get; set; }
 }

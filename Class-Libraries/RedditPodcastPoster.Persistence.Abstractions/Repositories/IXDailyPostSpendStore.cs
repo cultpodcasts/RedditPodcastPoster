@@ -25,4 +25,19 @@ public interface IXDailyPostSpendStore
     /// the stored day is not <paramref name="utcDay"/> or the count is already zero.
     /// </summary>
     Task ReleaseAsync(DateOnly utcDay, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Atomically claims the automatic post due at <paramref name="utcNow"/>, spacing automatic posts over the day
+    /// (#2268, <see cref="Models.Social.XPostSpacing"/>). Returns null when claimed. Otherwise claims nothing and returns
+    /// the earliest time to try again (<paramref name="utcNow"/> itself when contention could not be resolved). It does
+    /// not count a post: <see cref="TryReserveAsync"/> still does. With no posts a day there is nothing to space.
+    /// </summary>
+    Task<DateTime?> ClaimAutomaticPostAsync(DateTime utcNow, int postsPerDay,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gives back the claim made at <paramref name="claimedUtc"/> for a post that did not go out. Does nothing when a
+    /// later claim has replaced it.
+    /// </summary>
+    Task ReleaseAutomaticPostAsync(DateTime claimedUtc, CancellationToken cancellationToken = default);
 }

@@ -25,6 +25,22 @@ of it. Nothing about Reddit, Bluesky or other posting changes.
   failure that shows nothing was sent (name resolution, connection, TLS or proxy tunnel) releases the slot.
 - If the store cannot be read or written, the run stops without posting (fail closed).
 
+## Spread over the day (#2268)
+
+Automatic posts (`Tweeter`, so the Indexer `Tweet` activity and the Poster console's untargeted `tweeter.Tweet` run) are
+spread over the whole UTC day. With `N = DailyUrlPostCap`, the day is cut into N windows of 24 / N hours. An automatic
+post is due when it is in a later window than the previous automatic post and at least half a window after it
+(`XPostSpacing`). With the hourly run and N = 5 that is 00:03, 05:03, 10:03, 15:03 and 20:03.
+
+- A window with nothing to post is lost. It is never made up by posting twice later.
+- A run that is not due logs a Warning starting `X post spacing:` and posts nothing. Heroes wait too.
+- The claim is released with the daily slot when no billed post went out, so a failed or skipped item does not use up
+  the window.
+- Manual posts do not move the next automatic post, because they are not recorded (see below).
+- `lastAutomaticPostUtc` and `previousAutomaticPostUtc` are fields of the `XDailyPostSpend` document; they survive the
+  day rolling over. The claim uses the same etag rule as the count, and an unreadable store stops the run.
+- `MaxPosts` above 1 does not make a run post more than once: the next post is not yet due.
+
 ## Storage and concurrency
 
 `XDailyPostSpend` is a singleton in the existing `LookUps` container (partition = its own id, `ModelType.XDailyPostSpend`),
