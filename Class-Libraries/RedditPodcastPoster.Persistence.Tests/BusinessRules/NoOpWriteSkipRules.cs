@@ -3,12 +3,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
 using RedditPodcastPoster.Models.Films;
 using RedditPodcastPoster.Models.Podcasts;
+using RedditPodcastPoster.Persistence.Abstractions.FileKeys;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Persistence.Providers;
 using RedditPodcastPoster.Persistence.Repositories;
@@ -47,6 +49,15 @@ public class NoOpWriteSkipRules
 
     private int Writes() => _mocker.GetMock<Container>().Invocations.Count(x =>
         x.Method.Name is nameof(Container.UpsertItemAsync) or nameof(Container.ReplaceItemAsync));
+
+    /// <summary>The podcast repository over the stored Podcasts document, with no news podcast of the same id.</summary>
+    private PodcastRepository PodcastRepository() => new(
+        _mocker.GetMock<Container>().Object,
+        _mocker.GetMock<ILogger<PodcastRepository>>().Object,
+        _mocker.GetMock<IFileKeyClaimStore>().Object,
+        new AutoMocker().GetMock<Container>().Object,
+        _mocker.GetMock<IParentKindTransferLockStore>().Object,
+        _mocker.GetMock<IParentKindTransferJobStore>().Object);
 
     private Episode Episode() => _fixture.CreateStoredEpisode(_fixture.CreatePodcast());
 
@@ -169,7 +180,7 @@ public class NoOpWriteSkipRules
         ArrangeStored(podcast);
 
         // Act
-        await _mocker.CreateInstance<PodcastRepository>().Save(podcast);
+        await PodcastRepository().Save(podcast);
 
         // Assert
         Writes().Should().Be(0);
@@ -184,7 +195,7 @@ public class NoOpWriteSkipRules
         podcast.Name = _fixture.CreateTitle(3);
 
         // Act
-        await _mocker.CreateInstance<PodcastRepository>().Save(podcast);
+        await PodcastRepository().Save(podcast);
 
         // Assert
         Writes().Should().Be(1);

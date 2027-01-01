@@ -8,7 +8,8 @@ namespace RedditPodcastPoster.Persistence.Repositories;
 /// single-operation Cosmos patch that touches only <see cref="Path"/>, so the indexer-owned <c>lastIndexed</c>,
 /// <c>latestReleased</c> and <c>indexing</c> members, and a curator edit saved at the same time, are never
 /// overwritten (a full-document <c>Save</c> upsert would write back whatever the rename read). A set is idempotent:
-/// repeating it with the same name changes nothing, so a retried rename is safe.
+/// repeating it with the same name changes nothing, so a retried rename is safe. A news podcast stores the member
+/// under the same name and is patched the same way (ADR 0008).
 /// </summary>
 public static class NewsShowOrganisationNamePatchOperations
 {

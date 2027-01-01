@@ -663,7 +663,7 @@ LookUps are written under `lookups/` via typed getters (elimination terms, disco
 | `--skip a,b,…` | Skip these containers (cannot combine with `--only`) |
 | `-o, --overwrite` | Replace existing local JSON files (default: fail if a file already exists) |
 
-Container names: `podcasts`, `episodes`, `lookups`, `titlecasing`, `subjects`, `discovery`, `pushsubscriptions`, `people`, `films`, `tvshows`, `tvshowepisodes`, `newsorganisations`, `newsshows`, `newsreports`, `stagedsubmissions`, `discoverysubmissions`, `filekeyclaims`. Canonical names and most aliases (`title-casing`, `push`, `person`, `film`, `tvshow`, `tv-show`, `newsorganisation`, `newsshow`, `newsreport`, `staged`, `discoverysubmission`, `filekeyclaim`, …) select **one** container. Family aliases expand to parent plus playable: `tv` → `tvshows` + `tvshowepisodes`; `news` → `newsorganisations` + `newsshows` + `newsreports`. Film has no parent, so `film` is films only. `--only` / `--skip` apply that resolved set. Catalogue folders: `film/`, `tvshow/`, `tvshowepisode/`, `newsorganisation/`, `newsshow/`, `newsreport/`, `stagedsubmission/`, `discoverysubmission/`, `filekeyclaim/`.
+Container names: `podcasts`, `episodes`, `lookups`, `titlecasing`, `subjects`, `discovery`, `pushsubscriptions`, `people`, `films`, `tvshows`, `tvshowepisodes`, `newsorganisations`, `newsshows`, `newspodcasts`, `newsreports`, `stagedsubmissions`, `discoverysubmissions`, `filekeyclaims`. Canonical names and most aliases (`title-casing`, `push`, `person`, `film`, `tvshow`, `tv-show`, `newsorganisation`, `newsshow`, `newsreport`, `staged`, `discoverysubmission`, `filekeyclaim`, …) select **one** container. Family aliases expand to parent plus playable: `tv` → `tvshows` + `tvshowepisodes`; `news` → `newsorganisations` + `newsshows` + `newspodcasts` + `newsreports`. Film has no parent, so `film` is films only. `--only` / `--skip` apply that resolved set. Catalogue folders: `film/`, `tvshow/`, `tvshowepisode/`, `newsorganisation/`, `newsshow/`, `newspodcast/`, `newsreport/`, `stagedsubmission/`, `discoverysubmission/`, `filekeyclaim/`.
 
 **Every durable container is backed up (#1765).** `FileKeyClaims` downloads all rows (committed permanent claims plus any live uncommitted leases; partition key `/id`, files named from the claim id with `:` replaced by `_`). Claim file names cannot collide today (every id has the single `filekey:` prefix and a lowercased key that already passes the file-name check), but if that changed, `--overwrite` would overwrite silently where a normal run fails. File-name sanitising replaces the Windows-invalid characters on every OS, so names are the same on Linux and Windows. Its row count is not yet known to be small: it grows with the catalogue (ADR 0005), so check its size before a first full run. `DiscoverySubmissions` are durable audit records (no ttl) and are backed up.
 
@@ -686,6 +686,7 @@ flowchart LR
   tv --> tve[tvshowepisodes]
   news["--only/--skip news"] --> no[newsorganisations]
   news --> ns[newsshows]
+  news --> np[newspodcasts]
   news --> nr[newsreports]
   film["--only/--skip film"] --> films[films]
 ```
