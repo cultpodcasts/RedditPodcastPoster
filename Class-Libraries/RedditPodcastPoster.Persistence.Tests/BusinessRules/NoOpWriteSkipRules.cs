@@ -75,7 +75,7 @@ public class NoOpWriteSkipRules
         // Assert
         Writes().Should().Be(0);
         _mocker.GetMock<ILookupRepository>().Invocations.Should().BeEmpty();
-        _mocker.GetMock<IPodcastRepository>().Invocations.Should().BeEmpty();
+        _mocker.GetMock<IAllPodcastRepository>().Invocations.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "Saving an episode with a changed field writes it.")]
