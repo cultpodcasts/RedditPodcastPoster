@@ -9,6 +9,7 @@ using Moq.AutoMock;
 using RedditPodcastPoster.Cloudflare.Models;
 using RedditPodcastPoster.Episodes.TestSupport.Fixtures;
 using RedditPodcastPoster.Models.Episodes;
+using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 using RedditPodcastPoster.Twitter.Builders;
 using RedditPodcastPoster.Twitter.Clients;
 using RedditPodcastPoster.Twitter.Configuration;
@@ -42,7 +43,13 @@ public class XManualPostCadenceRules
         _posterMocker.GetMock<ITwitterClient>()
             .Setup(x => x.Send(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new PostTweetResponse(TweetSendStatus.Sent, TweetId: _fixture.CreateGuid().ToString()));
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(x => x.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         _mocker.Use<ITweetPoster>(_posterMocker.CreateInstance<TweetPoster>());
+        _mocker.Use<TimeProvider>(TimeProvider.System);
+        _mocker.Use(NullLogger<ManualTweetPoster>.Instance);
+        _mocker.Use<IManualTweetPoster>(_mocker.CreateInstance<ManualTweetPoster>());
         _mocker.Use(NullLogger<EpisodePublishService>.Instance);
         _mocker.GetMock<IShortnerService>()
             .Setup(x => x.Write(It.IsAny<PodcastEpisode>(), It.IsAny<bool>()))

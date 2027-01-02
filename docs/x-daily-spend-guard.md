@@ -36,9 +36,10 @@ post is due when it is in a later window than the previous automatic post and at
 - A run that is not due logs a Warning starting `X post spacing:` and posts nothing. Heroes wait too.
 - The claim is released with the daily slot when no billed post went out, so a failed or skipped item does not use up
   the window.
-- Manual posts do not move the next automatic post, because they are not recorded (see below).
-- `lastAutomaticPostUtc` and `previousAutomaticPostUtc` are fields of the `XDailyPostSpend` document; they survive the
-  day rolling over. The claim uses the same etag rule as the count, and an unreadable store stops the run.
+- A post by hand that went out delays the next automatic one (#2321): spacing counts from the later of the last
+  automatic and the last hand-made post.
+- `lastAutomaticPostUtc`, `previousAutomaticPostUtc` and `lastManualPostUtc` are fields of the `XDailyPostSpend`
+  document; they survive the day rolling over. The claim uses the same etag rule as the count, and an unreadable store stops the run.
 - `MaxPosts` above 1 does not make a run post more than once: the next post is not yet due.
 
 ## Storage and concurrency
@@ -60,9 +61,24 @@ at 0.20 dollars) for production, from the next provision run; the code default s
 
 `twitter__HeroReserveSlots` (default 0) keeps the last K of the day's slots for hero items: non-heroes reserve against `cap - K`. It adds no stored counter; `XDailyPostSpend` is unchanged. See [budgeted-x-posting.md](budgeted-x-posting.md#s6-hero-reserve-1993).
 
-## Manual posts are not counted (D6, #1992)
+## Posts by hand (#2321)
 
-Only Tweeter.TryTweet reserves a slot. Two manual paths post through ITweetPoster.PostTweet directly and are **not** counted: the Api curator publish with the Tweet flag (EpisodePublishService) and the Poster console's targeted tweets (PostProcessor.TweetEpisode). They are never refused for budget and do not shrink the automatic cap, so true daily spend can exceed the budget by 0.20 dollars per manual post; the X console spend cap is the backstop. Counting them is a follow-on ticket. Detail: [budgeted-x-posting.md](budgeted-x-posting.md) section 6.
+Jon's decisions (1 Jan 2027). They replace D6 (#1992), under which posts by hand were not counted. Both paths send through
+`IManualTweetPoster`: the Api publish with the Tweet flag (`EpisodePublishService`) and the Poster console's targeted
+tweets (`PostProcessor.TweetEpisode`).
+
+- **Who.** Only a supervisor or admin may post to X through the Api (`supervise` or `admin`; never a
+  `curate:supervised` caller; `hosting:UserRoles` does not count). A publish with `tweet` from anyone else is a 403 and
+  nothing is published, on every publish route. Publishing without `tweet` (Bluesky included) is unchanged.
+- **Counted or not.** The publish body's `countsTowardsDailyLimit` answers whether the post counts; the console flag is
+  `--uncounted-tweet`. Not answered means it counts.
+- **Counted.** It reserves a slot of the full `DailyUrlPostCap` (the hero reserve holds back only the automatic run)
+  before sending, and releases it on the same rule as the automatic run. With the limit spent it is not sent:
+  `tweeted: false`, `tweetFailureReason: "daily-limit-spent"` and a `message`. With an unreadable count it is not sent
+  (`daily-limit-unavailable`, fail closed). Both log under `X daily spend guard`.
+- **Not counted.** It is sent whatever the day's count and leaves the count alone, so true daily spend can exceed the
+  budget by 0.20 dollars per such post; the X console spend cap is the backstop.
+- **Spacing.** Counted or not, a post that is or may be live delays the next automatic one.
 
 ## Warning when X refuses (#2217)
 

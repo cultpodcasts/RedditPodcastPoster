@@ -132,9 +132,9 @@ public sealed class XDailyPostSpendStore(Container lookUpsContainer) : IXDailyPo
                 }
             }
 
-            if (doc.LastAutomaticPostUtc is { } last)
+            if (LatestPost(doc) is { } last)
             {
-                var nextDue = XPostSpacing.NextDueUtc(UtcDateTimes.ToUtc(last), postsPerDay);
+                var nextDue = XPostSpacing.NextDueUtc(last, postsPerDay);
                 if (now < nextDue)
                 {
                     return nextDue;
@@ -170,6 +170,55 @@ public sealed class XDailyPostSpendStore(Container lookUpsContainer) : IXDailyPo
                 return;
             }
         }
+    }
+
+    public async Task RecordManualPostAsync(DateTime utcNow, CancellationToken cancellationToken = default)
+    {
+        var now = UtcDateTimes.ToUtc(utcNow);
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            var (doc, etag) = await Read(cancellationToken);
+            if (doc == null)
+            {
+                var created = new XDailyPostSpend
+                {
+                    Day = DateOnly.FromDateTime(now).ToString(DayFormat, CultureInfo.InvariantCulture),
+                    LastManualPostUtc = now
+                };
+                try
+                {
+                    await lookUpsContainer.CreateItemAsync(created, new PartitionKey(Id),
+                        cancellationToken: cancellationToken);
+                    return;
+                }
+                catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+                {
+                    continue;
+                }
+            }
+
+            if (doc.LastManualPostUtc is { } last && UtcDateTimes.ToUtc(last) >= now)
+            {
+                return;
+            }
+
+            doc.LastManualPostUtc = now;
+            if (await TryReplace(doc, etag, cancellationToken))
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"Unable to record the manual X post after {MaxAttempts} contended attempts.");
+    }
+
+    /// <summary>The later of the automatic and manual post times: what spacing counts from.</summary>
+    private static DateTime? LatestPost(XDailyPostSpend doc)
+    {
+        DateTime? automatic = doc.LastAutomaticPostUtc is { } a ? UtcDateTimes.ToUtc(a) : null;
+        DateTime? manual = doc.LastManualPostUtc is { } m ? UtcDateTimes.ToUtc(m) : null;
+        return automatic == null || manual > automatic ? manual : automatic;
     }
 
     private async Task<(XDailyPostSpend? Doc, string? ETag)> Read(CancellationToken cancellationToken)
