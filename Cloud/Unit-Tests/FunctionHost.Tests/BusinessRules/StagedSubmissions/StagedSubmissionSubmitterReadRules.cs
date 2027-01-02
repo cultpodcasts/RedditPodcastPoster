@@ -235,7 +235,7 @@ public class StagedSubmissionSubmitterReadRules
         var (req, _) = HttpTestHelpers.CreateRequestResponse("POST");
 
         // Act
-        var result = await sut.Discard(req.Object, item.Id, new StagedSubmissionDiscardRequest { Reason = "no" }, req.Object.FunctionContext, CancellationToken.None);
+        var result = await sut.Discard(req.WithJsonBody(new StagedSubmissionDiscardRequest { Reason = "no" }), item.Id, req.Object.FunctionContext, CancellationToken.None);
 
         // Assert
         result.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized);

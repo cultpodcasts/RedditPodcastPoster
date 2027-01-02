@@ -50,7 +50,7 @@ public class SubjectUpdateService(
     /// </summary>
     private async Task RepublishSubjects(SubjectChangeRequest change)
     {
-        if (change.Aliases == null && change.AssociatedSubjects == null && change.SubjectType == null)
+        if (change.Aliases == null && change.SubjectType == null)
         {
             return;
         }

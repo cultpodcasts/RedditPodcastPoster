@@ -36,8 +36,8 @@ public class SubjectsPublisherRules
     }
 
     [Fact(DisplayName =
-        "Plain English rule: when subjects are published, then each entry carries its aliases, associated subjects and meta-subject flag, because list_subjects relays that file unchanged.")]
-    public async Task publishes_aliases_associated_subjects_and_meta_flag()
+        "Plain English rule: when subjects are published, then each entry carries its aliases and meta-subject flag, because list_subjects relays that file unchanged.")]
+    public async Task publishes_aliases_and_meta_flag()
     {
         // Arrange
         var subject = _fixture.Create<string>();
@@ -56,8 +56,22 @@ public class SubjectsPublisherRules
         var entry = json.RootElement.EnumerateArray().Single();
         entry.GetProperty("name").GetString().Should().Be(subject);
         entry.GetProperty("aliases").EnumerateArray().Select(x => x.GetString()).Should().Equal(alias);
-        entry.GetProperty("associatedSubjects").EnumerateArray().Select(x => x.GetString()).Should().Equal(associated);
         entry.GetProperty("isMetaSubject").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when a subject has associated subjects, then the subjects object never carries associatedSubjects, because the object is public.")]
+    public async Task never_publishes_associated_subjects()
+    {
+        // Arrange
+        var associated = _fixture.Create<string>();
+        _subjects = [new Subject(_fixture.Create<string>()) { AssociatedSubjects = [associated] }];
+
+        // Act
+        await _mocker.CreateInstance<SubjectsPublisher>().PublishSubjects();
+
+        // Assert
+        _published.Should().NotContain("associatedSubjects").And.NotContain(associated);
     }
 
     [Theory(DisplayName =

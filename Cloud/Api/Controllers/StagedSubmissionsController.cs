@@ -1,3 +1,5 @@
+using Api.Middleware;
+using Api.Models;
 using System.Net;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -429,7 +431,6 @@ public class StagedSubmissionsController(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "StagedSubmissions/{stagedSubmissionId:guid}/discard")]
         HttpRequestData req,
         Guid stagedSubmissionId,
-        [FromBody] StagedSubmissionDiscardRequest? body,
         FunctionContext _,
         CancellationToken ct
     )
@@ -438,8 +439,14 @@ public class StagedSubmissionsController(
         return await HandleRequest(
             req,
             DiscardScopes,
-            body,
-            (ctx, model, c) => HandleDiscard(ctx, stagedSubmissionId, model, c),
+            async (ctx, c) =>
+            {
+                // The body is optional (#2332), so it is read here, after the caller has been authorised.
+                var body = await StagedSubmissionDiscardRequestReader.ReadAsync(req.Body, c);
+                return body.IsValid
+                    ? await HandleDiscard(ctx, stagedSubmissionId, body.Reason, c)
+                    : await ctx.BadRequest(ApiErrorResponse.Failure(FunctionInputBindingFailure.DefaultMessage), c);
+            },
             Unauthorised,
             ct);
     }
@@ -721,7 +728,7 @@ public class StagedSubmissionsController(
     private async Task<HttpResponseData> HandleDiscard(
         IHandlerContext ctx,
         Guid stagedSubmissionId,
-        StagedSubmissionDiscardRequest? body,
+        string? reason,
         CancellationToken ct)
     {
         // The service authorises the actor: a submitter discards only their own item, a curator any (another subject's
@@ -735,7 +742,7 @@ public class StagedSubmissionsController(
         var actor = new StagedSubmissionActor(
             ctx.Subject, IsCurator(ctx) && !ctx.HasScope(SupervisedCuratorScope), IsSupervisor(ctx), IsAdmin(ctx));
         var outcome = await stagedSubmissionService.Discard(
-            stagedSubmissionId, body?.Reason ?? string.Empty, actor, ct);
+            stagedSubmissionId, reason, actor, ct);
         return outcome switch
         {
             DiscardOutcome.Discarded => ctx.Accepted(),
@@ -744,8 +751,6 @@ public class StagedSubmissionsController(
                 new { Message = "This item is discarded by one of the submitter's supervisors, or an admin." }, ct),
             DiscardOutcome.AlreadyFinished => await ctx.Conflict(
                 new { Message = "The staged submission is already committed or discarded." }, ct),
-            DiscardOutcome.ReasonRequired => await ctx.BadRequest(
-                new { Message = "A discard needs a non-blank reason." }, ct),
             DiscardOutcome.Conflict => await ctx.Json(HttpStatusCode.PreconditionFailed,
                 new { Message = "The item changed while it was being discarded; read it again." }, ct),
             _ => ctx.InternalError()

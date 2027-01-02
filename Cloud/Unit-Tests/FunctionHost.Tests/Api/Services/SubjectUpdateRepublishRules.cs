@@ -33,17 +33,15 @@ public class SubjectUpdateRepublishRules
             .UpdateAsync(new SubjectChangeRequestWrapper(_existing.Id, change), CancellationToken.None);
 
     [Theory(DisplayName =
-        "Plain English rule: when an update names aliases, associated subjects or the subject type, then the subject list is republished, because the published list carries them.")]
-    [InlineData(true, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(false, false, true)]
-    public async Task republishes_for_published_fields(bool aliases, bool associated, bool type)
+        "Plain English rule: when an update names aliases or the subject type, then the subject list is republished, because the published list carries them.")]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task republishes_for_published_fields(bool aliases, bool type)
     {
         // Arrange
         var change = new SubjectChangeRequest
         {
             Aliases = aliases ? [_fixture.Create<string>()] : null,
-            AssociatedSubjects = associated ? [_fixture.Create<string>()] : null,
             SubjectType = type ? SubjectType.Meta : null
         };
 
@@ -60,6 +58,20 @@ public class SubjectUpdateRepublishRules
     {
         // Arrange
         var change = new SubjectChangeRequest { RedditFlareText = _fixture.Create<string>() };
+
+        // Act
+        await Update(change);
+
+        // Assert
+        _mocker.GetMock<ISubjectsPublisher>().Verify(x => x.PublishSubjects(), Times.Never);
+    }
+
+    [Fact(DisplayName =
+        "Plain English rule: when an update names associated subjects alone, then the subject list is not republished, because the published list does not carry them.")]
+    public async Task does_not_republish_for_associated_subjects()
+    {
+        // Arrange
+        var change = new SubjectChangeRequest { AssociatedSubjects = [_fixture.Create<string>()] };
 
         // Act
         await Update(change);

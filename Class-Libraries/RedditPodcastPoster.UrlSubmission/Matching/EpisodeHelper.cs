@@ -29,6 +29,12 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
     /// <summary>Proportional duration band for a YouTube↔audio pair, as a fraction of the longer length.</summary>
     public const double CrossPlatformDurationToleranceFraction = 0.03;
 
+    /// <summary>
+    /// Duration bound for a match made on secondary Spotify/Apple ids with no title evidence (#2337). A few seconds, so a
+    /// same-day sibling of similar length is not joined (#1445).
+    /// </summary>
+    public static readonly TimeSpan SecondaryIdOnlyDurationTolerance = TimeSpan.FromSeconds(5);
+
     /// <summary>Greater of <see cref="CrossPlatformDurationToleranceFloor"/> and 3% of the longer length.</summary>
     public static TimeSpan CrossPlatformDurationTolerance(TimeSpan left, TimeSpan right)
     {
@@ -111,6 +117,17 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
                 IsYouTubeAudioPair(episode, authority.Service) &&
                 !EpisodeTitlePartMarkers.Conflict(authority.Title, NormaliseTitle(episode.Title)) &&
                 ReleaseAndDurationAgree(episode, authority, categorisedItem.MatchingPodcast))
+            {
+                return true;
+            }
+
+            // #2337: the mirror of #1637. A YouTube submit resolved the Spotify/Apple id of a stored audio episode
+            // whose title differs (the upload was retitled).
+            if ((matchingSpotify || matchingApple) &&
+                authority is { Service: Service.YouTube } &&
+                !HasDisagreeingAudioId(episode, categorisedItem) &&
+                IsRetitledYouTubeUploadOfStoredAudio(episode, authority, categorisedItem.MatchingPodcast) &&
+                !AnotherEpisodeAlsoFits(episode, authority, categorisedItem))
             {
                 return true;
             }
@@ -327,6 +344,46 @@ public class EpisodeHelper(ILogger<EpisodeHelper> logger) : IEpisodeHelper
         return RepublishedAudioMatch.IsSameEpisode(
             episodeTitle, episode.Length, authority.Title, authority.Duration, podcast?.Name);
     }
+
+    /// <summary>
+    /// #2337: a YouTube submit against stored audio without YouTube, reached only through a matching Spotify or Apple
+    /// id. There is no title evidence, so release and duration must agree, the lengths must be within
+    /// <see cref="SecondaryIdOnlyDurationTolerance"/>, and neither part nor episode numbers may conflict.
+    /// </summary>
+    private static bool IsRetitledYouTubeUploadOfStoredAudio(Episode episode, ResolvedAuthority authority,
+        Podcast? podcast)
+    {
+        var episodeTitle = NormaliseTitle(episode.Title);
+        var regex = EpisodeMatchRegexes.TryCreate(podcast?.EpisodeMatchRegex);
+        return IsYouTubeAudioPair(episode, authority.Service) &&
+               !EpisodeTitlePartMarkers.Conflict(authority.Title, episodeTitle) &&
+               EpisodeNumbers.Compare(authority.Title, episodeTitle, regex) != EpisodeNumberVerdict.Different &&
+               ReleaseAndDurationAgree(episode, authority, podcast) &&
+               (authority.Duration - episode.Length).Duration() <= SecondaryIdOnlyDurationTolerance;
+    }
+
+    /// <summary>
+    /// The resolved Spotify or Apple id differs from the one stored on the episode. The two lookups then disagree, so
+    /// at least one picked another recording (#2337).
+    /// </summary>
+    private static bool HasDisagreeingAudioId(Episode episode, CategorisedItem categorisedItem) =>
+        (categorisedItem.ResolvedSpotifyItem is { } spotify &&
+         EpisodeServicePresence.SpotifyEpisodeId(episode) is { Length: > 0 } storedSpotifyId &&
+         storedSpotifyId != spotify.EpisodeId) ||
+        (categorisedItem.ResolvedAppleItem is { } apple &&
+         EpisodeServicePresence.AppleEpisodeId(episode) is { } storedAppleId &&
+         storedAppleId != apple.EpisodeId);
+
+    /// <summary>
+    /// Another stored episode of the podcast also passes the release and length rule, so neither it nor the id hit
+    /// says which recording this is (#2337).
+    /// </summary>
+    private static bool AnotherEpisodeAlsoFits(Episode episode, ResolvedAuthority authority,
+        CategorisedItem categorisedItem) =>
+        categorisedItem.MatchingPodcastEpisodes?.Any(other =>
+            other.Id != episode.Id &&
+            ReleaseAndDurationAgree(other, authority, categorisedItem.MatchingPodcast) &&
+            (authority.Duration - other.Length).Duration() <= SecondaryIdOnlyDurationTolerance) == true;
 
     /// <summary>
     /// A secondary-id hit needs title evidence: equal, contained, or fuzzy at the cross-platform bar,
