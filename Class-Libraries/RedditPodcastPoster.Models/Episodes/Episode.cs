@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.Cosmos;
+using RedditPodcastPoster.Models.News;
 using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.Services;
 
@@ -211,6 +212,21 @@ public class Episode : Playable
     {
         EpisodeParentLink.Validate(this);
         var updated = false;
+
+        // ADR 0008: set for an episode of a news podcast, cleared for any other parent, so a move between the kinds
+        // cannot leave the episode resolving against the wrong one.
+        var newsPodcast = podcast is NewsPodcast { NewsOrganisationName: var name } owned &&
+                          !string.IsNullOrWhiteSpace(name) && owned.NewsOrganisationId != Guid.Empty
+            ? owned
+            : null;
+        if (NewsOrganisationId != newsPodcast?.NewsOrganisationId ||
+            NewsOrganisationName != newsPodcast?.NewsOrganisationName)
+        {
+            NewsOrganisationId = newsPodcast?.NewsOrganisationId;
+            NewsOrganisationName = newsPodcast?.NewsOrganisationName;
+            updated = true;
+        }
+
         if (PodcastId != podcast.Id)
         {
             PodcastId = podcast.Id;
