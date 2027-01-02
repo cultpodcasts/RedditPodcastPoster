@@ -1425,6 +1425,74 @@ public class StagedSubmissionServiceRules
         outcome.RejectionMessage.Should().Be(StagedSubmissionService.SupervisedNeedsCuratorMessage);
     }
 
+    [Theory(DisplayName =
+        "a Spotify or Apple link of an unknown show id proposes the podcast by the platform's show name: New with that name " +
+        "when none has it, Existing for one, Ambiguous for several; scraped.showName is set and the guess is unchanged (#2336)")]
+    [InlineData(Service.Spotify, 0, SubmitProposedParentMode.New)]
+    [InlineData(Service.Spotify, 1, SubmitProposedParentMode.Existing)]
+    [InlineData(Service.Spotify, 2, SubmitProposedParentMode.Ambiguous)]
+    [InlineData(Service.Apple, 0, SubmitProposedParentMode.New)]
+    [InlineData(Service.Apple, 1, SubmitProposedParentMode.Existing)]
+    [InlineData(Service.Apple, 2, SubmitProposedParentMode.Ambiguous)]
+    public async Task PlatformShowNameProposesTheParent(Service service, int matches, SubmitProposedParentMode mode)
+    {
+        // Arrange
+        var showName = _fixture.Create<string>();
+        GivenPlanned(PlannedResult(_fixture.Create<string>()));
+        var saved = new List<StagedSubmission>();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
+            .Callback<StagedSubmission>(saved.Add)
+            .Returns(Task.CompletedTask);
+        _mocker.GetMock<IPodcastRepository>()
+            .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
+            .Returns(() => AsyncItems(Enumerable.Range(0, matches)
+                .Select(_ => new Podcast { Id = _fixture.Create<Guid>(), Name = showName }).ToArray()));
+        var sut = Sut();
+        GivenCategorised(PlatformItem(service, string.Empty));
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+        GivenCategorised(PlatformItem(service, showName));
+
+        // Act
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        var item = saved.Last();
+        item.Scraped!.ShowName.Should().Be(showName);
+        item.ProposedParent!.Mode.ToString().Should().Be(mode.ToString());
+        if (mode == SubmitProposedParentMode.New)
+        {
+            item.ProposedParent.Draft!.Name.Should().Be(showName);
+        }
+
+        item.Guess.Should().BeEquivalentTo(saved.First().Guess);
+    }
+
+    private void GivenCategorised(CategorisedItem item) =>
+        _mocker.GetMock<IUrlCategoriser>()
+            .Setup(x => x.Categorise(
+                It.IsAny<Podcast?>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<bool>(),
+                It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()))
+            .ReturnsAsync(item);
+
+    private CategorisedItem PlatformItem(Service service, string showName)
+    {
+        var showId = _fixture.Create<long>();
+        var episodeId = _fixture.Create<long>();
+        var link = new Uri($"https://{_fixture.Create<Guid>():N}.example/{episodeId}");
+        return service == Service.Spotify
+            ? new CategorisedItem(null, null, null,
+                new CategorisedSpotifyItem($"{showId}", $"{episodeId}", showName, string.Empty, string.Empty,
+                    _fixture.Create<string>(), string.Empty, _fixture.Create<DateTime>(), TimeSpan.FromHours(1), link,
+                    false, null),
+                null, null, null, service)
+            : new CategorisedItem(null, null, null, null,
+                new CategorisedAppleItem(showId, episodeId, showName, string.Empty, string.Empty,
+                    _fixture.Create<string>(), string.Empty, _fixture.Create<DateTime>(), TimeSpan.FromHours(1), link,
+                    false, null),
+                null, null, service);
+    }
+
     private void GivenPlanned(SubmitResult result) =>
         _mocker.GetMock<IUrlSubmitter>()
             .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
