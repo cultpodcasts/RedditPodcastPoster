@@ -23,7 +23,7 @@ namespace RedditPodcastPoster.ContentPublisher.Tests.BusinessRules;
 
 public class HomepagePublisherCatalogueRules
 {
-    private readonly Mock<IPodcastRepository> _podcasts = new();
+    private readonly Mock<IAllPodcastRepository> _podcasts = new();
     private readonly Mock<IEpisodeRepository> _episodes = new();
     private readonly Mock<ITextSanitiser> _textSanitiser = new();
     private readonly Mock<ISubjectsProvider> _subjects = new();
@@ -72,8 +72,8 @@ public class HomepagePublisherCatalogueRules
         // One recent podcast (the publisher's private projection type), with one recent episode.
         _podcasts
             .Setup(x => x.GetAllBy(
-                It.IsAny<Expression<Func<Podcast, bool>>>(),
-                It.IsAny<Expression<Func<Podcast, It.IsAnyType>>>()))
+                It.IsAny<Expression<Func<PodcastBase, bool>>>(),
+                It.IsAny<Expression<Func<PodcastBase, It.IsAnyType>>>()))
             .Returns(new InvocationFunc(invocation =>
             {
                 var entryType = invocation.Method.GetGenericArguments()[0];
