@@ -10,6 +10,8 @@ using Microsoft.Extensions.Logging;
 using Api.Dtos.Mapping;
 using Api.Models;
 using Api.Handlers.Discovery;
+using Api.Handlers.LateUploads;
+using Api.Services.LateUploads;
 using Api.Handlers.DiscoverySchedule;
 using Api.Handlers.DiscoverySubmissions;
 using Api.Handlers.Episodes;
@@ -317,6 +319,10 @@ public static class ApiAreaServiceCollectionExtensions
             .AddScoped<IGetDiscoveryIdentityHoldsHandler, GetDiscoveryIdentityHoldsHandler>()
             .AddScoped<IPostDiscoveryIdentityHoldResolveHandler, PostDiscoveryIdentityHoldResolveHandler>()
             .AddScoped<IPostDiscoveryIdentityHoldDismissHandler, PostDiscoveryIdentityHoldDismissHandler>()
+            .AddScoped<ILateUploadApplier, LateUploadApplier>()
+            .AddScoped<ILateUploadService, LateUploadService>()
+            .AddScoped<IGetLateUploadsHandler, GetLateUploadsHandler>()
+            .AddScoped<IPostLateUploadDecideHandler, PostLateUploadDecideHandler>()
             .AddScoped<IDiscoverySubmissionReviewService, DiscoverySubmissionReviewService>()
             // Own QueueClients: the container's QueueClient singleton is the kind-transfer queue (#1415).
             // The poison client is this singleton, not a new credential on every enqueue.

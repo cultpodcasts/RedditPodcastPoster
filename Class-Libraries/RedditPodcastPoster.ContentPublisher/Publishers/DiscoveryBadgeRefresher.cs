@@ -5,11 +5,13 @@ namespace RedditPodcastPoster.ContentPublisher.Publishers;
 public class DiscoveryBadgeRefresher(
     IDiscoveryBadgePublisher publisher,
     IDiscoverySubmissionsRepository submissions,
-    IDiscoveryIdentityHoldStore identityHolds) : IDiscoveryBadgeRefresher
+    IDiscoveryIdentityHoldStore identityHolds,
+    ILateUploadHoldStore lateUploadHolds) : IDiscoveryBadgeRefresher
 {
     public async Task Refresh()
     {
         await publisher.PublishSubmissions(submissions);
         await publisher.PublishIdentityHolds(identityHolds);
+        await publisher.PublishLateUploads(lateUploadHolds);
     }
 }

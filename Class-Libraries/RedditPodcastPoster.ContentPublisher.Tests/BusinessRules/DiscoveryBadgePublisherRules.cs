@@ -251,6 +251,7 @@ public class DiscoveryBadgePublisherRules
         var services = new ServiceCollection()
             .AddSingleton<IDiscoverySubmissionsRepository>(_ => Submissions)
             .AddSingleton<IDiscoveryIdentityHoldStore>(_ => Holds)
+            .AddSingleton<ILateUploadHoldStore>(_ => _mocker.Get<ILateUploadHoldStore>())
             .AddScoped<IDiscoveryBadgePublisher>(_ => _mocker.Get<IDiscoveryBadgePublisher>());
 
         // Act
@@ -262,5 +263,7 @@ public class DiscoveryBadgePublisherRules
             .Should().BeOfType<BadgePublishingDiscoverySubmissionsRepository>();
         scope.ServiceProvider.GetRequiredService<IDiscoveryIdentityHoldStore>()
             .Should().BeOfType<BadgePublishingDiscoveryIdentityHoldStore>();
+        scope.ServiceProvider.GetRequiredService<ILateUploadHoldStore>()
+            .Should().BeOfType<BadgePublishingLateUploadHoldStore>();
     }
 }

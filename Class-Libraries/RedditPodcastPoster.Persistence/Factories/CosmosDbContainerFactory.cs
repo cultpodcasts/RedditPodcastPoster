@@ -159,6 +159,11 @@ public class CosmosDbContainerFactory(
         return GetContainer(cosmosDbSettings.ParentMergeBackupsContainer, "cosmosdb:ParentMergeBackupsContainer");
     }
 
+    public Container CreateLateUploadHoldsContainer()
+    {
+        return GetContainer(cosmosDbSettings.LateUploadHoldsContainer, "cosmosdb:LateUploadHoldsContainer");
+    }
+
     public Container CreateStagedSubmissionsContainer()
     {
         return GetContainer(cosmosDbSettings.StagedSubmissionsContainer, "cosmosdb:StagedSubmissionsContainer");

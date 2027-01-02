@@ -34,6 +34,7 @@ public class CosmosDbDownloader(
     IDiscoverySubmissionsRepository discoverySubmissionsRepository,
     IFileKeyClaimBackupReader fileKeyClaimReader,
     IParentMergeBackupStore parentMergeBackupStore,
+    ILateUploadHoldStore lateUploadHoldStore,
     IJsonSerializerOptionsProvider jsonSerializerOptionsProvider)
 {
     private const string FileExtension = ".json";
@@ -172,6 +173,11 @@ public class CosmosDbDownloader(
                 if (selection.ParentMergeBackups)
                 {
                     downloads.Add(DownloadParentMergeBackups(ctx.AddTask("ParentMergeBackups")));
+                }
+
+                if (selection.LateUploadHolds)
+                {
+                    downloads.Add(DownloadLateUploadHolds(ctx.AddTask("LateUploadHolds")));
                 }
 
                 await Task.WhenAll(downloads);
@@ -503,6 +509,29 @@ public class CosmosDbDownloader(
             parentMergeBackupStore.GetAll(),
             "parentmergebackup",
             row => $"{row.MergeId}_{row.Id}");
+    }
+
+    /// <summary>
+    /// Held late uploads (#2308): an undecided upload may not be found again by indexing, so it is backed up. A missing
+    /// container is skipped, as it is created by IaC after this code can ship.
+    /// </summary>
+    private async Task DownloadLateUploadHolds(ProgressTask progress)
+    {
+        if (await OptionalContainer.CountOrNullWhenMissing(lateUploadHoldStore.Count) is null)
+        {
+            AnsiConsole.MarkupLine(
+                "[yellow]LateUploadHolds container not found; skipped (it is created by the infrastructure deploy).[/]");
+            progress.Increment(1);
+            progress.StopTask();
+            return;
+        }
+
+        await DownloadFileKeyed(
+            progress,
+            () => lateUploadHoldStore.Count(),
+            lateUploadHoldStore.GetAll(),
+            "lateuploadhold",
+            hold => hold.Id.ToString());
     }
 
     /// <summary>

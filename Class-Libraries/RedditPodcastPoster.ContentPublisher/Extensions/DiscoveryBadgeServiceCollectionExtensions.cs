@@ -9,7 +9,7 @@ public static class DiscoveryBadgeServiceCollectionExtensions
     private const string Unpublished = "discovery-badges-unpublished";
 
     /// <summary>
-    /// For the host that writes submissions and identity holds (#2261): wraps both stores so each write republishes the
+    /// For the host that writes submissions, identity holds and late-upload holds (#2261, #2308): wraps the stores so each write republishes the
     /// badge data. Call after the stores and <c>AddContentPublishing</c> are registered.
     /// </summary>
     public static IServiceCollection AddDiscoveryBadgePublishingOnWrite(this IServiceCollection services)
@@ -18,6 +18,8 @@ public static class DiscoveryBadgeServiceCollectionExtensions
             new BadgePublishingDiscoverySubmissionsRepository(inner, publisher));
         services.Decorate<IDiscoveryIdentityHoldStore>((inner, publisher) =>
             new BadgePublishingDiscoveryIdentityHoldStore(inner, publisher));
+        services.Decorate<ILateUploadHoldStore>((inner, publisher) =>
+            new BadgePublishingLateUploadHoldStore(inner, publisher));
         return services;
     }
 

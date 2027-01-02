@@ -37,6 +37,7 @@ public class DiscoveryBadgePublisher(
     // Read and write under one gate per object, so an older snapshot from this instance cannot land after a newer one.
     private static readonly SemaphoreSlim SubmissionsGate = new(1, 1);
     private static readonly SemaphoreSlim HoldsGate = new(1, 1);
+    private static readonly SemaphoreSlim LateUploadsGate = new(1, 1);
 
     private readonly ContentOptions _contentOptions = contentOptions.Value;
 
@@ -56,21 +57,11 @@ public class DiscoveryBadgePublisher(
                 }
             }
 
-            var entries = queue
+            var entries = Group(queue
                 .Select(x => (
                     Submitter: HashSubject(x.SubmitterSubject),
                     Supervisors: (x.SupervisorSubjects ?? []).Select(HashSubject).Distinct()
-                        .Order(StringComparer.Ordinal).ToArray()))
-                .GroupBy(x => (x.Submitter, Key: string.Join(',', x.Supervisors)))
-                .OrderBy(g => g.Key.Submitter, StringComparer.Ordinal)
-                .ThenBy(g => g.Key.Key, StringComparer.Ordinal)
-                .Select(g => new DiscoverySubmissionBadgeEntry
-                {
-                    Submitter = g.Key.Submitter,
-                    Supervisors = g.First().Supervisors is { Length: > 0 } supervisors ? supervisors : null,
-                    Count = g.Count()
-                })
-                .ToArray();
+                        .Order(StringComparer.Ordinal).ToArray())));
 
             return new DiscoverySubmissionBadges { PublishedAt = Now(), Entries = entries };
         });
@@ -90,6 +81,40 @@ public class DiscoveryBadgePublisher(
                     .ToArray()
             };
         });
+
+    public Task PublishLateUploads(ILateUploadHoldStore source) =>
+        Publish(LateUploadsGate, _contentOptions.LateUploadBadgesKey, async c =>
+        {
+            var holds = await source.ListUndecided(c);
+            var awaiting = holds
+                .Where(x => x.Proposal != null)
+                .Select(x => x.Proposal!)
+                .Select(x => (
+                    Submitter: HashSubject(x.SubmitterSubject),
+                    Supervisors: (x.SupervisorSubjects ?? []).Select(HashSubject).Distinct()
+                        .Order(StringComparer.Ordinal).ToArray()));
+
+            return new LateUploadBadges
+            {
+                PublishedAt = Now(),
+                Open = holds.Count(x => x.Proposal == null),
+                Awaiting = Group(awaiting)
+            };
+        });
+
+    /// <summary>One entry per distinct (submitter, supervisor list), in a stable order.</summary>
+    private static DiscoverySubmissionBadgeEntry[] Group(IEnumerable<(string Submitter, string[] Supervisors)> items) =>
+        items
+            .GroupBy(x => (x.Submitter, Key: string.Join(',', x.Supervisors)))
+            .OrderBy(g => g.Key.Submitter, StringComparer.Ordinal)
+            .ThenBy(g => g.Key.Key, StringComparer.Ordinal)
+            .Select(g => new DiscoverySubmissionBadgeEntry
+            {
+                Submitter = g.Key.Submitter,
+                Supervisors = g.First().Supervisors is { Length: > 0 } supervisors ? supervisors : null,
+                Count = g.Count()
+            })
+            .ToArray();
 
     private DateTime Now() => timeProvider.GetUtcNow().UtcDateTime;
 

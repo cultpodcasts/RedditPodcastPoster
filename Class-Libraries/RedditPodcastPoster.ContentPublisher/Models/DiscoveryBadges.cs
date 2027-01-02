@@ -36,3 +36,20 @@ public class DiscoveryHoldBadges
     /// </summary>
     public IReadOnlyList<DateTime> ExpiresAt { get; set; } = [];
 }
+
+/// <summary>
+/// R2 object <c>late-upload-badges</c> (#2308): the undecided late uploads, reduced to what the reader needs. A curator
+/// counts <see cref="Open"/>. A supervisor also counts the <see cref="Awaiting"/> entries they may review (the same
+/// per-caller rule as <see cref="DiscoverySubmissionBadges"/>).
+/// </summary>
+public class LateUploadBadges
+{
+    public int Version { get; set; } = 1;
+    public DateTime PublishedAt { get; set; }
+
+    /// <summary>Uploads with no choice waiting for a supervisor.</summary>
+    public int Open { get; set; }
+
+    /// <summary>Supervised choices waiting for a supervisor, one entry per distinct (submitter, supervisor list).</summary>
+    public IReadOnlyList<DiscoverySubmissionBadgeEntry> Awaiting { get; set; } = [];
+}

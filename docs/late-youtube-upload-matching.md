@@ -111,6 +111,48 @@ Scope and limits:
   video has not arrived does not attach to an earlier one).
 - Two agreeing clues join even where the merge scorer had rejected a weaker match above.
 
+## Held uploads (#2308)
+
+The store, the decide API, the badge data and the pushes exist. **Nothing records a hold yet**: the indexer still adds a
+suspected late upload (the table above) until slice 2 (#2349), which waits for the website page.
+
+A hold is one document in the `LateUploadHolds` container, carrying the upload as the episode it would become and the
+candidate episodes with their clues. Its id is the id the upload takes if it is added. It is in CosmosDbDownloader
+backups. Open holds and "do not add" decisions never expire; other decisions expire after 30 days.
+
+| Route | Who | Does |
+|---|---|---|
+| `GET LateUploads` | `curate`, `supervise`, `admin` | Every undecided upload, with `canDecide` for the caller |
+| `POST LateUploads/{id}/decide` | as below | `{ choice: SameEpisode \| NewEpisode \| DoNotAdd, episodeId? }`; empty 202 |
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open
+    Open --> Applying: curator decides
+    Open --> AwaitingApproval: supervised curator chooses
+    AwaitingApproval --> Applying: supervisor sends the same or another choice
+    Applying --> Decided: catalogue written
+    Applying --> Open: refused, or failed before any write (no supervised choice)
+    Applying --> AwaitingApproval: refused, or failed before any write (supervised choice)
+    Applying --> Applying: failed once a write may have happened
+    Decided --> [*]
+```
+
+- A supervised curator (`curate:supervised`) never applies anything. While their choice waits, only a supervisor who
+  may review them (the discovery submission rule) or an admin can settle the upload.
+- While `Applying`, only the same choice may be sent again, which finishes an interrupted apply.
+  A hold stays `Applying` when the apply fails from the first catalogue write on, or when such a retry fails.
+- `NewEpisode` adds the upload (subjects and guests enriched, indexed for search). `SameEpisode` fills the chosen
+  candidate's missing links from the upload. `DoNotAdd` writes nothing to the catalogue, and is
+  refused when the podcast already has the upload (under the hold id or by one of its platform ids).
+- Apply is refused (409, still held) when the podcast or the chosen episode is gone, the upload is already on another
+  episode of the podcast or is a film, TV episode or news report, or the candidate has a different link for that service.
+- Badge data is the R2 object `late-upload-badges`: `{ version, publishedAt, open, awaiting: [{ submitter,
+  supervisors?, count }] }`, subjects hashed as for the discovery submission badge.
+- Pushes open `/late-uploads`: one for uploads newly held (sent by slice 2), one when a supervised choice waits (sent
+  when `discoveryReviewNotifications:Enabled`).
+- Provision (`run_provision=true`) creates the container before the API is used.
+
 ## Reverse direction: republished audio on a YouTube-only episode (#1888)
 
 Audio (Spotify or Apple) arriving long after a stored **YouTube-only** episode of the same recording is the reverse of

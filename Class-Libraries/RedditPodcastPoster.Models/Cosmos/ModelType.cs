@@ -149,5 +149,8 @@ public enum ModelType
     ParentMergeLock = 48,
 
     [JsonPropertyName(nameof(NewsPodcast))]
-    NewsPodcast = 49
+    NewsPodcast = 49,
+
+    [JsonPropertyName(nameof(LateUploadHold))]
+    LateUploadHold = 50
 }

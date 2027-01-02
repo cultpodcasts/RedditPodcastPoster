@@ -66,6 +66,14 @@ public class CosmosDbSettings
     public const string DefaultDiscoveryIdentityHoldsContainer = "DiscoveryIdentityHolds";
 
     /// <summary>
+    /// Late uploads held for a person (#2308). Defaults to <c>LateUploadHolds</c>; the container must be provisioned
+    /// (Infrastructure/cosmos-db.bicep).
+    /// </summary>
+    public string LateUploadHoldsContainer { get; set; } = DefaultLateUploadHoldsContainer;
+
+    public const string DefaultLateUploadHoldsContainer = "LateUploadHolds";
+
+    /// <summary>
     /// Status of parent merges (#1921), one document per merge with a 7 day <c>ttl</c>. Defaults so the code can ship
     /// before the app setting exists. Kept out of backups, DatabasePublisher and search. Created by Bicep.
     /// </summary>

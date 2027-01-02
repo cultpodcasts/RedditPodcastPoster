@@ -11,4 +11,10 @@ public interface INotificationPublisher
 
     /// <summary>Pushes one notification, to every subscription, that discovery reports are overdue for an AI review.</summary>
     public Task SendDiscoveryReviewOverdueNotification(DiscoveryReviewOverdueNotification notification);
+
+    /// <summary>Pushes one notification, to every subscription, that late uploads are held for a decision.</summary>
+    public Task SendLateUploadsHeldNotification(LateUploadsHeldNotification notification);
+
+    /// <summary>Pushes one notification, to every subscription, that a supervised choice awaits a supervisor.</summary>
+    public Task SendLateUploadApprovalNotification(LateUploadApprovalNotification notification);
 }

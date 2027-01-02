@@ -19,6 +19,7 @@ public class ContentOptions
     public string DiscoverySubmissionBadgesKey { get; set; } = "discovery-submission-badges";
 
     public string DiscoveryHoldBadgesKey { get; set; } = "discovery-hold-badges";
+    public string LateUploadBadgesKey { get; set; } = "late-upload-badges";
 
     /// <summary>
     /// R2 key prefix (folder) of the hubs-only sitemap files in <see cref="BucketName"/>: <c>{prefix}/sitemap.xml</c>
