@@ -20,6 +20,9 @@ public class ContentOptions
 
     public string DiscoveryHoldBadgesKey { get; set; } = "discovery-hold-badges";
 
+    /// <summary>R2 key of the pending-submissions badge data (#2331).</summary>
+    public string PendingSubmissionBadgesKey { get; set; } = "pending-submission-badges";
+
     /// <summary>
     /// R2 key prefix (folder) of the hubs-only sitemap files in <see cref="BucketName"/>: <c>{prefix}/sitemap.xml</c>
     /// and <c>{prefix}/sitemap-hubs-{n}.xml</c> (#1771). Defaulted, not <c>required</c>, so a host with no <c>content:SitemapKeyPrefix</c>

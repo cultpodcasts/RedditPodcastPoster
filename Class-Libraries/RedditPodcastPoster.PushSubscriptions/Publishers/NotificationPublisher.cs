@@ -60,6 +60,12 @@ public class NotificationPublisher(
         await Send(JsonSerializer.Serialize(payload, JsonSerializerOptions));
     }
 
+    public async Task SendPendingSubmissionNotification()
+    {
+        var payload = PendingSubmissionPayloadBuilder.Build(DateTimeOffset.UtcNow);
+        await Send(JsonSerializer.Serialize(payload, JsonSerializerOptions));
+    }
+
     private async Task Send(string payloadJson)
     {
         var pushSubscriptions = await pushSubscriptionRepository.GetAll().ToListAsync();

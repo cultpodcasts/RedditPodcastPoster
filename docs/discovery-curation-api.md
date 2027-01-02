@@ -1016,6 +1016,23 @@ The caller's count (the same rule as `DiscoverySubmissionRules.CanReview`). `sup
 
 One UTC time per open hold (Cosmos `_ts` + `ttl`). The count is the number of entries later than now, because holds expire with no write. Shown to callers allowed `GET DiscoveryCuration/holds` (`curate`).
 
+### `pending-submission-badges` (#2331)
+
+```json
+{ "version": 1, "publishedAt": "2027-01-02T09:30:00Z", "staged": ["2027-01-16T09:30:00Z"], "awaitingSupervisorReview": [] }
+```
+
+One UTC expiry per staged submission waiting in that state; the count is the number of entries later than now. Shown to
+callers who read every pending item (`curate` without `curate:supervised`, `supervise` or `admin`): the sum of both
+lists. A `Committing` item is not counted, including one a crashed or refused commit left there that still needs a
+retry. Republished after every staged-submission write (Api) and at the end of every Discovery run. Key override:
+`content:PendingSubmissionBadgesKey`.
+
+**Push.** When a new staged item is first saved and its submitter is not a full curator (`submit` or
+`curate:supervised`), one push goes to the existing subscriptions (title `New pending submission`, tag
+`pending-submissions`, link `/pending`). Switch `discoveryReviewNotifications:PendingSubmissionsEnabled` (code default
+off, bicep `'true'`). Best effort; the wait is bounded by `PushTimeout`.
+
 ### Not yet published, backfill and staleness
 
 - A missing object means **unknown**, not zero. The reader says so and does not fall back to Azure on every poll. Treat an unrecognised `version` the same way.

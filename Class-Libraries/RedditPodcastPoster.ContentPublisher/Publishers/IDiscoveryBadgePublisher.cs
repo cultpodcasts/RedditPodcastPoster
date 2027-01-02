@@ -11,4 +11,7 @@ public interface IDiscoveryBadgePublisher
     Task PublishSubmissions(IDiscoverySubmissionsRepository source);
 
     Task PublishIdentityHolds(IDiscoveryIdentityHoldStore source);
+
+    /// <summary>The waiting staged submissions (#2331). Best effort, like the others.</summary>
+    Task PublishPendingSubmissions(IStagedSubmissionRepository source);
 }

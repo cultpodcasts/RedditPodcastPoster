@@ -11,4 +11,7 @@ public interface INotificationPublisher
 
     /// <summary>Pushes one notification, to every subscription, that discovery reports are overdue for an AI review.</summary>
     public Task SendDiscoveryReviewOverdueNotification(DiscoveryReviewOverdueNotification notification);
+
+    /// <summary>Pushes one notification, to every subscription, that a submitted link is waiting (#2331).</summary>
+    public Task SendPendingSubmissionNotification();
 }
