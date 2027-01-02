@@ -58,6 +58,12 @@ public class DiscoveryResultsRepository(
         return GetByIdsInternal(x => x.State == DiscoveryResultsDocumentState.PendingSupervisor);
     }
 
+    public IAsyncEnumerable<DiscoveryResultsDocument> GetByResultIds(IReadOnlyCollection<Guid> resultIds)
+    {
+        var ids = resultIds.ToArray();
+        return GetByIdsInternal(x => x.DiscoveryResults.Any(result => Enumerable.Contains(ids, result.Id)));
+    }
+
     public async Task<bool> TryTransitionState(Guid documentId, DiscoveryResultsDocumentState from,
         DiscoveryResultsDocumentState to, CancellationToken cancellationToken = default)
     {

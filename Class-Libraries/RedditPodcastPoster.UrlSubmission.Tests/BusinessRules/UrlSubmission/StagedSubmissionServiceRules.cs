@@ -1425,6 +1425,41 @@ public class StagedSubmissionServiceRules
         outcome.RejectionMessage.Should().Be(StagedSubmissionService.SupervisedNeedsCuratorMessage);
     }
 
+    [Fact(DisplayName =
+        "a newly staged item keeps the image, publisher and service link the platform item gave (#2333)")]
+    public async Task StagedItemKeepsImagePublisherAndServices()
+    {
+        // Arrange
+        var image = new Uri($"https://{_fixture.Create<Guid>():N}.example/image");
+        var link = new Uri($"https://{_fixture.Create<Guid>():N}.example/episode");
+        var publisher = _fixture.Create<string>();
+        GivenPlanned(PlannedResult(_fixture.Create<string>()));
+        var saved = new List<StagedSubmission>();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
+            .Callback<StagedSubmission>(saved.Add)
+            .Returns(Task.CompletedTask);
+        var sut = Sut();
+        _mocker.GetMock<IUrlCategoriser>()
+            .Setup(x => x.Categorise(
+                It.IsAny<Podcast?>(), It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<bool>(),
+                It.IsAny<NonPodcastServiceItemMetaData?>(), It.IsAny<bool>()))
+            .ReturnsAsync(new CategorisedItem(null, null, null,
+                new CategorisedSpotifyItem(_fixture.Create<string>(), _fixture.Create<string>(),
+                    _fixture.Create<string>(), string.Empty, publisher, _fixture.Create<string>(), string.Empty,
+                    _fixture.Create<DateTime>(), TimeSpan.FromHours(1), link, false, image),
+                null, null, null, Service.Spotify));
+
+        // Act
+        await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+
+        // Assert
+        var scraped = saved.Should().ContainSingle().Subject.Scraped;
+        scraped.Image.Should().Be(image);
+        scraped.Publisher.Should().Be(publisher);
+        scraped.Services.Should().ContainKey(ServiceKeys.Spotify).WhoseValue.Should().Be(link);
+    }
+
     private void GivenPlanned(SubmitResult result) =>
         _mocker.GetMock<IUrlSubmitter>()
             .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
