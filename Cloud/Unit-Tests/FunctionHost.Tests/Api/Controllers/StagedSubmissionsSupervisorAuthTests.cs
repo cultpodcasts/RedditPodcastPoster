@@ -54,6 +54,10 @@ public class StagedSubmissionsSupervisorAuthTests
             .Setup(c => c.ReturnSupervisorReview(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(),
                 It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(StagedCommitOutcome.Of(StagedCommitOutcomeKind.Returned));
+        _mocker.GetMock<global::Api.Services.Discovery.IStagedDiscoveryCardReader>()
+            .Setup(x => x.Read(It.IsAny<IReadOnlyCollection<RedditPodcastPoster.Models.StagedSubmissions.StagedSubmission>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, global::Api.Dtos.StagedSubmissionDiscoveryDto>());
         return _mocker.CreateInstance<StagedSubmissionsController>();
     }
 

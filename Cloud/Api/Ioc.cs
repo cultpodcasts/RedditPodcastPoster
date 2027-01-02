@@ -72,6 +72,7 @@ public static class Ioc
             .AddDiscoverySubmissionsRepository()
             .AddSingleton<IDiscoveryResultDeduplicator, DiscoveryResultDeduplicator>()
             .AddScoped<IDiscoveryResultsService, DiscoveryResultsService>()
+            .AddScoped<IStagedDiscoveryCardReader, StagedDiscoveryCardReader>()
             .AddIndexer()
             .AddEliminationTerms()
             .AddContentPublishing()
