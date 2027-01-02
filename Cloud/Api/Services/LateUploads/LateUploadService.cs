@@ -198,7 +198,7 @@ public class LateUploadService(
             {
                 await notificationPublisher
                     .SendLateUploadApprovalNotification(
-                        new LateUploadApprovalNotification(hold.Upload.PodcastName, hold.Upload.Title))
+                        new LateUploadApprovalNotification(hold.Upload.PodcastName ?? string.Empty, hold.Upload.Title))
                     .WaitAsync(notificationOptions.Value.EffectivePushTimeout);
             }
         }

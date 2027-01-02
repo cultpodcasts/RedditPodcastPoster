@@ -37,7 +37,7 @@ public static class LateUploadExtensions
         {
             Id = hold.Id,
             PodcastId = hold.PodcastId,
-            PodcastName = upload.PodcastName,
+            PodcastName = upload.PodcastName ?? string.Empty,
             CreatedUtc = hold.CreatedUtc,
             State = hold.State switch
             {
