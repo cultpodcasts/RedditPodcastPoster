@@ -23,7 +23,7 @@ using RedditPodcastPoster.Models.Services;
 namespace RedditPodcastPoster.ContentPublisher.Publishers;
 
 public class HomepagePublisher(
-    IPodcastRepository podcastRepository,
+    IAllPodcastRepository podcastRepository,
     IEpisodeRepository episodeRepository,
     ITextSanitiser textSanitiser,
     ISubjectsProvider subjectsProvider,
@@ -65,7 +65,7 @@ public class HomepagePublisher(
 
         var recentPodcastsTask = podcastRepository
             .GetAllBy(
-                PublisherCosmosFilters.ReleasedOnOrAfter<Podcast>(recentCutoff),
+                PublisherCosmosFilters.ReleasedOnOrAfter<PodcastBase>(recentCutoff),
                 x => new PodcastEntry
                 {
                     Id = x.Id,
@@ -74,6 +74,8 @@ public class HomepagePublisher(
                     DescriptionRegex = x.DescriptionRegex,
                     KnownTerms = x.KnownTerms
                 })
+            // A news podcast transfer verified between the two reads would list its id twice (ADR 0008).
+            .DistinctBy(x => x.Id)
             .ToListAsync(ct)
             .AsTask();
 

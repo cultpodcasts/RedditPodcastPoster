@@ -21,7 +21,7 @@ namespace RedditPodcastPoster.Persistence.Repositories;
 public class EpisodeRepository(
     Container container,
     ILookupRepository lookupRepository,
-    IPodcastRepository podcastRepository,
+    IAllPodcastRepository podcastRepository,
     ILogger<EpisodeRepository> logger,
     IPlayableWritePolicy? audit = null)
     : IEpisodeRepository
@@ -573,7 +573,7 @@ public class EpisodeRepository(
 
     private async Task UpdatePodcastLatestReleasedOnSave(Episode episode, Episode? existingEpisode)
     {
-        var podcast = await podcastRepository.GetPodcast(episode.PodcastId);
+        var podcast = await podcastRepository.GetParent(episode);
         if (podcast == null)
         {
             return;
@@ -602,7 +602,7 @@ public class EpisodeRepository(
             return;
         }
 
-        var podcast = await podcastRepository.GetPodcast(podcastId);
+        var podcast = await podcastRepository.GetParent(deletedEpisode);
         if (podcast?.LatestReleased == null || deletedEpisode.ReleaseUtc < podcast.LatestReleased.Value)
         {
             return;
@@ -611,7 +611,7 @@ public class EpisodeRepository(
         await RecomputePodcastLatestReleased(podcast, podcastId);
     }
 
-    private async Task RecomputePodcastLatestReleased(Podcast podcast, Guid podcastId)
+    private async Task RecomputePodcastLatestReleased(PodcastBase podcast, Guid podcastId)
     {
         var mostRecentEpisode = await GetMostRecentByPodcastId(podcastId);
         var recomputedLatestReleased = mostRecentEpisode?.ReleaseUtc;

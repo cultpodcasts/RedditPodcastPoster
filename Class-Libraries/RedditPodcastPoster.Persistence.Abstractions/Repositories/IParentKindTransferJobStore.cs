@@ -12,4 +12,7 @@ public interface IParentKindTransferJobStore
     Task<ParentKindTransferJob?> Get(Guid podcastId);
 
     Task Save(ParentKindTransferJob job);
+
+    /// <summary>Every unexpired job moving to <paramref name="targetKind"/>, finished or not.</summary>
+    IAsyncEnumerable<ParentKindTransferJob> GetByTargetKind(CatalogueParentKind targetKind);
 }
