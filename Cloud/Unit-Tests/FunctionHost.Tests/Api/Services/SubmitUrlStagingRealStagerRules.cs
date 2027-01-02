@@ -50,12 +50,21 @@ public class SubmitUrlStagingRealStagerRules
             .ReturnsAsync(true);
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
-            .Callback<StagedSubmission>(_store.Add)
+            .Callback<StagedSubmission>(x =>
+            {
+                x.ETag = _fixture.CreateTitle();
+                _store.Add(x);
+            })
             .Returns(Task.CompletedTask);
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _fixture.CreateTitle());
         _mocker.GetMock<IStagedSubmissionRepository>()
             .Setup(x => x.GetActiveByNormalisedUrl(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((string url, CancellationToken _) =>
-                AsyncItems(_store.Where(x => x.NormalisedUrls.Contains(url)).ToArray()));
+                AsyncItems(_store
+                    .Where(x => x.NormalisedUrls.Contains(url) && x.State != StagedSubmissionState.Discarded)
+                    .ToArray()));
         _mocker.GetMock<IPodcastRepository>()
             .Setup(x => x.GetAllBy(It.IsAny<Expression<Func<Podcast, bool>>>()))
             .Returns(AsyncItems<Podcast>());
@@ -109,7 +118,7 @@ public class SubmitUrlStagingRealStagerRules
     }
 
     [Fact(DisplayName =
-        "A repeat submit by the same subject gets the same staged id and stages nothing new; another submit-only subject is told it is already awaiting review, and a curator gets the same id (#1813, Q3).")]
+        "A repeat submit by the same subject gets the same staged id and stages nothing new; another submit-only subject is told it is already awaiting review, while its submitter is unchanged (#1813, Q3).")]
     public async Task duplicates_follow_the_owner_rules()
     {
         // Arrange
@@ -120,7 +129,6 @@ public class SubmitUrlStagingRealStagerRules
         // Act
         var repeat = await Submit(url, Submitter(subject, "submit"));
         var other = await Submit(url, Submitter(_fixture.CreateTitle(), "submit"));
-        var curator = await Submit(url, Submitter(_fixture.CreateTitle(), "curate"));
 
         // Assert
         _store.Should().ContainSingle();
@@ -128,8 +136,100 @@ public class SubmitUrlStagingRealStagerRules
         repeat.Staged!.StagedSubmissionId.Should().Be(first.Staged!.StagedSubmissionId);
         other.Status.Should().Be(SubmitUrlStatus.AlreadyAwaitingReview);
         other.Staged.Should().BeNull();
-        curator.Status.Should().Be(SubmitUrlStatus.Staged);
-        curator.Staged!.StagedSubmissionId.Should().Be(first.Staged.StagedSubmissionId);
+    }
+
+    [Theory(DisplayName =
+        "A full curator's submit with the header of a link already waiting wins, whoever staged it: a new item is staged as theirs and the waiting one is closed (#2339).")]
+    [InlineData("curate:supervised", true, StagedSubmissionState.Staged)]
+    [InlineData("curate:supervised", true, StagedSubmissionState.AwaitingSupervisorReview)]
+    [InlineData("submit", false, StagedSubmissionState.Staged)]
+    [InlineData("curate", false, StagedSubmissionState.Staged)]
+    public async Task curator_submit_supersedes_a_waiting_item(
+        string permission, bool supervised, StagedSubmissionState state)
+    {
+        // Arrange
+        var url = new Uri($"https://open.spotify.com/episode/{_fixture.CreateYouTubeId()}");
+        var other = Submitter(_fixture.CreateTitle(), permission);
+        other.Supervised = supervised;
+        await Submit(url, other);
+        var waiting = _store.Single();
+        waiting.State = state;
+        var curator = _fixture.CreateTitle();
+
+        // Act
+        var result = await Submit(url, Submitter(curator, "curate"));
+
+        // Assert
+        result.Status.Should().Be(SubmitUrlStatus.Staged);
+        var theirs = _store.Should().HaveCount(2).And.Subject.Last();
+        result.Staged!.StagedSubmissionId.Should().Be(theirs.Id);
+        theirs.Submitter.Subject.Should().Be(curator);
+        theirs.Submitter.Supervised.Should().BeFalse();
+        waiting.State.Should().Be(StagedSubmissionState.Discarded);
+        waiting.DiscardedBy.Should().Be(curator);
+        waiting.DiscardReason.Should().Be(StagedSubmissionService.SupersededReason);
+    }
+
+    [Fact(DisplayName =
+        "A waiting item that is already being added (Committing) is not superseded: the curator gets it back and it is left alone (#2339).")]
+    public async Task committing_item_is_not_superseded()
+    {
+        // Arrange
+        var url = new Uri($"https://open.spotify.com/episode/{_fixture.CreateYouTubeId()}");
+        await Submit(url, Submitter(_fixture.CreateTitle(), "submit"));
+        var waiting = _store.Single();
+        waiting.State = StagedSubmissionState.Committing;
+
+        // Act
+        var result = await Submit(url, Submitter(_fixture.CreateTitle(), "curate"));
+
+        // Assert
+        result.Staged!.StagedSubmissionId.Should().Be(waiting.Id);
+        _store.Should().ContainSingle();
+        waiting.State.Should().Be(StagedSubmissionState.Committing);
+    }
+
+    [Fact(DisplayName =
+        "A supervised curator submitting a link someone else has waiting changes nothing (#2339).")]
+    public async Task supervised_curator_does_not_supersede()
+    {
+        // Arrange
+        var url = new Uri($"https://open.spotify.com/episode/{_fixture.CreateYouTubeId()}");
+        await Submit(url, Submitter(_fixture.CreateTitle(), "submit"));
+        var agent = Submitter(_fixture.CreateTitle(), "curate:supervised");
+        agent.Supervised = true;
+
+        // Act
+        var result = await Submit(url, agent);
+
+        // Assert
+        result.Status.Should().Be(SubmitUrlStatus.AlreadyAwaitingReview);
+        _store.Should().ContainSingle().Which.State.Should().Be(StagedSubmissionState.Staged);
+    }
+
+    [Theory(DisplayName =
+        "A full curator's submit without the header that adds the link closes the item waiting for it; one that adds nothing leaves it (#2339).")]
+    [InlineData(true, StagedSubmissionState.Discarded)]
+    [InlineData(false, StagedSubmissionState.Staged)]
+    public async Task curator_direct_submit_closes_the_waiting_item(bool adds, StagedSubmissionState expected)
+    {
+        // Arrange
+        var url = new Uri($"https://open.spotify.com/episode/{_fixture.CreateYouTubeId()}");
+        var agent = Submitter(_fixture.CreateTitle(), "curate:supervised");
+        agent.Supervised = true;
+        await Submit(url, agent);
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(new SubmitResult(
+                SubmitResultState.None, SubmitResultState.None,
+                PlayableId: adds ? _fixture.CreateGuid() : null));
+
+        // Act
+        await _mocker.CreateInstance<SubmitUrlService>().SubmitAsync(
+            new SubmitUrlRequest { Url = url, SupersedingCurator = _fixture.CreateTitle() }, CancellationToken.None);
+
+        // Assert
+        _store.Should().ContainSingle().Which.State.Should().Be(expected);
     }
 
     private static async IAsyncEnumerable<T> AsyncItems<T>(params T[] items)

@@ -9,13 +9,17 @@ namespace RedditPodcastPoster.UrlSubmission.Staging;
 /// <summary>
 /// "Add all high-confidence" (#1211 / S9, proposal §4/§12): commits every Staged Discovery item whose guess is High
 /// confidence and whose preselected kind and parent need no curator decision. Medium and Low items, items with a
-/// language or identity hold, and items whose parent is ambiguous stay staged. Each item commits on its own through
+/// language or identity hold, and items whose parent is ambiguous stay staged. A supervised submitter's item is
+/// committed only when it is a <c>supervisorCreates</c> pick (#2253) and the caller may create it. Each item commits on its own through
 /// the idempotent S7 committer, so a failure on one never rolls back the others.
 /// </summary>
 public interface IStagedSubmissionBulkCommitter
 {
+    /// <param name="actorIsSupervisor">The caller holds <c>supervise</c> or <c>admin</c>.</param>
     Task<IReadOnlyList<StagedBulkCommitItem>> CommitHighConfidence(
         string actorSubject,
+        bool actorIsSupervisor,
+        bool actorIsAdmin,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default);
 
@@ -88,11 +92,17 @@ public sealed class StagedSubmissionBulkCommitter(
     /// <summary>The skip reason for a supervised submitter's item: only its supervisor's approval commits it.</summary>
     public const string SupervisedSkipReason = "Supervised submission: committed by a supervisor after review.";
 
+    /// <summary>The skip reason for a <c>supervisorCreates</c> pick the caller may not create.</summary>
+    public const string SupervisorPickSkipReason =
+        "Supervised pick: added by one of the submitter's supervisors, or an admin.";
+
     /// <summary>Stable log prefix (App Insights keys off it): the attempt cap was hit with no success, so refusals pin the window.</summary>
     public const string WindowPinnedLogPrefix = "BulkStagedCommitWindowPinned:";
 
     public async Task<IReadOnlyList<StagedBulkCommitItem>> CommitHighConfidence(
         string actorSubject,
+        bool actorIsSupervisor,
+        bool actorIsAdmin,
         IndexingContext indexingContext,
         CancellationToken cancellationToken = default)
     {
@@ -109,7 +119,10 @@ public sealed class StagedSubmissionBulkCommitter(
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         foreach (var item in staged.Where(x => x.Source == StagedSubmissionSource.Discovery))
         {
-            var decision = TryBuildDecision(item, out var skipped);
+            var supervisorPick = item is { Submitter.Supervised: true, SupervisorCreates: true };
+            var mayCreatePick = supervisorPick && actorIsSupervisor &&
+                                StagedSubmissionCommitter.IsSupervisorAllowed(item, actorSubject, actorIsAdmin);
+            var decision = TryBuildDecision(item, mayCreatePick, out var skipped);
             if (decision == null)
             {
                 results.Add(new StagedBulkCommitItem(item.Id, false, SkippedReason: skipped));
@@ -132,8 +145,11 @@ public sealed class StagedSubmissionBulkCommitter(
             attempted++;
             try
             {
-                var outcome = await stagedSubmissionCommitter.Commit(
-                    item.Id, item.ETag, decision, actorSubject, indexingContext, cancellationToken);
+                var outcome = mayCreatePick
+                    ? await stagedSubmissionCommitter.CommitAsSupervisor(
+                        item.Id, item.ETag, decision, actorSubject, actorIsAdmin, indexingContext, cancellationToken)
+                    : await stagedSubmissionCommitter.Commit(
+                        item.Id, item.ETag, decision, actorSubject, indexingContext, cancellationToken);
                 var result = new StagedBulkCommitItem(item.Id, true, outcome);
                 results.Add(result);
                 if (result.Succeeded)
@@ -261,7 +277,8 @@ public sealed class StagedSubmissionBulkCommitter(
             ? $"{kind}|{name.Trim()}"
             : null;
 
-    private static StagedSubmissionDecision? TryBuildDecision(StagedSubmission item, out string? skippedReason)
+    private static StagedSubmissionDecision? TryBuildDecision(
+        StagedSubmission item, bool mayCreatePick, out string? skippedReason)
     {
         skippedReason = null;
         if (item.Guess is not { Confidence: StagedSubmissionConfidence.High } guess)
@@ -276,9 +293,9 @@ public sealed class StagedSubmissionBulkCommitter(
             return null;
         }
 
-        if (item.Submitter.Supervised)
+        if (item.Submitter.Supervised && !mayCreatePick)
         {
-            skippedReason = SupervisedSkipReason;
+            skippedReason = item.SupervisorCreates == true ? SupervisorPickSkipReason : SupervisedSkipReason;
             return null;
         }
 

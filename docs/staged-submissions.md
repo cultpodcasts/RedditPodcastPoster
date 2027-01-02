@@ -36,7 +36,7 @@ After a command the client GETs the item. With the flag off the **read** routes 
 | `POST StagedSubmissions/bulk-approve` | Command | `supervise`, `admin` | Up to 50 distinct items, each with its own ETag; 200 with one outcome per item. See [staged-submission-bulk-approve.md](staged-submission-bulk-approve.md). |
 | `POST StagedSubmissions/promote` | Command | `curate` (supervised curators included) | Body `url`. See [promote](#promote-a-signed-out-queue-url-2019). |
 | `POST StagedSubmissions/promote/preview` | Query | `curate` | Body `url`. What the link is and what a promote would do; writes nothing. See [preview](#preview-a-promote-2172). |
-| `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. 200 with one outcome per item. |
+| `POST StagedSubmissions/commit-high-confidence` | Command | `curate` only | "Add all high-confidence": Discovery items with a High-confidence guess and a settled kind and parent. A `supervisorCreates` pick is included only for a recorded supervisor (with `supervise`) or an `admin`; for anyone else it comes back skipped with the reason. 200 with one outcome per item. Each row has `stagedSubmissionId`, `outcome`, `committed`, `skipped`, `reason`, and an attempted row also the `kind`, `parentId`, `childId` and `parentCreated` a single Add returns (#2340). |
 
 Roles: **Submitter** (`submit`) stages and reads or discards their own; **Curator** (`curate`) commits; **SupervisedCurator** (`curate:supervised`, which decides even alongside `curate`) never commits ([below](#supervised-curators-never-commit-2021));
 **Supervisor** is `supervise` or `admin` (admin implies supervise, Jon 12 Dec 2026), and a caller holding `curate:supervised` is never a supervisor, even with `supervise`.
@@ -57,6 +57,15 @@ With the flag on, a supervised submitter's Discovery picks are staged directly
   [recorded supervisors](#recorded-supervisors), an admin, or any supervisor when none is recorded. Anyone else gets 403.
 - `submitterNotes`: `submissionNote`, `confidence`, `note`, `languageCode`, `languageNote`, `nonCanonicalSubjects`,
   `suggestedSearchTerms`, `flaggedWrongSubjects` and `subjectSuggestions`. Advisory only; nothing in it is applied yet.
+
+### A curator's own submit wins over a waiting item (#2339)
+
+When a full curator (`curate`, not `curate:supervised`) submits a link that already has a waiting item (`Staged` or
+`AwaitingSupervisorReview`) that someone else staged, or that is marked supervised, their submission wins. With the
+`X-Submit-Staging` header a new item is staged as theirs; without it the link is added directly. Either way the waiting
+item is closed (`Discarded`, reason "Added by a curator's own submit of this link.") once the new one is saved or added. A
+`Committing` item is already being added and is left alone. Their own unsupervised item is returned as before. Supervised
+curators and submitters are unchanged, and this gives no right to add other people's items from /pending.
 
 ### Curator choices (#2253)
 

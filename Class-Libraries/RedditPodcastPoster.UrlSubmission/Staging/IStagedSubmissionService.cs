@@ -56,6 +56,13 @@ public interface IStagedSubmissionService
         SubmitOptions submitOptions,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// A full curator added this link with their own submit (#2339): closes every waiting item for it (Staged or
+    /// AwaitingSupervisorReview) that is not already their own unsupervised one. A Committing item is left alone: it is
+    /// already being added. Best effort: a failure is logged and never undoes the submit.
+    /// </summary>
+    Task SupersedeWaiting(Uri url, string curatorSubject, CancellationToken cancellationToken = default);
+
     Task<StagedSubmission?> Get(Guid id, CancellationToken cancellationToken = default);
 
     /// <param name="state">When set, only items in this state.</param>

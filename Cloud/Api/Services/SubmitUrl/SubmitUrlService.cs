@@ -201,8 +201,15 @@ public class SubmitUrlService(
             }
 
             var result = await urlSubmitter.Submit(submitUrlModel.Url, indexingContext, submitOptions);
-            return await CompleteSubmit(
+            var completed = await CompleteSubmit(
                 submitUrlModel, result, choice, identityChoice, serviceLinkConflictChoice, cancellationToken);
+            if (completed.Status == SubmitUrlStatus.Ok && (result.Episode != null || result.PlayableId != null) &&
+                submitUrlModel.SupersedingCurator is { } curatorSubject && stagedSubmissions != null)
+            {
+                await stagedSubmissions.SupersedeWaiting(submitUrlModel.Url, curatorSubject, cancellationToken);
+            }
+
+            return completed;
         }
         catch (AmbiguousPodcastNameException ex)
         {
