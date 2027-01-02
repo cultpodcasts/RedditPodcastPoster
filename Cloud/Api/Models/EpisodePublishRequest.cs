@@ -7,4 +7,7 @@ public class EpisodePublishRequest
     public bool Tweet { get; set; }
 
     public bool BlueskyPost { get; set; }
+
+    /// <summary>Null (not answered) counts (#2321).</summary>
+    public bool? CountsTowardsDailyLimit { get; set; }
 }
