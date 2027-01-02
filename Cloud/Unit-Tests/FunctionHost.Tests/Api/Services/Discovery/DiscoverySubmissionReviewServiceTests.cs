@@ -1295,6 +1295,24 @@ public class DiscoverySubmissionReviewServiceTests
     private DiscoverySubmissionRetryRequest RetryRequest(params Guid[] abandon) =>
         new() { ETag = _submission!.ETag!, AbandonResultIds = abandon.Length > 0 ? abandon : null };
 
+    [Fact(DisplayName =
+        "When a supervisor applies a held submission, the submitter handed on for staging carries the submission's display name, because a staged item must name the curator who sent it, not the supervisor.")]
+    public async Task apply_hands_staging_the_held_display_name()
+    {
+        // Arrange
+        ArrangeHeldSubmission();
+        var displayName = _fixture.Create<string>();
+        _submission!.SubmitterDisplayName = displayName;
+        _ingest = Ingest();
+        var sut = _mocker.CreateInstance<DiscoverySubmissionReviewService>();
+
+        // Act
+        await ApplyAndRun(sut, _submission.Id, ApplyRequest(null), Supervisor(), CancellationToken.None);
+
+        // Assert
+        _applied.Should().ContainSingle().Which.StagingSubmitter!.DisplayName.Should().Be(displayName);
+    }
+
     private (DiscoveryResultsDocument Report, Guid Kept, Guid Dropped, Guid Missed) ArrangeHeldSubmission()
     {
         var results = Enumerable.Range(0, 3).Select(_ => new DiscoveryResult { Id = _fixture.Create<Guid>() }).ToList();
