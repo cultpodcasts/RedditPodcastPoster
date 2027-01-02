@@ -1462,7 +1462,7 @@ public class StagedSubmissionServiceRules
         item.ProposedParent!.Mode.ToString().Should().Be(mode.ToString());
         if (mode == SubmitProposedParentMode.New)
         {
-            item.ProposedParent.DraftName.Should().Be(showName);
+            item.ProposedParent.Draft!.Name.Should().Be(showName);
         }
 
         item.Guess.Should().BeEquivalentTo(saved.First().Guess);
