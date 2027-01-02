@@ -219,10 +219,13 @@ public sealed partial class StagedSubmissionService(
         var resolved = categorised.ResolvedNonPodcastServiceItem;
 
         var publisherMatches = await PublisherMatchesNewsOrganisation(resolved?.Publisher, cancellationToken);
+        // The show name comes from whichever item resolved the link (#2336). It only proposes and names the parent;
+        // the guess above does not read the Spotify, Apple or YouTube values.
+        var showName = ShowNameOf(categorised);
         var evidence = new SubmitParentEvidence(
             OwnerPodcast: route.Podcast,
             OwnerParent: route.Parent,
-            ScrapedShowName: resolved?.ShowName,
+            ScrapedShowName: showName,
             Publisher: resolved?.Publisher,
             StreamingService: resolved?.StreamingService,
             OwnerTitle: route.Owner?.Ids.YouTubeChannelTitle);
@@ -314,7 +317,7 @@ public sealed partial class StagedSubmissionService(
             NormalisedUrls = normalisedUrls,
             DiscoveryResultId = discoveryResultId,
             Submitter = submitter,
-            Scraped = BuildScraped(planned, signals.MadeAsFilm),
+            Scraped = BuildScraped(planned, signals.MadeAsFilm, showName),
             Guess = ToGuess(guess),
             ProposedParent = proposedParent is null ? null : ToParent(proposedParent),
             Owner = ToOwner(route.Owner),
@@ -624,9 +627,18 @@ public sealed partial class StagedSubmissionService(
         return EpisodeUrlRouter.IsPodcastPlatformUrl(url) ? SubmitGuessOwner.Unrecognised : SubmitGuessOwner.NotLooked;
     }
 
-    private static StagedSubmissionScrapedItem BuildScraped(SubmitResult planned, bool madeAsFilm)
+    private static string? ShowNameOf(CategorisedItem categorised) =>
+        new[]
+        {
+            categorised.ResolvedNonPodcastServiceItem?.ShowName,
+            categorised.ResolvedYouTubeItem?.ShowName,
+            categorised.ResolvedSpotifyItem?.ShowName,
+            categorised.ResolvedAppleItem?.ShowName
+        }.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name))?.Trim();
+
+    private static StagedSubmissionScrapedItem BuildScraped(SubmitResult planned, bool madeAsFilm, string? showName)
     {
-        var scraped = new StagedSubmissionScrapedItem { MadeAsFilm = madeAsFilm };
+        var scraped = new StagedSubmissionScrapedItem { MadeAsFilm = madeAsFilm, ShowName = showName };
         var playable = planned.Plan?.Writes
             .OfType<SubmitPlanSaveEpisode>()
             .Select(write => (RedditPodcastPoster.Models.Catalogue.Playable)write.Episode)
