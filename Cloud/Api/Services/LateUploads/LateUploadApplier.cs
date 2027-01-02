@@ -14,11 +14,18 @@ using RedditPodcastPoster.UrlSubmission.Services;
 
 namespace Api.Services.LateUploads;
 
+/// <summary>
+/// An apply that failed after a catalogue write may have happened, so the hold must not be reopened.
+/// </summary>
+public sealed class LateUploadWriteException(Exception inner)
+    : Exception("The apply failed after a catalogue write may have happened.", inner);
+
 public interface ILateUploadApplier
 {
     /// <summary>
     /// Writes the hold's <see cref="LateUploadHold.Decision"/> to the catalogue. Returns why it cannot be applied, with
-    /// nothing written, or null once applied. Applying the same decision again writes nothing new.
+    /// nothing written by this call, or null once applied. Applying the same decision again adds nothing new. A failure
+    /// from the first write on is a <see cref="LateUploadWriteException"/>; any other exception wrote nothing.
     /// </summary>
     Task<string?> ApplyAsync(LateUploadHold hold, CancellationToken cancellationToken);
 }
@@ -39,15 +46,10 @@ public class LateUploadApplier(
     public async Task<string?> ApplyAsync(LateUploadHold hold, CancellationToken cancellationToken)
     {
         var decision = hold.Decision ?? throw new InvalidOperationException($"Hold '{hold.Id}' has no decision.");
-        if (decision.Choice == LateUploadChoice.DoNotAdd)
-        {
-            return null;
-        }
-
         var podcast = await podcastRepository.GetPodcast(hold.PodcastId);
         if (podcast == null)
         {
-            return "The podcast no longer exists.";
+            return decision.Choice == LateUploadChoice.DoNotAdd ? null : "The podcast no longer exists.";
         }
 
         var upload = hold.Upload;
@@ -55,11 +57,18 @@ public class LateUploadApplier(
         var targetId = decision.Choice == LateUploadChoice.SameEpisode ? decision.EpisodeId!.Value : hold.Id;
         var stored = await episodeRepository.GetByPodcastId(podcast.Id).ToListAsync(cancellationToken);
 
+        if (decision.Choice == LateUploadChoice.DoNotAdd)
+        {
+            // An interrupted apply, or someone by hand, may already have put it in the catalogue.
+            var added = stored.FirstOrDefault(x => x.Id == hold.Id || SharesAPlatformId(x, upload));
+            return added == null ? null : AlreadyOn(added);
+        }
+
         // Someone may have added the upload by hand while it waited.
         var holder = stored.FirstOrDefault(x => x.Id != targetId && SharesAPlatformId(x, upload));
         if (holder != null)
         {
-            return $"The upload is already on the episode '{holder.Title}' ({holder.Id}).";
+            return AlreadyOn(holder);
         }
 
         foreach (var key in new[] { ServiceKeys.YouTube, ServiceKeys.Spotify, ServiceKeys.Apple })
@@ -86,27 +95,46 @@ public class LateUploadApplier(
             }
 
             platformMerger.MergeInPlace(target, upload, podcast);
-            await episodeRepository.Save(target);
             episode = target;
         }
         else
         {
-            episode = target ?? await Add(podcast, upload);
+            episode = target ?? await Prepare(podcast, upload);
         }
 
-        await UpdateLatestReleased(podcast, episode);
-        await Index(podcast, episode, cancellationToken);
-        if (decision.Choice == LateUploadChoice.NewEpisode &&
-            HeroAutoPromoteSelector.GetSkipReason(podcast, episode, timeProvider.GetUtcNow().UtcDateTime) ==
-            HeroAutoPromoteSkipReason.None)
+        try
         {
-            await heroEpisodePromoter.PromoteAsync([episode.Id], cancellationToken);
+            if (decision.Choice == LateUploadChoice.NewEpisode && target != null)
+            {
+                // An earlier apply stored the episode and may have failed before the podcast was moved forward.
+                await UpdateLatestReleased(podcast, episode);
+            }
+            else
+            {
+                // Saving an episode also moves the podcast's latest release forward.
+                await episodeRepository.Save(episode);
+            }
+
+            await Index(podcast, episode, cancellationToken);
+            if (decision.Choice == LateUploadChoice.NewEpisode &&
+                HeroAutoPromoteSelector.GetSkipReason(podcast, episode, timeProvider.GetUtcNow().UtcDateTime) ==
+                HeroAutoPromoteSkipReason.None)
+            {
+                await heroEpisodePromoter.PromoteAsync([episode.Id], cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            throw new LateUploadWriteException(ex);
         }
 
         return null;
     }
 
-    private async Task<Episode> Add(Podcast podcast, Episode upload)
+    private static string AlreadyOn(Episode holder) =>
+        $"The upload is already on the episode '{holder.Title}' ({holder.Id}).";
+
+    private async Task<Episode> Prepare(Podcast podcast, Episode upload)
     {
         upload.SetPodcastProperties(podcast);
         CatalogueCreated.Stamp(upload, timeProvider.GetUtcNow().UtcDateTime);
@@ -117,7 +145,6 @@ public class LateUploadApplier(
             await guestEnricher.EnrichGuests(upload);
         }
 
-        await episodeRepository.Save(upload);
         return upload;
     }
 

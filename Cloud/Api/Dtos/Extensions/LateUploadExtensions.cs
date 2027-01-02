@@ -13,12 +13,15 @@ public static class LateUploadExtensions
         Uploads = views.Select(ToDto).ToArray()
     };
 
-    public static LateUploadChoice ToModel(this LateUploadChoiceDto choice) => choice switch
+    /// <summary>
+    /// Null for a number that is no choice (the JSON converter accepts any integer), so it is refused as missing.
+    /// </summary>
+    public static LateUploadChoice? ToModel(this LateUploadChoiceDto choice) => choice switch
     {
         LateUploadChoiceDto.SameEpisode => LateUploadChoice.SameEpisode,
         LateUploadChoiceDto.NewEpisode => LateUploadChoice.NewEpisode,
         LateUploadChoiceDto.DoNotAdd => LateUploadChoice.DoNotAdd,
-        _ => throw new ArgumentOutOfRangeException(nameof(choice), choice, null)
+        _ => null
     };
 
     private static LateUploadChoiceDto ToDto(this LateUploadChoice choice) => choice switch

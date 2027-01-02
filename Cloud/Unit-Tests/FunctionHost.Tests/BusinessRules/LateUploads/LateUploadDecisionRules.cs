@@ -1,3 +1,5 @@
+using Api.Dtos;
+using Api.Dtos.Extensions;
 using Api.Models;
 using Api.Services.LateUploads;
 using FluentAssertions;
@@ -250,7 +252,7 @@ public class LateUploadDecisionRules
     }
 
     [Theory(DisplayName =
-        "A choice that cannot be applied, or fails, leaves the upload held as it was before: open, or awaiting approval.")]
+        "A choice that cannot be applied, or fails before any write, leaves the upload held as it was before: open, or awaiting approval.")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -280,6 +282,60 @@ public class LateUploadDecisionRules
         result.Status.Should().Be(throws ? LateUploadCommandStatus.Failed : LateUploadCommandStatus.Conflict);
         _hold.State.Should().Be(proposed ? LateUploadHoldState.AwaitingApproval : LateUploadHoldState.Open);
         _hold.Decision.Should().BeNull();
+    }
+
+    [Fact(DisplayName =
+        "When the apply fails after the episode may have been written, the upload stays applying and do not add is not accepted.")]
+    public async Task failure_after_a_write_keeps_applying()
+    {
+        // Arrange
+        _mocker.GetMock<ILateUploadApplier>()
+            .Setup(x => x.ApplyAsync(_hold, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new LateUploadWriteException(new InvalidOperationException()));
+
+        // Act
+        var failed = await Decide(Curator(), LateUploadChoice.NewEpisode);
+        var doNotAdd = await Decide(Curator(), LateUploadChoice.DoNotAdd);
+
+        // Assert
+        failed.Status.Should().Be(LateUploadCommandStatus.Failed);
+        doNotAdd.Status.Should().Be(LateUploadCommandStatus.Conflict);
+        _hold.State.Should().Be(LateUploadHoldState.Applying);
+        _hold.Decision!.Choice.Should().Be(LateUploadChoice.NewEpisode);
+    }
+
+    [Fact(DisplayName =
+        "A retry of an interrupted apply that fails again stays applying, because the earlier attempt may have written.")]
+    public async Task failed_retry_keeps_applying()
+    {
+        // Arrange
+        _hold.State = LateUploadHoldState.Applying;
+        _hold.Decision = new LateUploadDecision { Choice = LateUploadChoice.NewEpisode };
+        _mocker.GetMock<ILateUploadApplier>()
+            .Setup(x => x.ApplyAsync(_hold, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException());
+
+        // Act
+        var result = await Decide(Curator(), LateUploadChoice.NewEpisode);
+
+        // Assert
+        result.Status.Should().Be(LateUploadCommandStatus.Failed);
+        _hold.State.Should().Be(LateUploadHoldState.Applying);
+    }
+
+    [Fact(DisplayName = "A choice sent as a number that is no choice is treated as missing, so it is a bad request.")]
+    public async Task unknown_choice_number_is_missing()
+    {
+        // Arrange
+        var sent = (LateUploadChoiceDto) (Enum.GetValues<LateUploadChoiceDto>().Length + _fixture.Create<byte>());
+
+        // Act
+        var result = await Sut().DecideAsync(
+            new LateUploadDecideRoute(_hold.Id, sent.ToModel(), null), Curator(), CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(LateUploadCommandStatus.BadRequest);
+        _applied.Should().BeEmpty();
     }
 
     [Fact(DisplayName =

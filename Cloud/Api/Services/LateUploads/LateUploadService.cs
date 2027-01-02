@@ -143,6 +143,9 @@ public class LateUploadService(
         LateUploadCaller caller,
         CancellationToken cancellationToken)
     {
+        // A retry of an interrupted apply: an earlier attempt may have written to the catalogue.
+        var retrying = hold.State == LateUploadHoldState.Applying;
+
         // Claim before writing, so two different choices cannot both reach the catalogue.
         hold.State = LateUploadHoldState.Applying;
         hold.Decision = new LateUploadDecision
@@ -165,6 +168,13 @@ public class LateUploadService(
         catch (Exception ex)
         {
             logger.LogError(ex, "Failure applying choice {Choice} to late upload '{HoldId}'.", choice, hold.Id);
+            if (retrying || ex is LateUploadWriteException)
+            {
+                // Reopening would let another choice contradict what is already in the catalogue.
+                return Result(LateUploadCommandStatus.Failed,
+                    "Unable to finish applying the choice; send the same choice again.");
+            }
+
             await Reopen(hold);
             return Result(LateUploadCommandStatus.Failed, "Unable to apply the choice; the upload is still held.");
         }

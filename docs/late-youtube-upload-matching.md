@@ -132,16 +132,19 @@ stateDiagram-v2
     Open --> AwaitingApproval: supervised curator chooses
     AwaitingApproval --> Applying: supervisor sends the same or another choice
     Applying --> Decided: catalogue written
-    Applying --> Open: refused or failed, no supervised choice
-    Applying --> AwaitingApproval: refused or failed, supervised choice
+    Applying --> Open: refused, or failed before any write (no supervised choice)
+    Applying --> AwaitingApproval: refused, or failed before any write (supervised choice)
+    Applying --> Applying: failed once a write may have happened
     Decided --> [*]
 ```
 
 - A supervised curator (`curate:supervised`) never applies anything. While their choice waits, only a supervisor who
   may review them (the discovery submission rule) or an admin can settle the upload.
 - While `Applying`, only the same choice may be sent again, which finishes an interrupted apply.
+  A hold stays `Applying` when the apply fails from the first catalogue write on, or when such a retry fails.
 - `NewEpisode` adds the upload (subjects and guests enriched, indexed for search). `SameEpisode` fills the chosen
-  candidate's missing links from the upload. `DoNotAdd` writes nothing to the catalogue.
+  candidate's missing links from the upload. `DoNotAdd` writes nothing to the catalogue, and is
+  refused when the podcast already has the upload (under the hold id or by one of its platform ids).
 - Apply is refused (409, still held) when the podcast or the chosen episode is gone, the upload is already on another
   episode of the podcast or is a film, TV episode or news report, or the candidate has a different link for that service.
 - Badge data is the R2 object `late-upload-badges`: `{ version, publishedAt, open, awaiting: [{ submitter,

@@ -86,6 +86,57 @@ public class LateUploadApplyRules
         _mocker.GetMock<IPodcastRepository>().Verify(x => x.Save(It.IsAny<Podcast>()), Times.Never);
     }
 
+    [Theory(DisplayName =
+        "Do not add is refused when the upload is already in the catalogue, under the hold id or by its platform id.")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task do_not_add_is_refused_when_already_stored(bool underHoldId)
+    {
+        // Arrange
+        var other = underHoldId ? _upload : _fixture.CreateStoredEpisode(_podcast);
+        EpisodeServicePresence.SetYouTubeIdentity(other, EpisodeServicePresence.YouTubeEpisodeId(_upload));
+        _stored.Add(other);
+
+        // Act
+        var refusal = await Apply(Hold(LateUploadChoice.DoNotAdd));
+
+        // Assert
+        refusal.Should().Contain(other.Id.ToString());
+    }
+
+    [Theory(DisplayName = "A failure once the episode is being written is reported as a possible catalogue write.")]
+    [InlineData(LateUploadChoice.SameEpisode)]
+    [InlineData(LateUploadChoice.NewEpisode)]
+    public async Task failure_from_the_write_on_is_marked(LateUploadChoice choice)
+    {
+        // Arrange
+        _mocker.GetMock<IEpisodeRepository>()
+            .Setup(x => x.Save(It.IsAny<Episode>()))
+            .ThrowsAsync(new InvalidOperationException());
+
+        // Act
+        var apply = () => Apply(Hold(choice));
+
+        // Assert
+        await apply.Should().ThrowAsync<LateUploadWriteException>();
+    }
+
+    [Fact(DisplayName =
+        "Finishing a new episode that is already stored moves the podcast's latest release forward to it.")]
+    public async Task retry_moves_latest_release_forward()
+    {
+        // Arrange
+        _podcast.LatestReleased = null;
+        _stored.Add(_upload);
+
+        // Act
+        await Apply(Hold(LateUploadChoice.NewEpisode));
+
+        // Assert
+        _podcast.LatestReleased.Should().Be(_upload.ReleaseUtc);
+        _mocker.GetMock<IPodcastRepository>().Verify(x => x.Save(_podcast), Times.Once);
+    }
+
     [Fact(DisplayName =
         "New episode adds the upload under the hold id, stamped as created, under its podcast, and indexes it for search.")]
     public async Task new_episode_adds_the_upload()
