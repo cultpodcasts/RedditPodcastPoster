@@ -463,6 +463,8 @@ var discoveryReviewNotifications= {
     discoveryReviewNotifications__Enabled: 'true'
     // Overdue-review sweep (#1782, Discovery host) has its OWN switch: Enabled above never turns it on. ON in production (#1777).
     discoveryReviewNotifications__OverdueEnabled: 'true'
+    // Push when a submitted link is waiting on the pending page (#2331, Api host).
+    discoveryReviewNotifications__PendingSubmissionsEnabled: 'true'
 }
 
 // Staged submits (#1211 / #1687). Only the Api host reads it (UrlSubmission is registered by Cloud/Api only). Rollback: set 'false' here and provision (not the portal; app-settings.bicep unions over portal edits). While off, pending items cannot be read; a full curator can still commit or discard one. They expire by ttl. See docs/deployment.md.

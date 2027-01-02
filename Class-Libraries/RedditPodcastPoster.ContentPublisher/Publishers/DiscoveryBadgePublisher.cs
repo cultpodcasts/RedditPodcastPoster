@@ -9,6 +9,8 @@ using Microsoft.Extensions.Options;
 using RedditPodcastPoster.ContentPublisher.Configuration;
 using RedditPodcastPoster.ContentPublisher.Models;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.Serialization;
+using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace RedditPodcastPoster.ContentPublisher.Publishers;
@@ -37,6 +39,7 @@ public class DiscoveryBadgePublisher(
     // Read and write under one gate per object, so an older snapshot from this instance cannot land after a newer one.
     private static readonly SemaphoreSlim SubmissionsGate = new(1, 1);
     private static readonly SemaphoreSlim HoldsGate = new(1, 1);
+    private static readonly SemaphoreSlim PendingGate = new(1, 1);
 
     private readonly ContentOptions _contentOptions = contentOptions.Value;
 
@@ -88,6 +91,28 @@ public class DiscoveryBadgePublisher(
                         x.Timestamp + (x.TimeToLiveSeconds ?? DiscoveryIdentityHold.OpenTimeToLiveSeconds)))
                     .Order()
                     .ToArray()
+            };
+        });
+
+    public Task PublishPendingSubmissions(IStagedSubmissionRepository source) =>
+        Publish(PendingGate, _contentOptions.PendingSubmissionBadgesKey, async c =>
+        {
+            async Task<DateTime[]> Expiries(StagedSubmissionState state)
+            {
+                var expiries = new List<DateTime>();
+                await foreach (var item in source.GetByState(state, c))
+                {
+                    expiries.Add(UtcDateTimes.ToUtc(item.ExpiresAt));
+                }
+
+                return expiries.Order().ToArray();
+            }
+
+            return new PendingSubmissionBadges
+            {
+                PublishedAt = Now(),
+                Staged = await Expiries(StagedSubmissionState.Staged),
+                AwaitingSupervisorReview = await Expiries(StagedSubmissionState.AwaitingSupervisorReview)
             };
         });
 

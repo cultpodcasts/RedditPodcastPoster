@@ -1,3 +1,4 @@
+using RedditPodcastPoster.ContentPublisher.Publishers;
 using RedditPodcastPoster.EpisodeLookup.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -75,6 +76,8 @@ public static class Ioc
             .AddEliminationTerms()
             .AddContentPublishing()
             .AddDiscoveryBadgePublishingOnWrite()
+            .AddStagedSubmissionBadgePublishingOnWrite()
+            .AddScoped<IStagedSubmissionWaitingNotifier, StagedSubmissionWaitingNotifier>()
             .AddTwitterServices()
             .AddBlueskyServices()
             .AddCloudflareClients()

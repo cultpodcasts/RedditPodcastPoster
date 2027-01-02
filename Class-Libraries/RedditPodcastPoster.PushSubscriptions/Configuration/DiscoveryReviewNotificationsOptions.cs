@@ -12,6 +12,9 @@ public class DiscoveryReviewNotificationsOptions
     /// <summary>Switch for the new-review push only. It never enables the overdue sweep.</summary>
     public bool Enabled { get; set; }
 
+    /// <summary>Switch for the pending-submission push (#2331, default off).</summary>
+    public bool PendingSubmissionsEnabled { get; set; }
+
     /// <summary>Own switch for the overdue sweep (default off), independent of <see cref="Enabled"/>.</summary>
     public bool OverdueEnabled { get; set; }
 
