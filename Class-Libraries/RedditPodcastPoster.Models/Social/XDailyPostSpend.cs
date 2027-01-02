@@ -43,4 +43,12 @@ public sealed class XDailyPostSpend : CosmosSelector
     [JsonPropertyName("previousAutomaticPostUtc")]
     [JsonPropertyOrder(13)]
     public DateTime? PreviousAutomaticPostUtc { get; set; }
+
+    /// <summary>
+    /// When the latest post made by hand went out (#2321). Spacing counts from the later of this and
+    /// <see cref="LastAutomaticPostUtc"/>; a released automatic claim leaves it alone.
+    /// </summary>
+    [JsonPropertyName("lastManualPostUtc")]
+    [JsonPropertyOrder(14)]
+    public DateTime? LastManualPostUtc { get; set; }
 }

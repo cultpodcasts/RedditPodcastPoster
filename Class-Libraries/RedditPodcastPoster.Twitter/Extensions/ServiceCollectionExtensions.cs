@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
             .AddScoped<IXPostRankingInputs, XPostRankingInputs>()
             .AddScoped<ITweetBuilder, TweetBuilder>()
             .AddScoped<ITweetPoster, TweetPoster>()
+            .AddScoped<IManualTweetPoster, ManualTweetPoster>()
             .AddSingleton<ITweetSaveBackoff, ExponentialTweetSaveBackoff>()
             .AddScoped<ITweetManager, TweetManager>();
         services.AddXOAuth2TokenServices();

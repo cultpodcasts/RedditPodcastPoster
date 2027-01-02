@@ -40,4 +40,11 @@ public interface IXDailyPostSpendStore
     /// later claim has replaced it.
     /// </summary>
     Task ReleaseAutomaticPostAsync(DateTime claimedUtc, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records that a post made by hand went out at <paramref name="utcNow"/>, so that the next automatic post is spaced
+    /// from it (#2321). It does not count a post: <see cref="TryReserveAsync"/> does. An earlier time than the stored one
+    /// changes nothing. Throws when contention could not be resolved.
+    /// </summary>
+    Task RecordManualPostAsync(DateTime utcNow, CancellationToken cancellationToken = default);
 }

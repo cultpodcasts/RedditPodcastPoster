@@ -4,6 +4,8 @@ using Api.Services.Episodes;
 using EpisodePublishResponse = Api.Dtos.EpisodePublishResponse;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using RedditPodcastPoster.Twitter.Configuration;
 using Moq;
 using Moq.AutoMock;
 using RedditPodcastPoster.Bluesky.Models;
@@ -111,6 +113,14 @@ public class EpisodePublishServiceRules
                 }
             })
             .Returns(Task.CompletedTask);
+        // The real sender of posts by hand, over the mocked ITweetPoster; the day has room unless a test says not.
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(s => s.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _mocker.Use<TimeProvider>(TimeProvider.System);
+        _mocker.Use(Options.Create(new TwitterOptions()));
+        _mocker.Use(NullLogger<ManualTweetPoster>.Instance);
+        _mocker.Use<IManualTweetPoster>(_mocker.CreateInstance<ManualTweetPoster>());
     }
 
     public static TheoryData<ContentKind> CataloguePublishKinds() =>
@@ -148,9 +158,12 @@ public class EpisodePublishServiceRules
         _clearedCatalogue.Should().BeNull();
     }
 
-    [Fact(DisplayName =
-        "When a curator publishes with the Tweet flag, then the tweet is sent through ITweetPoster without reserving or recording any daily X spend, because manual publish is deliberately uncounted (D6, #1992).")]
-    public async Task manual_publish_tweet_does_not_record_daily_spend()
+    [Theory(DisplayName =
+        "When a publish with the Tweet flag says nothing about the daily limit, or says the post counts, then the X post counts towards it; only an explicit 'does not count' leaves the day's count alone.")]
+    [InlineData(null, 1)]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task tweet_counts_unless_told_otherwise(bool? countsTowardsDailyLimit, int reservations)
     {
         // Arrange
         var podcast = _fixture.CreatePodcast();
@@ -161,15 +174,41 @@ public class EpisodePublishServiceRules
 
         // Act
         var result = await sut.PublishAsync(
-            new EpisodePublishRequestWrapper(podcast.Id, episode.Id, new EpisodePublishRequest { Tweet = true }),
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id,
+                new EpisodePublishRequest { Tweet = true, CountsTowardsDailyLimit = countsTowardsDailyLimit }),
             CancellationToken.None);
 
         // Assert
         result.Outcome!.Tweeted.Should().BeTrue();
-        _tweeted.Should().NotBeNull();
         spend.Verify(s => s.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
-            Times.Never);
-        spend.Verify(s => s.ReleaseAsync(It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()), Times.Never);
+            Times.Exactly(reservations));
+    }
+
+    [Fact(DisplayName =
+        "When a counted publish finds the daily X limit spent, then nothing is sent to X, the item is not saved as tweeted and the response says why.")]
+    public async Task counted_tweet_at_the_cap_is_refused_with_a_reason()
+    {
+        // Arrange
+        var podcast = _fixture.CreatePodcast();
+        var episode = _fixture.CreateStoredEpisodeWithYouTubeOnly(podcast);
+        _podcastResolved = new PodcastEpisodeResolverResponse(episode, podcast, PodcastEpisodeResolveState.Resolved);
+        _mocker.GetMock<IXDailyPostSpendStore>()
+            .Setup(s => s.TryReserveAsync(It.IsAny<DateOnly>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        var sut = _mocker.CreateInstance<EpisodePublishService>();
+
+        // Act
+        var result = await sut.PublishAsync(
+            new EpisodePublishRequestWrapper(podcast.Id, episode.Id, new EpisodePublishRequest { Tweet = true }),
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(EpisodePublishStatus.BadRequest);
+        result.Outcome!.Tweeted.Should().BeFalse();
+        result.Outcome.TweetFailureReason.Should().Be(EpisodePublishResponse.TweetFailureDailyLimitSpent);
+        result.Outcome.Message.Should().Be(EpisodePublishService.DailyLimitSpentMessage);
+        _tweeted.Should().BeNull();
+        _episodeSaveCalled.Should().BeFalse();
     }
 
     [Theory(DisplayName =

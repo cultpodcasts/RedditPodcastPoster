@@ -44,7 +44,8 @@ public class XPostSpacingRules
         Day = source.Day,
         Posts = source.Posts,
         LastAutomaticPostUtc = source.LastAutomaticPostUtc,
-        PreviousAutomaticPostUtc = source.PreviousAutomaticPostUtc
+        PreviousAutomaticPostUtc = source.PreviousAutomaticPostUtc,
+        LastManualPostUtc = source.LastManualPostUtc
     };
 
     private static ItemResponse<XDailyPostSpend> Response(XDailyPostSpend doc)
@@ -137,6 +138,56 @@ public class XPostSpacingRules
 
         // Assert
         nextDue.Should().BeNull();
+    }
+
+    [Theory(DisplayName =
+        "When a post is made by hand, then the next automatic post waits as if the hand-made post had been automatic, because a post by hand delays the next automatic one.")]
+    [InlineData(1, false)]
+    [InlineData(4, false)]
+    [InlineData(5, true)]
+    public async Task manual_post_delays_the_next_automatic_post(int hour, bool due)
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<XDailyPostSpendStore>();
+        await sut.RecordManualPostAsync(Run(0, 0));
+
+        // Act
+        var nextDue = await sut.ClaimAutomaticPostAsync(Run(0, hour), 5);
+
+        // Assert
+        (nextDue == null).Should().Be(due);
+    }
+
+    [Fact(DisplayName =
+        "When an automatic claim made after a post by hand is released, then spacing still counts from the post by hand, because that post did go out.")]
+    public async Task releasing_a_claim_keeps_the_manual_post()
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<XDailyPostSpendStore>();
+        await sut.RecordManualPostAsync(Run(0, 5));
+        await sut.ClaimAutomaticPostAsync(Run(0, 10), 5);
+        await sut.ReleaseAutomaticPostAsync(Run(0, 10));
+
+        // Act
+        var nextDue = await sut.ClaimAutomaticPostAsync(Run(0, 6), 5);
+
+        // Assert
+        nextDue.Should().NotBeNull();
+    }
+
+    [Fact(DisplayName =
+        "When a post by hand is recorded late with an earlier time than the stored one, then the later time is kept, because spacing counts from the latest post.")]
+    public async Task an_earlier_manual_post_does_not_replace_a_later_one()
+    {
+        // Arrange
+        var sut = _mocker.CreateInstance<XDailyPostSpendStore>();
+        await sut.RecordManualPostAsync(Run(0, 8));
+
+        // Act
+        await sut.RecordManualPostAsync(Run(0, 2));
+
+        // Assert
+        _stored!.LastManualPostUtc.Should().Be(Run(0, 8));
     }
 
     [Fact(DisplayName =

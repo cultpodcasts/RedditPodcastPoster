@@ -47,7 +47,8 @@ public static class RequestModelExtensions
     {
         Post = request.Post,
         Tweet = request.Tweet,
-        BlueskyPost = request.BlueskyPost
+        BlueskyPost = request.BlueskyPost,
+        CountsTowardsDailyLimit = request.CountsTowardsDailyLimit
     };
 
     public static Models.PodcastChangeRequest ToModel(this PodcastChangeRequest request) => new()
