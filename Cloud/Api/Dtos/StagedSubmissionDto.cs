@@ -103,6 +103,11 @@ public sealed class StagedSubmissionDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StagedSubmissionChoicesDto? Choices { get; init; }
 
+    /// <summary>What the Discovery card showed (#2333). Only on a Discovery item whose result is still stored.</summary>
+    [JsonPropertyName("discovery")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StagedSubmissionDiscoveryDto? Discovery { get; init; }
+
     /// <summary>
     /// Maps a stored item. List items pass <c>includeScrapedDescription: false</c> (full text stays on the single GET).
     /// <c>includeSubmittedBy</c> is true only for a caller who reads any subject's items (curator or supervisor).
@@ -110,8 +115,10 @@ public sealed class StagedSubmissionDto
     public static StagedSubmissionDto From(
         StagedSubmission submission,
         bool includeScrapedDescription = true,
-        bool includeSubmittedBy = false) => new()
+        bool includeSubmittedBy = false,
+        StagedSubmissionDiscoveryDto? discovery = null) => new()
     {
+        Discovery = discovery,
         SupervisorCreates = submission.SupervisorCreates,
         Choices = StagedSubmissionChoicesDto.From(submission.Choices),
         SubmitterNotes = StagedSubmissionSubmitterNotesDto.From(submission.SubmitterNotes),

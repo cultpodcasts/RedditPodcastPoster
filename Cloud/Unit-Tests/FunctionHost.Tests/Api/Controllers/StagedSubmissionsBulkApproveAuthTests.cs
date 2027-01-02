@@ -61,6 +61,10 @@ public class StagedSubmissionsBulkApproveAuthTests
                     .Select(i => new StagedBulkApproveItem(i.Id, StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed)))
                     .ToArray());
             });
+        _mocker.GetMock<global::Api.Services.Discovery.IStagedDiscoveryCardReader>()
+            .Setup(x => x.Read(It.IsAny<IReadOnlyCollection<RedditPodcastPoster.Models.StagedSubmissions.StagedSubmission>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, global::Api.Dtos.StagedSubmissionDiscoveryDto>());
         return _mocker.CreateInstance<StagedSubmissionsController>();
     }
 

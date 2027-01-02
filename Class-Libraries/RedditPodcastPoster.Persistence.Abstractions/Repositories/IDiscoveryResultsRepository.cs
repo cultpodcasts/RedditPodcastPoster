@@ -6,6 +6,9 @@ public interface IDiscoveryResultsRepository : IRepository<DiscoveryResultsDocum
 {
     IAsyncEnumerable<DiscoveryResultsDocument> GetAllUnprocessed();
     IAsyncEnumerable<DiscoveryResultsDocument> GetAllPendingSupervisor();
+
+    /// <summary>The reports holding any of these result ids, in one query (#2333).</summary>
+    IAsyncEnumerable<DiscoveryResultsDocument> GetByResultIds(IReadOnlyCollection<Guid> resultIds);
     Task SetProcessed(IEnumerable<Guid> ids);
 
     /// <summary>
