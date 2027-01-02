@@ -94,7 +94,7 @@ public class EpisodeRepositoryDeleteManyRules
         _mocker.GetMock<Container>().Verify(c => c.ReadItemAsync<Episode>(
             It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
             It.IsAny<CancellationToken>()), Times.Never);
-        _mocker.GetMock<IPodcastRepository>().VerifyNoOtherCalls();
+        _mocker.GetMock<IAllPodcastRepository>().VerifyNoOtherCalls();
     }
 
     [Fact(DisplayName =

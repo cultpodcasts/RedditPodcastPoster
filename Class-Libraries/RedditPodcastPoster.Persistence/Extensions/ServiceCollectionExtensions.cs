@@ -79,6 +79,7 @@ public static class ServiceCollectionExtensions
                         s.GetRequiredService<IParentKindTransferLockStore>(),
                         s.GetRequiredService<IParentKindTransferJobStore>());
                 })
+                .AddSingleton<IAllPodcastRepository, AllPodcastRepository>()
                 .AddSingleton<IParentKindTransferWriter<NewsPodcast>>(s =>
                     s.GetRequiredService<INewsPodcastRepository>() as IParentKindTransferWriter<NewsPodcast>
                     ?? throw new InvalidOperationException(
@@ -101,7 +102,7 @@ public static class ServiceCollectionExtensions
                 {
                     var containerFactory = s.GetRequiredService<ICosmosDbContainerFactory>();
                     var lookupRepository = s.GetRequiredService<ILookupRepository>();
-                    var podcastRepository = s.GetRequiredService<IPodcastRepository>();
+                    var podcastRepository = s.GetRequiredService<IAllPodcastRepository>();
                     var logger = s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<EpisodeRepository>>();
                     return new EpisodeRepository(
                         containerFactory.CreateEpisodesContainer(),
