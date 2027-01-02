@@ -1024,7 +1024,8 @@ One UTC time per open hold (Cosmos `_ts` + `ttl`). The count is the number of en
 
 One UTC expiry per staged submission waiting in that state; the count is the number of entries later than now. Shown to
 callers who read every pending item (`curate` without `curate:supervised`, `supervise` or `admin`): the sum of both
-lists. Republished after every staged-submission write (Api) and at the end of every Discovery run. Key override:
+lists. A `Committing` item is not counted, including one a crashed or refused commit left there that still needs a
+retry. Republished after every staged-submission write (Api) and at the end of every Discovery run. Key override:
 `content:PendingSubmissionBadgesKey`.
 
 **Push.** When a new staged item is first saved and its submitter is not a full curator (`submit` or

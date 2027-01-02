@@ -49,6 +49,26 @@ public class PendingSubmissionBadgeRules
             x => x.PublishPendingSubmissions(It.IsAny<IStagedSubmissionRepository>()), Times.Never);
     }
 
+    [Fact(DisplayName =
+        "a replace that saved the item republishes the pending badge data, because commit and discard change the count (#2331)")]
+    public async Task SavedReplaceRepublishes()
+    {
+        // Arrange
+        var item = Item();
+        var etag = _fixture.Create<string>();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.TryReplace(item, etag, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(_fixture.Create<string>());
+        var sut = _mocker.CreateInstance<BadgePublishingStagedSubmissionRepository>();
+
+        // Act
+        await sut.TryReplace(item, etag);
+
+        // Assert
+        _mocker.GetMock<IDiscoveryBadgePublisher>().Verify(
+            x => x.PublishPendingSubmissions(_mocker.Get<IStagedSubmissionRepository>()), Times.Once);
+    }
+
     private StagedSubmission Item() => new()
     {
         Id = _fixture.Create<Guid>(),

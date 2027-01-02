@@ -11,6 +11,7 @@ using RedditPodcastPoster.ContentPublisher.Configuration;
 using RedditPodcastPoster.ContentPublisher.Extensions;
 using RedditPodcastPoster.ContentPublisher.Publishers;
 using RedditPodcastPoster.Models.Discovery;
+using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
 
 namespace RedditPodcastPoster.ContentPublisher.Tests.BusinessRules;
@@ -68,6 +69,41 @@ public class DiscoveryBadgePublisherRules
     }
 
     private JsonElement Published() => JsonDocument.Parse(_puts.Single().ContentBody).RootElement;
+
+    [Fact(DisplayName =
+        "The pending badge data holds only the expiry of each Staged and AwaitingSupervisorReview item, in UTC order, with no submitter or link (#2331).")]
+    public async Task PendingDataHoldsExpiriesOnly()
+    {
+        // Arrange
+        var soon = _now.UtcDateTime.AddDays(1);
+        var later = _now.UtcDateTime.AddDays(2);
+        var source = _mocker.GetMock<IStagedSubmissionRepository>();
+        source.Setup(x => x.GetByState(StagedSubmissionState.Staged, It.IsAny<CancellationToken>()))
+            .Returns(new[] { Waiting(later), Waiting(soon) }.ToAsyncEnumerable());
+        source.Setup(x => x.GetByState(StagedSubmissionState.AwaitingSupervisorReview, It.IsAny<CancellationToken>()))
+            .Returns(new[] { Waiting(later) }.ToAsyncEnumerable());
+
+        // Act
+        await Sut().PublishPendingSubmissions(source.Object);
+
+        // Assert
+        _puts.Single().Key.Should().Be("pending-submission-badges");
+        var published = Published();
+        published.EnumerateObject().Select(x => x.Name).Should()
+            .BeEquivalentTo("version", "publishedAt", "staged", "awaitingSupervisorReview");
+        published.GetProperty("staged").EnumerateArray().Select(x => x.GetDateTime()).Should().Equal(soon, later);
+        published.GetProperty("awaitingSupervisorReview").EnumerateArray().Select(x => x.GetDateTime())
+            .Should().Equal(later);
+    }
+
+    private StagedSubmission Waiting(DateTime expiresAt) => new()
+    {
+        Id = _fixture.Create<Guid>(),
+        ExpiresAt = expiresAt,
+        SubmittedUrl = new Uri($"https://{_fixture.Create<Guid>():N}.example/episode"),
+        NormalisedUrls = [],
+        Submitter = new StagedSubmissionSubmitter { Subject = _fixture.Create<string>(), Permission = "submit" }
+    };
 
     [Fact(DisplayName =
         "The submission badge data counts the queue statuses Pending, ApplyFailed, PartiallyApplied and Applying, and no finished status.")]

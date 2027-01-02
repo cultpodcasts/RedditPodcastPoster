@@ -82,7 +82,7 @@ public class DiscoveryBadgeDataRules
     }
 
     [Fact(DisplayName =
-        "Api host: submissions and identity holds are written through the badge-publishing stores, so every change republishes.")]
+        "Api host: submissions, identity holds and staged submissions are written through the badge-publishing stores, so every change republishes.")]
     public async Task ApiHostWritesPublish()
     {
         // Arrange
@@ -94,7 +94,10 @@ public class DiscoveryBadgeDataRules
         var submissions = scope.ServiceProvider.GetRequiredService<IDiscoverySubmissionsRepository>();
         var holds = scope.ServiceProvider.GetRequiredService<IDiscoveryIdentityHoldStore>();
 
+        var staged = scope.ServiceProvider.GetRequiredService<IStagedSubmissionRepository>();
+
         // Assert
+        staged.Should().BeOfType<BadgePublishingStagedSubmissionRepository>();
         submissions.Should().BeOfType<BadgePublishingDiscoverySubmissionsRepository>();
         holds.Should().BeOfType<BadgePublishingDiscoveryIdentityHoldStore>();
     }
