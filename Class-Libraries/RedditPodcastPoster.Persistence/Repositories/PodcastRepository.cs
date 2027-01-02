@@ -23,7 +23,8 @@ public class PodcastRepository(
     {
         try
         {
-            return await podcastsContainer.ReadItemAsync<Podcast>(podcastId.ToString(), new PartitionKey(podcastId.ToString()));
+            Podcast found = await podcastsContainer.ReadItemAsync<Podcast>(podcastId.ToString(), new PartitionKey(podcastId.ToString()));
+            return await ParentTransferVisibility.HiddenFromPodcasts(transferJobs, podcastId) ? null : found;
         }
         catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
@@ -71,6 +72,15 @@ public class PodcastRepository(
 
     public async Task<int> Count()
     {
+        var hidden = 0;
+        foreach (var id in await ParentTransferVisibility.HiddenFromPodcasts(transferJobs))
+        {
+            if (await StoredDocument.Read(podcastsContainer, id.ToString(), new PartitionKey(id.ToString())) != null)
+            {
+                hidden++;
+            }
+        }
+
         var iterator = podcastsContainer.GetItemQueryIterator<int>(
             new QueryDefinition("SELECT VALUE COUNT(1) FROM c"));
 
@@ -80,7 +90,7 @@ public class PodcastRepository(
             {
                 foreach (var count in await iterator.ReadNextAsync())
                 {
-                    return count;
+                    return count - hidden;
                 }
             }
             catch (Exception ex)
@@ -95,9 +105,9 @@ public class PodcastRepository(
 
     public async IAsyncEnumerable<Podcast> GetAll()
     {
-        var query = podcastsContainer
-            .GetItemLinqQueryable<Podcast>(requestOptions: new QueryRequestOptions())
-            .AsQueryable();
+        var query = Visible(
+            podcastsContainer.GetItemLinqQueryable<Podcast>(requestOptions: new QueryRequestOptions()),
+            await ParentTransferVisibility.HiddenFromPodcasts(transferJobs));
 
         var iterator = query.ToFeedIterator();
         while (iterator.HasMoreResults)
@@ -122,8 +132,9 @@ public class PodcastRepository(
 
     public async Task<Podcast?> GetBy(Expression<Func<Podcast, bool>> selector)
     {
-        var query = podcastsContainer
-            .GetItemLinqQueryable<Podcast>(requestOptions: new QueryRequestOptions())
+        var query = Visible(
+                podcastsContainer.GetItemLinqQueryable<Podcast>(requestOptions: new QueryRequestOptions()),
+                await ParentTransferVisibility.HiddenFromPodcasts(transferJobs))
             .Where(selector);
 
         var iterator = query.ToFeedIterator();
@@ -140,8 +151,9 @@ public class PodcastRepository(
 
     public async IAsyncEnumerable<Podcast> GetAllBy(Expression<Func<Podcast, bool>> selector)
     {
-        var query = podcastsContainer
-            .GetItemLinqQueryable<Podcast>(requestOptions: new QueryRequestOptions())
+        var query = Visible(
+                podcastsContainer.GetItemLinqQueryable<Podcast>(requestOptions: new QueryRequestOptions()),
+                await ParentTransferVisibility.HiddenFromPodcasts(transferJobs))
             .Where(selector);
 
         var iterator = query.ToFeedIterator();
@@ -169,8 +181,9 @@ public class PodcastRepository(
         Expression<Func<Podcast, bool>> selector,
         Expression<Func<Podcast, TProjection>> projection)
     {
-        var query = podcastsContainer
-            .GetItemLinqQueryable<Podcast>(requestOptions: new QueryRequestOptions())
+        var query = Visible(
+                podcastsContainer.GetItemLinqQueryable<Podcast>(requestOptions: new QueryRequestOptions()),
+                await ParentTransferVisibility.HiddenFromPodcasts(transferJobs))
             .Where(selector)
             .Select(projection);
 
@@ -194,4 +207,7 @@ public class PodcastRepository(
             }
         }
     }
+
+    internal static IQueryable<Podcast> Visible(IQueryable<Podcast> query, List<Guid> hidden) =>
+        hidden.Count == 0 ? query : query.Where(x => !hidden.Contains(x.Id));
 }

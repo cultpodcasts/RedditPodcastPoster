@@ -23,9 +23,10 @@ public class NewsPodcastRepository(
     {
         try
         {
-            return await newsPodcastsContainer.ReadItemAsync<NewsPodcast>(
+            NewsPodcast found = await newsPodcastsContainer.ReadItemAsync<NewsPodcast>(
                 newsPodcastId.ToString(),
                 new PartitionKey(newsPodcastId.ToString()));
+            return await ParentTransferVisibility.HiddenFromNewsPodcasts(transferJobs, newsPodcastId) ? null : found;
         }
         catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
@@ -75,32 +76,40 @@ public class NewsPodcastRepository(
         }
     }
 
-    public Task<int> Count()
+    public async Task<int> Count()
     {
+        var hidden = 0;
+        foreach (var id in await ParentTransferVisibility.HiddenFromNewsPodcasts(transferJobs))
+        {
+            if (await StoredDocument.Read(newsPodcastsContainer, id.ToString(), new PartitionKey(id.ToString())) != null)
+            {
+                hidden++;
+            }
+        }
+
         var iterator = newsPodcastsContainer.GetItemQueryIterator<int>(
             new QueryDefinition("SELECT VALUE COUNT(1) FROM c"));
 
-        return CatalogueFeed.Count(
+        return await CatalogueFeed.Count(
             iterator,
-            ex => logger.LogError(ex, "{method}: error counting news podcasts.", nameof(Count)));
+            ex => logger.LogError(ex, "{method}: error counting news podcasts.", nameof(Count))) - hidden;
     }
 
-    public IAsyncEnumerable<NewsPodcast> GetAll()
+    public async IAsyncEnumerable<NewsPodcast> GetAll()
     {
-        var query = newsPodcastsContainer
-            .GetItemLinqQueryable<NewsPodcast>(requestOptions: new QueryRequestOptions())
-            .AsQueryable();
+        var query = await Visible();
 
-        return CatalogueFeed.Read(
-            query.ToFeedIterator(),
-            ex => logger.LogError(ex, "{method}: error retrieving news podcasts.", nameof(GetAll)));
+        await foreach (var item in CatalogueFeed.Read(
+                           query.ToFeedIterator(),
+                           ex => logger.LogError(ex, "{method}: error retrieving news podcasts.", nameof(GetAll))))
+        {
+            yield return item;
+        }
     }
 
     public async Task<NewsPodcast?> GetBy(Expression<Func<NewsPodcast, bool>> selector)
     {
-        var query = newsPodcastsContainer
-            .GetItemLinqQueryable<NewsPodcast>(requestOptions: new QueryRequestOptions())
-            .Where(selector);
+        var query = (await Visible()).Where(selector);
 
         var iterator = query.ToFeedIterator();
         while (iterator.HasMoreResults)
@@ -114,28 +123,42 @@ public class NewsPodcastRepository(
         return null;
     }
 
-    public IAsyncEnumerable<NewsPodcast> GetAllBy(Expression<Func<NewsPodcast, bool>> selector)
+    public async IAsyncEnumerable<NewsPodcast> GetAllBy(Expression<Func<NewsPodcast, bool>> selector)
     {
-        var query = newsPodcastsContainer
-            .GetItemLinqQueryable<NewsPodcast>(requestOptions: new QueryRequestOptions())
-            .Where(selector);
+        var query = (await Visible()).Where(selector);
 
-        return CatalogueFeed.Read(
-            query.ToFeedIterator(),
-            ex => logger.LogError(ex, "{method}: error retrieving news podcasts with selector.", nameof(GetAllBy)));
+        await foreach (var item in CatalogueFeed.Read(
+                           query.ToFeedIterator(),
+                           ex => logger.LogError(
+                               ex, "{method}: error retrieving news podcasts with selector.", nameof(GetAllBy))))
+        {
+            yield return item;
+        }
     }
 
-    public IAsyncEnumerable<TProjection> GetAllBy<TProjection>(
+    public async IAsyncEnumerable<TProjection> GetAllBy<TProjection>(
         Expression<Func<NewsPodcast, bool>> selector,
         Expression<Func<NewsPodcast, TProjection>> projection)
     {
-        var query = newsPodcastsContainer
-            .GetItemLinqQueryable<NewsPodcast>(requestOptions: new QueryRequestOptions())
-            .Where(selector)
-            .Select(projection);
+        var query = (await Visible()).Where(selector).Select(projection);
 
-        return CatalogueFeed.Read(
-            query.ToFeedIterator(),
-            ex => logger.LogError(ex, "{method}: error retrieving projected news podcasts.", nameof(GetAllBy)));
+        await foreach (var item in CatalogueFeed.Read(
+                           query.ToFeedIterator(),
+                           ex => logger.LogError(
+                               ex, "{method}: error retrieving projected news podcasts.", nameof(GetAllBy))))
+        {
+            yield return item;
+        }
     }
+
+    private async Task<IQueryable<NewsPodcast>> Visible()
+    {
+        var hidden = await ParentTransferVisibility.HiddenFromNewsPodcasts(transferJobs);
+        return Visible(
+            newsPodcastsContainer.GetItemLinqQueryable<NewsPodcast>(requestOptions: new QueryRequestOptions()),
+            hidden);
+    }
+
+    internal static IQueryable<NewsPodcast> Visible(IQueryable<NewsPodcast> query, List<Guid> hidden) =>
+        hidden.Count == 0 ? query : query.Where(x => !hidden.Contains(x.Id));
 }

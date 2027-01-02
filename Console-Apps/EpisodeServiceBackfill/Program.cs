@@ -37,7 +37,7 @@ builder.Services
             return new BackFillEpisodeRepository(
                 containerFactory.CreateEpisodesContainer(),
                 s.GetRequiredService<ILookupRepository>(),
-                s.GetRequiredService<IPodcastRepository>(),
+                s.GetRequiredService<IAllPodcastRepository>(),
                 s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<EpisodeRepository>>());
         })
         .AddSingleton<EpisodeServiceBackfillProcessor>()
