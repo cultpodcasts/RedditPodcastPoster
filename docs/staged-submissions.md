@@ -58,6 +58,15 @@ With the flag on, a supervised submitter's Discovery picks are staged directly
 - `submitterNotes`: `submissionNote`, `confidence`, `note`, `languageCode`, `languageNote`, `nonCanonicalSubjects`,
   `suggestedSearchTerms`, `flaggedWrongSubjects` and `subjectSuggestions`. Advisory only; nothing in it is applied yet.
 
+### Discovery card data (#2333)
+
+A `source: Discovery` item's read model carries `discovery`: what the Discovery card showed (image, show and episode name
+and description, release, duration, service links, YouTube views and channel members, synthetic flag, guests, accept
+probability, subjects and match reasons, and the matching parents with `removed`, `visibleEpisodes` and `language`). It is
+read from the Discovery result when the item is read, so items already pending have it and nothing is written. An empty
+`scraped.image`, `showName` or `services` entry is filled from the same result in the answer only. It is omitted when the
+result cannot be read. Newly staged items also store `scraped.image`, `publisher` and `services` from the link's platforms.
+
 ### Curator choices (#2253)
 
 `PUT StagedSubmissions/{id}/choices` (command, `If-Match`) saves what the curator chose for the episode. It replaces the whole set; an empty body `{}` clears it. Read the item again for the new `etag` and `choices`.

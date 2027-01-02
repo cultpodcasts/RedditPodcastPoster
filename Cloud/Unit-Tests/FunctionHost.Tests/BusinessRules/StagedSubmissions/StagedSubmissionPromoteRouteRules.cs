@@ -282,6 +282,10 @@ public class StagedSubmissionPromoteRouteRules
         _mocker.GetMock<IClientPrincipalFactory>()
             .Setup(f => f.CreateAsync(It.IsAny<HttpRequestData>()))
             .ReturnsAsync(new ClientPrincipal { Claims = claims });
+        _mocker.GetMock<global::Api.Services.Discovery.IStagedDiscoveryCardReader>()
+            .Setup(x => x.Read(It.IsAny<IReadOnlyCollection<RedditPodcastPoster.Models.StagedSubmissions.StagedSubmission>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, global::Api.Dtos.StagedSubmissionDiscoveryDto>());
         return _mocker.CreateInstance<StagedSubmissionsController>();
     }
 
