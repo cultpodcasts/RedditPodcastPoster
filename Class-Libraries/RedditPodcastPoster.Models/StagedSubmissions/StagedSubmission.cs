@@ -235,6 +235,12 @@ public sealed class StagedSubmissionSubmitter
     [JsonPropertyOrder(10)]
     public required string Subject { get; set; }
 
+    /// <summary>The display name set for the caller when they submitted (#2214). <c>null</c> when none is set.</summary>
+    [JsonPropertyName("displayName")]
+    [JsonPropertyOrder(15)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DisplayName { get; set; }
+
     /// <summary>The permission the submit was made under (<c>curate</c>, <c>curate:supervised</c> or <c>submit</c>).</summary>
     [JsonPropertyName("permission")]
     [JsonPropertyOrder(20)]

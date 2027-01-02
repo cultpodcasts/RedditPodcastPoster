@@ -53,6 +53,7 @@ public class PostSubmitUrlHandler(
             ? new StagedSubmissionSubmitter
             {
                 Subject = ctx.Subject,
+                DisplayName = ctx.CuratorDisplayName(),
                 Permission = supervised
                     ? DiscoveryPermissions.CurateSupervised
                     : curator ? DiscoveryPermissions.Curate : SubmitPermission,

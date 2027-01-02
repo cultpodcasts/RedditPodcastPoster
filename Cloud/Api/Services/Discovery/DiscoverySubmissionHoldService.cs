@@ -107,6 +107,7 @@ public class DiscoverySubmissionHoldService(
                 Id = Guid.NewGuid(),
                 Status = DiscoverySubmissionStatus.Pending,
                 SubmitterSubject = submitterSubject,
+                SubmitterDisplayName = request.SubmitterDisplayName,
                 SubmittedAt = now,
                 DiscoveryResultsDocumentIds = documentIds,
                 SubmitterAcceptedResultIds = acceptedResultIds,
