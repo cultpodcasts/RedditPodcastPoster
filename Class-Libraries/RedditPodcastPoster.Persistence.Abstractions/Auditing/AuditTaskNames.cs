@@ -43,6 +43,7 @@ public static class AuditTaskNames
     public const string HydrateEpisodePodcastProjections = nameof(HydrateEpisodePodcastProjections);
     public const string IndexConsole = nameof(IndexConsole);
     public const string KVWriter = nameof(KVWriter);
+    public const string LatePublicationReplay = nameof(LatePublicationReplay);
     public const string MergeTvShows = nameof(MergeTvShows);
     public const string MigrateConfig = nameof(MigrateConfig);
     public const string MigrateLanguageIgnoredSubjects = nameof(MigrateLanguageIgnoredSubjects);
@@ -96,6 +97,7 @@ public static class AuditTaskNames
         ["HydrateEpisodePodcastProjections"] = HydrateEpisodePodcastProjections,
         ["Index"] = IndexConsole,
         ["KVWriter"] = KVWriter,
+        ["LatePublicationReplay"] = LatePublicationReplay,
         ["MergeTvShows"] = MergeTvShows,
         ["MigrateConfig"] = MigrateConfig,
         ["MigrateLanguageIgnoredSubjects"] = MigrateLanguageIgnoredSubjects,
