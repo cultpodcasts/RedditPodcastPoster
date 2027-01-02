@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RedditPodcastPoster.Models.Catalogue;
 using RedditPodcastPoster.Models.ContentKinds;
+using RedditPodcastPoster.Models.Podcasts;
 using RedditPodcastPoster.Models.StagedSubmissions;
 using RedditPodcastPoster.PodcastServices.Abstractions.Models;
 using RedditPodcastPoster.Persistence.Abstractions.Repositories;
@@ -321,6 +322,7 @@ public sealed partial class StagedSubmissionService(
             SupervisorCreates = submitOptions.StageOnly ? true : null,
             SubmitterNotes = submitOptions.StageOnly ? submitOptions.SubmitterNotes : null
         };
+        FillFromResolvedItems(submission.Scraped, categorised, planned);
         if (submitOptions.KeepAsPodcast && submission.Guess.Kind == ContentKind.Episode)
         {
             submission.Choices = new StagedSubmissionChoices { KeepAsPodcast = true };
@@ -622,6 +624,45 @@ public sealed partial class StagedSubmissionService(
         }
 
         return EpisodeUrlRouter.IsPodcastPlatformUrl(url) ? SubmitGuessOwner.Unrecognised : SubmitGuessOwner.NotLooked;
+    }
+
+    /// <summary>
+    /// The image, publisher and service links the link's platforms gave (#2333), from the same items a promote preview
+    /// reads, and the links the planned item would carry.
+    /// </summary>
+    private static void FillFromResolvedItems(
+        StagedSubmissionScrapedItem scraped, CategorisedItem categorised, SubmitResult planned)
+    {
+        var item = categorised.ResolvedNonPodcastServiceItem;
+        var youTube = categorised.ResolvedYouTubeItem;
+        var spotify = categorised.ResolvedSpotifyItem;
+        var apple = categorised.ResolvedAppleItem;
+
+        scraped.Image = item?.Image ?? youTube?.Image ?? spotify?.Image ?? apple?.Image;
+        scraped.Publisher = new[] { item?.Publisher, youTube?.Publisher, spotify?.Publisher, apple?.Publisher }
+            .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text))?.Trim();
+
+        var playable = planned.Plan?.Writes
+            .OfType<SubmitPlanSaveEpisode>()
+            .Select(write => (RedditPodcastPoster.Models.Catalogue.Playable)write.Episode)
+            .FirstOrDefault()
+            ?? planned.Plan?.Writes.OfType<SubmitPlanSavePlayable>().Select(write => write.Playable).FirstOrDefault();
+        foreach (var (key, link) in playable?.Services ?? [])
+        {
+            Add(key, link?.Url);
+        }
+
+        Add(ServiceKeys.YouTube, youTube?.Url);
+        Add(ServiceKeys.Spotify, spotify?.Url);
+        Add(ServiceKeys.Apple, apple?.Url);
+
+        void Add(string key, Uri? url)
+        {
+            if (url != null)
+            {
+                scraped.Services.TryAdd(key, url);
+            }
+        }
     }
 
     private static StagedSubmissionScrapedItem BuildScraped(SubmitResult planned, bool madeAsFilm)
