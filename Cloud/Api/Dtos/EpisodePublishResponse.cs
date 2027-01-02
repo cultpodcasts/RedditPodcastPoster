@@ -27,6 +27,18 @@ public class EpisodePublishResponse(Guid PodcastId)
     /// <summary>Value of <see cref="TweetFailureReason"/> when X returned 402 / usage-capped.</summary>
     public const string TweetFailureUsageCapped = "usage-capped";
 
+    /// <summary>
+    /// Value of <see cref="TweetFailureReason"/> when a counted post was not sent because the daily X limit is spent
+    /// (#2321). <see cref="FailedTweetContent"/> is not set.
+    /// </summary>
+    public const string TweetFailureDailyLimitSpent = "daily-limit-spent";
+
+    /// <summary>
+    /// Value of <see cref="TweetFailureReason"/> when a counted post was not sent because the daily X limit could not be
+    /// checked (#2321).
+    /// </summary>
+    public const string TweetFailureDailyLimitUnavailable = "daily-limit-unavailable";
+
     [JsonPropertyName("podcastId")]
     public Guid? PodcastId { get; init; } = PodcastId;
 
