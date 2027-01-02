@@ -19,7 +19,7 @@ public class PostProcessor(
     IEpisodeRepository episodeRepository,
     ITweeter tweeter,
     IHomepagePublisher contentPublisher,
-    ITweetPoster tweetPoster,
+    IManualTweetPoster tweetPoster,
     IBlueskyPoster blueSkyPoster,
     IBlueskyPostManager blueskyPostManager,
     IShortnerService shortnerService,
@@ -76,7 +76,7 @@ public class PostProcessor(
 
             if (!request.SkipTweet)
             {
-                await TweetEpisode(podcastEpisode, shortnerResult.Url, shortnerResult.HasShareImage);
+                await TweetEpisode(request, podcastEpisode, shortnerResult.Url, shortnerResult.HasShareImage);
             }
 
             if (!request.SkipBluesky)
@@ -135,7 +135,7 @@ public class PostProcessor(
                             logger.LogError("Unsuccessful shortening-url.");
                         }
 
-                        await TweetEpisode(mostRecent, shortnerResult.Url, shortnerResult.HasShareImage);
+                        await TweetEpisode(request, mostRecent, shortnerResult.Url, shortnerResult.HasShareImage);
                     }
                 }
 
@@ -181,9 +181,18 @@ public class PostProcessor(
         }
     }
 
-    private async Task TweetEpisode(PodcastEpisode podcastEpisode, Uri? shortUrl, bool hasShareImage = false)
+    private async Task TweetEpisode(PostRequest request, PodcastEpisode podcastEpisode, Uri? shortUrl,
+        bool hasShareImage = false)
     {
-        var result = await tweetPoster.PostTweet(podcastEpisode, shortUrl, hasShareImage);
+        var manualPost = await tweetPoster.PostTweet(podcastEpisode, shortUrl, hasShareImage, !request.UncountedTweet);
+        if (manualPost.Response is not { } result)
+        {
+            logger.LogError(manualPost.Refusal == ManualTweetRefusal.DailyLimitSpent
+                ? "Tweet not sent: today's X posting limit is spent. Use --uncounted-tweet to send it without counting it."
+                : "Tweet not sent: today's X posting limit could not be checked.");
+            return;
+        }
+
         if (result.TweetSendStatus != TweetSendStatus.Sent)
         {
             switch (result.TweetSendStatus)

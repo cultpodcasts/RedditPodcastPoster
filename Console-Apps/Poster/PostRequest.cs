@@ -17,6 +17,11 @@ public class PostRequest
     [Option('t', "skip-tweet", Required = false, HelpText = "Skip Tweet", Default = false)]
     public bool SkipTweet { get; set; }
 
+    [Option("uncounted-tweet", Required = false,
+        HelpText = "A targeted tweet (episode or podcast) does not count towards the daily X limit. By default it counts, and is refused once the limit is spent",
+        Default = false)]
+    public bool UncountedTweet { get; set; }
+
     [Option('b', "skip-bluesky", Required = false, HelpText = "Skip Tweet", Default = false)]
     public bool SkipBluesky { get; set; }
 

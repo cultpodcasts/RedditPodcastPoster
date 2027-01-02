@@ -21,7 +21,7 @@ public class EpisodePublishService(
     IPodcastEpisodeResolver podcastEpisodeResolver,
     ICataloguePlayableResolver cataloguePlayableResolver,
     ICataloguePlayableSocialPosts cataloguePlayableSocialPosts,
-    ITweetPoster tweetPoster,
+    IManualTweetPoster tweetPoster,
     IBlueskyPoster blueskyPoster,
     IShortnerService shortnerService,
     ILogger<EpisodePublishService> logger) : IEpisodePublishService
@@ -36,6 +36,13 @@ public class EpisodePublishService(
     /// </summary>
     internal const string SentNotSavedMessage =
         "Tweet was posted to X but could not be saved as tweeted; set TweetPost on the document before the next hourly run.";
+
+    /// <summary>#2321: why a counted X post was refused.</summary>
+    internal const string DailyLimitSpentMessage =
+        "Not posted to X: today's X posting limit is spent. Send it again as not counting towards the limit, or wait until tomorrow (UTC).";
+
+    internal const string DailyLimitUnavailableMessage =
+        "Not posted to X: today's X posting limit could not be checked. Try again.";
 
     public async Task<EpisodePublishResult> PublishAsync(
         EpisodePublishRequestWrapper publishRequest,
@@ -95,56 +102,8 @@ public class EpisodePublishService(
 
                 if (publishRequest.EpisodePublishRequest.Tweet)
                 {
-                    try
-                    {
-                        var result = await tweetPoster.PostTweet(podcastEpisode, shortUrl, hasShareImage);
-                        if (result.TweetSendStatus == TweetSendStatus.PaymentRequired)
-                        {
-                            logger.LogError(
-                                "X credits depleted (402 Payment Required); tweet not sent for episode-id '{EpisodeId}'.",
-                                podcastEpisode.Episode.Id);
-                        }
-
-                        // X accepted the post (Sent), already holds identical content (DuplicateForbidden: the poster
-                        // persisted it as tweeted), or accepted it but the save failed (SentNotSaved, #1205). In
-                        // every case the content is on X, so reporting Tweeted=false would invite a double post.
-                        if (result.TweetSendStatus is TweetSendStatus.Sent or TweetSendStatus.DuplicateForbidden
-                            or TweetSendStatus.SentNotSaved)
-                        {
-                            if (result.TweetSendStatus == TweetSendStatus.SentNotSaved)
-                            {
-                                // Poster already retried; recover here so catalogue kinds (no trailing episode Save)
-                                // get MarkTweeted before the next Indexer run can double-post (#1205).
-                                if (!await TryPersistTweetedState(podcastEpisode, result.TweetId))
-                                {
-                                    logger.LogError(
-                                        "Tweet for {ContentKind} id '{EpisodeId}' was posted to X but could not be saved as tweeted after publish-path recovery: '{PostTweetResponse}'.",
-                                        podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id, result);
-                                    outcome.Message = SentNotSavedMessage;
-                                }
-                            }
-
-                            outcome.Tweeted = true;
-                        }
-                        else
-                        {
-                            logger.LogError("Tweet result: '{PostTweetResponse}'.", result);
-                            outcome.FailedTweetContent = result.candidateTweet;
-                            outcome.Tweeted = false;
-                            // Curator Manual Tweet dialog shows the X console link when credits are gone (website#744).
-                            if (result.TweetSendStatus == TweetSendStatus.PaymentRequired)
-                            {
-                                outcome.TweetFailureReason = EpisodePublishResponse.TweetFailureUsageCapped;
-                            }
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        outcome.Tweeted = false;
-                        logger.LogError(e,
-                            "Failed to tweet for podcast-id: {podcastId} and episode-id {episodeId}.",
-                            podcastEpisode.Podcast.Id, podcastEpisode.Episode.Id);
-                    }
+                    await Tweet(podcastEpisode, shortUrl, hasShareImage,
+                        publishRequest.EpisodePublishRequest.CountsTowardsDailyLimit ?? true, outcome);
                 }
 
                 if (publishRequest.EpisodePublishRequest.BlueskyPost)
@@ -208,6 +167,75 @@ public class EpisodePublishService(
         {
             logger.LogError(ex, "{method}: Failed to publish episode.", nameof(PublishAsync));
             return new EpisodePublishResult(EpisodePublishStatus.Failed);
+        }
+    }
+
+    private async Task Tweet(
+        PodcastEpisode podcastEpisode,
+        Uri? shortUrl,
+        bool hasShareImage,
+        bool countsTowardsDailyLimit,
+        EpisodePublishOutcome outcome)
+    {
+        try
+        {
+            var manualPost = await tweetPoster.PostTweet(podcastEpisode, shortUrl, hasShareImage,
+                countsTowardsDailyLimit);
+            if (manualPost.Response is not { } result)
+            {
+                var spent = manualPost.Refusal == ManualTweetRefusal.DailyLimitSpent;
+                outcome.Tweeted = false;
+                outcome.TweetFailureReason = spent
+                    ? EpisodePublishResponse.TweetFailureDailyLimitSpent
+                    : EpisodePublishResponse.TweetFailureDailyLimitUnavailable;
+                outcome.Message = spent ? DailyLimitSpentMessage : DailyLimitUnavailableMessage;
+                return;
+            }
+
+            if (result.TweetSendStatus == TweetSendStatus.PaymentRequired)
+            {
+                logger.LogError(
+                    "X credits depleted (402 Payment Required); tweet not sent for episode-id '{EpisodeId}'.",
+                    podcastEpisode.Episode.Id);
+            }
+
+            // X accepted the post (Sent), already holds identical content (DuplicateForbidden: the poster persisted it
+            // as tweeted), or accepted it but the save failed (SentNotSaved, #1205). In every case the content is on X,
+            // so reporting Tweeted=false would invite a double post.
+            if (result.TweetSendStatus is TweetSendStatus.Sent or TweetSendStatus.DuplicateForbidden
+                or TweetSendStatus.SentNotSaved)
+            {
+                // Poster already retried; recover here so catalogue kinds (no trailing episode Save) get MarkTweeted
+                // before the next Indexer run can double-post (#1205).
+                if (result.TweetSendStatus == TweetSendStatus.SentNotSaved &&
+                    !await TryPersistTweetedState(podcastEpisode, result.TweetId))
+                {
+                    logger.LogError(
+                        "Tweet for {ContentKind} id '{EpisodeId}' was posted to X but could not be saved as tweeted after publish-path recovery: '{PostTweetResponse}'.",
+                        podcastEpisode.ContentKind ?? "episode", podcastEpisode.Episode.Id, result);
+                    outcome.Message = SentNotSavedMessage;
+                }
+
+                outcome.Tweeted = true;
+            }
+            else
+            {
+                logger.LogError("Tweet result: '{PostTweetResponse}'.", result);
+                outcome.FailedTweetContent = result.candidateTweet;
+                outcome.Tweeted = false;
+                // Curator Manual Tweet dialog shows the X console link when credits are gone (website#744).
+                if (result.TweetSendStatus == TweetSendStatus.PaymentRequired)
+                {
+                    outcome.TweetFailureReason = EpisodePublishResponse.TweetFailureUsageCapped;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            outcome.Tweeted = false;
+            logger.LogError(e,
+                "Failed to tweet for podcast-id: {podcastId} and episode-id {episodeId}.",
+                podcastEpisode.Podcast.Id, podcastEpisode.Episode.Id);
         }
     }
 
