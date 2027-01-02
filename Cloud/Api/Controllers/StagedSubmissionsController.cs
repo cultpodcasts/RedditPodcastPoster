@@ -462,7 +462,7 @@ public class StagedSubmissionsController(
 
         var cards = await stagedDiscoveryCardReader.Read([submission], ct);
         var response = await ctx.Ok(StagedSubmissionDto.From(submission,
-            includeSubmittedBy: SeesSubmittedBy(ctx), discovery: cards?.GetValueOrDefault(submission.Id)), ct);
+            includeSubmittedBy: SeesSubmittedBy(ctx), discovery: cards.GetValueOrDefault(submission.Id)), ct);
         if (!string.IsNullOrWhiteSpace(submission.ETag))
         {
             // Same value as the body's etag (#1817): what approve, return and commit validate as If-Match.
@@ -505,7 +505,7 @@ public class StagedSubmissionsController(
         var items = await stagedSubmissionService.List(state, subjectFilter, ct);
         var cards = await stagedDiscoveryCardReader.Read(items, ct);
         return await ctx.Ok(items.Select(i => StagedSubmissionDto.From(i, includeScrapedDescription: false,
-            includeSubmittedBy: SeesSubmittedBy(ctx), discovery: cards?.GetValueOrDefault(i.Id))).ToArray(), ct);
+            includeSubmittedBy: SeesSubmittedBy(ctx), discovery: cards.GetValueOrDefault(i.Id))).ToArray(), ct);
     }
 
     private async Task<HttpResponseData> HandlePromote(

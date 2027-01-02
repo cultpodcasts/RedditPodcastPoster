@@ -58,10 +58,23 @@ public class DiscoveryResultsRepository(
         return GetByIdsInternal(x => x.State == DiscoveryResultsDocumentState.PendingSupervisor);
     }
 
-    public IAsyncEnumerable<DiscoveryResultsDocument> GetByResultIds(IReadOnlyCollection<Guid> resultIds)
+    public async IAsyncEnumerable<DiscoveryResultsDocument> GetByResultIds(IReadOnlyCollection<Guid> resultIds)
     {
-        var ids = resultIds.ToArray();
-        return GetByIdsInternal(x => x.DiscoveryResults.Any(result => Enumerable.Contains(ids, result.Id)));
+        // Written out so the filter is a WHERE EXISTS: LINQ's Any() translates to a computed join alias.
+        var query = new QueryDefinition(
+                "SELECT * FROM c WHERE c.type = @type AND EXISTS(SELECT VALUE r FROM r IN c.discoveryResults " +
+                "WHERE ARRAY_CONTAINS(@ids, r.id))")
+            .WithParameter("@type", nameof(ModelType.Discovery))
+            .WithParameter("@ids", resultIds.Select(id => id.ToString()).ToArray());
+
+        var iterator = discoveryContainer.GetItemQueryIterator<DiscoveryResultsDocument>(query);
+        while (iterator.HasMoreResults)
+        {
+            foreach (var document in await iterator.ReadNextAsync())
+            {
+                yield return document;
+            }
+        }
     }
 
     public async Task<bool> TryTransitionState(Guid documentId, DiscoveryResultsDocumentState from,
