@@ -97,6 +97,7 @@ public class ContractWireRules
                 "StagedSubmissionCommitEdits",
                 "StagedSubmissionCommitOutcomeDto",
                 "StagedSubmissionCommitParent",
+                "StagedSubmissionBulkCommitItemDto",
                 "StagedSubmissionChoicesDto",
                 "StagedSubmissionCommitRequest",
                 "StagedSubmissionCommitUrlDto",

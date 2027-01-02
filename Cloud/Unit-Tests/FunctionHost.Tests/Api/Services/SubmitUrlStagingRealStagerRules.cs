@@ -232,6 +232,196 @@ public class SubmitUrlStagingRealStagerRules
         _store.Should().ContainSingle().Which.State.Should().Be(expected);
     }
 
+    private static readonly Uri OtherPlatform = new("https://www.youtube.com/watch?v=abcdefghijk");
+
+    private static StagedSubmissionSubmitter Agent(string subject)
+    {
+        var agent = Submitter(subject, "curate:supervised");
+        agent.Supervised = true;
+        return agent;
+    }
+
+    private Task<StageOutcome> StagePick(IReadOnlyList<Uri> urls, bool stageOnly) =>
+        _mocker.Get<IStagedSubmissionService>().StageDiscovery(
+            _fixture.CreateGuid(), urls, Agent(_fixture.CreateTitle()), new IndexingContext(),
+            new SubmitOptions(null, true, StageOnly: stageOnly));
+
+    private Uri SpotifyLink() => new($"https://open.spotify.com/episode/{_fixture.CreateYouTubeId()}");
+
+    private void AddsImmediately() =>
+        _mocker.GetMock<IUrlSubmitter>()
+            .Setup(x => x.Submit(It.IsAny<Uri>(), It.IsAny<IndexingContext>(), It.IsAny<SubmitOptions>()))
+            .ReturnsAsync(new SubmitResult(
+                SubmitResultState.None, SubmitResultState.None, PlayableId: _fixture.CreateGuid()));
+
+    [Theory(DisplayName =
+        "A curator's header submit of a URL that is not the first of a supervised Discovery pick replaces the pick, carrying its other links and notes, submitted URL first (#2339).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task header_submit_replaces_a_discovery_pick_and_carries_its_links(bool stageOnly)
+    {
+        // Arrange
+        var url = SpotifyLink();
+        await StagePick([OtherPlatform, url], stageOnly);
+        var pick = _store.Single();
+        pick.Source.Should().Be(StagedSubmissionSource.Discovery);
+        pick.SupervisorCreates.Should().Be(stageOnly ? true : null);
+        pick.SubmitterNotes = new StagedSubmitterNotes { SubmissionNote = _fixture.CreateTitle() };
+
+        // Act
+        var result = await Submit(url, Submitter(_fixture.CreateTitle(), "curate"));
+
+        // Assert
+        var theirs = _store.Should().HaveCount(2).And.Subject.Last();
+        result.Staged!.StagedSubmissionId.Should().Be(theirs.Id);
+        theirs.NormalisedUrls.Should().Equal(pick.NormalisedUrls.Reverse());
+        theirs.SubmitterNotes.Should().BeSameAs(pick.SubmitterNotes);
+        theirs.SupervisorCreates.Should().BeNull();
+        pick.State.Should().Be(StagedSubmissionState.Discarded);
+    }
+
+    [Theory(DisplayName =
+        "A curator's submit that adds the link, without the header or with a header submit that runs immediately, closes a supervised Discovery pick (#2339).")]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task an_adding_submit_closes_a_discovery_pick(bool header, bool stageOnly)
+    {
+        // Arrange
+        var url = SpotifyLink();
+        await StagePick([OtherPlatform, url], stageOnly);
+        AddsImmediately();
+        var curator = _fixture.CreateTitle();
+
+        // Act
+        await _mocker.CreateInstance<SubmitUrlService>().SubmitAsync(
+            new SubmitUrlRequest
+            {
+                Url = url,
+                StageRequested = header,
+                StagingSubmitter = header ? Submitter(curator, "curate") : null,
+                SupersedingCurator = curator
+            },
+            CancellationToken.None);
+
+        // Assert
+        _store.Should().ContainSingle().Which.State.Should().Be(StagedSubmissionState.Discarded);
+    }
+
+    [Fact(DisplayName =
+        "A curator's own waiting item is closed when their submit without the header adds the link (#2339).")]
+    public async Task direct_submit_closes_the_curators_own_item()
+    {
+        // Arrange
+        var url = SpotifyLink();
+        var curator = _fixture.CreateTitle();
+        await Submit(url, Submitter(curator, "curate"));
+        AddsImmediately();
+
+        // Act
+        await _mocker.CreateInstance<SubmitUrlService>().SubmitAsync(
+            new SubmitUrlRequest { Url = url, SupersedingCurator = curator }, CancellationToken.None);
+
+        // Assert
+        _store.Should().ContainSingle().Which.State.Should().Be(StagedSubmissionState.Discarded);
+    }
+
+    [Fact(DisplayName = "When saving the curator's new item fails, the waiting item stays waiting (#2339).")]
+    public async Task failed_save_leaves_the_waiting_item()
+    {
+        // Arrange
+        var url = SpotifyLink();
+        await Submit(url, Agent(_fixture.CreateTitle()));
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.Save(It.IsAny<StagedSubmission>()))
+            .ThrowsAsync(new InvalidOperationException(_fixture.CreateTitle()));
+
+        // Act
+        var result = await Submit(url, Submitter(_fixture.CreateTitle(), "curate"));
+
+        // Assert
+        result.Status.Should().NotBe(SubmitUrlStatus.Staged);
+        _store.Should().ContainSingle().Which.State.Should().Be(StagedSubmissionState.Staged);
+    }
+
+    [Theory(DisplayName = "When closing the waiting item fails, the curator's submit still stands (#2339).")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task failed_close_does_not_undo_the_submit(bool header)
+    {
+        // Arrange
+        var url = SpotifyLink();
+        await Submit(url, Agent(_fixture.CreateTitle()));
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.TryReplace(It.IsAny<StagedSubmission>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException(_fixture.CreateTitle()));
+        if (!header)
+        {
+            AddsImmediately();
+        }
+
+        var curator = _fixture.CreateTitle();
+
+        // Act
+        var result = await _mocker.CreateInstance<SubmitUrlService>().SubmitAsync(
+            new SubmitUrlRequest
+            {
+                Url = url,
+                StageRequested = header,
+                StagingSubmitter = header ? Submitter(curator, "curate") : null,
+                SupersedingCurator = curator
+            },
+            CancellationToken.None);
+
+        // Assert
+        result.Status.Should().Be(header ? SubmitUrlStatus.Staged : SubmitUrlStatus.Ok);
+    }
+
+    [Fact(DisplayName =
+        "A waiting item that changed while being closed is read again and closed (#2339).")]
+    public async Task changed_item_is_read_again_and_closed()
+    {
+        // Arrange
+        var url = SpotifyLink();
+        await Submit(url, Agent(_fixture.CreateTitle()));
+        var waiting = _store.Single();
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .Setup(x => x.GetById(waiting.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                waiting.State = StagedSubmissionState.Staged;
+                return waiting;
+            });
+        _mocker.GetMock<IStagedSubmissionRepository>()
+            .SetupSequence(x => x.TryReplace(waiting, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string?)null)
+            .ReturnsAsync(_fixture.CreateTitle());
+
+        // Act
+        await Submit(url, Submitter(_fixture.CreateTitle(), "curate"));
+
+        // Assert
+        waiting.State.Should().Be(StagedSubmissionState.Discarded);
+        _mocker.GetMock<IStagedSubmissionRepository>().Verify(
+            x => x.TryReplace(waiting, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact(DisplayName = "An agent's Discovery pick never closes a waiting item (#2339).")]
+    public async Task agent_pick_never_supersedes()
+    {
+        // Arrange
+        var url = SpotifyLink();
+        await Submit(url, Submitter(_fixture.CreateTitle(), "submit"));
+
+        // Act
+        var outcome = await StagePick([url], stageOnly: true);
+
+        // Assert
+        outcome.Kind.Should().Be(StageOutcomeKind.StagedByOther);
+        _store.Should().ContainSingle().Which.State.Should().Be(StagedSubmissionState.Staged);
+    }
+
     private static async IAsyncEnumerable<T> AsyncItems<T>(params T[] items)
     {
         foreach (var item in items)
