@@ -20,7 +20,7 @@ public sealed class BackFillEpisodeRepository : EpisodeRepository, IBackfillEpis
     public BackFillEpisodeRepository(
         Container container,
         ILookupRepository lookupRepository,
-        IPodcastRepository podcastRepository,
+        IAllPodcastRepository podcastRepository,
         ILogger<EpisodeRepository> logger)
         : base(container, lookupRepository, podcastRepository, logger)
     {

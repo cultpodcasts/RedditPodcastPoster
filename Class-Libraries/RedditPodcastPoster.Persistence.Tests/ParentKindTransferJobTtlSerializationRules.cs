@@ -41,6 +41,30 @@ public class ParentKindTransferJobTtlSerializationRules
     }
 
     [Fact(DisplayName =
+        "A job's copy-verified time survives serialisation under \"copyVerifiedUtc\", and an unverified job writes " +
+        "no such property, because reads choose the container by it (ADR 0008).")]
+    public void job_copy_verified_time_round_trips()
+    {
+        // Arrange
+        var verified = new ParentKindTransferJob
+        {
+            PodcastId = _fixture.CreateGuid(),
+            CopyVerifiedUtc = DateTime.UtcNow
+        };
+        var unverified = new ParentKindTransferJob { PodcastId = _fixture.CreateGuid() };
+
+        // Act
+        var json = JsonSerializer.SerializeToNode(verified, _options)!.AsObject();
+        var read = json.Deserialize<ParentKindTransferJob>(_options)!;
+        var unverifiedJson = JsonSerializer.SerializeToNode(unverified, _options)!.AsObject();
+
+        // Assert
+        json.ContainsKey("copyVerifiedUtc").Should().BeTrue();
+        read.CopyVerifiedUtc.Should().Be(verified.CopyVerifiedUtc);
+        unverifiedJson.ContainsKey("copyVerifiedUtc").Should().BeFalse();
+    }
+
+    [Fact(DisplayName =
         "A job document written before the ttl existed (no \"ttl\" in the JSON) deserialises, keeps its file key, " +
         "and gains the default ttl in memory, so re-saving it makes it expire like any new job.")]
     public void legacy_job_without_ttl_deserialises_with_default()

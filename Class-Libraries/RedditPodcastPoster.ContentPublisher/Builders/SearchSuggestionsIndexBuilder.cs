@@ -18,7 +18,7 @@ namespace RedditPodcastPoster.ContentPublisher.Builders;
 /// </summary>
 public class SearchSuggestionsIndexBuilder(
     ISubjectRepository subjectRepository,
-    IPodcastRepository podcastRepository,
+    IAllPodcastRepository podcastRepository,
     ITvShowRepository tvShowRepository,
     INewsOrganisationRepository newsOrganisationRepository,
     IFilmRepository filmRepository,
@@ -47,7 +47,7 @@ public class SearchSuggestionsIndexBuilder(
     /// A podcast whose episodes all moved to a film, TV show or news organisation (or are all hidden) has an empty
     /// page, so it is not suggested. The podcast record itself is left as it is.
     /// </summary>
-    private async Task<List<Podcast>> WithVisibleEpisodes(List<Podcast> podcasts, CancellationToken cancellationToken)
+    private async Task<List<PodcastBase>> WithVisibleEpisodes(List<PodcastBase> podcasts, CancellationToken cancellationToken)
     {
         var visible = new HashSet<Guid>();
         await foreach (var episode in episodeRepository
@@ -89,7 +89,7 @@ public class SearchSuggestionsIndexBuilder(
     /// </summary>
     public static SearchSuggestionsCorpus Build(
         IEnumerable<Subject> subjects,
-        IEnumerable<Podcast> podcasts,
+        IEnumerable<PodcastBase> podcasts,
         IEnumerable<TvShow> tvShows,
         IEnumerable<NewsOrganisation> newsOrganisations,
         IEnumerable<Film> films,
