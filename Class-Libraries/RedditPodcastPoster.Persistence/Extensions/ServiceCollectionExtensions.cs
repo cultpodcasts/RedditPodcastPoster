@@ -238,6 +238,9 @@ public static class ServiceCollectionExtensions
                     new DiscoveryIdentityHoldStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateDiscoveryIdentityHoldsContainer(),
                         s.GetRequiredService<Microsoft.Extensions.Logging.ILogger<DiscoveryIdentityHoldStore>>()))
+                .AddSingleton<ILateUploadHoldStore>(s =>
+                    new LateUploadHoldStore(
+                        s.GetRequiredService<ICosmosDbContainerFactory>().CreateLateUploadHoldsContainer()))
                 .AddSingleton<IFilmSearchPushWatermarkStore>(s =>
                     new FilmSearchPushWatermarkStore(
                         s.GetRequiredService<ICosmosDbContainerFactory>().CreateLookUpsContainer()))

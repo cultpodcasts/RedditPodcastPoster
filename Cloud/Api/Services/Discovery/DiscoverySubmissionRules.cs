@@ -10,20 +10,24 @@ public static class DiscoverySubmissionRules
     /// Admin may review anything. A supervisor may review a submission when it has no supervisor mapping,
     /// or the mapping names them. Nobody reviews their own submission (except an admin).
     /// </summary>
-    public static bool CanReview(SupervisionCaller caller, DiscoverySubmission submission)
+    public static bool CanReview(SupervisionCaller caller, DiscoverySubmission submission) =>
+        CanReview(caller, submission.SubmitterSubject, submission.SupervisorSubjects);
+
+    /// <summary>The same rule for any choice held for a supervisor.</summary>
+    public static bool CanReview(SupervisionCaller caller, string submitterSubject, string[]? supervisorSubjects)
     {
         if (caller.IsAdmin)
         {
             return true;
         }
 
-        if (!caller.IsSupervisor || caller.Subject == submission.SubmitterSubject)
+        if (!caller.IsSupervisor || caller.Subject == submitterSubject)
         {
             return false;
         }
 
-        return submission.SupervisorSubjects is not { Length: > 0 } ||
-               submission.SupervisorSubjects.Contains(caller.Subject, StringComparer.Ordinal);
+        return supervisorSubjects is not { Length: > 0 } ||
+               supervisorSubjects.Contains(caller.Subject, StringComparer.Ordinal);
     }
 
     public static bool CanView(SupervisionCaller caller, DiscoverySubmission submission) =>

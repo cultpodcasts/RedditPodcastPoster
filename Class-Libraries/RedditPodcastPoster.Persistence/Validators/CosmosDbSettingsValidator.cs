@@ -176,6 +176,12 @@ public class CosmosDbSettingsValidator : IValidateOptions<CosmosDbSettings>
                 $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.ParentMergeBackupsContainer)} must not be blank when set (config key: cosmosdb__ParentMergeBackupsContainer; omit it to use '{CosmosDbSettings.DefaultParentMergeBackupsContainer}').");
         }
 
+        if (string.IsNullOrWhiteSpace(options.LateUploadHoldsContainer))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{nameof(CosmosDbSettings)}.{nameof(CosmosDbSettings.LateUploadHoldsContainer)} must not be blank when set (config key: cosmosdb__LateUploadHoldsContainer; omit it to use '{CosmosDbSettings.DefaultLateUploadHoldsContainer}').");
+        }
+
         if (string.IsNullOrWhiteSpace(options.DiscoveryIdentityHoldsContainer))
         {
             return ValidateOptionsResult.Fail(

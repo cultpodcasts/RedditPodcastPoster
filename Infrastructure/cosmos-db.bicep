@@ -415,6 +415,25 @@ resource discoveryIdentityHoldsContainer 'Microsoft.DocumentDB/databaseAccounts/
   }
 }
 
+// Late uploads held for a person (#2308): one doc per held upload (id = the id it takes if added). Opt-in TTL
+// (defaultTtl -1): undecided holds and "do not add" decisions carry no `ttl`; other decisions expire after 30 days.
+// Durable, so it is in CosmosDbDownloader backups. Serverless account: no standing RU cost.
+resource lateUploadHoldsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {
+  parent: database
+  name: 'LateUploadHolds'
+  properties: {
+    resource: {
+      id: 'LateUploadHolds'
+      partitionKey: {
+        paths: ['/id']
+        kind: 'Hash'
+      }
+      defaultTtl: -1
+    }
+    options: {}
+  }
+}
+
 // Ephemeral backlog-index preview hand-off (#1656): header + episode chunks per podcast, each carrying
 // a 10-minute Cosmos `ttl` (600 s). Dedicated container so ephemeral operational state stays out of LookUps.
 resource indexPreviewHandoffsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2023-04-15' = {

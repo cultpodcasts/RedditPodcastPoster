@@ -30,7 +30,8 @@ public static class CosmosContainerBackupCatalogue
             ["TitleCasingRulesContainer"] = DownloadContainerSelection.TitleCasingName,
             ["PushSubscriptionsContainer"] = DownloadContainerSelection.PushSubscriptionsName,
             ["StagedSubmissionsContainer"] = DownloadContainerSelection.StagedSubmissionsName,
-            ["ParentMergeBackupsContainer"] = DownloadContainerSelection.ParentMergeBackupsName
+            ["ParentMergeBackupsContainer"] = DownloadContainerSelection.ParentMergeBackupsName,
+            ["LateUploadHoldsContainer"] = DownloadContainerSelection.LateUploadHoldsName
         };
 
     /// <summary>CosmosDbSettings property name to why the container is deliberately not backed up.</summary>

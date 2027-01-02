@@ -372,6 +372,7 @@ var cosmosdb= {
     cosmosdb__ParentMergeJobsContainer: 'ParentMergeJobs'
     cosmosdb__ParentMergeBackupsContainer: 'ParentMergeBackups'
     cosmosdb__DiscoveryIdentityHoldsContainer: 'DiscoveryIdentityHolds'
+    cosmosdb__LateUploadHoldsContainer: 'LateUploadHolds'
     cosmosdb__StagedSubmissionsContainer: 'StagedSubmissions'
     cosmosdb__StagedSubmissionClaimsContainer: 'StagedSubmissionClaims'
     cosmosdb__UseGateway: 'false'

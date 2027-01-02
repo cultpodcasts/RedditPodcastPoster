@@ -60,6 +60,18 @@ public class NotificationPublisher(
         await Send(JsonSerializer.Serialize(payload, JsonSerializerOptions));
     }
 
+    public async Task SendLateUploadsHeldNotification(LateUploadsHeldNotification notification)
+    {
+        var payload = LateUploadPayloadBuilder.Build(notification, DateTimeOffset.UtcNow);
+        await Send(JsonSerializer.Serialize(payload, JsonSerializerOptions));
+    }
+
+    public async Task SendLateUploadApprovalNotification(LateUploadApprovalNotification notification)
+    {
+        var payload = LateUploadPayloadBuilder.Build(notification, DateTimeOffset.UtcNow);
+        await Send(JsonSerializer.Serialize(payload, JsonSerializerOptions));
+    }
+
     private async Task Send(string payloadJson)
     {
         var pushSubscriptions = await pushSubscriptionRepository.GetAll().ToListAsync();
