@@ -31,8 +31,8 @@ public class SearchSuggestionsIndexBuilderRules
     {
         _mocker.Setup<ISubjectRepository, IAsyncEnumerable<Subject>>(r => r.GetAll())
             .Returns(() => _subjects.ToAsyncEnumerable());
-        _mocker.Setup<IPodcastRepository, IAsyncEnumerable<Podcast>>(r => r.GetAll())
-            .Returns(() => _podcasts.ToAsyncEnumerable());
+        _mocker.Setup<IAllPodcastRepository, IAsyncEnumerable<PodcastBase>>(r => r.GetAll())
+            .Returns(() => _podcasts.Cast<PodcastBase>().ToAsyncEnumerable());
         _mocker.Setup<ITvShowRepository, IAsyncEnumerable<TvShow>>(r => r.GetAll())
             .Returns(() => _tvShows.ToAsyncEnumerable());
         _mocker.Setup<INewsOrganisationRepository, IAsyncEnumerable<NewsOrganisation>>(r => r.GetAll())

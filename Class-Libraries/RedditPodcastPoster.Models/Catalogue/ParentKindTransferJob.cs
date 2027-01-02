@@ -88,6 +88,15 @@ public sealed class ParentKindTransferJob : CosmosSelector, IFileKeyed
     [JsonPropertyOrder(19)]
     public int? TimeToLiveSeconds { get; set; } = DefaultTimeToLiveSeconds;
 
+    /// <summary>
+    /// When a move to NewsPodcast read its copy back and compared it (ADR 0008). Until then the source row is the one
+    /// every read returns, after it the destination row.
+    /// </summary>
+    [JsonPropertyName("copyVerifiedUtc")]
+    [JsonPropertyOrder(20)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? CopyVerifiedUtc { get; set; }
+
     [JsonPropertyName("fileKey")]
     [JsonPropertyOrder(1000)]
     public string FileKey => nameof(ParentKindTransferJob);
