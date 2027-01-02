@@ -146,6 +146,25 @@ public class StagedSubmissionPromoteRouteRules
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact(DisplayName = "a promoted link records the curator's display name (#2214)")]
+    public async Task promote_records_the_display_name()
+    {
+        // Arrange
+        var name = _fixture.Create<string>();
+        var sut = Sut(enabled: true, ["curate"], _fixture.Create<string>(), name);
+
+        // Act
+        await Promote(sut, _url.ToString());
+
+        // Assert
+        _mocker.GetMock<IStagedSubmissionService>().Verify(x => x.StagePromoted(
+            _url,
+            It.Is<StagedSubmissionSubmitter>(s => s.DisplayName == name),
+            It.IsAny<IndexingContext>(),
+            It.IsAny<SubmitOptions>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact(DisplayName =
         "a supervised curator's promote only ever stages the link for a supervisor: it is recorded as supervised, which bars any direct commit, and promote commits nothing")]
     public async Task supervised_curator_promote_only_stages_for_a_supervisor()
@@ -241,7 +260,7 @@ public class StagedSubmissionPromoteRouteRules
         VerifyNothingStaged();
     }
 
-    private StagedSubmissionsController Sut(bool enabled, string[] scopes, string? subject)
+    private StagedSubmissionsController Sut(bool enabled, string[] scopes, string? subject, string? displayName = null)
     {
         _mocker.Use<Microsoft.Extensions.Logging.ILogger<StagedSubmissionsController>>(
             NullLogger<StagedSubmissionsController>.Instance);
@@ -252,6 +271,12 @@ public class StagedSubmissionPromoteRouteRules
         if (subject is not null)
         {
             claims.Add(new ClientPrincipalClaim { Type = ClaimTypes.NameIdentifier, Value = subject });
+        }
+
+        if (displayName is not null)
+        {
+            claims.Add(new ClientPrincipalClaim
+                { Type = global::Api.Services.Discovery.DiscoveryPermissions.DisplayNameClaim, Value = displayName });
         }
 
         _mocker.GetMock<IClientPrincipalFactory>()

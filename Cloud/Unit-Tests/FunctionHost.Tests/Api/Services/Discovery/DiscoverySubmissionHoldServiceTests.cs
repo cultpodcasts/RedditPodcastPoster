@@ -206,6 +206,25 @@ public class DiscoverySubmissionHoldServiceTests
             SearchSince = _fixture.Create<string>()
         };
 
+    [Fact(DisplayName =
+        "When a supervised curator's submit is held, the saved submission keeps their display name, because the supervisor is shown who sent it and the submitter's token is gone by then.")]
+    public async Task held_submission_keeps_submitter_display_name()
+    {
+        // Arrange
+        var report = CreateReport(1);
+        _documents = [report];
+        var displayName = _fixture.Create<string>();
+        var request = Request([report.Id]);
+        request.SubmitterDisplayName = displayName;
+        var sut = _mocker.CreateInstance<DiscoverySubmissionHoldService>();
+
+        // Act
+        await sut.HoldAsync(request, _fixture.Create<string>(), [], CancellationToken.None);
+
+        // Assert
+        _saved.Should().ContainSingle().Which.SubmitterDisplayName.Should().Be(displayName);
+    }
+
     private static DiscoverySubmitRequest Request(Guid[] documentIds, params Guid[] accepted) =>
         new() { DiscoveryResultsDocumentIds = documentIds, ResultIds = accepted };
 }

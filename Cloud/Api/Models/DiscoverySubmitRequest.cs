@@ -40,6 +40,9 @@ public class DiscoverySubmitRequest
     /// </summary>
     public StagedSubmissionSubmitter? StagingSubmitter { get; set; }
 
+    /// <summary>The caller's display name for the held submission (#2214). Set by the host, never by the client.</summary>
+    public string? SubmitterDisplayName { get; set; }
+
     public string? SubmissionNote { get; set; }
 
     public IReadOnlyList<DiscoverySubmitterItemRequest?>? SubmitterItems { get; set; }

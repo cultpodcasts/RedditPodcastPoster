@@ -22,4 +22,10 @@ public static class DiscoveryPermissions
     /// Captured onto the held submission; when present, only those supervisors (or an admin) may review it.
     /// </summary>
     public const string SupervisorsClaim = "https://api.cultpodcasts.com/supervisors";
+
+    /// <summary>
+    /// Optional Auth0 custom claim holding the display name Jon set for a curator (#2214). Never the account's name or
+    /// email.
+    /// </summary>
+    public const string DisplayNameClaim = "https://api.cultpodcasts.com/display_name";
 }

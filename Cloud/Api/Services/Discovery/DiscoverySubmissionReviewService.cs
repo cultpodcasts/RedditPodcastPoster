@@ -325,6 +325,7 @@ public class DiscoverySubmissionReviewService(
     private static StagedSubmissionSubmitter StagingSubmitterFor(DiscoverySubmission submission) => new()
     {
         Subject = submission.SubmitterSubject,
+        DisplayName = submission.SubmitterDisplayName,
         Permission = "curate:supervised",
         Supervised = true,
         SupervisorSubjects = submission.SupervisorSubjects

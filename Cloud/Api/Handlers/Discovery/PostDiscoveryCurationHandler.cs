@@ -60,7 +60,12 @@ public class PostDiscoveryCurationHandler(
         // With submitStaging on, the staged documents are attributed to the curating caller (S9, #1686).
         model.StagingSubmitter = string.IsNullOrWhiteSpace(ctx.Subject)
             ? null
-            : new StagedSubmissionSubmitter { Subject = ctx.Subject, Permission = DiscoveryPermissions.Curate };
+            : new StagedSubmissionSubmitter
+            {
+                Subject = ctx.Subject,
+                DisplayName = ctx.CuratorDisplayName(),
+                Permission = DiscoveryPermissions.Curate
+            };
 
         return await Answer(ctx, await discoveryCurationSubmitService.SubmitAsync(model, c), c);
     }
@@ -80,6 +85,7 @@ public class PostDiscoveryCurationHandler(
         model.StagingSubmitter = new StagedSubmissionSubmitter
         {
             Subject = ctx.Subject,
+            DisplayName = ctx.CuratorDisplayName(),
             Permission = DiscoveryPermissions.CurateSupervised,
             Supervised = true,
             SupervisorSubjects = supervisors.Count > 0 ? supervisors.ToArray() : null
@@ -138,6 +144,7 @@ public class PostDiscoveryCurationHandler(
             return await ctx.BadRequest(new DiscoveryErrorResponse { Message = "Missing subject." }, c);
         }
 
+        model.SubmitterDisplayName = ctx.CuratorDisplayName();
         var held = await discoverySubmissionHoldService.HoldAsync(model, ctx.Subject,
             ctx.ClaimValues(DiscoveryPermissions.SupervisorsClaim), c);
         return held.Status switch

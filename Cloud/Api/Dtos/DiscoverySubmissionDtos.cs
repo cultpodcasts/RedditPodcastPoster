@@ -35,6 +35,12 @@ public class DiscoverySubmissionSummaryDto
     [JsonPropertyOrder(30)]
     public required string SubmitterSubject { get; set; }
 
+    /// <summary>The submitter's display name (#2214). Absent when none is set: show the id.</summary>
+    [JsonPropertyName("submitterDisplayName")]
+    [JsonPropertyOrder(35)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SubmitterDisplayName { get; set; }
+
     [JsonPropertyName("submittedAt")]
     [JsonPropertyOrder(40)]
     public required DateTime SubmittedAt { get; set; }
@@ -122,6 +128,12 @@ public class DiscoverySubmissionDetailResponse
     [JsonPropertyName("submitterSubject")]
     [JsonPropertyOrder(50)]
     public required string SubmitterSubject { get; set; }
+
+    /// <summary>The submitter's display name (#2214). Absent when none is set: show the id.</summary>
+    [JsonPropertyName("submitterDisplayName")]
+    [JsonPropertyOrder(55)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SubmitterDisplayName { get; set; }
 
     [JsonPropertyName("submittedAt")]
     [JsonPropertyOrder(60)]

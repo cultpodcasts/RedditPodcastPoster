@@ -25,6 +25,12 @@ public sealed class DiscoverySubmission : CosmosSelector
     [JsonPropertyOrder(20)]
     public required string SubmitterSubject { get; set; }
 
+    /// <summary>The display name set for the submitter when they submitted (#2214). <c>null</c> when none is set.</summary>
+    [JsonPropertyName("submitterDisplayName")]
+    [JsonPropertyOrder(25)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SubmitterDisplayName { get; set; }
+
     [JsonPropertyName("submittedAt")]
     [JsonPropertyOrder(30)]
     public DateTime SubmittedAt { get; set; }

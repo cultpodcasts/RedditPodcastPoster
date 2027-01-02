@@ -575,6 +575,7 @@ public class StagedSubmissionsController(
         var submitter = new StagedSubmissionSubmitter
         {
             Subject = ctx.Subject!,
+            DisplayName = ctx.CuratorDisplayName(),
             Permission = supervised ? SupervisedCuratorScope : CuratorScope,
             Supervised = supervised
         };

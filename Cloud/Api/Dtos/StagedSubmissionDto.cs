@@ -126,6 +126,7 @@ public sealed class StagedSubmissionDto
             ? new StagedSubmissionSubmittedByDto
             {
                 Subject = submission.Submitter.Subject,
+                DisplayName = submission.Submitter.DisplayName,
                 Permission = submission.Submitter.Permission
             }
             : null,
@@ -254,13 +255,21 @@ public sealed class StagedSubmissionReturnDto
     public required string Reason { get; init; }
 }
 
-/// <summary>The submitter of a staged item as a curator or supervisor sees it (#1867): subject and permission only.</summary>
+/// <summary>
+/// The submitter of a staged item as a curator or supervisor sees it (#1867): subject, permission and the display name
+/// set for them (#2214). Never the account's name or email.
+/// </summary>
 [ExportContract]
 public sealed class StagedSubmissionSubmittedByDto
 {
     /// <summary>Opaque Auth0 subject of the submitter (a stable identifier, not a name or email).</summary>
     [JsonPropertyName("subject")]
     public required string Subject { get; init; }
+
+    /// <summary>The submitter's display name (#2214). Absent when none is set: show the id.</summary>
+    [JsonPropertyName("displayName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DisplayName { get; init; }
 
     /// <summary>The permission the submit was made under: <c>curate</c>, <c>curate:supervised</c> or <c>submit</c>.</summary>
     [JsonPropertyName("permission")]

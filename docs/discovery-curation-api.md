@@ -466,6 +466,7 @@ Supervised curator: their own submissions (any status), newest first.
   "pendingCount": 2,               // badge count (supervisor: queue length incl. failures; submitter: own Pending)
   "submissions": [{
     "id": "guid", "status": "Pending", "submitterSubject": "auth0|…", "submittedAt": "…Z",
+    "submitterDisplayName": "…",   // absent when no display name is set for the submitter (#2214)
     "discoveryResultsDocumentIds": ["guid"], "submitterAcceptedCount": 3,
     "supervisorSubject": null, "appliedAt": null, "reportComment": null,
     "itemCommentCount": 0, "applyError": null,
@@ -483,6 +484,7 @@ Query. Submitter or an allowed supervisor; otherwise 403; unknown id 404.
 {
   "id": "guid", "status": "Pending", "etag": "\"…\"", "canReview": true,
   "submitterSubject": "auth0|…", "submittedAt": "…Z",
+  "submitterDisplayName": "…",      // absent when no display name is set (#2214)
   "submitterAcceptedResultIds": ["guid"],
   "supervisorAcceptedResultIds": null, "addedBySupervisorResultIds": null, "removedBySupervisorResultIds": null,
   "reportComment": null,
