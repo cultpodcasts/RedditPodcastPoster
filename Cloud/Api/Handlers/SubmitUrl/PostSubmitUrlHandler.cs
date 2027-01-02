@@ -40,6 +40,8 @@ public class PostSubmitUrlHandler(
 
         // #1416: only a curator resolves a service-link conflict; the flag never comes from the body.
         submitUrlModel.CanResolveServiceLinkConflict = curator;
+        // #2339: a full curator's own submit wins over an item already waiting for the link.
+        submitUrlModel.SupersedingCurator = curator && !string.IsNullOrWhiteSpace(ctx.Subject) ? ctx.Subject : null;
         // #1864: with staging on, only a curator may skip it. Anyone else is staged whatever the X-Submit-Staging header
         // says (absent, 0 or 1); a curator keeps the header opt-in. With the flag off nothing changes for them.
         if (submitStaging.Value is { Enabled: true } && !curator)

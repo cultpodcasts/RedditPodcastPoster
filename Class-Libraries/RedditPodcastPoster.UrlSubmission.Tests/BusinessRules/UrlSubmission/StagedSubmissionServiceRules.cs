@@ -529,7 +529,7 @@ public class StagedSubmissionServiceRules
         var sut = Sut();
 
         // Act
-        var outcome = await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+        var outcome = await sut.Stage(Url, PublicSubmitter(), new IndexingContext(), new SubmitOptions(null, true));
 
         // Assert
         outcome.Kind.Should().Be(StageOutcomeKind.StagedByOther);
@@ -1353,7 +1353,7 @@ public class StagedSubmissionServiceRules
         // Act
         var same = await sut.Stage(Url, new StagedSubmissionSubmitter { Subject = subject, Permission = "submit" },
             new IndexingContext(), new SubmitOptions(null, true));
-        var other = await sut.Stage(Url, Submitter(), new IndexingContext(), new SubmitOptions(null, true));
+        var other = await sut.Stage(Url, PublicSubmitter(), new IndexingContext(), new SubmitOptions(null, true));
 
         // Assert
         same.Kind.Should().Be(StageOutcomeKind.AlreadyStaged);
@@ -1434,6 +1434,12 @@ public class StagedSubmissionServiceRules
         SubmitResultState.None,
         SubmitResultState.None,
         Plan: SubmitPlan.Of(new SubmitPlanSaveEpisode(_fixture.Build<Episode>().With(x => x.Title, title).Create())));
+
+    private StagedSubmissionSubmitter PublicSubmitter() => new()
+    {
+        Subject = _fixture.Create<string>(),
+        Permission = "submit"
+    };
 
     private StagedSubmissionSubmitter Submitter() => new()
     {

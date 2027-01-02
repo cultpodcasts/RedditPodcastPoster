@@ -240,19 +240,13 @@ public class StagedSubmissionsController(
                 }
 
                 var items = await stagedSubmissionBulkCommitter.CommitHighConfidence(
-                    ctx.Subject, CuratorIndexingContext.Create(indexerOptions.Value), c);
+                    ctx.Subject, IsSupervisor(ctx), IsAdmin(ctx), CuratorIndexingContext.Create(indexerOptions.Value), c);
                 logger.LogInformation(
                     "Bulk staged commit: {Committed} committed, {Refused} attempted but not committed, {Skipped} left staged.",
                     items.Count(x => x.Succeeded), items.Count(x => x.Attempted && !x.Succeeded),
                     items.Count(x => !x.Attempted));
-                return await ctx.Json(HttpStatusCode.OK, items.Select(x => new
-                {
-                    StagedSubmissionId = x.StagedSubmissionId,
-                    Outcome = x.Outcome?.Outcome.ToString(),
-                    Committed = x.Succeeded,
-                    Skipped = !x.Attempted,
-                    Reason = x.SkippedReason ?? x.Outcome?.Message
-                }).ToArray(), c);
+                return await ctx.Json(HttpStatusCode.OK,
+                    items.Select(StagedSubmissionBulkCommitItemDto.From).ToArray(), c);
             },
             Unauthorised,
             ct);

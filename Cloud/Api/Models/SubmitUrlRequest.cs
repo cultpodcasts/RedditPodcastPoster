@@ -64,6 +64,12 @@ public class SubmitUrlRequest
     public StagedSubmissionSubmitter? StagingSubmitter { get; set; }
 
     /// <summary>
+    /// Set by <c>PostSubmitUrlHandler</c> to a full curator's subject; never mapped from the request body. When their
+    /// submit adds the link without staging, items waiting for it are closed (#2339).
+    /// </summary>
+    public string? SupersedingCurator { get; set; }
+
+    /// <summary>
     /// Isolated <c>required Uri</c> only means the JSON property was present.
     /// Submit needs a non-blank absolute http(s) URL.
     /// </summary>

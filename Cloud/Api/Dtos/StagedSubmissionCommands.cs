@@ -1,3 +1,4 @@
+using RedditPodcastPoster.UrlSubmission.Staging;
 using System.Text.Json.Serialization;
 using Api.Contracts;
 using RedditPodcastPoster.Models.StagedSubmissions;
@@ -281,6 +282,62 @@ public sealed class StagedSubmissionBulkApproveRequestItem
 
     [JsonPropertyName("etag")]
     public string? ETag { get; set; }
+}
+
+/// <summary>
+/// One row of POST StagedSubmissions/commit-high-confidence. A committed row carries the ids of what was added, as a
+/// single Add does, so the client can offer Review / Edit (#2340).
+/// </summary>
+[ExportContract]
+public sealed class StagedSubmissionBulkCommitItemDto
+{
+    [JsonPropertyName("stagedSubmissionId")]
+    public required Guid StagedSubmissionId { get; init; }
+
+    /// <summary>The commit outcome; null when the item was skipped.</summary>
+    [JsonPropertyName("outcome")]
+    public string? Outcome { get; init; }
+
+    /// <summary>True only when the item is now committed.</summary>
+    [JsonPropertyName("committed")]
+    public required bool Committed { get; init; }
+
+    /// <summary>True when the item was not attempted and stays staged.</summary>
+    [JsonPropertyName("skipped")]
+    public required bool Skipped { get; init; }
+
+    [JsonPropertyName("reason")]
+    public string? Reason { get; init; }
+
+    [JsonPropertyName("kind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Kind { get; init; }
+
+    [JsonPropertyName("parentId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ParentId { get; init; }
+
+    [JsonPropertyName("childId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ChildId { get; init; }
+
+    /// <summary>Whether this item's commit created the parent. Omitted on a skipped row.</summary>
+    [JsonPropertyName("parentCreated")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ParentCreated { get; init; }
+
+    public static StagedSubmissionBulkCommitItemDto From(StagedBulkCommitItem item) => new()
+    {
+        StagedSubmissionId = item.StagedSubmissionId,
+        Outcome = item.Outcome?.Outcome.ToString(),
+        Committed = item.Succeeded,
+        Skipped = !item.Attempted,
+        Reason = item.SkippedReason ?? item.Outcome?.Message,
+        Kind = item.Outcome?.Kind?.ToString(),
+        ParentId = item.Outcome?.ParentId,
+        ChildId = item.Outcome?.ChildId,
+        ParentCreated = item.Outcome?.ParentCreated
+    };
 }
 
 /// <summary>The command outcome of a bulk approve: one outcome per item and the count that committed. Never the documents.</summary>

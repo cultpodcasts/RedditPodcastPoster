@@ -110,7 +110,7 @@ public class StagedSubmissionBulkCommitterRules
 
     private Task<IReadOnlyList<StagedBulkCommitItem>> Run() =>
         _mocker.CreateInstance<StagedSubmissionBulkCommitter>()
-            .CommitHighConfidence("curator|1", new IndexingContext(), CancellationToken.None);
+            .CommitHighConfidence("curator|1", false, false, new IndexingContext(), CancellationToken.None);
 
     [Fact(DisplayName =
         "Only High-confidence staged Discovery items with a settled parent commit, using the preselected kind and parent; Medium, Low and Website items stay staged.")]
@@ -333,6 +333,61 @@ public class StagedSubmissionBulkCommitterRules
         _commits.Select(c => c.Id).Should().Equal(normal.Id);
         results.Single(r => r.StagedSubmissionId == supervised.Id).Should().Match<StagedBulkCommitItem>(r =>
             !r.Attempted && r.SkippedReason == StagedSubmissionBulkCommitter.SupervisedSkipReason);
+    }
+
+    private StagedSubmission SupervisorPick(params string[] supervisors)
+    {
+        var item = Item();
+        item.Submitter.Supervised = true;
+        item.Submitter.SupervisorSubjects = supervisors;
+        item.SupervisorCreates = true;
+        _mocker.GetMock<IStagedSubmissionCommitter>()
+            .Setup(c => c.CommitAsSupervisor(item.Id, It.IsAny<string?>(), It.IsAny<StagedSubmissionDecision?>(),
+                It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(StagedCommitOutcome.Of(StagedCommitOutcomeKind.Committed));
+        return item;
+    }
+
+    [Theory(DisplayName =
+        "A supervisorCreates pick is committed as a supervisor for a recorded supervisor or an admin (#2334).")]
+    [InlineData("curator|1", false)]
+    [InlineData("other|9", true)]
+    public async Task supervisor_pick_is_committed_for_those_who_may_create_it(string recorded, bool admin)
+    {
+        // Arrange
+        var pick = SupervisorPick(recorded);
+        var sut = _mocker.CreateInstance<StagedSubmissionBulkCommitter>();
+
+        // Act
+        var results = await sut.CommitHighConfidence(
+            "curator|1", true, admin, new IndexingContext(), CancellationToken.None);
+
+        // Assert
+        results.Single().Succeeded.Should().BeTrue();
+        _mocker.GetMock<IStagedSubmissionCommitter>().Verify(c => c.CommitAsSupervisor(
+            pick.Id, pick.ETag, It.IsAny<StagedSubmissionDecision?>(), "curator|1", admin,
+            It.IsAny<IndexingContext>(), It.IsAny<CancellationToken>()), Times.Once);
+        _commits.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName =
+        "A supervisorCreates pick comes back skipped with the reason for a caller who does not supervise, or is not one of its recorded supervisors (#2334).")]
+    [InlineData("curator|1", false)]
+    [InlineData("other|9", true)]
+    public async Task supervisor_pick_is_skipped_for_anyone_else(string recorded, bool supervises)
+    {
+        // Arrange
+        SupervisorPick(recorded);
+        var sut = _mocker.CreateInstance<StagedSubmissionBulkCommitter>();
+
+        // Act
+        var results = await sut.CommitHighConfidence(
+            "curator|1", supervises, false, new IndexingContext(), CancellationToken.None);
+
+        // Assert
+        results.Single().Attempted.Should().BeFalse();
+        results.Single().SkippedReason.Should().Be(StagedSubmissionBulkCommitter.SupervisorPickSkipReason);
+        _commits.Should().BeEmpty();
     }
 
     [Fact(DisplayName =

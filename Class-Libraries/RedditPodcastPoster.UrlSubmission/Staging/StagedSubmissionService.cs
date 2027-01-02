@@ -42,6 +42,9 @@ public sealed partial class StagedSubmissionService(
 {
     private const int KeepAttempts = 3;
 
+    /// <summary>Why a waiting item was closed by a curator's own submit of its link (#2339).</summary>
+    public const string SupersededReason = "Added by a curator's own submit of this link.";
+
     private const string NothingToStageMessage =
         "This link could not be staged: nothing was found to add. Submit it as a curator to see why.";
 
@@ -126,15 +129,10 @@ public sealed partial class StagedSubmissionService(
         }
 
         var normalisedUrls = allUrls.Select(StagedSubmissionUrlNormaliser.Normalise).Distinct().ToArray();
-        StagedSubmission? existing = null;
-        foreach (var candidate in normalisedUrls)
-        {
-            existing = await FindActive(candidate, cancellationToken);
-            if (existing != null)
-            {
-                break;
-            }
-        }
+        // #2339: a full curator's own submit wins over an item already waiting for the link, so it does not stop them.
+        var curatorSubmit = source == StagedSubmissionSource.Website && !submitter.Supervised &&
+                            submitter.Permission == FullCuratorPermission;
+        var (existing, superseded) = await LookForActive(normalisedUrls, submitter, curatorSubmit, cancellationToken);
 
         // A preview looks past an existing item or a stored link, so it can still say what the link is.
         if (existing != null && trace != null)
@@ -299,10 +297,16 @@ public sealed partial class StagedSubmissionService(
         else if (!hasPlan && !hasGateHold)
         {
             // Enrich, already-exists or removed: no plan, so the persisting submit runs as today.
-            return StageOutcome.Immediate(await urlSubmitter.Submit(
+            var immediate = await urlSubmitter.Submit(
                 url,
                 indexingContext,
-                submitOptions with { PlanOnly = false, Precomputed = precomputed }));
+                submitOptions with { PlanOnly = false, Precomputed = precomputed });
+            if (curatorSubmit && (immediate.Episode != null || immediate.PlayableId != null))
+            {
+                await SupersedeWaiting(url, submitter.Subject, cancellationToken);
+            }
+
+            return StageOutcome.Immediate(immediate);
         }
 
         var submission = new StagedSubmission
@@ -349,14 +353,23 @@ public sealed partial class StagedSubmissionService(
 
         try
         {
-            var raced = await FindActiveAny(normalisedUrls, cancellationToken);
+            var (raced, waiting) = await LookForActive(normalisedUrls, submitter, curatorSubmit, cancellationToken);
             if (raced != null)
             {
                 await KeepOnExisting(raced.Id, submitter, submitOptions, cancellationToken);
                 return OutcomeFor(raced, submitter);
             }
 
+            // The items this one replaces may hold other platforms' links and the submitter's notes (#2339): carry
+            // them, submitted URL first, so the commit attaches every link.
+            var replaced = superseded.Concat(waiting).DistinctBy(x => x.Id).ToArray();
+            submission.NormalisedUrls = normalisedUrls.Concat(replaced.SelectMany(x => x.NormalisedUrls)).Distinct()
+                .ToArray();
+            submission.SubmitterNotes ??= replaced.Select(x => x.SubmitterNotes).FirstOrDefault(x => x != null);
+
+            // Saved first, so a failure never loses a waiting item.
             await repository.Save(submission);
+            await Close(replaced, submitter.Subject, x => IsSupersededBy(x, submitter.Subject), cancellationToken);
             return StageOutcome.Staged(submission.Id, submission.Guess);
         }
         finally
@@ -524,6 +537,120 @@ public sealed partial class StagedSubmissionService(
         return existing != null
             ? OutcomeFor(existing, submitter)
             : StageOutcome.Rejected("This link is claimed by another staging request, or one that finished moments ago; try again in a minute or two.");
+    }
+
+    private const string FullCuratorPermission = "curate";
+
+    private static bool IsWaiting(StagedSubmission item) =>
+        item.State is StagedSubmissionState.Staged or StagedSubmissionState.AwaitingSupervisorReview;
+
+    /// <summary>On the header path a curator's own unsupervised item is not replaced: it is returned to them.</summary>
+    private static bool IsSupersededBy(StagedSubmission item, string curatorSubject) =>
+        IsWaiting(item) &&
+        (item.Submitter.Supervised ||
+         !string.Equals(item.Submitter.Subject, curatorSubject, StringComparison.Ordinal));
+
+    /// <summary>
+    /// The active item that stops this stage, if any, and the waiting ones a full curator's submit replaces (#2339).
+    /// Every active item is looked at, so a replaced one never hides one that blocks.
+    /// </summary>
+    private async Task<(StagedSubmission? Blocking, List<StagedSubmission> Superseded)> LookForActive(
+        IReadOnlyCollection<string> normalisedUrls,
+        StagedSubmissionSubmitter submitter,
+        bool curatorSubmit,
+        CancellationToken cancellationToken)
+    {
+        var superseded = new List<StagedSubmission>();
+        if (!curatorSubmit)
+        {
+            return (await FindActiveAny(normalisedUrls, cancellationToken), superseded);
+        }
+
+        StagedSubmission? blocking = null;
+        foreach (var candidate in normalisedUrls)
+        {
+            await foreach (var active in repository.GetActiveByNormalisedUrl(candidate, cancellationToken))
+            {
+                if (!IsSupersededBy(active, submitter.Subject))
+                {
+                    blocking ??= active;
+                }
+                else if (superseded.All(x => x.Id != active.Id))
+                {
+                    superseded.Add(active);
+                }
+            }
+        }
+
+        return (blocking, superseded);
+    }
+
+    public async Task SupersedeWaiting(Uri url, string curatorSubject, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var waiting = new List<StagedSubmission>();
+            await foreach (var active in repository.GetActiveByNormalisedUrl(
+                               StagedSubmissionUrlNormaliser.Normalise(url), cancellationToken))
+            {
+                if (IsWaiting(active))
+                {
+                    waiting.Add(active);
+                }
+            }
+
+            await Close(waiting, curatorSubject, IsWaiting, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "Looking for the waiting items a curator's submit supersedes failed.");
+        }
+    }
+
+    /// <summary>
+    /// Discards each item while it still matches, re-reading one that changed under it (a choices save, say). A
+    /// failure is logged and never undoes the submit.
+    /// </summary>
+    private async Task Close(
+        IEnumerable<StagedSubmission> items,
+        string curatorSubject,
+        Func<StagedSubmission, bool> stillReplaceable,
+        CancellationToken cancellationToken)
+    {
+        foreach (var item in items)
+        {
+            try
+            {
+                var current = item;
+                var closed = false;
+                for (var attempt = 0; !closed && attempt < KeepAttempts; attempt++)
+                {
+                    if (attempt > 0)
+                    {
+                        current = await repository.GetById(item.Id, cancellationToken);
+                    }
+
+                    if (current is not { ETag: { } etag } || !stillReplaceable(current))
+                    {
+                        break;
+                    }
+
+                    current.State = StagedSubmissionState.Discarded;
+                    current.DiscardReason = SupersededReason;
+                    current.DiscardedBy = curatorSubject;
+                    closed = await repository.TryReplace(current, etag, cancellationToken) is not null;
+                }
+
+                if (!closed)
+                {
+                    logger.LogWarning("Superseded staged item {StagedSubmissionId} changed and was not closed.", item.Id);
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Closing superseded staged item {StagedSubmissionId} failed.", item.Id);
+            }
+        }
     }
 
     private async Task<StagedSubmission?> FindActiveAny(
