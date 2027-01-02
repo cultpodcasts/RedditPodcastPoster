@@ -76,7 +76,7 @@ public class ParentTransferVisibilityRules : IDisposable
 
     private IEnumerable<ParentKindTransferJob> Jobs() => _job == null ? [] : [_job];
 
-    private static void Row<T>(Mock<Container> container, T row) =>
+    private static void Row<T>(Mock<Container> container, T row) where T : class =>
         container.Setup(c => c.ReadItemAsync<T>(
                 It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
                 It.IsAny<CancellationToken>()))
@@ -167,7 +167,7 @@ public class ParentTransferVisibilityRules : IDisposable
     {
         // Arrange
         _job!.CopyVerifiedUtc = verified ? DateTime.UtcNow : null;
-        var stored = _fixture.CreatePositiveInt() + 1;
+        var stored = _fixture.CreateDuration().Minutes + 2;
         Counted(_podcasts, stored);
         Counted(_newsPodcasts, stored);
 
@@ -180,21 +180,22 @@ public class ParentTransferVisibilityRules : IDisposable
         newsPodcasts.Should().Be(verified ? stored : stored - 1);
     }
 
-    private static void Counted(Mock<Container> container, int count)
+    private void Counted(Mock<Container> container, int count)
     {
-        var page = new Mock<FeedResponse<int>>();
+        var page = _mocker.GetMock<FeedResponse<int>>();
         page.Setup(x => x.GetEnumerator()).Returns(() => new List<int> { count }.GetEnumerator());
-        var iterator = new Mock<FeedIterator<int>>();
+        var iterator = _mocker.GetMock<FeedIterator<int>>();
         iterator.SetupGet(x => x.HasMoreResults).Returns(true);
         iterator.Setup(x => x.ReadNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(page.Object);
         container.Setup(c => c.GetItemQueryIterator<int>(
                 It.IsAny<QueryDefinition>(), It.IsAny<string>(), It.IsAny<QueryRequestOptions>()))
             .Returns(iterator.Object);
-        var document = JsonSerializer.SerializeToElement(new { id = Guid.NewGuid() });
+        var response = _mocker.GetMock<ItemResponse<JsonElement>>();
+        response.SetupGet(x => x.Resource).Returns(JsonSerializer.SerializeToElement(new { id = Guid.NewGuid() }));
         container.Setup(c => c.ReadItemAsync<JsonElement>(
                 It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Mock.Of<ItemResponse<JsonElement>>(r => r.Resource == document));
+            .ReturnsAsync(response.Object);
     }
 
     [Fact(DisplayName = "A list query leaves out the ids an unfinished move hides, in the Cosmos SQL itself.")]

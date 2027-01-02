@@ -149,7 +149,7 @@ public class AllPodcastRepositoryRules
             e.PodcastId = _newsPodcast.Id;
             e.NewsOrganisationId = _newsPodcast.NewsOrganisationId;
             e.NewsOrganisationName = _newsPodcast.NewsOrganisationName;
-            e.Release = DateTime.UtcNow.AddDays(-1);
+            e.ReleaseUtc = DateTime.UtcNow.AddDays(-1);
         });
         var parents = _mocker.GetMock<IAllPodcastRepository>();
         parents.Setup(x => x.GetParent(episode)).ReturnsAsync(_newsPodcast);

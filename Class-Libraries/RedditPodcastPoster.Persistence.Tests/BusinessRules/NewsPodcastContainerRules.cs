@@ -251,6 +251,7 @@ public class NewsPodcastContainerRules
     {
         // Arrange
         var missing = _fixture.CreateGuid();
+        _job = null;
         _newsPodcasts.Setup(c => c.ReadItemAsync<NewsPodcast>(
                 It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(),
                 It.IsAny<CancellationToken>()))

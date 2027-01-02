@@ -68,14 +68,14 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository, IAllPodcastR
     public Task<Podcast?> GetBy(Expression<Func<Podcast, bool>> selector)
     {
         var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
-        var match = _podcasts.Values.FirstOrDefault(predicate);
+        var match = _podcasts.Values.FirstOrDefault<Podcast>(predicate);
         return Task.FromResult(match is null ? null : Clone(match));
     }
 
     public async IAsyncEnumerable<Podcast> GetAllBy(Expression<Func<Podcast, bool>> selector)
     {
         var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
-        foreach (var podcast in _podcasts.Values.Where(predicate).Select(Clone))
+        foreach (var podcast in _podcasts.Values.Where<Podcast>(predicate).Select(Clone))
         {
             yield return podcast;
         }
@@ -116,7 +116,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository, IAllPodcastR
     Task<PodcastBase?> IFilterableRepository<PodcastBase>.GetBy(Expression<Func<PodcastBase, bool>> selector)
     {
         var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
-        var match = _podcasts.Values.FirstOrDefault(predicate);
+        var match = _podcasts.Values.FirstOrDefault<Podcast>(predicate);
         return Task.FromResult<PodcastBase?>(match is null ? null : Clone(match));
     }
 
@@ -124,7 +124,7 @@ public sealed class InMemoryPodcastRepository : IPodcastRepository, IAllPodcastR
         Expression<Func<PodcastBase, bool>> selector)
     {
         var predicate = CosmosLinqInMemoryRewriter.ForInMemory(selector).Compile();
-        foreach (var podcast in _podcasts.Values.Where(predicate).Select(Clone))
+        foreach (var podcast in _podcasts.Values.Where<Podcast>(predicate).Select(Clone))
         {
             yield return podcast;
         }
